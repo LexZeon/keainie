@@ -177,6 +177,7 @@ static enum Bad read_head(const char *at, int length, Head *h)
             h->field[last].next = h->fields;
             break;
         }
+        if (i < h->fields && same(name, "Referer")) return BAD_FIELD; /* referers；别的同名的都并得起来（get、cookies） */
         if (same(name, "Host")) {
             if (i < h->fields) return BAD_FIELD; /* 两个 Host */
             if (hosts.length < 0) hosts = f->value; /* 请求行里写了的算请求行的 */

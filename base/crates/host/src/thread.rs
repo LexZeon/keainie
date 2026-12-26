@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Windows 的线程数据块（TEB）和进程数据块（PEB），以及进出 Windows 代码时的切换（ADR 0128）。
 //!
-//! 64 位的 Windows 代码固定从 `gs:0x30`、`gs:0x48`、`gs:0x58`、`gs:0x60` 找到它们，编译时就写死了。macOS 上 gs 指着系统自己的线程数据，
-//! 所以只能往里面写这四格。0x48 以外的三格参考了 Wine：dlls/ntdll/unix/signal_x86_64.c（CrossOver 26.3.0 的源码），
+//! 64 位的 Windows 代码固定从 `gs:0x30`、`gs:0x58`、`gs:0x60` 找到它们，编译时就写死了。macOS 上 gs 指着系统自己的线程数据，
+//! 所以只能往里面写这几格。写这三格参考了 Wine：dlls/ntdll/unix/signal_x86_64.c（CrossOver 26.3.0 的源码），
 //! Copyright 1999, 2005 Alexandre Julliard，LGPL-2.1-or-later。
 //! 和 Wine 不同的是，这里每次回到 Mac 代码都把系统的原值换回去。
 //!
-//! 各项的位置：前 0x38 字节是公开文档里的 NT_TIB；0x48 是线程号：Qt 6 的 `QThread::currentThreadId`（qtbase 的
-//! src/corelib/thread/qthread.h）不叫系统，直接读它来认「是不是同一条线程」；0x58 是 x64 编译器取线程局部变量的地方；
-//! 0x60 是文档「TEB structure」里的 PEB 指针。0x48 在 macOS 上是信号量的缓存（apple-oss-distributions 的 libsyscall/os/tsd.h
-//! 的 9 号格），没换以前每条线程读到的都是 0，Qt 把别的线程当成自己，在错的线程上跑界面的代码（`tools/nt-answers/threadid.c`）。
+//! 另外换三格：`gs:0x08`、`gs:0x10`（栈的两头）、`gs:0x20`（当前纤程，winnt.h 的 `GetCurrentFiber` 就地展开成取它）。程序也直接从
+//! gs 取它们：MSYS2 的运行时靠栈底找自己的线程数据，MSVC 编的探栈看栈的低头。没换以前读到的是 macOS 自己的东西
+//! （errno 的地址、Mach 端口号）。换过去的是抄来的一份，两边会各写各的：见 [`Thread::enter`]、[`Thread::leave`]。
+//!
+//! 各项的位置：前 0x38 字节是公开文档里的 NT_TIB；0x58 是 x64 编译器取线程局部变量的地方；0x60 是文档「TEB structure」里的 PEB 指针。
 //!
 //! 栈也换（ADR 0144）：Windows 代码在线程自己的 Windows 栈上跑（从内存表要的，ADR 0143），回到 Mac 这边的代码在 Mac 线程自己的栈上跑。
 //! 程序的栈可能很小，也不该看到底座用了多少；Mac 这边的代码也不该踩到程序的保护页。
@@ -31,6 +32,8 @@ use std::sync::Arc;
 
 const STACK_BASE: usize = 0x08;
 const STACK_LIMIT: usize = 0x10;
+/// 当前纤程（文档「NT_TIB」的 FiberData）
+const FIBER_DATA: usize = 0x20;
 const SELF: usize = 0x30;
 /// 进程号、线程号（CLIENT_ID；文档「TEB structure」没列，位置照 Wine 的 include/winternl.h）。`GetCurrentThreadId` 从这里读
 const CLIENT_ID: usize = 0x40;
@@ -75,21 +78,45 @@ const _: () = assert!(PENDING + 8 <= BLOCK_SIZE);
 /// 没有当哪个 Windows 线程的（测试直接跑 Windows 代码），没人挂起它
 static NEVER: u8 = 0;
 
-/// gs 里要换的四格在哪
-const SLOTS: [usize; 4] = [SELF, TLS_POINTER, PEB, THREAD_ID];
+/// gs 里要换的几格在哪：[`Slots`] 照这个次序。挨着的两格排在一起，一条指令搬两格（每次系统调用都要换两遍）
+///
+/// 进程号、线程号也在里面：Qt 6 的 `QThread::currentThreadId` 展开成直接取 `gs:0x48`（qtbase 的 qthread.h）。那一格在 Mac 上是
+/// libdispatch 放信号量的，几条线程读到同一个数，从别的线程发来的信号就当场叫、不排队，界面和工作线程一起改同一样东西
+const SLOTS: [usize; 8] = [TLS_POINTER, PEB, CLIENT_ID, CLIENT_ID + 8, STACK_BASE, STACK_LIMIT, FIBER_DATA, SELF];
+/// 从这一格起，程序会直接往 gs 里写（自己换栈、换纤程的），出来时要抄回 TEB
+const WRITTEN: usize = 4;
+/// 程序直接写的有几格
+const WRITES: usize = 3;
+/// 0x30 那一格在 [`Slots`] 里排第几：信号来时照它认在哪一侧，进去最先写、出来最后写
+const SELF_AT: usize = 7;
 type Slots = [usize; SLOTS.len()];
 
-/// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到 0x60 这一格（localtime、线程退出）。
-unsafe fn write_slots(values: Slots) {
+/// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到这几格：0x60（localtime、线程退出）、0x08（errno）、
+/// 0x10（Mach 调用的回信端口）、0x20（线程的优先档）、0x40（Mach 的专用回信端口）、0x48（libdispatch 的信号量），
+/// 各是什么照 apple-oss-distributions 的 libsyscall/os/tsd.h。
+#[inline(always)]
+unsafe fn write_slots<const ENTERING: bool>(values: &Slots) {
+    // 安全：叫的人保证；从 values 里读，正好八格
     unsafe {
+        if ENTERING {
+            asm!("mov qword ptr gs:[0x30], {}", in(reg) values[SELF_AT], options(nostack, preserves_flags));
+        }
         asm!(
-            "mov qword ptr gs:[0x30], {}",
-            "mov qword ptr gs:[0x58], {}",
-            "mov qword ptr gs:[0x60], {}",
-            "mov qword ptr gs:[0x48], {}",
-            in(reg) values[0], in(reg) values[1], in(reg) values[2], in(reg) values[3],
+            "movups {a}, [{from}]",
+            "movups {b}, [{from} + 0x10]",
+            "movups {c}, [{from} + 0x20]",
+            "mov {d}, [{from} + 0x30]",
+            "movups gs:[0x58], {a}",
+            "movups gs:[0x40], {b}",
+            "movups gs:[0x08], {c}",
+            "mov qword ptr gs:[0x20], {d}",
+            from = in(reg) values.as_ptr(),
+            a = out(xmm_reg) _, b = out(xmm_reg) _, c = out(xmm_reg) _, d = out(reg) _,
             options(nostack, preserves_flags)
         );
+        if !ENTERING {
+            asm!("mov qword ptr gs:[0x30], {}", in(reg) values[SELF_AT], options(nostack, preserves_flags));
+        }
     }
 }
 
@@ -478,20 +505,45 @@ fn gs_base() -> u64 {
     }
 }
 
-fn read_slots() -> Slots {
-    let (a, b, c, d);
+/// 只读 [`WRITTEN`] 往后那几格：每次系统调用进来都要看一眼，别的几格这时读了没用
+#[inline(always)]
+fn read_written() -> [usize; WRITES] {
+    let (a, b, c);
     // 安全：gs 总是指着本线程的数据，只读
     unsafe {
         asm!(
-            "mov {}, qword ptr gs:[0x30]",
-            "mov {}, qword ptr gs:[0x58]",
-            "mov {}, qword ptr gs:[0x60]",
-            "mov {}, qword ptr gs:[0x48]",
-            out(reg) a, out(reg) b, out(reg) c, out(reg) d,
+            "mov {}, qword ptr gs:[0x08]",
+            "mov {}, qword ptr gs:[0x10]",
+            "mov {}, qword ptr gs:[0x20]",
+            out(reg) a, out(reg) b, out(reg) c,
             options(nostack, preserves_flags, readonly)
         );
     }
-    [a, b, c, d]
+    [a, b, c]
+}
+
+#[inline(always)]
+fn read_slots() -> Slots {
+    let mut into = [0; SLOTS.len()];
+    // 安全：gs 总是指着本线程的数据，只读；写进 into，正好八格
+    unsafe {
+        asm!(
+            "movups {a}, gs:[0x58]",
+            "movups {b}, gs:[0x40]",
+            "movups {c}, gs:[0x08]",
+            "mov {d}, qword ptr gs:[0x20]",
+            "mov {e}, qword ptr gs:[0x30]",
+            "movups [{to}], {a}",
+            "movups [{to} + 0x10], {b}",
+            "movups [{to} + 0x20], {c}",
+            "mov [{to} + 0x30], {d}",
+            "mov [{to} + 0x38], {e}",
+            to = in(reg) into.as_mut_ptr(),
+            a = out(xmm_reg) _, b = out(xmm_reg) _, c = out(xmm_reg) _, d = out(reg) _, e = out(reg) _,
+            options(nostack, preserves_flags)
+        );
+    }
+    into
 }
 
 /// 一个 Windows 进程共用的东西：PEB、启动参数（见 [`crate::blocks`]），和回答系统调用的函数。
@@ -732,9 +784,9 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
     });
 }
 
-/// 现在是不是在执行 Windows 代码（信号处理里用：那几格不是空的，就是在 Windows 那一侧）
+/// 现在是不是在执行 Windows 代码（信号处理里用：0x30 那一格不是空的，就是在 Windows 那一侧）
 pub(crate) fn in_windows_code() -> bool {
-    read_slots()[0] != 0
+    self_slot() != 0
 }
 
 /// 正在回答的系统调用的参数从哪里起；不在回答时是 0
@@ -825,8 +877,10 @@ pub struct Thread<'p> {
     teb: TebBlock<'p>,
     /// Windows 代码用的栈（ADR 0143）
     stack: StackBlock<'p>,
-    /// 不在 Mac 这边时，系统自己的三个值存在这里
+    /// 不在 Mac 这边时，系统自己的那几个值存在这里
     mac: Cell<Slots>,
+    /// 上次进 Windows 时写进 gs 的：出来时和它不一样的，是程序直接写的
+    given: Cell<Slots>,
     /// 下一次回 Mac 这边，栈从哪里往下接着用：进 Windows 时记下
     mac_stack: Cell<u64>,
     /// 下一次进 Windows，栈从哪里往下接着用：开始是栈顶，回 Mac 这边时记下
@@ -887,6 +941,7 @@ impl<'p> Thread<'p> {
             teb,
             stack,
             mac: Cell::new([0; SLOTS.len()]),
+            given: Cell::new([0; SLOTS.len()]),
             mac_stack: Cell::new(0),
             windows_stack: Cell::new(top as u64),
             in_windows: Cell::new(false),
@@ -1062,7 +1117,7 @@ impl<'p> Thread<'p> {
         }
         // 安全：自己的 TEB，按 4 字节对齐
         let guarantee = unsafe { self.teb.base().add(GUARANTEED_STACK_BYTES).cast::<u32>().read() };
-        let growth = self.stack.grow(at, guarantee)?;
+        let growth = self.stack.grow_under(self.stack_field(STACK_BASE), at, guarantee)?;
         let (Growth::Grew(limit) | Growth::Overflow(limit)) = growth;
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
@@ -1071,9 +1126,10 @@ impl<'p> Thread<'p> {
 
     /// 同 [`Thread::grow_stack`]，32 位代码的栈（只有 32 位程序的线程有）
     fn grow_narrow_stack(&self, at: u64) -> Option<Growth> {
-        use base_nt::wow::teb32::{GUARANTEED_STACK_BYTES, STACK_LIMIT};
+        use base_nt::wow::teb32::{GUARANTEED_STACK_BYTES, STACK_BASE, STACK_LIMIT};
         let narrow = self.narrow.as_ref()?;
-        let growth = narrow.stack.grow(at, self.narrow_field(GUARANTEED_STACK_BYTES))?;
+        let top = self.narrow_field(STACK_BASE).into();
+        let growth = narrow.stack.grow_under(top, at, self.narrow_field(GUARANTEED_STACK_BYTES))?;
         let (Growth::Grew(limit) | Growth::Overflow(limit)) = growth;
         // 安全：自己的 32 位数据块，按 4 字节对齐
         unsafe { self.narrow_teb().add(STACK_LIMIT).cast::<u32>().write(limit as u32) };
@@ -1136,55 +1192,42 @@ impl<'p> Thread<'p> {
         true
     }
 
-    /// 从 `at` 到 `rsp` 能不能放：要在这条线程自己的栈里；比 StackLimit 低的，照栈往下长的规矩一页一页长出来
-    /// （真 Windows 摆记录时碰到保护页也是这样长，ADR 0141）。长不出来（到底了、不是照规矩摆的栈）答不能放。
+    /// 线程数据块里栈的两头：程序会改（换到自己的栈上、换纤程）
+    fn stack_field(&self, at: usize) -> u64 {
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe { self.teb.base().add(at).cast::<u64>().read() }
+    }
+
+    /// 程序换了栈：那一块是底座往下提交过的（[`base_nt::space::Space::lay_stack`]），StackLimit 照实写——程序写的是它自己提交到的地方，
+    /// 往下长时底座本来会改，这回没有那一下。ntdll.dll 拿它核对展开到的每一层在不在栈里
+    fn look_at_stack(&self) {
+        let top = self.stack_field(STACK_BASE);
+        if top == self.given.get()[WRITTEN] as u64 {
+            return;
+        }
+        if let Some(limit) = self.stack.laid_limit(top).filter(|limit| *limit < self.stack_field(STACK_LIMIT)) {
+            self.set_stack_limit(limit);
+        }
+    }
+
+    /// 从 `at` 到 `rsp` 能不能放（[`StackBlock::has_room`]）
     fn room_on_stack(&self, at: u64, rsp: u64) -> bool {
-        let (bottom, top) = (self.stack.bottom() as u64, self.stack.top() as u64);
-        if !(bottom..top).contains(&rsp) {
-            // 换到别的栈上了（纤程）：换的时候 TEB 里栈的两头跟着换，提交到 StackLimit
-            // 安全：自己的 TEB，按 8 字节对齐
-            let teb = |field: usize| unsafe { self.teb.base().add(field).cast::<u64>().read() };
-            return (teb(STACK_LIMIT)..teb(STACK_BASE)).contains(&rsp) && at >= teb(STACK_LIMIT);
-        }
-        if at < bottom {
-            return false;
-        }
-        loop {
-            // 安全：自己的 TEB，按 8 字节对齐
-            let limit = unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().read() };
-            if at >= limit {
-                return true;
-            }
-            let guard = limit - base_nt::space::PAGE;
-            // 摆别的异常时把栈用完了：保底那几页已经提交，放得下就放（真 Windows 这时怎么报，还没问）
-            if !crate::memory::unguard(guard) || self.grow_stack(guard).is_none() {
-                return false;
-            }
-        }
+        self.look_at_stack();
+        let limit = || self.stack_field(STACK_LIMIT);
+        self.stack.has_room(at, rsp, self.stack_field(STACK_BASE), limit, |guard| {
+            crate::memory::unguard(guard).then(|| self.grow_stack(guard))?
+        })
     }
 
     /// 同 [`Thread::room_on_stack`]，32 位代码的栈
     fn room_on_narrow_stack(&self, at: u64, esp: u64) -> bool {
         use base_nt::wow::teb32::{STACK_BASE, STACK_LIMIT};
         let Some(narrow) = &self.narrow else { return false };
-        let (bottom, top) = (narrow.stack.bottom() as u64, narrow.stack.top() as u64);
-        if !(bottom..top).contains(&esp) {
-            let (limit, base) = (self.narrow_field(STACK_LIMIT).into(), self.narrow_field(STACK_BASE).into());
-            return (limit..base).contains(&esp) && at >= limit;
-        }
-        if at < bottom {
-            return false;
-        }
-        loop {
-            let limit = u64::from(self.narrow_field(STACK_LIMIT));
-            if at >= limit {
-                return true;
-            }
-            let guard = limit - base_nt::space::PAGE;
-            if !crate::memory::unguard(guard) || self.grow_narrow_stack(guard).is_none() {
-                return false;
-            }
-        }
+        let limit = || self.narrow_field(STACK_LIMIT).into();
+        let top = self.narrow_field(STACK_BASE).into();
+        narrow.stack.has_room(at, esp, top, limit, |guard| {
+            crate::memory::unguard(guard).then(|| self.grow_narrow_stack(guard))?
+        })
     }
 
     /// 现在是不是在 Windows 这一侧。
@@ -1196,7 +1239,7 @@ impl<'p> Thread<'p> {
     ///
     /// 安全：只能在 [`Thread::windows`] 里面、没有换回 Mac 的时候用。
     pub(crate) unsafe fn current<'a>() -> &'a Thread<'a> {
-        let teb = read_slots()[0] as *const u8;
+        let teb = self_slot() as *const u8;
         unsafe { &**teb.add(OURS).cast::<*const Thread<'a>>() }
     }
 
@@ -1675,19 +1718,38 @@ impl<'p> Thread<'p> {
         // 安全：自己多要的那一页
         unsafe { self.teb.base().add(OURS).cast::<*const Thread>().write(self) };
         // 以线程数据块里记的为准：Mac 这边可能替它换过 TLS 指针
+        self.look_at_stack();
         // 安全：都在自己的内存里，按 8 字节对齐，只读
         let values = SLOTS.map(|at| unsafe { self.teb.base().add(at).cast::<usize>().read() });
         self.mac.set(mac_slots(read_slots(), self.mac.get(), values));
+        self.given.set(values);
         self.in_windows.set(true);
         // 安全：离开以前只执行 Windows 代码，见 windows 的说明
-        unsafe { write_slots(values) };
+        unsafe { write_slots::<true>(&values) };
     }
 
     fn leave(&self) {
+        // 程序换栈、换纤程有两种写法：经 TEB 的地址写（下次进去照 TEB 的重新抄），或者直接写 gs（和进去时给的不一样了，抄回 TEB）
+        let (now, given, mac) = (read_written(), self.given.get(), self.mac.get());
+        for i in 0..WRITES {
+            // 等于 Mac 那边的：信号来得正好，那几格换到一半，不是程序写的。0 不算，程序会把纤程那一格写成 0
+            if now[i] != given[WRITTEN + i] && (now[i] == 0 || now[i] != mac[WRITTEN + i]) {
+                // 安全：自己的 TEB，按 8 字节对齐
+                unsafe { self.teb.base().add(SLOTS[WRITTEN + i]).cast::<usize>().write(now[i]) };
+            }
+        }
         // 安全：这是进来时从同一条线程读到的原值
-        unsafe { write_slots(self.mac.get()) };
+        unsafe { write_slots::<false>(&self.mac.get()) };
         self.in_windows.set(false);
     }
+}
+
+/// 0x30 那一格
+fn self_slot() -> usize {
+    let at;
+    // 安全：gs 总是指着本线程的数据，只读
+    unsafe { asm!("mov {}, qword ptr gs:[0x30]", out(reg) at, options(nostack, preserves_flags, readonly)) };
+    at
 }
 
 /// 信号来的时候，这条线程可能在 Windows 那一侧，也可能不在。不管在哪一侧，都在 Mac 这一侧执行 `f`；在 Windows 那一侧时，
@@ -1695,7 +1757,7 @@ impl<'p> Thread<'p> {
 ///
 /// 0x30 这一格系统不用（apple-oss-distributions 的 libsyscall/os/tsd.h 把 6 号格留给 Win64），不是 0 就是我们放的。
 pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
-    if read_slots()[0] == 0 {
+    if self_slot() == 0 {
         return f(None);
     }
     // 安全：那一格不是空的，就是在 Thread::windows 里面
@@ -1703,15 +1765,16 @@ pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
     thread.here_on_mac(|| f(Some(thread)))
 }
 
-/// 进 Windows 以前 Mac 这一侧的四格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
+/// 进 Windows 以前 Mac 这一侧的那几格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
 ///
 /// 别的线程装带线程局部变量的 dll 时，ntdll.dll 把新的 TLS 指针先写进这条线程的 TEB、再照 [`GS_BASE`] 直接写进它的 gs
 /// （alloc_tls_slot）；那时这条线程可能正在 Mac 这一侧，那一格的 Mac 原值就给盖了。读到的和 TEB 里的一样就是这么来的，
 /// 原值以上一次记的为准：不还原，这条线程结束时 macOS 会把它当自己的指针去释放
+#[inline(always)]
 fn mac_slots(now: Slots, before: Slots, windows: Slots) -> Slots {
     let mut mac = now;
-    if windows[1] != 0 && now[1] == windows[1] {
-        mac[1] = before[1];
+    if windows[0] != 0 && now[0] == windows[0] {
+        mac[0] = before[0];
     }
     mac
 }
@@ -1803,10 +1866,16 @@ mod tests {
     /// 别的线程把 TLS 指针写进了 gs 那一格（和 TEB 里的一样）：Mac 的原值照上一次记的；没写过的照读到的
     #[test]
     fn a_tls_pointer_written_from_another_thread_is_not_taken_for_the_macs() {
-        let before = [1, 2, 3, 4];
-        assert_eq!(mac_slots([1, 0x5000, 7, 5], before, [9, 0x5000, 8, 6]), [1, 2, 7, 5]);
-        assert_eq!(mac_slots([1, 6, 7, 5], before, [9, 0x5000, 8, 6]), [1, 6, 7, 5]);
+        let before = [2, 3, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            mac_slots([0x5000, 7, 4, 5, 6, 8, 9, 0], before, [0x5000, 8, 0, 0, 0, 0, 0, 9]),
+            [2, 7, 4, 5, 6, 8, 9, 0]
+        );
+        assert_eq!(
+            mac_slots([6, 7, 4, 5, 6, 8, 9, 0], before, [0x5000, 8, 0, 0, 0, 0, 0, 9]),
+            [6, 7, 4, 5, 6, 8, 9, 0]
+        );
         // TEB 里还没有 TLS 指针（线程刚开）：读到的就是 Mac 的
-        assert_eq!(mac_slots([1, 0, 7, 5], [0; 4], [9, 0, 8, 6]), [1, 0, 7, 5]);
+        assert_eq!(mac_slots([0, 7, 4, 5, 6, 8, 9, 0], [0; 8], [0, 8, 0, 0, 0, 0, 0, 9]), [0, 7, 4, 5, 6, 8, 9, 0]);
     }
 }

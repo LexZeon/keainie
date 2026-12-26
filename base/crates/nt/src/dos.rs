@@ -25,8 +25,10 @@ pub enum Target {
     Parked,
     /// `\??\pipe\名字`：命名管道（ADR 0173）。名字照程序写的，大小写由管道那边不分
     Pipe(Vec<u16>),
-    /// `\??\pipe\` 自己：等有空的实例（WaitNamedPipe）在它上面问
+    /// `\??\pipe\` 自己、`\Device\NamedPipe\`：等有空的实例（WaitNamedPipe）在它上面问，也能照它的句柄写管道的名字（[`below_pipes`]）
     PipeRoot,
+    /// 同上，后面不带反斜杠：那个设备，不是它里面的根，照它写名字不行（piperoot.c 的 `open_device`、`under_the_device`）
+    PipeDevice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,25 @@ pub fn below(root: &str, text: Option<&[u16]>) -> Result<Vec<u16>, Status> {
         whole.extend_from_slice(text);
     }
     Ok(whole)
+}
+
+/// 照管道的根（[`Target::PipeRoot`]）写的名字说的是哪个管道，空的是根自己：前面多一个反斜杠的，开的时候不算（`open_root_leading`），
+/// 建的时候不行（`under_root_slash`）。建的时候名字是空的另有意思：没有名字的管道，叫的人先挑出去
+pub fn below_pipes(text: Option<&[u16]>, making: bool) -> Result<Target, Status> {
+    match text.ok_or(Status::OBJECT_NAME_INVALID)? {
+        [] => Ok(Target::PipeRoot),
+        [BACKSLASH, ..] if making => Err(Status::OBJECT_NAME_INVALID),
+        [BACKSLASH, name @ ..] | name => Ok(Target::Pipe(name.to_vec())),
+    }
+}
+
+/// 管道那个设备后面的：什么都没有是设备，只有反斜杠是根，再后面是管道的名字
+fn pipes_after(rest: Option<&[u16]>) -> Target {
+    match rest {
+        None => Target::PipeDevice,
+        Some([]) => Target::PipeRoot,
+        Some(name) => Target::Pipe(name.to_vec()),
+    }
 }
 
 /// 拆开程序给的名字。先查整个名字的写法，再去找（写法不对和找不到一起来时，报写法不对：没问过）。
@@ -150,6 +171,13 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
     if let Some(rest) = strip(text, r"\Device\") {
         let end = rest.iter().position(|c| *c == BACKSLASH).unwrap_or(rest.len());
         let (device, after) = rest.split_at(end);
+        // 设备自己的名字，`\??\pipe`、`\??\NUL` 是指着它们的链接（piperoot.c 的 `open_device*`、`whole_device`、`null_device*`）
+        if same_letters(device, "NamedPipe") {
+            return Ok(Root::Other(pipes_after(after.split_first().map(|(_, name)| name))));
+        }
+        if same_letters(device, "Null") && after.len() <= 1 {
+            return Ok(Root::Other(Target::Nul));
+        }
         let drive = volume(device).ok_or(missing(!after.is_empty()))?;
         return Ok(Root::Drive { drive, below: None, after });
     }
@@ -177,8 +205,8 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
         Some(at) => (&rest[..at], Some(&rest[at + 1..])),
         None => (rest, None),
     };
-    if let (true, Some(name)) = (same_letters(device, "pipe"), below) {
-        return Ok(Root::Other(if name.is_empty() { Target::PipeRoot } else { Target::Pipe(name.to_vec()) }));
+    if same_letters(device, "pipe") {
+        return Ok(Root::Other(pipes_after(below)));
     }
     match rest {
         [letter, colon, after @ ..] if *colon == u16::from(b':') && is_letter(*letter) => {
@@ -258,6 +286,23 @@ mod tests {
         assert_eq!(parse_str(r"\??\Nsi2"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
         assert_eq!(parse_str(r"\??\pipe\"), Ok(Target::PipeRoot));
+        // 设备自己的名字（piperoot.c）
+        assert_eq!(parse_str(r"\??\pipe"), Ok(Target::PipeDevice));
+        assert_eq!(parse_str(r"\device\namedpipe"), Ok(Target::PipeDevice));
+        assert_eq!(parse_str(r"\Device\NamedPipe\"), Ok(Target::PipeRoot));
+        assert_eq!(parse_str(r"\Device\NamedPipe\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
+        assert_eq!(parse_str(r"\Device\NamedPipeX"), Err(Status::OBJECT_NAME_NOT_FOUND));
+        assert_eq!(parse_str(r"\Device\Null"), Ok(Target::Nul));
+        assert_eq!(parse_str(r"\Device\Null\"), Ok(Target::Nul));
+        // 照根的句柄写的
+        let below = |name: &str, making| below_pipes(Some(&name.encode_utf16().collect::<Vec<_>>()), making);
+        let a = || Ok(Target::Pipe("a".encode_utf16().collect()));
+        assert_eq!((below("a", true), below("a", false), below(r"\a", false)), (a(), a(), a()));
+        assert_eq!(below(r"\a", true), Err(Status::OBJECT_NAME_INVALID));
+        assert_eq!(
+            (below("", false), below_pipes(None, false)),
+            (Ok(Target::PipeRoot), Err(Status::OBJECT_NAME_INVALID))
+        );
         assert_eq!(parse_str(r"\??\missing\pipe"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\missing"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\C:"), Err(Status::INVALID_PARAMETER));

@@ -32,6 +32,48 @@ fn slots() -> [u64; 3] {
     [read(0x30), read(0x58), read(0x60)]
 }
 
+/// 程序直接从 gs 取、往 gs 写的另外三格：栈的两头、当前纤程（文档「NT_TIB」）
+const STACK_AND_FIBER: [u64; 3] = [0x08, 0x10, 0x20];
+
+fn read_gs(at: u64) -> u64 {
+    let v: u64;
+    // 安全：gs 指着本线程的数据，前几百个字节总能读
+    unsafe { std::arch::asm!("mov {}, qword ptr gs:[{}]", out(reg) v, in(reg) at, options(nostack, readonly)) };
+    v
+}
+
+/// 安全：只在 Windows 那一侧写上面那三格
+unsafe fn write_gs(at: u64, v: u64) {
+    unsafe { std::arch::asm!("mov qword ptr gs:[{}], {}", in(reg) at, in(reg) v, options(nostack)) };
+}
+
+/// 栈底、栈的低头、当前纤程直接从 gs 取，要和经 TEB 的地址取到的一样：MSYS2 的运行时靠 `gs:8` 找自己的线程数据，
+/// MSVC 编的探栈看 `gs:0x10`，`GetCurrentFiber` 展开成取 `gs:0x20`。两边谁写了，过一次系统调用另一边都看得到
+#[test]
+fn the_stack_and_the_fiber_are_read_straight_from_gs() {
+    let process: &'static Process = Box::leak(Box::new(Process::new(no_calls).unwrap()));
+    let before = STACK_AND_FIBER.map(read_gs);
+    let thread = Thread::new(process).unwrap();
+    let field = |at: u64| unsafe { thread.teb().add(at as usize).cast::<u64>().cast_mut() };
+    thread.windows(|| {
+        let in_teb = STACK_AND_FIBER.map(|at| unsafe { field(at).read() });
+        assert_eq!(STACK_AND_FIBER.map(read_gs), in_teb, "进来时");
+        assert!(in_teb[0] > in_teb[1] && in_teb[1] != 0);
+        // 经 TEB 写的，过一次系统调用 gs 里跟上
+        unsafe { field(0x20).write(0x1111) };
+        thread.mac(|| assert_eq!(STACK_AND_FIBER.map(read_gs), before, "Mac 这边是系统自己的"));
+        assert_eq!(read_gs(0x20), 0x1111, "经 TEB 写的");
+        // 直接写 gs 的，抄回 TEB，别的不动
+        unsafe { write_gs(0x20, 0x2222) };
+        thread.mac(|| assert_eq!(STACK_AND_FIBER.map(read_gs), before));
+        assert_eq!((read_gs(0x20), unsafe { field(0x20).read() }), (0x2222, 0x2222), "直接写 gs 的");
+        assert_eq!([0x08, 0x10].map(read_gs), in_teb[..2]);
+        unsafe { write_gs(0x20, 0x3333) };
+    });
+    assert_eq!(unsafe { field(0x20).read() }, 0x3333, "最后一次离开也抄");
+    assert_eq!(STACK_AND_FIBER.map(read_gs), before, "出来以后恢复原值");
+}
+
 /// 系统的 localtime 给出的年、月、日、时、分、秒
 fn localtime(time: i64) -> [i32; 6] {
     let fields = |t: &libc::tm| [t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec];

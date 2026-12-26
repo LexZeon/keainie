@@ -285,7 +285,7 @@ ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
 # 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4824	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4830	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
@@ -382,3 +382,22 @@ boxfront.c	boxfront/windows-2025.txt	16	-luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	14	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	14	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
 nofront.c	nofront/windows-2025.txt	2	-luser32
+ownstack.c	ownstack/windows-2025.txt	57	-
+piperoot.c	piperoot/windows-2025.txt	104	-lntdll
+devtype.c	devtype/windows-2025.txt	108	-lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-
+piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
+devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-m32
+pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
+pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
+gsid.c	gsid/windows-2025.txt	1	-luser32
+gsid.c	gsid/windows-2025.txt	1	-m32 -luser32
+d3dkmt.c	d3dkmt/windows-2025.txt	13	-lgdi32
+d3dkmt.c	d3dkmt/windows-2025.txt	13	-m32 -lgdi32
+gsrace.c	gsrace/windows-2025.txt	3	
+gsrace.c	gsrace/windows-2025.txt	3	-m32
+icu.c	icu/icu.windows-2025.txt	92	
+icu.c	icu/icu.windows-2025.txt	92	-m32
+texlimit.c	texlimit/windows-2025.txt	25	-ld3d11 -ldxgi
+texlimit.c	texlimit/windows-2025.txt	25	-m32 -ld3d11 -ldxgi

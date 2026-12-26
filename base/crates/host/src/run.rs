@@ -336,7 +336,11 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
         }
         // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
         let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
-        *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
+        // 能继承：真 Windows 上哪种开法开出来的都是（tools/nt-answers/stdinherit.c）。不能的话，再开的子进程里号码会换，
+        // 把号码记在自己内存里、fork 出去照旧用的（MSYS2 的 shell）就写到别处去了
+        let flags = HandleFlags { inherit: true, protect: false };
+        *handle = file
+            .map_or(0, |(file, access)| calls.handles.insert_with(Object::File(Arc::new(file)), access, flags, None));
     }
     Ok(())
 }
@@ -536,6 +540,13 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         let data = root.join("share").join("wine");
         crate::fonts::bring_from(data.join("fonts"));
         bundled = crate::bundled::mount(drives, &c, &data);
+        // ICU 的数据，两种位数的 icu.dll 都到这里拿，真 Windows 也摆在这里（tools/nt-answers/icunames.c）
+        let icu = root.join("share").join("icu");
+        if icu.is_dir() {
+            // 上一层是真的文件夹，列得出来，同 [`crate::bundled::mount`]
+            let _ = std::fs::create_dir_all(c.join("windows").join("Globalization").join("ICU"));
+            drives.mount_read_only(b'C', r"windows\Globalization\ICU", icu);
+        }
     }
     // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
     if let Some(print) = print {

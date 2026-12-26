@@ -358,6 +358,11 @@ const IN_SESSION: u8 = 2;
 /// 盘的设备叫 `\Device\HarddiskVolume<几号>`（题 Window/drives_dos_c；号每台机器不一样）：A: 是 1 号，往后一个盘符加一
 pub const DEVICE_NUMBER_OF_A: u32 = 1;
 
+/// `\Device` 里的设备，真 Windows 上一直在的：当链接、目录、事件、section 打开都是 C0000024，后面还写着什么也一样
+/// （tools/nt-answers/devtype.c）。打开设备本身归文件那边（[`crate::dos`]），名字树里没有它们，列 `\Device` 列不出来。
+/// 盘的设备（HarddiskVolume 几）没在这里，答的是没有这个名字
+const DEVICES: [&str; 9] = ["Afd", "CNG", "ConDrv", "KsecDD", "Mailslot", "Mup", "NamedPipe", "Nsi", "Null"];
+
 /// 设备都在 `\Device` 里：底座的名字树没有它们，只有指着它们的链接
 const DEVICE: [u16; 7] = [b'D' as u16, b'E' as u16, b'V' as u16, b'I' as u16, b'C' as u16, b'E' as u16, BACKSLASH];
 
@@ -381,12 +386,16 @@ pub struct Names<H: Host> {
     /// 只在这个进程里的名字（计时器、作业、完成端口、有文件的 section）记在那一份里，每走到一次就做一份新的，下回就找不到了
     /// （tools/nt-answers/names.c 的 `path_*`）
     known: Mutex<HashMap<u64, Weak<Directory<H>>>>,
+    /// `\Device`（[`DEVICES`]）
+    devices: Arc<Directory<H>>,
 }
 
 impl<H: Host> Default for Names<H> {
     fn default() -> Self {
         let root = Arc::new(Directory::new(false, None));
-        let names = Names { root, shelf: OnceLock::new(), known: Mutex::default() };
+        let devices = Arc::new(Directory::new(false, None));
+        let names = Names { root, shelf: OnceLock::new(), known: Mutex::default(), devices };
+        names.keep("\\Device", Object::Directory(Arc::clone(&names.devices)), u32::MAX).expect("一开始的目录");
         let session = format!("\\Sessions\\{SESSION}\\BaseNamedObjects");
         // 程序能在两个 BaseNamedObjects 里建对象（NtCreateEvent/through_local、/through_global），\KnownDlls 不能；
         // \Sessions 那几个没问过，不让建
@@ -548,6 +557,9 @@ impl<H: Host> Names<H> {
                 self.find(&directory, part, goal.ignore_case)?
             };
             directory = match found {
+                None if self.is_a_device(&directory, part, goal.ignore_case) => {
+                    return Err(Status::OBJECT_TYPE_MISMATCH)
+                }
                 Some(Found { object: Object::Link(link), .. }) if !(goal.link_itself && after.is_empty()) => {
                     return Ok(Walked::Link(link, after.to_vec()));
                 }
@@ -570,6 +582,19 @@ impl<H: Host> Names<H> {
             Some(found) => Ok(Some(found)),
             None => self.find_shared(directory, part, ignore_case),
         }
+    }
+
+    /// `directory` 是 `\Device`，`part` 是里面的设备
+    fn is_a_device(&self, directory: &Arc<Directory<H>>, part: &[u16], ignore_case: bool) -> bool {
+        let same = |device: &&str| {
+            let device: Vec<u16> = device.encode_utf16().collect();
+            if ignore_case {
+                key(part) == key(&device)
+            } else {
+                part == device
+            }
+        };
+        Arc::ptr_eq(directory, &self.devices) && DEVICES.iter().any(same)
     }
 
     /// `directory` 是不是放着盘符的那个（`\??`、`\GLOBAL??`）
