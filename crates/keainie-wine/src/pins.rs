@@ -29,9 +29,10 @@ pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/do
 /// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035；
 /// k5 起有 Windows 任务栏（ADR 0037）、按环境设 Windows 用户名（ADR 0039）、简单的 D3D12 程序能跑（ADR 0042）；
 /// k6 起 Chromium 程序按 exe 旁边的特征文件认、多 23 个内核接口，ADR 0115；k7 起看得见的地方没有 CrossOver 字样，ADR 0124；
-/// k8 起窗口等第一张画面到了才露出来，Steam 的菜单不闪黑，B124）。
+/// k8 起窗口等第一张画面到了才露出来，Steam 的菜单不闪黑，B124；
+/// k9 起删文件夹、改名碰到 Mac 的链接只动链接本身，全新环境里头一次开火狐有反应、打得进字）。
 /// 装它时会先装好它依赖的 Gcenx 构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
-pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k8";
+pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k9";
 
 pub const PINS: &[Pin] = &[
     Pin {
@@ -132,6 +133,17 @@ pub const PINS: &[Pin] = &[
                Steam 顶上的菜单划过时不再闪黑；程序所在的 Mac 文件夹不在任何盘上时也开得起来",
         deps_from: Some("wine-stable-11.0_1"),
     },
+    Pin {
+        id: "keainie-wine-cx26.3.0-k9",
+        version: "cx26.3.0-k9",
+        url: "https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k9/keainie-wine-cx26.3.0-k9.tar.xz",
+        sha256: "a70e0c41bfdcb9b328949c32ca6e07a6335e521b8aa0202486f826f62ef0db12",
+        size_bytes: 79_058_016,
+        note: "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k8 的基础上：删文件夹、改名碰到 Mac 的链接时和真 Windows 一样只动链接本身；\
+               全新环境里头一次开火狐不再没反应，火狐里打得进字；\
+               多线程用字体、查模块不再崩",
+        deps_from: Some("wine-stable-11.0_1"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Pin> {
@@ -180,7 +192,7 @@ mod tests {
         assert_eq!(PINS.iter().filter(|p| p.id == DEFAULT).count(), 1);
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
-        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_979_772 + 185_303_032);
+        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 79_058_016 + 185_303_032);
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
