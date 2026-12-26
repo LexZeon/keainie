@@ -77,8 +77,8 @@ pub enum Event {
     /// 前台换到 `to` 那条线程去了：这条线程失去激活
     Deactivate { to: u64 },
     /// 结束会话（ADR 0279，[`crate::session`]）：`ending` 是 None 时问这条线程的顶层窗口 WM_QUERYENDSESSION，
-    /// 是 Some 时给问过的窗口发 WM_ENDSESSION(结束不结束)；`flags` 是 lParam
-    EndSession { ending: Option<bool>, flags: u32 },
+    /// 是 Some 时给问过的窗口发 WM_ENDSESSION(结束不结束)；`flags` 是 lParam，`step` 是哪一步的（过时的不做）
+    EndSession { step: u64, ending: Option<bool>, flags: u32 },
     /// 别的线程发给这条线程的窗口的消息（[`crate::letter`]）
     Sent(Arc<Letter>),
     /// 这条线程用 SendMessageCallback 发出去的有答了：调回调
@@ -599,6 +599,13 @@ impl Queue {
         self.events.iter().any(|event| matches!(event, Event::EndSession { .. }))
     }
 
+    /// 结束会话的事不用做了，放着没拿的撤掉。答有没有
+    pub fn unask(&mut self) -> bool {
+        let before = self.events.len();
+        self.events.retain(|event| !matches!(event, Event::EndSession { .. }));
+        self.events.len() < before
+    }
+
     /// 睡着等消息，别的什么也不等：没有事在做。连着句柄一起等的不算（等另一条线程存完盘、一边等一边取消息，常这样写）
     pub fn only_waits(&self) -> bool {
         self.asleep.is_some_and(|look| look.some && !look.more)
@@ -977,7 +984,7 @@ mod tests {
         q.push_event(front.clone());
         assert!(q.wakes(QS_SENDMESSAGE, false));
         // 别的系统的事照做
-        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        q.push_event(Event::EndSession { step: 0, ending: None, flags: 0 });
         assert!(q.pop_event(Some(&look(QS_SENDMESSAGE))).is_some());
         assert_eq!(q.pop_event(Some(&look(0))), Some(front));
     }
@@ -1007,7 +1014,7 @@ mod tests {
     /// MsgWaitForMultipleObjects 不醒，发的人一直等
     #[test]
     fn taking_nothing_does_not_hide_a_letter() {
-        for event in [Event::Sent(letter(W)), Event::EndSession { ending: Some(false), flags: 0 }] {
+        for event in [Event::Sent(letter(W)), Event::EndSession { step: 0, ending: Some(false), flags: 0 }] {
             let mut q = Queue::default();
             q.push_event(event);
             assert_eq!(q.take(only(0, 0), true), None);
@@ -1054,7 +1061,7 @@ mod tests {
     #[test]
     fn a_dialog_during_end_session_asks_the_user() {
         let mut q = Queue::new(0);
-        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        q.push_event(Event::EndSession { step: 0, ending: None, flags: 0 });
         q.sleep(Look::ALL);
         assert!(!q.asks_user());
         assert!(q.pop_event(Some(&Filter { window: Window::Any, first: 0, last: 0, kinds: 0 })).is_some());
@@ -1082,10 +1089,12 @@ mod tests {
         }
         // 结束会话的事放着没来拿
         assert!(!q.left_unasked());
-        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        q.push_event(Event::EndSession { step: 0, ending: None, flags: 0 });
         assert!(q.left_unasked());
         assert!(q.pop_event(Some(&Filter { window: Window::Any, first: 0, last: 0, kinds: 0 })).is_some());
-        assert!(!q.left_unasked());
+        assert!(!q.left_unasked() && !q.unask(), "拿走了的撤不掉");
+        q.push_event(Event::EndSession { step: 0, ending: None, flags: 0 });
+        assert!(q.unask() && !q.left_unasked());
     }
 
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等

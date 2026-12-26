@@ -107,8 +107,8 @@ const LEAVE: u8 = 21;
 const HOW_LEAVING: u8 = 22;
 /// 接在 [`LEAVE`] 后面：大家都答应了，走吧。不答
 const GO: u8 = 23;
-/// 停环境的最后一步，收没有看得见的窗口的：是不是硬停 → 1，两条结束会话的消息照发、最多 5 秒就结束；
-/// 有看得见的窗口、又不是硬停的 → 0，它得先问（[`LEAVE`]）
+/// 停环境的最后一步，收没有看得见的窗口的：是不是硬停 → 1，两条结束会话的消息照发，做完就走；
+/// 有看得见的窗口、又不是硬停的 → 0，它得先问（[`LEAVE`]）。这条连接也留着，断开就是作罢
 const FAREWELL: u8 = 24;
 
 /// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
@@ -723,13 +723,12 @@ pub trait Owner: Send + Sync {
     fn image(&self) -> String;
     /// 有看得见的顶层窗口，环境要停时得先问
     fn asks_before_leaving(&self) -> bool;
-    /// 环境要停了：开一条线程去问程序。都答应了等 [`Owner::go_ahead`]，叫停的都不等了（[`Owner::call_off`]）就作罢。
-    /// `hard`：没响应的、不答应的都不管，问完就结束
-    fn leave(self: Arc<Self>, hard: bool);
-    fn go_ahead(&self);
-    fn call_off(&self);
-    /// 没有看得见的窗口的，两条消息照发，做完就走；一个窗口也没有的、`hard` 又问过的马上走。还没走的，[`Owner::leaving`] 答它怎么样
-    fn farewell(self: Arc<Self>, hard: bool);
+    /// 环境要停了：开一条线程去问程序，答这个叫停的是几号。都答应了等 [`Owner::go_ahead`]，叫停的都走了（[`Owner::call_off`]）就当没停过。
+    /// `hard`：没响应的、不答应的都不管，问完就结束。`last`：收没有看得见的窗口的，两条消息照发，做完就走；一个窗口也没有的、
+    /// `hard` 又问过的马上走。还没走的，[`Owner::leaving`] 答它怎么样
+    fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64;
+    fn go_ahead(&self, caller: u64);
+    fn call_off(&self, caller: u64);
     /// 问得怎么样了
     fn leaving(&self) -> Leaving;
     /// 别的进程要在这里跑的一个调用
@@ -861,7 +860,7 @@ pub(crate) fn ask_to_leave(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     ask_together(all, &[LEAVE, hard.into()]).into_iter().map(|body| body.and_then(asking)).collect()
 }
 
-/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是照做了，false 是它得先问；没答上来的 None
+/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是照做了，false 是它得先问；没答上来的 None。连接断开就是作罢（[`Running::line`]）
 pub(crate) fn say_farewell(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     let going = |body: Vec<u8>| body.first().map(|&going| going != 0);
     ask_together(all, &[FAREWELL, hard.into()]).into_iter().map(|body| body.and_then(going)).collect()
@@ -885,6 +884,11 @@ impl Running {
             libc::getsockopt(line.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, at, &mut size)
         };
         (done == 0).then_some(mac).and_then(|mac| u32::try_from(mac).ok()).filter(|&mac| mac != 0)
+    }
+
+    /// 连着它的那条，留着：断开就是不停它了
+    pub fn line(&self) -> Option<UnixStream> {
+        self.line.as_ref()?.try_clone().ok()
     }
 
     /// 这个进程号现在是它：套接字那头是，或者它还锁着自己的字节
@@ -964,19 +968,17 @@ fn sweep(folder: &Path) {
 }
 
 /// 叫停的在这条连接上等着（[`LEAVE`]）：放手就是不等了
-struct Asker<O: Owner>(Option<Arc<O>>);
+struct Asker<O: Owner>(Arc<O>, u64);
 
 impl<O: Owner> Drop for Asker<O> {
     fn drop(&mut self) {
-        if let Some(owner) = self.0.take() {
-            owner.call_off();
-        }
+        self.0.call_off(self.1);
     }
 }
 
 /// 一条连接上的事，一件件做，做到那边断开
 fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
-    let mut _asker = Asker(None);
+    let mut asker = None;
     while let Ok(Some((body, fd))) = receive(&line) {
         let Some(owner) = owner.upgrade() else { return };
         let mut from = Fields(&body);
@@ -1032,11 +1034,15 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                     return;
                 }
                 if asks {
-                    Arc::clone(&owner).leave(hard);
-                    _asker = Asker(Some(owner));
+                    let caller = Arc::clone(&owner).leave(hard, false);
+                    asker = Some(Asker(owner, caller));
                 }
             }
-            Some(GO) => owner.go_ahead(),
+            Some(GO) => {
+                if let Some(Asker(_, caller)) = asker {
+                    owner.go_ahead(caller);
+                }
+            }
             Some(FAREWELL) => {
                 let hard = from.byte() == Some(1);
                 let going = hard || !owner.asks_before_leaving();
@@ -1045,7 +1051,8 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                     return;
                 }
                 if going {
-                    owner.farewell(hard);
+                    let caller = Arc::clone(&owner).leave(hard, true);
+                    asker = Some(Asker(owner, caller));
                 }
             }
             Some(HOW_LEAVING) => {
@@ -1715,16 +1722,20 @@ mod tests {
         fn asks_before_leaving(&self) -> bool {
             !self.2.lock().unwrap().is_empty()
         }
-        fn leave(self: Arc<Self>, _: bool) {}
-        fn go_ahead(&self) {
+        // 最后收的时候还有要问用户的，就给收掉了：整个测试答没过
+        fn leave(self: Arc<Self>, _: bool, last: bool) -> u64 {
+            if last {
+                crate::run::exit_now(self.asks_before_leaving().into());
+            }
+            7
+        }
+        fn go_ahead(&self, caller: u64) {
+            assert_eq!(caller, 7);
             *self.2.lock().unwrap() = vec![Leaving::Refused];
         }
-        fn call_off(&self) {
+        fn call_off(&self, caller: u64) {
+            assert_eq!(caller, 7);
             self.3.fetch_add(1, Ordering::SeqCst);
-        }
-        // 还有要问用户的就给收掉了：整个测试答没过
-        fn farewell(self: Arc<Self>, _: bool) {
-            crate::run::exit_now(self.asks_before_leaving().into());
         }
         fn leaving(&self) -> Leaving {
             let mut states = self.2.lock().unwrap();

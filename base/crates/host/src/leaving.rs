@@ -72,7 +72,7 @@ impl<'a> Asking<'a> {
         self.settle(false)
     }
 
-    /// 都答应了，走吧。等到都走了；这时候新开的照样先问。留着的除了不答应的，还有收尾时不理人的：它接着收，收完自己走
+    /// 都答应了，走吧。等到都走了；这时候新开的照样先问。留着的除了不答应的，还有收尾时不理人的
     pub fn go(&mut self) -> Left {
         self.settle(true)
     }
@@ -104,10 +104,10 @@ impl<'a> Asking<'a> {
             let mut unanswered =
                 |mac: u32| now.duration_since(*quiet_since.entry(mac).or_insert(began)) >= SILENT_AFTER;
             let mut state = |one: &Running| match states.get(&one.mac) {
+                // 刚走了的、停住了的都答不上来：走了的下一圈就没有它，停住了的久了才算。答没问过的，是说好了去问、还没问到
+                Some(None | Some(Leaving::NotAsked)) if unanswered(one.mac) => Leaving::Silent,
+                Some(None | Some(Leaving::NotAsked)) => Leaving::Asking,
                 Some(Some(state)) => *state,
-                // 刚走了的、停住了的都答不上来：走了的下一圈就没有它，停住了的久了才算
-                Some(None) if unanswered(one.mac) => Leaving::Silent,
-                Some(None) => Leaving::Asking,
                 None if !silent.contains(&one.mac) => Leaving::NotAsked,
                 // 正在开门的马上就露面。久了还不露面，它也没有要问用户的
                 None if one.starting && unanswered(one.mac) => Leaving::NotAsked,
@@ -115,7 +115,9 @@ impl<'a> Asking<'a> {
                 None => Leaving::Asking,
             };
             let how: HashMap<u32, Leaving> = all.iter().map(|one| (one.mac, state(one))).collect();
-            self.quiet_since.retain(|mac, _| silent.contains(mac) || states.get(mac) == Some(&None));
+            self.quiet_since.retain(|mac, _| {
+                silent.contains(mac) || matches!(states.get(mac), Some(None | Some(Leaving::NotAsked)))
+            });
             if going {
                 let agreed = how.iter().filter(|(_, how)| **how == Leaving::Agreed);
                 agreed.filter_map(|(mac, _)| self.held.get(mac)).for_each(Running::go);
@@ -165,6 +167,8 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
     }
     let mut told: HashMap<u32, (Told, Instant)> = HashMap::new();
     let mut starting: HashSet<u32> = HashSet::new();
+    // 说过的，连接留到收完：断了它就当没停过
+    let mut held = HashMap::new();
     loop {
         let all = others(folder, except);
         let kind = |one: &Running| told.get(&one.mac).map(|&(kind, _)| kind);
@@ -205,6 +209,7 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
             let state = match answer {
                 Some(false) => return Ending::AskAgain,
                 Some(true) => {
+                    held.insert(one.mac, one.line());
                     let enough = now + SILENT_AFTER + AT_ONCE;
                     (Told::Yes, until.map_or(enough, |until| until.max(enough)))
                 }

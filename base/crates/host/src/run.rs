@@ -171,17 +171,14 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn asks_before_leaving(&self) -> bool {
         Calls::asks_before_leaving(self)
     }
-    fn leave(self: Arc<Self>, hard: bool) {
-        Calls::leave(self, hard);
+    fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64 {
+        Calls::leave(self, hard, last)
     }
-    fn go_ahead(&self) {
-        Calls::go_ahead(self);
+    fn go_ahead(&self, caller: u64) {
+        Calls::go_ahead(self, caller);
     }
-    fn call_off(&self) {
-        Calls::call_off(self);
-    }
-    fn farewell(self: Arc<Self>, hard: bool) {
-        Calls::farewell(self, hard);
+    fn call_off(&self, caller: u64) {
+        Calls::call_off(self, caller);
     }
     fn leaving(&self) -> base_nt::session::Leaving {
         Calls::leaving(self)
