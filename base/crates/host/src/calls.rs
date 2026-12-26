@@ -5035,16 +5035,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Some(session) => session.round.waiting().collect(),
                     None => return base_nt::session::Outcome::Refused,
                 };
-            // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿
-            let seen: std::collections::HashMap<u64, u64> = {
+            // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿。
+            // 没有队列的是线程已经没了（建过窗口的都有，线程走的时候才收）：没有什么可等的，算它答完了
+            let seen: std::collections::HashMap<u64, Option<u64>> = {
                 let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let seen = |q: &base_nt::queue::Queue| if q.asks_user() { u64::MAX } else { q.seen() };
-                waiting.iter().map(|&t| (t, queues.get(&t).map_or(0, seen))).collect()
+                waiting.iter().map(|&t| (t, queues.get(&t).map(seen))).collect()
             };
             let now = counter();
-            let session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(round) = session.as_ref().map(|s| &s.round) else { return base_nt::session::Outcome::Refused };
-            let quiet = |t: u64| now.saturating_sub(seen.get(&t).copied().unwrap_or(0).max(start));
+            let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(round) = session.as_mut().map(|s| &mut s.round) else { return base_nt::session::Outcome::Refused };
+            seen.iter().filter(|(_, seen)| seen.is_none()).for_each(|(&thread, _)| round.answer(thread, true));
+            let quiet = |t: u64| now.saturating_sub(seen.get(&t).copied().flatten().unwrap_or(0).max(start));
             if let Some(outcome) = round.outcome(quiet, patience) {
                 return outcome;
             }

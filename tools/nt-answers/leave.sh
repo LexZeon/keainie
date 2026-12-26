@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 停、等、列一个环境的程序（keainie-base --stop、--wait、--list，ADR 0320）：只碰这一个环境的；有窗口的先问、能存盘，它的帮手到那时还在；
-# 不说几秒的：在问用户的一直等，说了不走的、不理人的一个也不动；说了几秒的到点强行结束；正在开门的也停得住。不开窗口，三分钟。
+# 不说几秒的：在问用户的一直等，说了不走的、不理人的一个也不动；说了几秒的到点强行结束；正在开门的也停得住。不开窗口，五分钟。
 # 用法：tools/nt-answers/leave.sh <keainie-base> <运行时的 ntdll.dll> <工作文件夹>
 set -uo pipefail
 [ $# -eq 3 ] || { echo "用法：$0 <keainie-base> <ntdll.dll> <工作文件夹>" >&2; exit 2; }
@@ -22,7 +22,7 @@ done
 of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}"; }
 # 在环境 $1 里开一个，等它说 ready；Mac 进程号在 pid 里
 open() {
-    local out="$1/$2.out"
+    local out="$1/$2.out"; rm -f "$out"
     (cd "$1/drive_c/leave" && KEAINIE_BASE_HOME=$1 exec "$base" --ntdll-start "$ntdll" leave.exe "${@:2}" < /dev/null > "$out" 2>> "$work/err.txt") &
     pid=$!
     for _ in $(seq 300); do grep -q ready "$out" 2>/dev/null && return; sleep 0.1; done
@@ -88,8 +88,8 @@ check "说停了的真的一个也没了" 0 $left
 # 不说几秒：弹着「存不存」的一直等（十二秒：比没响应的 5 秒、从前的 10 秒都长）；点了「取消」就停在这儿，谁也不动
 rm -f "$one"/{quiet,ask,hang}.out
 open "$one" ask 'C:\leave\words.txt'; asker=$pid; open "$one" quiet; quiet=$pid
-patient() { of "$one" --stop > "$work/left"; echo $? > "$work/stopped"; }
-rm -f "$work/stopped"; patient & waiter=$!
+patient() { rm -f "$work/stopped"; of "$one" --stop > "$work/left"; echo $? > "$work/stopped"; }
+patient & waiter=$!
 sleep 12
 check "在问用户的一直等" "还在等 2 $exe" "$([ -e "$work/stopped" ] || printf 还在等)$(here_now "$one")"
 echo 2 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
@@ -101,7 +101,7 @@ check "再停一回，点了存：存下了，都收掉了" "0||words|" "$(cat "
 # 弹着框的时候整个停住了：已经问过它，再也不答。不能当它还在问用户，一直等下去
 rm -f "$one/ask.out" "$one/drive_c/leave/words.txt"
 open "$one" ask 'C:\leave\words.txt'; asker=$pid; halted=("$pid")
-rm -f "$work/stopped"; patient & waiter=$!
+patient & waiter=$!
 sleep 2; kill -STOP "$asker"
 for _ in $(seq 150); do [ -e "$work/stopped" ] && break; sleep 0.1; done
 check "弹着框停住了：过几秒说它不理人，没动它" "2|silent $asker|$asker" "$(cat "$work/stopped")|$(cut -f1,2 "$work/left" | tr '\t' ' ')|$(of "$one" --list | cut -f1)"
@@ -152,6 +152,13 @@ patient & waiter=$!
 sleep 1.5; echo 'key 41' >> "$stage/in"; sleep 1
 echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "答应以后又按过键：重新问了才走" "0||query(0,80000000) end(0,80000000) query(0,80000000) end(1,80000000) helper=1" "$(cat "$work/stopped")|$(here_now "$one")|$(tr -d '\r' < "$one/drive_c/leave/saved.txt")"
+# 有两条窗口线程的：一条答应以后自己收工没了，另一条还在问用户。没了的不用等
+rm -f "$one/drive_c/leave/words.txt"
+open "$one" ask 'C:\leave\words.txt' two
+patient & waiter=$!
+sleep 2.5; echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
+check "答应以后有一条窗口线程没了：照样走得掉" "0||words|" "$(cat "$work/stopped")|$(cat "$work/left")|$(tr -d '\r' < "$one/drive_c/leave/words.txt")|$(here_now "$one")"
+
 # 用户自己按 Cmd-Q 的、Mac 注销的，存盘存得久也等
 for how in quit logout; do
     rm -f "$one/slow.out" "$one/drive_c/leave/late.txt" "$stage/in"
