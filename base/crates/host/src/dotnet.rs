@@ -93,7 +93,8 @@ fn build(from: &From, into: &Path) -> io::Result<usize> {
     Ok(count)
 }
 
-/// Mono 4.x 的程序集：`4.5` 里直接放着的，和 `gac/<名字>/<版本>/<名字>.dll`（同一个名字几个版本的，取最新的）
+/// Mono 4.x 的程序集：`gac/<名字>/<版本>/<名字>.dll`（同一个名字几个版本的，取最新的），和 `4.5` 里直接放着的。
+/// 两处都有的用前面的：`4.5` 里多半是只有声明、给编译器看的那种
 fn assemblies(mono: &Path) -> Vec<PathBuf> {
     let list = |folder: PathBuf| {
         let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
@@ -101,11 +102,12 @@ fn assemblies(mono: &Path) -> Vec<PathBuf> {
         all.sort();
         all
     };
-    let mut found: Vec<PathBuf> = list(mono.join("4.5")).into_iter().filter(|path| path.is_file()).collect();
+    let mut found = Vec::new();
     for name in list(mono.join("gac")) {
         let file = format!("{}.dll", name.file_name().unwrap_or_default().to_string_lossy());
         found.extend(list(name).into_iter().rev().map(|version| version.join(&file)).find(|path| path.is_file()));
     }
+    found.extend(list(mono.join("4.5")).into_iter().filter(|path| path.is_file()));
     found
 }
 
@@ -163,6 +165,8 @@ mod tests {
         write(mono.join("support/dotnetfakedlls.inf"), list);
         write(mono.join("lib/mono/4.5/mscorlib.dll"), "from mono");
         write(mono.join("lib/mono/4.5/System.dll"), "system");
+        write(mono.join("lib/mono/4.5/System.Xml.dll"), "only names");
+        write(mono.join("lib/mono/gac/System.Xml/4.0.0.0__1/System.Xml.dll"), "whole");
         write(mono.join("lib/mono/4.5/Mono.Cairo.dll"), "not theirs");
         write(mono.join("lib/mono/gac/PresentationCore/3.0/PresentationCore.dll"), "three");
         write(mono.join("lib/mono/gac/PresentationCore/4.0/PresentationCore.dll"), "four");
@@ -184,6 +188,7 @@ mod tests {
             ("Framework/v1.1.4322/mscorlib.dll", None),
             ("Framework64/v4.0.30319/mscorlib.dll", Some("from the package")),
             ("Framework64/v4.0.30319/System.dll", Some("system")),
+            ("Framework64/v4.0.30319/System.Xml.dll", Some("whole")),
             ("Framework64/v4.0.30319/Mono.Cairo.dll", None),
             ("Framework/v4.0.30319/WPF/PresentationCore.dll", Some("four")),
         ] {
