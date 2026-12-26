@@ -246,9 +246,9 @@ impl Watcher {
         self.listed = true;
     }
 
-    /// 又列了一遍这一层（盯着的文件夹搬了家，中间可能漏听）：答和记着的对不上的名字，在不在、是不是文件夹，不在的排前面。
+    /// 又列了一遍这一层（盯着的文件夹搬了家，中间可能漏听）：答和记着的对不上的名字，不在了的是几号文件、是不是文件夹，不在的排前面。
     /// 照它去看一眼再交给 [`Watcher::saw`]。开始没列过的比不了，从现在起算列过
-    pub fn differs(&mut self, names: Vec<Listed>) -> Vec<(Vec<u16>, bool, bool)> {
+    pub fn differs(&mut self, names: Vec<Listed>) -> Vec<(Vec<u16>, Option<u64>, bool)> {
         if !self.listed {
             self.has(names);
             return Vec::new();
@@ -257,11 +257,11 @@ impl Watcher {
         let top = self.known.iter().filter(|(name, _)| folder_of(name).is_empty());
         let mut gone: Vec<_> = top
             .filter(|(name, _)| !now.contains_key(name.as_slice()))
-            .map(|(name, known)| (name.clone(), false, known.folder))
+            .map(|(name, known)| (name.clone(), Some(known.id), known.folder))
             .collect();
         gone.sort();
         let new = names.iter().filter(|(name, id, _)| self.known.get(name).is_none_or(|known| known.id != *id));
-        gone.extend(new.map(|(name, _, folder)| (name.clone(), true, *folder)));
+        gone.extend(new.map(|(name, _, folder)| (name.clone(), None, *folder)));
         gone
     }
 
@@ -1346,7 +1346,7 @@ mod tests {
         let now = vec![file("a", 7), file("b", 10), ("n".encode_utf16().collect(), 11, true)];
         assert_eq!(
             watcher.differs(now),
-            [(name("c"), false, false), (name("b"), true, false), (name("n"), true, true)],
+            [(name("c"), Some(9), false), (name("b"), None, false), (name("n"), None, true)],
             "少了的、换了号的、多出来的"
         );
     }
