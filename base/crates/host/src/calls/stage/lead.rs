@@ -5,7 +5,10 @@
 //! 所以几个进程里只有一个读 `in`（带头的，锁着那个文件夹，`man 2 flock`），一行一行交给该做的那个，做完再下一行。各读各的，按键就一个
 //! 进程送一份：几个进程合用一张桌面，全送到前台那扇窗口里，字打成两份、搅在一起。
 //!
-//! 头一个进程开门就带头。它没了，内核放开锁，别的进程接着带，做到了哪一行看 `done`。
+//! 头一个进程开门就带头。它没了，内核放开锁，别的进程接着带，做到了哪一行看 `done`，鼠标在哪、按在谁那里看 `mouse`。
+//!
+//! 带头的等该做的那个做完、别的都答过，才做下一行：先后不会乱。所以有一个给人停住了（SIGSTOP），后面的都等着它，过几秒在标准错误里
+//! 说是哪个；带头的自己停住了，没有人说得出，它接着跑以后照样补做。
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -26,6 +29,8 @@ pub(in crate::calls) const SHAPE: &[Kind] =
 
 /// 隔多久看一次 `in`
 const LOOK_EVERY: Duration = Duration::from_millis(40);
+/// 等别的进程这么久还没答，说一声在等谁
+const SAY_AFTER: Duration = Duration::from_secs(3);
 
 type Point = (i32, i32);
 
@@ -95,7 +100,6 @@ where
     // 头一个进程还没开别的进程就先占着；子进程的窗口出来以前，交给它的就认得出是不是这个舞台的
     stage.leads();
     let weak = Arc::downgrade(calls);
-    let mut mouse = Mouse::default();
     // 每看一次都先歇一下，读不出来的也歇：不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
     let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || loop {
         match orders.recv_timeout(LOOK_EVERY) {
@@ -110,7 +114,7 @@ where
                     let Some(calls) = weak.upgrade() else { break };
                     // 先记下再做：关掉带头的那个进程的一行（`quit`、`close`），接着带头的不再做一遍
                     stage.reached(end);
-                    calls.stage_lead(&stage, &mut mouse, &line);
+                    calls.stage_lead(&mut stage, &line);
                 }
             }
         }
@@ -128,11 +132,12 @@ struct Stage {
     tried: bool,
     /// 轮到这个进程带头了
     commands: Option<Commands>,
+    mouse: Mouse,
 }
 
 impl Stage {
     fn new(folder: PathBuf, head: bool) -> Stage {
-        Stage { folder, head, open: None, tried: false, commands: None }
+        Stage { folder, head, open: None, tried: false, commands: None, mouse: Mouse::default() }
     }
 
     /// 是不是这个进程带头；没人带的就占下来。头一个进程一来就占到的从头做，别的接着上一个带头的做
@@ -156,9 +161,11 @@ impl Stage {
         }
         let path = self.folder.join("in");
         self.commands = Some(if first && self.head {
-            self.note(b"");
+            self.note("done", b"");
+            self.note("mouse", b"");
             Commands::new(path)
         } else {
+            self.mouse = Mouse::said(&std::fs::read_to_string(self.folder.join("mouse")).unwrap_or_default());
             Commands::after(path, std::fs::read(self.folder.join("done")).ok())
         });
         true
@@ -175,14 +182,21 @@ impl Stage {
     /// `in` 做到了第 `end` 个字节：做过的原文记在 `done` 里
     fn reached(&self, end: usize) {
         if let Some(text) = self.commands.as_ref().and_then(|commands| commands.script.text.get(..end)) {
-            self.note(text);
+            self.note("done", text);
         }
     }
 
     /// 先写在旁边再换名字：写到一半没了的，留下的还是上一份
-    fn note(&self, text: &[u8]) {
-        let half = self.folder.join("done.part");
-        let _ = std::fs::write(&half, text).and_then(|()| std::fs::rename(&half, self.folder.join("done")));
+    fn note(&self, name: &str, text: &[u8]) {
+        let half = self.folder.join(format!("{name}.part"));
+        let _ = std::fs::write(&half, text).and_then(|()| std::fs::rename(&half, self.folder.join(name)));
+    }
+
+    /// 鼠标成了 `now`，记在 `mouse` 里：接着带头的要知道松开该给谁
+    fn moved(&mut self, now: Mouse) {
+        if std::mem::replace(&mut self.mouse, now) != now {
+            self.note("mouse", now.to_string().as_bytes());
+        }
     }
 
     fn say(&self, line: &str, answer: &str) {
@@ -193,17 +207,41 @@ impl Stage {
     }
 }
 
-/// 带头的记着的鼠标：光标在哪，按着哪几个键、按在哪个进程里（自己的是 None）
-#[derive(Default)]
+/// 带头的记着的鼠标：光标在哪，按着哪几个键、按在哪个进程里（自己的也是进程号：换了带头的还认得出）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Mouse {
     at: Option<Point>,
     held: u8,
-    holder: Option<u32>,
+    holder: u32,
+}
+
+impl std::fmt::Display for Mouse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Some((x, y)) = self.at else { return Ok(()) };
+        writeln!(f, "{x} {y} {} {}", self.held, self.holder)
+    }
+}
+
+impl Mouse {
+    /// 上一个带头的写下的，读不懂的当没动过
+    fn said(text: &str) -> Mouse {
+        let mut words = text.split_whitespace().map_while(|word| word.parse::<i64>().ok());
+        let mut next = || words.next();
+        let (Some(x), Some(y), Some(held), Some(holder)) = (next(), next(), next(), next()) else {
+            return Mouse::default();
+        };
+        Mouse { at: Some((x as i32, y as i32)), held: held as u8, holder: holder as u32 }
+    }
+}
+
+/// 进程 `mac` 还在不在。只问得出有窗口的：鼠标键只会按在它们那里
+fn is_there(mac: u32) -> bool {
+    mac == std::process::id() || crate::shared::already_open().is_some_and(|shared| shared.shows_windows(mac))
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 带头的做一行：交给该做的，别的进程答一声
-    fn stage_lead(&self, stage: &Stage, mouse: &mut Mouse, line: &str) {
+    fn stage_lead(&self, stage: &mut Stage, line: &str) {
         let others = self.elsewhere.get().map(|elsewhere| elsewhere.with_windows()).unwrap_or_default();
         let me = std::process::id();
         let others: Vec<u32> = others.into_iter().filter(|&process| process != me).collect();
@@ -220,35 +258,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Goes::Once => None,
             Goes::Keys => self.stage_front(),
             Goes::Mouse(at, _) => {
+                let mut mouse = stage.mouse;
                 mouse.at = at.or(mouse.at);
+                if !is_there(mouse.holder) {
+                    // 按下去的那个没了：当没按着，松开给光标下面的，合用的那份键才放得开
+                    mouse.held = 0;
+                }
+                stage.moved(mouse);
                 match (mouse.held, mouse.at) {
                     (0, Some(at)) => match self.stage_click(stage, line, at) {
-                        Some(by) => return self.stage_told(stage, mouse, to, by, &others, line),
+                        Some(by) => return self.stage_told(stage, to, by, &others, line),
                         // 点在哪扇窗口也不是：前台那个（它开着的菜单要收起来）
                         None => self.stage_front(),
                     },
                     (0, None) => self.stage_front(),
-                    _ => mouse.holder,
+                    _ => Some(mouse.holder).filter(|&holder| holder != me),
                 }
             }
         };
         // 不是这个舞台的，自己做：键还是到得了前台那扇窗口
-        let by = by.filter(|&process| self.stage_hand(process, line, Part::Does, mouse.at, 0));
+        let at = stage.mouse.at;
+        let by = by.filter(|&process| self.stage_hand(process, line, Part::Does, at, 0));
         if by.is_none() {
-            self.stage_part(stage, line, Part::Does, mouse.at);
+            self.stage_part(stage, line, Part::Does, at);
         }
-        self.stage_told(stage, mouse, to, by, &others, line);
+        self.stage_told(stage, to, by, &others, line);
     }
 
     /// `by` 做完了（自己的是 None）：记着鼠标键，别的进程答一声
-    fn stage_told(&self, stage: &Stage, mouse: &mut Mouse, to: Goes, by: Option<u32>, others: &[u32], line: &str) {
+    fn stage_told(&self, stage: &mut Stage, to: Goes, by: Option<u32>, others: &[u32], line: &str) {
         if let Goes::Mouse(_, Some((button, down))) = to {
+            let mut mouse = stage.mouse;
             if mouse.held == 0 {
-                mouse.holder = by;
+                mouse.holder = by.unwrap_or_else(std::process::id);
             }
             mouse.held = if down { mouse.held | button } else { mouse.held & !button };
+            stage.moved(mouse);
         }
-        let at = mouse.at.filter(|_| matches!(to, Goes::Mouse(..)));
+        let at = stage.mouse.at.filter(|_| matches!(to, Goes::Mouse(..)));
         for &process in others.iter().filter(|&&process| Some(process) != by) {
             self.stage_hand(process, line, Part::Sees, at, 0);
         }
@@ -304,11 +351,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut arguments = values.map(Argument::Value).to_vec();
         arguments.push(Argument::Piece(0));
         let parcel = Parcel { arguments, pieces: vec![Piece { bytes, ..Piece::default() }], asker: Self::thread_id() };
-        match elsewhere.run_in(process, NAME, &parcel, true) {
-            Ok(outcome) => outcome.status == Status(1),
-            // 做到一半它没了（按的是 Alt+F4）：做过了
-            Err(_) => true,
-        }
+        let (answered, waiting) = channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                if waiting.recv_timeout(SAY_AFTER) == Err(RecvTimeoutError::Timeout) {
+                    eprintln!("舞台：进程 {process} 还没答「{line}」，停住了？后面的都等着它");
+                }
+            });
+            let outcome = elsewhere.run_in(process, NAME, &parcel, true);
+            drop(answered);
+            match outcome {
+                Ok(outcome) => outcome.status == Status(1),
+                // 做到一半它没了（按的是 Alt+F4）：做过了
+                Err(_) => true,
+            }
+        })
     }
 
     /// [`NAME`]：带头的交来一行。做完再答
@@ -421,6 +478,24 @@ mod tests {
         drop(two);
         std::fs::write(folder.join("in"), "x\n").unwrap();
         assert_eq!(lines(&mut Stage::new(folder.clone(), false)), ["x"]);
+        // 拖到一半没了：按在谁那里、光标在哪，接着的知道；头一个进程重新来过的不算
+        let mut two = Stage::new(folder.clone(), false);
+        assert!(two.leads());
+        let held = Mouse { at: Some((-3, 40)), held: 5, holder: 77 };
+        two.moved(held);
+        drop(two);
+        let mut one = Stage::new(folder.clone(), false);
+        assert!(one.leads());
+        assert_eq!(one.mouse, held);
+        drop(one);
+        let mut head = Stage::new(folder.clone(), true);
+        assert!(head.leads());
+        assert_eq!(head.mouse, Mouse::default());
+        drop(head);
+        let mut one = Stage::new(folder.clone(), false);
+        assert!(one.leads());
+        assert_eq!(one.mouse, Mouse::default());
+        drop(one);
         // 没人带过头的：来以前就写着的不是给它的
         std::fs::remove_file(folder.join("done")).unwrap();
         assert!(lines(&mut Stage::new(folder.clone(), false)).is_empty());

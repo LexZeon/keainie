@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 几个进程用同一个「舞台」（KEAINIE_BASE_STAGE）：按键只到前台那扇窗口、鼠标只到光标下面最上面那扇，都只有一份；按着键拖的一直给按下去的那个；
-# 头一个进程走了，别的接着做，做过的不再做（stage.c）。不开窗口。
+# 头一个进程走了，别的接着做，做过的不再做，正拖着的还给按下去的那个；按下去的那个没了，键也放得开（stage.c）。不开窗口。
 # 用法：tools/nt-answers/two/stage.sh <keainie-base> <运行时文件夹> <工作文件夹>
 set -euo pipefail
 base=${1:?keainie-base} runtime=${2:?运行时文件夹}
@@ -73,15 +73,49 @@ said() { tr -d '\r' <"$stage/said" | grep -v hwnd | sort | sed "s/^/$1 /"; }
     seen "B downs"
     wait "$pid" || true
     said heir
+    rm -f leave
+
+    # 在 B 上按着左键，头一个进程走了，松在 C 上面：松开的那一下还是 B 的
+    start drag
+    seen "B hwnd"
+    seen "C hwnd"
+    lines 6 "left down 500 400" "move 600 450"
+    touch leave
+    seen "head leaves"
+    lines 8 "left up 900 300"
+    lines 10 "close $(hwnd B)"
+    seen "B downs"
+    lines 11 "close $(hwnd C)"
+    seen "C downs"
+    wait "$pid" || true
+    said drag
+
+    # 在 B 上按着左键，B 没了：松在 C 上面，左键就不算按着了
+    start gone
+    seen "B hwnd"
+    seen "C hwnd"
+    lines 6 "left down 500 400" "move 600 450"
+    lines 9 "close $(hwnd B)"
+    seen "B downs"
+    lines 11 "left up 900 300"
+    lines 13 "close $(hwnd C)"
+    wait "$pid" || true
+    said gone
 } >got.txt
 want="launch B downs 1 ups 1 keys 7 chars [helloaq]
 both A downs 3 ups 3 keys 3 chars [aaa]
 both B downs 2 ups 2 keys 3 chars [bbb]
 heir windows 1
 heir B downs 0 ups 0 keys 6 chars [onetwo]
-heir head leaves"
+heir head leaves
+drag B downs 1 ups 1 keys 0 chars []
+drag C downs 0 ups 0 keys 0 chars [] left 0
+drag head leaves
+gone B downs 1 ups 0 keys 0 chars []
+gone C downs 0 ups 1 keys 0 chars [] left 0"
 if [ "$(cat got.txt)" = "$want" ]; then
-    echo "一份 6 / 6"
+    n=$(grep -c . got.txt)
+    echo "一份 $n / $n"
 else
     diff <(echo "$want") got.txt
     exit 1

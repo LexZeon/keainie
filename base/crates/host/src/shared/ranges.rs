@@ -144,6 +144,12 @@ impl Shared {
         owners
     }
 
+    /// 进程 `mac` 开过窗口，现在还在
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn shows_windows(&self, mac: u32) -> bool {
+        (0..BLOCKS).any(|block| self.range_owner(block) == Some(mac) && self.live_owner(block).is_some())
+    }
+
     /// 在表锁里：这个进程刚占到槽 `slot`
     pub(super) fn settle(&self, slot: usize) {
         self.process(slot).store(std::process::id().into(), Ordering::Release);
