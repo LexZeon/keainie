@@ -408,6 +408,11 @@ impl Plan {
         self.kind == Kind::Msi || self.inspection.as_ref().is_some_and(|i| i.installer())
     }
 
+    /// 肯定是安装包：.msi，或者格式、文件名认得出。只有版本信息里写着的不算，做安装包的软件自己也写着 Setup
+    pub fn is_certainly_installer(&self) -> bool {
+        self.kind == Kind::Msi || self.inspection.as_ref().is_some_and(|i| i.installer_among_programs())
+    }
+
     /// 把 is_installer 的结果写进 installer、recognized_installer，输出 JSON 时带上。
     pub fn with_installer_flag(mut self) -> Self {
         self.recognized_installer = self.is_installer();

@@ -44,13 +44,13 @@ pub fn launch(
 ) -> Result<Vec<PathBuf>> {
     let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
     let command = plan.launch(&prefix)?;
-    let installer = plan.is_installer();
+    let (installer, certain) = (plan.is_installer(), plan.is_certainly_installer());
     // 底座的环境里不猜：不管叫什么、认不认得出，走了以后多了快捷方式的就是装了东西
     let enabled = create_launcher && (installer || uninstalls.is_some());
     if create_launcher && !enabled {
         eprintln!("{}", tr!("install.not_installer"));
     }
-    run(home, &plan.env, enabled, installer, events, launcher::dir, || run_program(command), uninstalls)
+    run(home, &plan.env, enabled, installer, certain, events, launcher::dir, || run_program(command), uninstalls)
 }
 
 /// 建好启动器后输出的行；--events 时多一行 {"event":"launcher_created","app":…,"apps":[…]}，Keainie.app 据此告诉用户
@@ -65,13 +65,15 @@ fn created_lines(apps: &[PathBuf], events: bool) -> Vec<String> {
 
 /// 开关关着时直接运行。安装成功后才发布 App，生成入口失败不改变安装程序的结果。认得出是安装包、答要重新启动的（[`wants_restart`]）是装好了。
 /// 底座的环境里看它放没放快捷方式，不看退出码：放了就是装了东西，建出了图标就不能再说没成。
-/// `uninstalls` 答登记项里的卸载命令；有它的（底座的环境）先照快捷方式建。认得出是安装包的（`installer`），没放快捷方式才再挑一个程序
+/// `uninstalls` 答登记项里的卸载命令；有它的（底座的环境）先照快捷方式建。认得出是安装包的（`installer`），没放快捷方式才再挑一个程序。
+/// 肯定是的（`certain`）才和别的安装包排队
 #[allow(clippy::too_many_arguments)]
 fn run(
     home: &Home,
     env: &str,
     enabled: bool,
     installer: bool,
+    certain: bool,
     events: bool,
     folder: impl FnOnce() -> Result<PathBuf>,
     install: impl FnOnce() -> Result<()>,
@@ -91,8 +93,9 @@ fn run(
     };
     let snapshot = || -> Result<_> {
         let lock = lock()?;
-        // 同一环境内显式要求生成入口的安装串行，才能比较各自安装前后的目录。平常的程序不排：一开就是半天，几个一起开很平常
-        if installer {
+        // 同一环境内显式要求生成入口的安装串行，才能比较各自安装前后的目录。平常的程序不排：一开就是半天，几个一起开很平常。
+        // 只有版本信息里写着 Setup 的也不排：做安装包的软件自己也这样写
+        if certain {
             lock.lock().with_context(|| tr!("install.lock_failed"))?;
         }
         Ok((lock, shortcuts::all(&prefix), programs(&prefix)))
@@ -113,7 +116,7 @@ fn run(
                 true
             }
         };
-        if !installer && (0..20).all(|_| busy()) {
+        if !certain && (0..20).all(|_| busy()) {
             return Ok(Vec::new());
         }
         let (folder, keainie) = (folder()?, std::env::current_exe()?);
@@ -376,6 +379,25 @@ pub(crate) mod tests {
         launch(&home, &plain, true, false, puts("新的"), Some(Vec::new))?;
         let names: Vec<String> = launcher::list(&folder).into_iter().map(|l| l.name).collect();
         assert!(names.contains(&"新的".to_string()) && names.len() == 2, "{names:?}");
+
+        // 有一个安装包正在装。只有版本信息里写着 Setup 的（做安装包的软件自己），开得了；文件名写着的、.msi 的排着
+        let lock = fs::File::create(env.join("installer-launcher.lock"))?;
+        lock.lock()?;
+        let started = |name: &str, content: &[u8]| -> Result<bool> {
+            let exe = root.join(name);
+            fs::write(&exe, content)?;
+            let mut plan = open::plan(&home, &exe, true, None)?;
+            assert!(plan.is_installer(), "{name}");
+            plan.env = plain.env.clone();
+            let (tell, told) = std::sync::mpsc::channel();
+            let home = Home::at(home.root());
+            let ran = move |_: open::Launch| Ok(tell.send(())?);
+            std::thread::spawn(move || launch(&home, &plan, true, false, ran, Some(Vec::new)));
+            Ok(told.recv_timeout(std::time::Duration::from_secs(1)).is_ok())
+        };
+        assert!(started("Studio.exe", &described_pe("Foo Setup Studio"))?);
+        assert!(!started("Foo Setup.exe", &gui_pe())?);
+        assert!(!started("Other.msi", &keainie_core::msi::smallest())?);
         Ok(())
     }
 
@@ -397,11 +419,12 @@ pub(crate) mod tests {
         let file = |name: &str| -> Result<()> { Ok(fs::write(programs.join(format!("{name}.exe")), gui_pe())?) };
 
         const WINE: Option<fn() -> Vec<String>> = None;
-        run(&home, "demo", false, true, false, || panic!("关掉时不找应用目录"), || file("Old"), WINE).unwrap();
+        run(&home, "demo", false, true, true, false, || panic!("关掉时不找应用目录"), || file("Old"), WINE).unwrap();
         assert!(!folder.exists());
         let failed = run(
             &home,
             "demo",
+            true,
             true,
             true,
             false,
@@ -418,7 +441,7 @@ pub(crate) mod tests {
             file("Game")?;
             file("uninstall")
         };
-        run(&home, "demo", true, true, false, dst, game, WINE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, game, WINE).unwrap();
         let apps = launcher::list(&folder);
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].program, r"C:\Program Files\Examples\Game.exe");
@@ -429,26 +452,26 @@ pub(crate) mod tests {
         fs::write(&script, b"keep existing launcher").unwrap();
 
         fs::remove_file(programs.join("Game.exe")).unwrap();
-        run(&home, "demo", true, true, false, dst, || file("Game"), WINE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, || file("Game"), WINE).unwrap();
         assert_eq!(fs::read(&script).unwrap(), b"keep existing launcher");
         fs::create_dir(folder.join("Foreign.app")).unwrap();
         fs::write(folder.join("Foreign.app/readme"), b"keep").unwrap();
-        run(&home, "demo", true, true, false, dst, || file("Foreign"), WINE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, || file("Foreign"), WINE).unwrap();
         assert_eq!(fs::read(folder.join("Foreign.app/readme")).unwrap(), b"keep");
 
         let two = || {
             file("One")?;
             file("Two")
         };
-        run(&home, "demo", true, true, false, dst, two, WINE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, two, WINE).unwrap();
         assert!(!folder.join("One.app").exists() && !folder.join("Two.app").exists());
 
         // 底座的环境：认不出是安装包的，走了没放快捷方式就什么都不建；几个一起开着，不互相等
         const BASE: Option<fn() -> Vec<String>> = Some(Vec::new);
-        let nested = || run(&home, "demo", true, false, false, dst, || file("Inner"), BASE).map(|_| ());
+        let nested = || run(&home, "demo", true, false, false, false, dst, || file("Inner"), BASE).map(|_| ());
         let before = launcher::list(&folder).len();
-        run(&home, "demo", true, false, false, dst, nested, BASE).unwrap();
-        run(&home, "demo", true, true, false, dst, nested, BASE).unwrap();
+        run(&home, "demo", true, false, false, false, dst, nested, BASE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, nested, BASE).unwrap();
         assert_eq!(launcher::list(&folder).len(), before);
         // 放了的就建
         let link =
@@ -462,7 +485,7 @@ pub(crate) mod tests {
             link.extend(relative.bytes());
             Ok(fs::write(menu.join("Inner tool.lnk"), link)?)
         };
-        run(&home, "demo", true, false, false, dst, places, BASE).unwrap();
+        run(&home, "demo", true, false, false, false, dst, places, BASE).unwrap();
         assert!(folder.join("Inner tool.app").is_dir());
         // 退出码不是 0：放了快捷方式的是装了东西，认不认得出是安装包都建图标、不再说没成；没放的（装到一半用户取消了）照样答没成，
         // 也不去猜哪个是主程序。答要重新启动的安装包没放快捷方式，也是装好了，照平常那样挑主程序；认不出的不算
@@ -478,12 +501,12 @@ pub(crate) mod tests {
             }
         };
         fs::remove_dir_all(&folder).unwrap();
-        assert!(run(&home, "demo", true, true, false, dst, ends(""), BASE).is_err());
+        assert!(run(&home, "demo", true, true, true, false, dst, ends(""), BASE).is_err());
         assert!(!folder.exists());
-        run(&home, "demo", true, true, false, dst, ends("Restart"), BASE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, ends("Restart"), BASE).unwrap();
         assert!(folder.join("Restart.app").is_dir());
         fs::remove_dir_all(&folder).unwrap();
-        let made = run(&home, "demo", true, false, false, dst, ends("Plain"), BASE).unwrap();
+        let made = run(&home, "demo", true, false, false, false, dst, ends("Plain"), BASE).unwrap();
         assert!(folder.join("Plain.app").is_dir() && made == [folder.join("Plain.app")]);
         let restarts = |name: &'static str, code| {
             move || {
@@ -493,13 +516,13 @@ pub(crate) mod tests {
         };
         fs::remove_dir_all(&folder).unwrap();
         for (name, code) in [("Needs", 3010 & 0xff), ("Starts", 1641 & 0xff)] {
-            run(&home, "demo", true, true, false, dst, restarts(name, Some(code)), BASE).unwrap();
+            run(&home, "demo", true, true, true, false, dst, restarts(name, Some(code)), BASE).unwrap();
             assert!(folder.join(format!("{name}.app")).is_dir(), "{name}");
         }
-        run(&home, "demo", true, true, false, dst, restarts("Wine", Some(194)), WINE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, restarts("Wine", Some(194)), WINE).unwrap();
         assert!(folder.join("Wine.app").is_dir());
         for (installer, code) in [(false, Some(194)), (true, Some(1)), (true, None)] {
-            let ended = run(&home, "demo", true, installer, false, dst, restarts("Other", code), BASE);
+            let ended = run(&home, "demo", true, installer, installer, false, dst, restarts("Other", code), BASE);
             assert!(ended.is_err(), "{installer} {code:?}");
             fs::remove_file(programs.join("Other.exe")).unwrap();
         }
@@ -510,7 +533,7 @@ pub(crate) mod tests {
             assert!(pe::inspect(&programs.join("Compiler.exe"))?.installer(), "用户双击它的时候还算安装包");
             file("runtime-setup")
         };
-        run(&home, "demo", true, true, false, dst, studio, BASE).unwrap();
+        run(&home, "demo", true, true, true, false, dst, studio, BASE).unwrap();
         assert!(folder.join("Foo Setup Studio.app").is_dir());
         fs::remove_dir_all(root).unwrap();
     }
