@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use keainie_core::runlog::fill;
@@ -29,7 +30,17 @@ pub enum Outcome {
 
 /// 安装、清缓存和移除运行时会动到同一批文件。锁住根目录，进程退出时系统会自动放锁。
 pub(crate) fn install_lock(home: &Home, w: &Words) -> Result<std::fs::File> {
+    install_lock_after(home, || (), w)
+}
+
+/// 别人正拿着的，先叫一声 `waits` 再等：别的运行时可能正在下，一等好几分钟
+pub(crate) fn install_lock_after(home: &Home, waits: impl FnOnce(), w: &Words) -> Result<std::fs::File> {
     let lock = std::fs::File::open(home.root())?;
+    match lock.try_lock() {
+        Ok(()) => return Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => waits(),
+        Err(std::fs::TryLockError::Error(_)) => {}
+    }
     lock.lock().with_context(|| fill(&w.lock_failed, &[]))?;
     Ok(lock)
 }
@@ -407,19 +418,22 @@ pub(crate) fn fetch(home: &Home, pin: &Pin, quiet: bool, w: &Words) -> Result<Pa
     fetch_with(home, pin, w, |part| download(part, pin, quiet, w))
 }
 
-/// 停住 20 秒的（每秒不到 1 KB）当断了：对面不再送、连接也不断的，curl 自己会一直等下去，等着它的都卡住
+/// 停住一分钟的（每秒不到 1 KB）当断了：对面不再送、连接也不断的，curl 自己会一直等下去，等着它的都卡住。再短不行：有的
+/// 代理先收完、查过毒才放行，半分钟才给头一个字节
 fn download(part: &Path, pin: &Pin, quiet: bool, w: &Words) -> Result<()> {
-    let status = go_on(part, std::time::Duration::from_secs(1), || {
+    let status = go_on(part, std::thread::sleep, || {
         let mut curl = Command::new("/usr/bin/curl");
         curl.args(["--fail", "--location", "--proto", "=https", "--tlsv1.2", "--connect-timeout", "20"])
-            .args(["--speed-limit", "1000", "--speed-time", "20", "--continue-at", "-", "--output"])
+            .args(["--speed-limit", "1000", "--speed-time", "60", "--continue-at", "-", "--output"])
             .arg(part)
             .arg(pin.url);
         curl.arg(if quiet { "--silent" } else { "--progress-bar" });
         if quiet {
             curl.stderr(Stdio::null());
         }
-        curl.status().with_context(|| fill(&w.run_failed, &["curl"]))
+        let began = Instant::now();
+        let status = curl.status().with_context(|| fill(&w.run_failed, &["curl"]))?;
+        Ok((status, began.elapsed()))
     })?;
     if !status.success() {
         bail!(fill(&w.download_failed, &[pin.url, &code(&status)]));
@@ -427,24 +441,46 @@ fn download(part: &Path, pin: &Pin, quiet: bool, w: &Words) -> Result<()> {
     Ok(())
 }
 
-/// 断了就从断的地方接着下，连着两回都没多下来 1 MB 的才算下不来：网时好时坏的一样下得完，断了网的几秒就说
-fn go_on(part: &Path, pause: std::time::Duration, mut get: impl FnMut() -> Result<ExitStatus>) -> Result<ExitStatus> {
-    const ENOUGH: u64 = 1 << 20;
-    /// curl 的退出码：对面不会从半截接着给
+/// 断了、对面忙，隔 1、2、4… 秒再试，下过的从断的地方接着下。多久没往前走算下不来：下到过东西的一分钟，网断半分钟又回来
+/// 的接得上；一点也没下到的 8 秒，忙几秒就好的（503、429）等得到；连对面都找不着的（没网）2 秒，几秒就说。
+/// `get` 答退出码和这一回用了多久
+fn go_on(
+    part: &Path,
+    sleep: impl Fn(Duration),
+    mut get: impl FnMut() -> Result<(ExitStatus, Duration)>,
+) -> Result<ExitStatus> {
+    /// 一回多下来这么多才算往前走了：一点点挤出来的不能没完没了
+    const ENOUGH: u64 = 1 << 18;
+    /// curl 的退出码：找不到代理、找不到对面、连不上
+    const NOBODY: std::ops::RangeInclusive<i32> = 5..=7;
+    /// 对面不会从半截接着给
     const NO_RANGE: i32 = 33;
-    let (mut most, mut misses) = (0, 0);
+    const FIRST: Duration = Duration::from_secs(1);
+    const LONGEST: Duration = Duration::from_secs(16);
+    let (mut most, mut still, mut pause) = (0, Duration::ZERO, FIRST);
     loop {
-        let status = get()?;
+        let (status, took) = get()?;
         let now = part.metadata().map_or(0, |m| m.len());
-        misses = if now >= most + ENOUGH { 0 } else { misses + 1 };
+        if now >= most + ENOUGH {
+            (still, pause) = (Duration::ZERO, FIRST);
+        } else {
+            still += took;
+        }
         most = most.max(now);
-        if status.success() || misses == 2 {
+        let patience = match status.code() {
+            _ if most > 0 => 60,
+            Some(code) if NOBODY.contains(&code) => 2,
+            _ => 8,
+        };
+        if status.success() || still + pause > Duration::from_secs(patience) {
             return Ok(status);
         }
         if status.code() == Some(NO_RANGE) {
             let _ = std::fs::remove_file(part);
         }
-        std::thread::sleep(pause);
+        sleep(pause);
+        still += pause;
+        pause = (pause * 2).min(LONGEST);
     }
 }
 
@@ -566,39 +602,48 @@ mod tests {
         note: "",
     };
 
-    /// 假的 curl：每一回往后接这么多字节，再照给的退出码退
-    fn downloading(name: &str, turns: &[(usize, i32)]) -> (Option<i32>, usize, u64) {
+    /// 假的 curl：每一回往后接这么多字节，照给的退出码退，说用了这么多秒。答最后的退出码、问了几回、下了多少、中间歇了几秒
+    fn downloading(name: &str, turns: &[(usize, i32, u64)]) -> (Option<i32>, usize, u64, u64) {
         use std::io::Write as _;
         use std::os::unix::process::ExitStatusExt as _;
         let part = std::env::temp_dir().join(format!("keainie-go-on-{name}-{}", std::process::id()));
         let _ = std::fs::remove_file(&part);
-        let mut asked = 0;
-        let status = go_on(&part, std::time::Duration::ZERO, || {
-            let (more, code) = turns[asked];
+        let (mut asked, rested) = (0, std::cell::Cell::new(Duration::ZERO));
+        let rest = |pause| rested.set(rested.get() + pause);
+        let status = go_on(&part, rest, || {
+            let (more, code, took) = turns[asked];
             asked += 1;
             std::fs::File::options().append(true).create(true).open(&part)?.write_all(&vec![0; more])?;
-            Ok(ExitStatus::from_raw(code << 8))
+            Ok((ExitStatus::from_raw(code << 8), Duration::from_secs(took)))
         });
         let size = part.metadata().map_or(0, |m| m.len());
         let _ = std::fs::remove_file(&part);
-        (status.unwrap().code(), asked, size)
+        (status.unwrap().code(), asked, size, rested.get().as_secs())
     }
 
     /// 停住了、断了的从断的地方接着下；再也不往前走的不许一直等：等着它的程序都开不了
     #[test]
     fn a_download_goes_on_while_it_moves_and_gives_up_when_it_does_not() {
         const MB: usize = 1 << 20;
-        assert_eq!(downloading("once", &[(10, 0)]), (Some(0), 1, 10));
-        let on = downloading("on", &[(2 * MB, 28), (0, 28), (3 * MB, 56), (0, 6), (5, 0)]);
-        assert_eq!(on, (Some(0), 5, 5 * MB as u64 + 5));
-        // 对面没了：两回就说。一点点挤出来的也算没往前走
-        assert_eq!(downloading("off", &[(0, 6), (0, 6)]), (Some(6), 2, 0));
-        assert_eq!(downloading("drip", &[(9, 28), (9, 28)]), (Some(28), 2, 18));
-        assert_eq!(downloading("stalled", &[(2 * MB, 28), (0, 28), (0, 28)]), (Some(28), 3, 2 * MB as u64));
-        // 不会从半截给的，从头再来，也不许没完没了
-        let whole = downloading("whole", &[(2 * MB, 56), (0, 33), (2 * MB, 56)]);
-        assert_eq!(whole, (Some(56), 3, 2 * MB as u64));
-        assert_eq!(downloading("again", &[(2 * MB, 56), (0, 33), (4 * MB, 0)]), (Some(0), 3, 4 * MB as u64));
+        const M: u64 = MB as u64;
+        assert_eq!(downloading("once", &[(10, 0, 1)]), (Some(0), 1, 10, 0));
+        let on = downloading("on", &[(2 * MB, 28, 90), (0, 28, 30), (3 * MB, 56, 9), (0, 6, 0), (5, 0, 1)]);
+        assert_eq!(on, (Some(0), 5, 5 * M + 5, 1 + 2 + 1 + 2));
+        // 没网：几秒就说。对面忙几秒就好的等得到，一直忙的也不久等
+        assert_eq!(downloading("off", &[(0, 6, 0); 9]), (Some(6), 2, 0, 1));
+        assert_eq!(downloading("busy", &[(0, 22, 0), (0, 22, 0), (0, 22, 0), (7, 0, 1)]), (Some(0), 4, 7, 7));
+        assert_eq!(downloading("full", &[(0, 22, 0); 9]), (Some(22), 4, 0, 7));
+        // 下到一半网断了半分钟又回来
+        let back = [(2 * MB, 56, 9), (0, 7, 0), (0, 7, 0), (0, 7, 0), (0, 7, 0), (0, 7, 0), (MB, 0, 5)];
+        assert_eq!(downloading("back", &back), (Some(0), 7, 3 * M, 1 + 2 + 4 + 8 + 16 + 16));
+        // 停住不回来的、一点点挤出来的，不许没完没了
+        assert_eq!(downloading("silent", &[(0, 28, 60); 9]), (Some(28), 1, 0, 0));
+        assert_eq!(downloading("stalled", &[(2 * MB, 28, 90), (0, 28, 60), (0, 28, 60)]), (Some(28), 2, 2 * M, 1));
+        assert_eq!(downloading("drip", &[(9, 28, 60); 9]), (Some(28), 1, 9, 0));
+        // 不会从半截给的，从头再来
+        let whole = [(2 * MB, 56, 9), (0, 33, 0), (2 * MB, 56, 40), (0, 33, 0), (2 * MB, 56, 40)];
+        assert_eq!(downloading("whole", &whole), (Some(56), 5, 2 * M, 1 + 2 + 4 + 8));
+        assert_eq!(downloading("again", &[(2 * MB, 56, 9), (0, 33, 0), (4 * MB, 0, 9)]), (Some(0), 3, 4 * M, 3));
     }
 
     #[test]

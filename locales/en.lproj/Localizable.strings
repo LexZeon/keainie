@@ -892,7 +892,7 @@
 
 /* 1 为运行时 id，2 为附件的名字，3 为 MB */
 "cli.cmd.addon_download" = "Runtime %1$@ still needs %2$@. Downloading it now (about %3$@ MB)…";
-"cli.cmd.addon_waits" = "Keainie is already downloading it in the background. Waiting for that to finish…";
+"cli.cmd.addon_waits" = "Keainie is already downloading or installing something. Waiting for that to finish…";
 
 /* %@ 为运行时 id */
 "cli.cmd.addons_complete" = "Runtime %@ has all its parts";

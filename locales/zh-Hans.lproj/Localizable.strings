@@ -908,7 +908,7 @@
 
 /* 1 为运行时 id，2 为附件的名字，3 为 MB */
 "cli.cmd.addon_download" = "运行时 %1$@ 还缺 %2$@，正在下载（约 %3$@ MB）…";
-"cli.cmd.addon_waits" = "后台已经在下这一份了，先等它下完…";
+"cli.cmd.addon_waits" = "后台正在下载或安装，先等它做完…";
 
 /* %@ 为运行时 id */
 "cli.cmd.addons_complete" = "运行时 %@ 的附件都齐了";
@@ -1076,7 +1076,7 @@
 "cli.action.run.started" = "已启动（进程 %1$@，图形后端 %2$@），日志：%3$@";
 
 /* 无参数 */
-"cli.action.run.dotnet_missing" = "这个程序要用 .NET 那份附件，没下载成（连上网再开一次就会接着下载）";
+"cli.action.run.dotnet_missing" = "这个程序要用 .NET 那份附件，没下载成（连上网再开一次，会重新下载）";
 /* 无参数 */
 "cli.action.log.server_exit" = "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序";
 /* 1 为 name，2 为 log.display() */

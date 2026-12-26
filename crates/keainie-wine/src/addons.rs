@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use keainie_core::runlog::fill;
 use keainie_core::{Home, RuntimeKind, RuntimeManifest};
 
-use crate::install::{fetch, install_lock, share_dir, Staging};
+use crate::install::{fetch, install_lock_after, share_dir, Staging};
 use crate::pins::Pin;
 use crate::Words;
 
@@ -129,7 +129,7 @@ fn add_with(
             continue;
         }
         let archive = get(addon)?;
-        place(home, id, addon, &archive, w)?;
+        place(home, id, addon, &archive, &waits, w)?;
         let _ = std::fs::remove_file(&archive);
         added.push(addon.name);
     }
@@ -137,8 +137,8 @@ fn add_with(
 }
 
 /// 解到旁边、再一步改名进去：程序看见的要么没有、要么是全的
-fn place(home: &Home, id: &str, addon: &Addon, archive: &Path, w: &Words) -> Result<()> {
-    let _lock = install_lock(home, w)?;
+fn place(home: &Home, id: &str, addon: &Addon, archive: &Path, waits: impl Fn(), w: &Words) -> Result<()> {
+    let _lock = install_lock_after(home, waits, w)?;
     // 下载的时候运行时可能给删了、换了
     let Some(share) = share_of(home, id, w)? else { return Ok(()) };
     let staging = home.runtimes().join(format!(".{}.staging", addon.name));
@@ -295,6 +295,29 @@ mod tests {
             assert!(waits.join().unwrap().unwrap().is_empty());
         });
         drop(turn);
+    }
+
+    /// 附件下好了，别的运行时正在下、正在装：先说一声在等，那边放手就接着
+    #[test]
+    fn waiting_for_another_install_is_said() {
+        let home = home();
+        let w = Words::default();
+        runtime(&home, "base", "base");
+        let other = crate::install::install_lock(&home, &w).unwrap();
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        let waits = || {
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        std::thread::scope(|s| {
+            let adds = s.spawn(|| crate::install::install_lock_after(&home, waits, &w).is_ok());
+            while said.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!adds.is_finished());
+            drop(other);
+            assert!(adds.join().unwrap());
+        });
+        assert!(crate::install::install_lock_after(&home, || panic!("没人拿着，不该说在等"), &w).is_ok());
     }
 
     /// 坏包、下到一半运行时没了：说得出错，不留半份
