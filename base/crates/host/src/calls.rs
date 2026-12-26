@@ -19,7 +19,7 @@ use base_nt::section::{self, Rights, SECTION_QUERY};
 use base_nt::security;
 use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
-    PAGE_READONLY, PAGE_READWRITE,
+    PAGE_GUARD, PAGE_READONLY, PAGE_READWRITE,
 };
 use base_nt::traffic::{Way, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
@@ -1559,7 +1559,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwAllocateVirtualMemory」的 6 个参数：进程、地址放在哪、上限、大小放在哪、做什么、保护。
     fn allocate_memory(&self, a: &Arguments) -> Status {
         let bits = Self::reach_for_another(a.get(2));
-        let what = |base, size| self.space.allocate(base, bits, size, a.get(4) as u32, a.get(5) as u32);
+        let (kind, protect) = (a.get(4) as u32, a.get(5) as u32);
+        let what = |base, size| {
+            let new = self.space.allocate(base, bits, size, kind, protect)?;
+            if kind == MEM_COMMIT && protect & !PAGE_GUARD == PAGE_READWRITE {
+                self.space.lay_stack(&new);
+            }
+            Ok(new)
+        };
         self.change_memory(a, 1, 3, what).err().unwrap_or(Status::SUCCESS)
     }
 

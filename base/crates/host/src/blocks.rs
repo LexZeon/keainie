@@ -54,6 +54,22 @@ pub trait Blocks: Send + Sync {
         None
     }
 
+    /// `at` 是不是和 `top` 下面那一页在同一块里、又比 `top` 低：程序把栈换成自己要来的（纤程，MSYS2 的运行时），线程数据块里的
+    /// StackBase 指着哪块，哪块就是它的栈。StackLimit、DeallocationStack 没跟着改也算（真 Windows 的 ownstack.c）
+    fn same_block(&self, _at: u64, _top: u64) -> bool {
+        false
+    }
+
+    /// 见 [`base_nt::space::Space::laid_limit`]
+    fn laid_limit(&self, _top: u64) -> Option<u64> {
+        None
+    }
+
+    /// 从 `from` 到 `to` 是不是都提交着、能写、没有保护页
+    fn is_open(&self, _from: u64, _to: u64) -> bool {
+        false
+    }
+
     /// 从 `bottom` 起的整个栈（`reserve` 那么大）先都提交、不留保护页，答做成了没有。整块提交着的不用做
     fn open_stack(&self, _bottom: u64, _reserve: u64) -> bool {
         false
@@ -132,6 +148,26 @@ where
     fn grow_stack(&self, page: u64, guarantee: u32, wide: bool) -> Option<Growth> {
         // 用完了由碰的那条线程把异常交给程序（ADR 0247）
         self.space.grow_stack(page, stack_guarantee(guarantee, wide)).ok()
+    }
+
+    fn same_block(&self, at: u64, top: u64) -> bool {
+        let block = |at| self.space.query(at).ok().filter(|here| here.state != base_nt::space::MEM_FREE);
+        at < top && block(at).is_some_and(|a| block(top - 1).is_some_and(|b| a.allocation_base == b.allocation_base))
+    }
+
+    fn laid_limit(&self, top: u64) -> Option<u64> {
+        self.space.laid_limit(top)
+    }
+
+    fn is_open(&self, from: u64, to: u64) -> bool {
+        let mut at = from;
+        while at < to {
+            match self.space.query(at) {
+                Ok(here) if here.state == MEM_COMMIT && here.protect == PAGE_READWRITE => at = here.base + here.size,
+                _ => return false,
+            }
+        }
+        true
     }
 
     fn open_stack(&self, bottom: u64, reserve: u64) -> bool {
@@ -375,6 +411,57 @@ impl StackBlock<'_> {
             return None;
         }
         self.process.blocks.grow_stack(at, guarantee, self.wide)
+    }
+
+    /// 同 [`StackBlock::grow`]，这条线程现在的栈顶在 `top`（线程数据块里的 StackBase，程序会改）：照真 Windows 只看它，
+    /// 碰的和它在同一块里就往下长，程序收不到异常；不在的交给程序，哪怕是底座给的那一块（ownstack.c）
+    pub fn grow_under(&self, top: u64, at: u64, guarantee: u32) -> Option<Growth> {
+        if top == self.top() as u64 {
+            return self.grow(at, guarantee);
+        }
+        self.process.blocks.same_block(at, top).then(|| self.process.blocks.grow_stack(at, guarantee, self.wide))?
+    }
+
+    /// 见 [`Blocks::laid_limit`]。底座给的这一块不用问，线程数据块里的一直是准的
+    pub fn laid_limit(&self, top: u64) -> Option<u64> {
+        if top == self.top() as u64 {
+            None
+        } else {
+            self.process.blocks.laid_limit(top)
+        }
+    }
+
+    /// 从 `at` 到 `sp` 放得下放不下。`top` 是线程数据块里的 StackBase，`limit` 问它里的 StackLimit，`grow` 往下长一页。
+    ///
+    /// 在栈里的，比 StackLimit 低就照栈往下长的规矩一页一页长出来（真 Windows 摆异常的记录时碰到保护页也是这样长，ADR 0141），
+    /// 长不出来（到底了、不是照规矩摆的栈）答放不下。程序拿别的内存当栈、没告诉线程数据块的，看那一段提交了没有。
+    pub fn has_room(
+        &self,
+        at: u64,
+        sp: u64,
+        top: u64,
+        limit: impl Fn() -> u64,
+        grow: impl Fn(u64) -> Option<Growth>,
+    ) -> bool {
+        let bottom = self.bottom as u64;
+        let ours = top == self.top() as u64 && (bottom..top).contains(&sp);
+        if !ours && !self.process.blocks.same_block(sp, top) {
+            return self.process.blocks.is_open(at, sp);
+        }
+        if ours && at < bottom {
+            return false;
+        }
+        loop {
+            let limit = limit();
+            if at >= limit {
+                return true;
+            }
+            let guard = limit - base_nt::space::PAGE;
+            // 摆别的异常时把栈用完了：保底那几页已经提交，放得下就放（真 Windows 这时怎么报，还没问）
+            if !crate::memory::unguard(guard) || grow(guard).is_none() {
+                return false;
+            }
+        }
     }
 
     /// 见 [`Blocks::open_stack`]
