@@ -1161,8 +1161,15 @@ impl Found {
 
     /// 不给改、不给删：只读挂着的、Fonts 里指着 Mac 字体的（[`Found::read_only`]），系统自己摆在 C: 盘里的（[`crate::dotnet`]）
     fn is_kept(&self) -> bool {
-        let (dev, ino) = self.metadata.file();
-        self.read_only || crate::dotnet::is_placed(&self.path, dev, ino)
+        // 不在 ntdll.dll 里跑的（arm64），没有东西是自己摆的
+        #[cfg(target_arch = "x86_64")]
+        let placed = {
+            let (dev, ino) = self.metadata.file();
+            crate::dotnet::is_placed(&self.path, dev, ino)
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let placed = false;
+        self.read_only || placed
     }
 
     /// 在哪，碰 Mac 的时候照它
