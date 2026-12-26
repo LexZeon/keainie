@@ -196,7 +196,7 @@ staticimage.c	staticimage32/windows-2025.tsv	8	-m32 -lgdi32 -luser32
 movepaint.c	movepaint/windows-2025.tsv	506	-lgdi32 -luser32
 updateclip.c	updateclip/windows-2025.tsv	12	-lgdi32 -luser32
 repaint.c	repaint/windows-2025.tsv	429	-lgdi32 -luser32
-mixpaint.c	mixpaint/windows-2025.tsv	147	-lgdi32 -luser32
+mixpaint.c	mixpaint/windows-2025.tsv	150	-lgdi32 -luser32
 ncclip.c	ncclip/windows-2025.tsv	258	-lgdi32 -luser32
 reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
 scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
@@ -238,11 +238,12 @@ ansimap.c	ansimap/windows-2025.tsv	264	-lgdi32
 ansimap.c	small32/ansimap.windows-2025.txt	260	-m32 -lgdi32
 ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
 ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
-ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
-ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
+ansilayer.c	ansilayer/windows-2025.tsv	289	-lgdi32
+ansilayer.c	ansilayer/windows-2025.tsv	289	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
+# 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十九个路径下是 4835 到 4841，底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4798	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4835	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
@@ -301,6 +302,7 @@ edit/sequence.c	edit/sequence.windows-2025.txt	188	-lgdi32
 edit/sequence.c	edit/sequence.windows-2025-32.txt	191	-m32 -lgdi32
 edit/size.c	edit/size.windows-2025.txt	80	-lgdi32
 edit/size.c	edit/size.windows-2025.txt	80	-m32 -lgdi32
+edit/slash.c	edit/slash.windows-2025.txt	1472	-lgdi32
 edit/softbreaks.c	edit/softbreaks.windows-2025.txt	178	-lusp10 -lgdi32
 edit/top.c	edit/top.windows-2025.txt	1022	-lgdi32
 edit/top.c	edit/top.windows-2025.txt	1022	-m32 -lgdi32

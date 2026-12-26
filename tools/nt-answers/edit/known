@@ -22,3 +22,4 @@
 # 14. 带滚动条的列表框建的时候滚动条多动一次。→ listcreate、top 的 LISTBOX_200
 # 15. 带标题栏的子窗口，边框是主题画的，颜色不是系统颜色。→ rings 的 s00c*
 # 16. ScriptStringXtoCP 问阿拉伯文最左边那一点：真的答末尾（7.0），我们答最后一个字的后一半（6.1），位置是同一处。→ marks 的 text4
+# 17. 字偶距：真 Windows 的编辑框把 PA、AT、11 这样的两个字按字体里记的收近一点（GetTextExtentExPoint 不收），我们不收。→ slash 的 text1、text4

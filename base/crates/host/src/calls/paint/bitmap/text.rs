@@ -24,23 +24,28 @@ pub(super) const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
-/// 排好的一串字要画的：照用哪个字体分好段的字形（每个离字格左边几个像素），和会画到哪（字格左上角是 (0, 0)）
+/// 一段：用哪个字体，字形照微调过的样子拉到位的（[`crate::fonts::Picked::fitted`]），字形和每个离字格左边几个像素
+type Piece = (usize, Option<(f64, f64)>, Vec<(u16, i32)>);
+
+/// 排好的一串字要画的：分好段的字形，和会画到哪（字格左上角是 (0, 0)）
 struct Ink<'a> {
     chosen: &'a Chosen,
-    runs: Vec<(usize, Vec<(u16, i32)>)>,
+    runs: Vec<Piece>,
     reach: Rect,
 }
 
 impl<'a> Ink<'a> {
     /// `laid` 每个字多宽 `widths`，一共 `width`。一个字形也没有答 None
     fn new(chosen: &'a Chosen, laid: &[(usize, u16, i32)], widths: &[i32], width: i32) -> Option<Ink<'a>> {
-        let mut runs: Vec<(usize, Vec<(u16, i32)>)> = Vec::new();
+        let mut runs: Vec<Piece> = Vec::new();
         let mut at = 0i32;
         for (l, w) in laid.iter().zip(widths) {
             if l.1 != 0 || l.2 != 0 {
-                match runs.last_mut() {
-                    Some(run) if run.0 == l.0 => run.1.push((l.1, at)),
-                    _ => runs.push((l.0, vec![(l.1, at)])),
+                let fitted = chosen.picked(l.0).fitted(l.1, l.2);
+                // 只有透明度，先画后画一样：同一种的归在一起，少画几回
+                match runs.iter_mut().rfind(|run| (run.0, run.1) == (l.0, fitted)) {
+                    Some(run) => run.2.push((l.1, at)),
+                    None => runs.push((l.0, fitted, vec![(l.1, at)])),
                 }
             }
             at = at.saturating_add(*w);
@@ -55,14 +60,17 @@ impl<'a> Ink<'a> {
         let runs: Vec<glyphs::Run> = self
             .runs
             .iter()
-            .map(|(which, g)| {
+            .map(|(which, fitted, g)| {
                 let p = self.chosen.picked(*which);
+                // 不抗锯齿时 CoreText 画的已经是微调过的字形，再拉就过了头（考题 edit/slash.c）
+                let (stretch, shift) = fitted.filter(|_| smooth).unwrap_or((p.face.stretch(&p.sized), 0.0));
                 glyphs::Run {
                     source: &p.source,
                     ppem: p.sized.ppem,
                     slant: p.sized.slant,
                     bold: p.sized.bold,
-                    stretch: p.face.stretch(&p.sized),
+                    stretch,
+                    shift,
                     pictures: p.pictures,
                     glyphs: g,
                 }
@@ -526,6 +534,31 @@ mod tests {
                 assert!((tall - expected).abs() <= 1, "{height}：H 高 {tall}，真 Windows {expected}");
             });
         }
+    }
+
+    /// 字宽被微调程序改了一个像素以上的字，画的也照微调过的左右边：11 像素的 Microsoft Sans Serif，反斜杠 5 个宽，不抗锯齿的墨从
+    /// 第 1 到第 4 列（真 Windows 的 edit/slash.c）；抗锯齿的重心也在那里，以前偏左一个多像素。M 的宽没怎么变，照原样
+    #[test]
+    fn a_glyph_fills_the_width_its_program_gave_it() {
+        let lf = LogFont { height: -11, weight: 400, ..Default::default() }.with_face("Microsoft Sans Serif");
+        let chosen = crate::fonts::choose(&lf).unwrap();
+        let laid = chosen.layout(&[0x5c, 0x4d], false);
+        assert_eq!((laid[0].2, laid[1].2), (5, 9));
+        assert!(chosen.picked(laid[1].0).fitted(laid[1].1, laid[1].2).is_none());
+        let ink = Ink::new(&chosen, &laid[..1], &[5], 5).unwrap();
+        let columns = |smooth: bool| -> Vec<(i32, i32)> {
+            let m = ink.mask(&Rect { left: -4, top: 0, right: 12, bottom: chosen.sized().height() }, smooth).unwrap();
+            let sum = |x: usize| m.alpha.iter().skip(x).step_by(m.width).map(|&a| i32::from(covered(a, smooth))).sum();
+            (0..m.width).map(|x| (x as i32 + m.left, sum(x))).filter(|c| c.1 > 0).collect()
+        };
+        let hard = columns(false);
+        assert_eq!((hard[0].0, hard[hard.len() - 1].0), (1, 4), "{hard:?}");
+        let center = |c: &[(i32, i32)]| {
+            c.iter().map(|&(x, a)| (f64::from(x) + 0.5) * f64::from(a)).sum::<f64>()
+                / c.iter().map(|&(_, a)| f64::from(a)).sum::<f64>()
+        };
+        let soft = columns(true);
+        assert!((center(&soft) - center(&hard)).abs() < 0.75, "{soft:?} {hard:?}");
     }
 
     /// 只画一块和整个画了再切出那一块一样；都看不见的不画
