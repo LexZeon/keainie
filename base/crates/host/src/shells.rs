@@ -383,7 +383,6 @@ impl Wanted<'_> {
                 std::fs::rename(path, own.join(aside()))?;
             }
         }
-        let drives = self.folder.with_file_name("dosdevices");
         for entry in std::fs::read_dir(&self.folder)?.flatten() {
             if !entry.file_type()?.is_dir() {
                 if stale(&entry.file_name()) {
@@ -396,9 +395,7 @@ impl Wanted<'_> {
                 let program = || std::fs::read_link(path.join("Contents/Resources/program"));
                 if stale(&name) {
                     let _ = std::fs::remove_dir_all(path);
-                } else if name.to_string_lossy().ends_with(".app")
-                    && program().is_ok_and(|to| gone_for_good(&drives, &to))
-                {
+                } else if name.to_string_lossy().ends_with(".app") && program().is_ok_and(|to| gone_for_good(&to)) {
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }
@@ -407,15 +404,10 @@ impl Wanted<'_> {
     }
 }
 
-/// `program` 是真的没了，不是它的盘没插着：包含它的盘符（`drives` 里的链接）指着的文件夹都还在；在 /Volumes 里的，那个盘也在
-/// （盘符可能已经收回了。和 Keainie 收回盘符是一个规矩，keainie-core 的 `winpath.rs`）
-fn gone_for_good(drives: &Path, program: &Path) -> bool {
-    let drives = std::fs::read_dir(drives).into_iter().flatten().flatten();
-    let mut folders = drives.filter_map(|drive| std::fs::read_link(drive.path()).ok());
+/// `program` 是真的没了，不是它的盘没插着：在 /Volumes 里的，那个盘在。和 Keainie 收回盘符是一个规矩（keainie-core 的 `winpath.rs`）
+fn gone_for_good(program: &Path) -> bool {
     let inside = program.strip_prefix("/Volumes").ok().and_then(|inside| inside.components().next());
-    !program.exists()
-        && folders.all(|folder| !program.starts_with(&folder) || folder.exists())
-        && inside.is_none_or(|volume| Path::new("/Volumes").join(volume).exists())
+    !program.exists() && inside.is_none_or(|volume| Path::new("/Volumes").join(volume).exists())
 }
 
 /// `new` 换到 `at` 上：那里有旧的就对调，旧的留在 `new`（什么时候删见 [`KEPT`]）。任何时候看过去都是完整的一个
@@ -753,26 +745,31 @@ mod tests {
         std::fs::copy(&other, &third).unwrap();
         shell(&third).unwrap();
         assert_eq!(bundles(&folder), ["Other.app", "Third.app"]);
-        // 外接盘拔着的时候程序也不见了，盘插回来，留在程序坞里的还要能点
-        let (disk, on_disk) = (root.0.join("disk"), root.0.join("disk/Game.exe"));
-        std::fs::create_dir(&disk).unwrap();
-        std::fs::copy(&third, &on_disk).unwrap();
-        symlink(&disk, root.0.join("dosdevices/d:")).unwrap();
-        shell(&on_disk).unwrap();
+        // 连它的文件夹一起删掉的一样收，盘符指着那个文件夹也收
         let shell_again = |program: &Path| {
             std::fs::write(program, [std::fs::read(program).unwrap(), b"newer".into()].concat()).unwrap();
             shell(program).unwrap();
         };
-        std::fs::rename(&disk, root.0.join("unplugged")).unwrap();
+        let (portable, inside) = (root.0.join("portable"), root.0.join("portable/Game.exe"));
+        std::fs::create_dir(&portable).unwrap();
+        std::fs::copy(&third, &inside).unwrap();
+        symlink(&portable, root.0.join("dosdevices/d:")).unwrap();
+        let game = shell(&inside).unwrap();
         shell_again(&third);
         assert_eq!(bundles(&folder), ["Game.app", "Other.app", "Third.app"]);
-        // 插回来了，程序是真的删了
-        std::fs::rename(root.0.join("unplugged"), &disk).unwrap();
-        std::fs::remove_file(&on_disk).unwrap();
+        // 外接盘拔着的时候程序也不见了，盘插回来，留在程序坞里的还要能点
+        let link = shell_of(&game).unwrap().resources.join("program");
+        let points_to = |to: &str| {
+            std::fs::remove_file(&link).unwrap();
+            symlink(to, &link).unwrap();
+        };
+        points_to("/Volumes/没有插的盘/Game.exe");
+        std::fs::remove_dir_all(&portable).unwrap();
+        shell_again(&third);
+        assert_eq!(bundles(&folder), ["Game.app", "Other.app", "Third.app"]);
+        points_to(inside.to_str().unwrap());
         shell_again(&third);
         assert_eq!(bundles(&folder), ["Other.app", "Third.app"]);
-        // 盘符已经收回了的，看那个盘在不在
-        assert!(!gone_for_good(&root.0.join("dosdevices"), Path::new("/Volumes/没有插的盘/Game.exe")));
         // 用户那边叫别的名字的（后来才建的图标）：壳跟着叫，照样只有一个
         let called = |name: &str, by: &str| {
             let names = root.0.join(NAMES);
