@@ -308,10 +308,12 @@ impl Seen {
 
     /// `path` 上这一项在哪个文件夹里。几个名字又分不出号的（符号链接），Mac 答的可能是另一个名字的文件夹（本机量过），照路径的上一层问
     fn folder_of<'a>(&self, at: impl Into<Spot<'a>>) -> u64 {
-        if self.own.is_some() || self.names <= 1 {
-            return self.folder;
-        }
-        at.into().parent().unwrap_or(0)
+        self.told_folder().unwrap_or_else(|| at.into().parent().unwrap_or(0))
+    }
+
+    /// 这一眼就说得准在哪个文件夹里的
+    fn told_folder(&self) -> Option<u64> {
+        (self.own.is_some() || self.names <= 1).then_some(self.folder)
     }
 }
 
@@ -447,8 +449,10 @@ impl Live {
     }
 
     /// 记下 `path` 上的这一项。`before` 是认它用的那一份
+    /// 几个名字又分不出号的，是照文件夹没变认出来的（规矩 2 的「没动过」）：还在 `before` 那个文件夹里。照路径再问，文件夹正给人换走就问到别的上去了
     fn stamp(path: PathBuf, seen: &Seen, watched: bool, before: Option<&Name>) -> Name {
-        Live::stamp_in(seen.folder_of(&path), path, seen, watched, before)
+        let folder = seen.told_folder().or(before.map(|before| before.folder)).unwrap_or_else(|| seen.folder_of(&path));
+        Live::stamp_in(folder, path, seen, watched, before)
     }
 
     /// [`Live::stamp`]，在哪个文件夹里已经知道的
@@ -1253,11 +1257,15 @@ impl Table {
     pub(super) fn resettle(&mut self, id: Id, found: Vec<(usize, PathBuf)>) {
         for (at, path) in found {
             self.again(id, at, path.clone(), |live, before| {
-                let here = live.look(&path).map(|seen| (seen.folder_of(&path), path.clone(), seen));
-                here.or_else(|| {
-                    let name = before.filter(|name| name.path == path)?;
-                    name.in_its_folder(live).map(|(path, seen)| (name.folder, path, seen))
-                })
+                let name = before.filter(|name| name.path == path);
+                let there = |name: &Name| Some((name.folder, name.in_its_folder(live)?));
+                match (live.look(&path), name) {
+                    // 说得准在哪个文件夹里的，或者只有路径可看的
+                    (Some(seen), name) if name.is_none() || seen.told_folder().is_some() => {
+                        Some((seen.folder_of(&path), path, seen))
+                    }
+                    (_, name) => name.and_then(there).map(|(folder, (path, seen))| (folder, path, seen)),
+                }
             });
         }
     }
@@ -1396,7 +1404,10 @@ impl Table {
             );
         }
         open.into_iter().any(|(id, at, fd, named)| {
-            let path = if named { self.find_by(id, at, fd).map(|(path, _)| path) } else { self.any(id, fd) };
+            let found = if named { self.find_by(id, at, fd).map(|(path, _)| path) } else { None };
+            // 没要 DELETE 权限的在 HFS+ 上没有凭据可认：只有一个名字的，看那个名字在哪
+            let only = |table: &Table| table.live(id, fd).is_some_and(|live| live.names <= 1);
+            let path = found.or_else(|| self.any(id, fd).filter(|_| !named || only(self)));
             path.and_then(|path| real(&path)).is_some_and(|path| path.starts_with(&folder))
         })
     }

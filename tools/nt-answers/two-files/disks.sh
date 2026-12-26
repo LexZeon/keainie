@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 # 存盘、改名丢不丢文件，在四种盘上各试一遍：APFS、HFS+、exFAT、FAT32。每种自己建一个小映像，用完卸掉、删掉，别的盘一个字节都不碰。
 #   tools/nt-answers/two-files/disks.sh <底座的程序> <运行时文件夹> <工作文件夹> [每种盘 kill -9 几回，默认 20] [对换几秒，默认 10]
-# 每种盘五样，前三样拿 race.c：
+# 每种盘六样，前三样拿 race.c：
 #   1. 两个程序同时存同一份、互相改名、写到一半给 TerminateProcess 结束：RC/ 那几行和真 Windows 2025 一字不差
 #   2. 一直存盘、改名，从外面 kill -9（断电以外最狠的一种死法），再开一次看：文档在、是整的，改着名的那个文件还是一个
 #   3. 盘塞满了接着存盘、改名：存不下的照实报错，原来的文档和改名的那个都还在；腾出地方以后又存得了
 #   4. 拿着两个文件夹的句柄做事，别的线程、别的程序不停地把它们对换（swap.c）：一回都不许弄到另一个里去
-#   5. 几层文件夹、链接、句柄随机地动，每一步和记的树对（tree.c，三个种子各四千步）
+#   5. 里面有开着的文件，上层文件夹改不了名，关了就改得了（inside.c）
+#   6. 几层文件夹、链接、句柄随机地动，每一步和记的树对（tree.c，三个种子各四千步）
 # 一种盘一分来钟。丢过一回就退出 1。
 set -u
 base=${1:?底座的程序} runtime=${2:?运行时文件夹} work=${3:?工作文件夹} kills=${4:-20} swaps=${5:-10}
@@ -15,7 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work" && work=$(cd "$work" && pwd) || exit 2
 ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_LANG=en-US KEAINIE_HOME="$work/home"
-x86_64-w64-mingw32-gcc -O1 -static -o "$work/race.exe" "$here/race.c" || exit 2
+for name in race inside; do x86_64-w64-mingw32-gcc -O1 -static -o "$work/$name.exe" "$here/$name.c" || exit 2; done
 for name in swap tree; do x86_64-w64-mingw32-gcc -O1 -static -o "$work/$name.exe" "$here/../$name.c" -lntdll || exit 2; done
 bad=0 mounted=
 
@@ -67,6 +68,9 @@ for kind in "APFS:apfs" "HFS+:hfs" "ExFAT:exfat" "MS-DOS FAT32:fat32"; do
     asked() { if [ $hard = hard ]; then cat; else grep -v /hard_link; fi; }
     wrong=$(diff <(asked < "$here/../swap/windows-2025.tsv") <(run ./swap.exe "$(windows "$disk")\\" "$swaps" | tr -d '\r' | asked))
     [ -z "$wrong" ] && echo "  对换着两个文件夹、照句柄做事：各 $swaps 秒，一回没错" || fail "照句柄做事：$wrong"
+    got=$(run ./inside.exe "$(windows "$disk")\\" | tr -d '\r' | tr '\n' ' ')
+    [ "$got" = "open 5 closed 0 " ] && echo "  里面有开着的文件，文件夹改不了名" || fail "里面有开着的文件，文件夹改名：$got"
+    rm -rf "${disk:?}/moved" "${disk:?}/inside"
     for seed in 1 2 3; do
         mkdir "$disk/tree$seed" && "$here/../links.sh" "$here/../tree.c" "$disk/tree$seed" || fail "摆不了链接"
         [ "$seed" = 1 ] || mv "$disk/tree$seed/tree_work" "$disk/tree$seed/tree_work$seed"
