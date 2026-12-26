@@ -12,7 +12,7 @@ cd "$work"
 : > stage/in
 : > stage/out
 : > said.txt
-KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_STAGE="$work/stage" timeout 60 \
+KEAINIE_HOME="$work/home" KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT="$runtime" KEAINIE_BASE_STAGE="$work/stage" timeout 60 \
     "$base" --ntdll-start "$runtime/lib/wine/x86_64-windows/ntdll.dll" back.exe 2> err.txt > said.txt &
 seen() { for _ in $(seq 1 300); do grep -q "$1" "$work/said.txt" && return; sleep 0.1; done; }
 seen BACK/hwnd
