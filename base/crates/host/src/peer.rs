@@ -119,7 +119,7 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-9";
+const FOLDER: &str = "p-10";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
