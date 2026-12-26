@@ -287,6 +287,22 @@ impl<H: Host> Many<H> {
     pub fn keys(&self) -> Vec<usize> {
         self.objects.iter().map(object_key).collect::<Option<Vec<_>>>().unwrap_or_default()
     }
+    /// 等的是哪几样，消息循环认是不是同样的几个用（[`crate::queue::Queue::sleep_at`]）。有线程、进程、文件的是在等事情做完，答 None
+    pub fn marks(&self) -> Option<Vec<crate::queue::Mark>> {
+        fn mark<T: Send + Sync + 'static>(thing: &Arc<T>) -> crate::queue::Mark {
+            Arc::<T>::downgrade(thing)
+        }
+        self.objects
+            .iter()
+            .map(|object| match object {
+                Object::Event(event) => Some(mark(event)),
+                Object::Semaphore(semaphore) => Some(mark(semaphore)),
+                Object::Mutant(mutant) => Some(mark(mutant)),
+                Object::Timer(timer) => Some(mark(timer)),
+                _ => None,
+            })
+            .collect()
+    }
     /// 等的里面有没有别的进程触发得了的（[`from_elsewhere`]）
     pub fn from_elsewhere(&self) -> bool {
         self.objects.iter().any(set_elsewhere)

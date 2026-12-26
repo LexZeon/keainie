@@ -106,6 +106,11 @@ impl Parting {
         self.callers.values().any(|caller| caller.hard)
     }
 
+    /// 用户自己点了「退出」
+    pub fn quit(&self) -> bool {
+        self.quit
+    }
+
     /// 答应了的可以走了
     pub fn goes(&self) -> bool {
         self.quit || self.callers.values().any(|caller| caller.go || caller.hard)

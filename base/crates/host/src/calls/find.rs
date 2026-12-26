@@ -379,6 +379,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 主线程是还在的里头一条开的
         let main = base_nt::thread::Thread::next_after(None).map(|thread| thread.id()).filter(|&id| id != me);
         self.windows.thread_gone(me, main);
+        self.end_forgets(me);
         self.forget_event_hooks(me);
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         let previous = self.input.previous(me);

@@ -41,11 +41,20 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
         [ -n "$(of "$home" --list)" ] && before+=" 还在" || before+=" 没了"
         before+=" $(heard "$home") / "
     fi
+    # 头一回答完了，马上再来一回带秒数的（App 就是这样），或者接着注销
+    case $5 in again | relog) left=$(of "$home" --stop); before="$? $(cut -f1 <<< "${left:--}") / "; left='' ;; esac
+    # 不带秒数的在等着，又来一个带秒数的，6 秒以后它没了：靠它跳过去的「不走」要算回来
+    if [ "$5" = killed ]; then
+        sleep 2.5; (KEAINIE_BASE_HOME=$home exec "$base" --stop > "$home/left"; ) & first=$!
+        sleep 1; (KEAINIE_BASE_HOME=$home exec "$base" --stop 30 > /dev/null) & next=$!; disown
+        (sleep 5.5; [ "$(ps -o comm= -p $next)" != "$base" ] || kill -9 $next) &
+    fi
     began=$(date +%s%N)
     case $5 in
     stop | twice) left=$(of "$home" --stop); code=$? ;;
-    hard | both) left=$(of "$home" --stop 30); code=$? ;;
-    *) echo "$5" >> "$stage/in"; of "$home" --wait 45; code=$? ;;
+    hard | both | again) left=$(of "$home" --stop 30); code=$? ;;
+    killed) wait $first; code=$?; left=$(cat "$home/left") ;;
+    *) echo "${5#re}" | sed 's/^log$/logout/' >> "$stage/in"; of "$home" --wait 45; code=$? ;;
     esac
     took=$((($(date +%s%N) - began) / 1000000))
     [ -z "$left" ] || how=$(cut -f1 <<< "$left")
@@ -58,14 +67,15 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     rm -rf "${home:?}"
 }
 
-# 一行：样子|先点掉哪扇窗口|词|--stop|--stop 30|先 --stop，一秒后 --stop 30（头一个随后就没了）|Cmd-Q|Mac 注销|停两回；- 和没写的是没有这一格。
+# 一行：样子|先点掉哪扇窗口|词|--stop|--stop 30|先 --stop，一秒后 --stop 30（头一个随后就没了）|Cmd-Q|Mac 注销|停两回|
+# 先 --stop、答完马上 --stop 30|先 --stop、答完就注销|--stop 等着时来的 --stop 30 半路没了；- 和没写的是没有这一格。
 # 一格：退出码、说它怎么了（没说是 -）、4 秒以内还是等了、跟它说过要结束（WM_ENDSESSION(TRUE)）、说了不结束（作罢）还是都没说、盘存完没有、后来走了没有。
-# 停两回的先写头一回的退出码、说它怎么了、过 10 秒还在不在、跟它说过什么，斜杠后面是第二回
+# 停两回的先写头一回的退出码、说它怎么了、过 10 秒还在不在、跟它说过什么，斜杠后面是第二回；答完马上再来的只写退出码、说它怎么了
 number=100
 # shellcheck disable=SC2034  # 后六个照列名取
-while IFS='|' read -r name click words stop hard both quit logout twice; do
+while IFS='|' read -r name click words stop hard both quit logout twice again relog killed; do
     case $name in '' | '#'*) continue ;; *"$only"*) ;; *) continue ;; esac
-    for how in stop hard both quit logout twice; do
+    for how in stop hard both quit logout twice again relog killed; do
         case ${!how} in - | '') continue ;; esac
         number=$((number + 1))
         while [ "$(jobs -rp | wc -l)" -ge 12 ]; do sleep 0.1; done

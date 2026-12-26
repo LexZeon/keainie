@@ -8,7 +8,7 @@
 //!   管道、套接字后来才读完的那时才算（`/io_pipe_read_waiting`、`/io_pipe_read_done`、`/io_socket_read_done`）。
 
 use crate::Status;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
@@ -66,6 +66,45 @@ impl Default for Traffic {
     }
 }
 
+/// 往盘上的文件写：停环境时看它是不是还在存（ADR 0320）。每写一次记一下时刻，要很久的（一大块、刷到盘上）做着的时候算着
+#[derive(Debug, Default)]
+pub struct Saving {
+    last: AtomicU64,
+    going: AtomicU32,
+}
+
+/// 这个进程的
+pub static SAVING: Saving = Saving { last: AtomicU64::new(0), going: AtomicU32::new(0) };
+
+/// 拿着它就是还没写完
+#[derive(Debug)]
+pub struct Going<'a>(&'a Saving);
+
+impl Saving {
+    pub fn wrote(&self, at: u64) {
+        self.last.store(at, Ordering::Relaxed);
+    }
+
+    pub fn begin(&self) -> Going<'_> {
+        self.going.fetch_add(1, Ordering::Relaxed);
+        Going(self)
+    }
+
+    /// 到 `now` 为止多久没写了，正写着的是 0
+    pub fn quiet(&self, now: u64) -> u64 {
+        if self.going.load(Ordering::Relaxed) > 0 {
+            return 0;
+        }
+        now.saturating_sub(self.last.load(Ordering::Relaxed))
+    }
+}
+
+impl Drop for Going<'_> {
+    fn drop(&mut self) {
+        self.0.going.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +119,18 @@ mod tests {
         traffic.asked(Way::Write, Status::SUCCESS);
         traffic.moved(Way::Write, 5000);
         assert_eq!(traffic.counters(), [1, 1, 0, 10, 5000, 0]);
+    }
+
+    #[test]
+    fn a_long_write_is_never_quiet() {
+        let saving = Saving::default();
+        assert_eq!(saving.quiet(50), 50);
+        saving.wrote(40);
+        assert_eq!(saving.quiet(50), 10);
+        let long = saving.begin();
+        assert_eq!(saving.quiet(90), 0);
+        drop(long);
+        assert_eq!(saving.quiet(90), 50);
     }
 
     /// 读到末尾、管道断了的算一次；没交到文件那里的不算

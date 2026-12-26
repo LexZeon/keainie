@@ -152,6 +152,7 @@ pub(crate) enum Ending {
 }
 
 /// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
+/// 开它的那个还在的先不说：它多半在替那个做事，先没了会耽误人家存盘，有的（Chromium）还会马上再开一个，收不完。
 ///
 /// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
 /// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问，它们已经等到了点
@@ -172,6 +173,12 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
     loop {
         let all = others(folder, except);
         let kind = |one: &Running| told.get(&one.mac).map(|&(kind, _)| kind);
+        let behind: HashSet<u32> = all
+            .iter()
+            .filter(|one| kind(one).is_none())
+            .filter(|one| crate::times::parent(one.mac).is_some_and(|by| all.iter().any(|other| other.mac == by)))
+            .map(|one| one.mac)
+            .collect();
         if until.is_none() {
             // 说过的怎么样了。这一圈才说的下一圈再问：它可能还没开始做，答的是上一回的
             let doing: Vec<_> = all.iter().filter(|one| kind(one) == Some(Told::Yes)).collect();
@@ -191,16 +198,16 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
                     Some(Leaving::NotAsked) | None => {}
                 }
             }
-            // 等别的都有了着落再说
-            if !all.is_empty() && staying.len() == all.len() {
-                return Ending::Left(
-                    all.into_iter().map(|one| (staying[&one.mac], one)).map(|(how, one)| (one, how)).collect(),
-                );
+            // 等别的都有了着落再说。它们开的还没说过，跟着留下，不用报
+            if !staying.is_empty() && staying.len() + behind.len() == all.len() {
+                let left = all.into_iter().filter_map(|one| staying.get(&one.mac).map(|&how| (one, how)));
+                return Ending::Left(left.collect());
             }
         }
         // 没说过的，和上回还在开门、现在露了面的
         let new: Vec<_> = all
             .iter()
+            .filter(|one| !behind.contains(&one.mac))
             .filter(|one| !told.contains_key(&one.mac) || !one.starting && starting.remove(&one.mac))
             .collect();
         let answers = crate::peer::say_farewell(&new, until.is_some());
@@ -221,7 +228,9 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
             }
         }
         // 说过的不在这里强行结束，除非是硬停、到了点
-        let over = |one: &&Running| now >= told[&one.mac].1 && (until.is_some() || told[&one.mac].0 != Told::Yes);
+        let over = |one: &&Running| {
+            told.get(&one.mac).is_some_and(|&(kind, at)| now >= at && (until.is_some() || kind != Told::Yes))
+        };
         let late: Vec<_> = all.iter().filter(over).collect();
         let stuck = late.iter().filter(|one| told[&one.mac].0 == Told::Killed).count();
         if stuck > 0 {
@@ -231,7 +240,10 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) ->
             one.kill();
             told.insert(one.mac, (Told::Killed, now + AT_ONCE));
         }
-        let Some(one) = all.first() else { return Ending::Over };
+        if all.is_empty() {
+            return Ending::Over;
+        }
+        let one = all.iter().find(|one| !behind.contains(&one.mac)).unwrap_or(&all[0]);
         one.wait(Some(now + GLANCE));
     }
 }

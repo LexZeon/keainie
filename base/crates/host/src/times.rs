@@ -23,13 +23,22 @@ pub fn process_started() -> u64 {
 
 /// Mac 进程号是 `mac` 的进程什么时候开始的（Windows 的系统时间）。已经结束的问不到
 pub fn started(mac: u32) -> Option<u64> {
+    let info = about(mac)?;
+    Some(base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000))
+}
+
+/// 是谁开出来的（它的 Mac 进程号）。开它的先没了的是 1
+pub fn parent(mac: u32) -> Option<u32> {
+    about(mac).map(|info| info.pbi_ppid)
+}
+
+fn about(mac: u32) -> Option<libc::proc_bsdinfo> {
     // 安全：全是整数的结构
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // 安全：给的是这个结构和它多大
     let got = unsafe { libc::proc_pidinfo(mac as i32, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-    (got == size)
-        .then(|| base_nt::info::system_time_from_unix(info.pbi_start_tvsec as i64, info.pbi_start_tvusec as i64 * 1000))
+    (got == size).then_some(info)
 }
 
 /// 同一个用户的另一个进程用了多少 CPU：内核、用户。结束了、还没收尾的也问得到，收了尾的问不到。
@@ -142,6 +151,20 @@ pub fn process_nanoseconds() -> u64 {
 }
 
 /// CPU 时间换成周期（文档「QueryThreadCycleTime」「QueryProcessCycleTime」：说明数是处理器周期，别拿它换算时间）。
+/// 这个进程往盘上写了多少（`proc_pid_rusage` 的 ri_logical_writes、ri_diskio_byteswritten，libproc.h、sys/resource.h），问不到答 0。
+/// 看得出往映射的内存里写的（[`base_nt::traffic::Saving`] 看不见）。照页算，写脏了、还没写回去的那一页再写不算
+pub fn written() -> (u64, u64) {
+    // 安全：全是整数的结构
+    let mut usage: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    // 安全：要第 4 版，给的就是第 4 版的结构
+    let ok = unsafe { libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast()) };
+    if ok == 0 {
+        (usage.ri_logical_writes, usage.ri_diskio_byteswritten)
+    } else {
+        (0, 0)
+    }
+}
+
 /// 一纳秒几个周期看这个进程到头一回问为止用掉的（`proc_pid_rusage` 的 ri_cycles，libproc.h、sys/resource.h），问不到当 3；
 /// 只算一回，以后一直用它：两次相减不会倒着走，线程加起来和进程对得上
 pub fn cycles(nanoseconds: u64) -> u64 {
