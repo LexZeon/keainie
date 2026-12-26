@@ -3993,7 +3993,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn dispatch_here(&self, m: &base_nt::queue::Message) {
         const WM_TIMER: u32 = 0x0113;
         if m.message == WM_TIMER && m.lparam != 0 {
-            let ansi = self.windows.with(u64::from(m.hwnd), |w| w.ansi).unwrap_or(false);
+            let ansi = self.windows.with(u64::from(m.hwnd), |w| w.takes_ansi).unwrap_or(false);
             let tick = u64::from(Self::tick_count());
             let block = crate::wine::send_params(m.lparam, m.hwnd, m.message, m.wparam, tick, ansi, ansi);
             let _ = crate::callback::user_callback(crate::wine::CALL_WIN_PROC, &block);
@@ -4168,8 +4168,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             procedure: 0,
             takes_ansi: false,
             first: (0, false),
-            ansi: class.ansi,
-            made_ansi: a.get(16) as u32 != 0,
+            shown_ansi: false,
+            keeps_shown: None,
+            // 多文档的子窗口跟着它的客户窗口：WM_MDICREATE 一律由借来的 user32 用 W 版函数建（真 Windows 的 `Mdi/`，tools/nt-answers/ansiold.c）
+            made_ansi: a.get(16) as u32 != 0
+                || ex_style & base_nt::window::WS_EX_MDICHILD != 0
+                    && self.windows.with(given_parent, |p| p.made_ansi).unwrap_or(false),
             style: kept_style & !WS_VISIBLE,
             ex_style: kept_ex_style,
             window: place(&cs),
@@ -4210,7 +4214,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
             scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
-        self.procedures.start(&mut window, (class.fields.procedure, class.ansi));
+        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.global);
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
             return Status(0);
@@ -5859,7 +5863,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     if name >= 0x10000 {
                         // A 版的窗口过程收到的是 CREATESTRUCTA，名字是代码页的字节
                         let text = if ansi { self.ansi_z(name, 0x7fff) } else { self.wide_z(name, 0x7fff) };
-                        if let Some(text) = text {
+                        // 头一个字是 0xffff 的是资源号（文档「CREATESTRUCT」的 lpszName），不是字（tools/nt-answers/ansiold.c 的 `Icon/`）
+                        if let Some(text) = text.filter(|t| t.first() != Some(&0xffff)) {
                             self.windows.with(hwnd, |w| w.text = text);
                         }
                     }
@@ -6096,8 +6101,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Some(enabled.unwrap_or(0))
             }
-            // 文档「IsWindowUnicode」
-            CALL_HWND_IS_WINDOW_UNICODE => self.windows.with(hwnd, |w| u32::from(!w.ansi)),
+            // 文档「IsWindowUnicode」：照现在的过程答，换过过程就跟着变（[`base_nt::winproc`]）
+            CALL_HWND_IS_WINDOW_UNICODE => self.windows.with(hwnd, |w| u32::from(!w.shown_ansi)),
             // 文档「IsWindowVisible」：自己、父窗口、父窗口的父窗口……都有 WS_VISIBLE 才答非 0
             CALL_HWND_IS_WINDOW_VISIBLE => Some(u32::from(self.visible(hwnd))),
             CALL_HWND_GET_FULL_WINDOW_HANDLE => Some(self.windows.full(hwnd).unwrap_or(hwnd as u32)),

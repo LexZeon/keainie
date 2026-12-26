@@ -434,9 +434,10 @@ pub struct Window {
     pub procedure: u64,
     pub takes_ansi: bool,
     pub first: crate::winproc::Procedure,
-    /// 类是不是 A 版注册的（IsWindowUnicode 照它答，换过过程也不变；真 Windows 会跟着变）
-    pub ansi: bool,
-    /// 用 A 版的 CreateWindowEx 建的
+    /// IsWindowUnicode 是不是答「不是」；拿句柄把过程装回来时回到哪一版，照装的函数的是 None（[`crate::winproc`]）
+    pub shown_ansi: bool,
+    pub keeps_shown: Option<bool>,
+    /// 用 A 版的 CreateWindowEx 建的，或者是 A 版的多文档客户窗口里的子窗口
     pub made_ansi: bool,
     pub style: u32,
     pub ex_style: u32,
@@ -1604,7 +1605,8 @@ mod tests {
             procedure: 0x1000,
             takes_ansi: false,
             first: (0x1000, false),
-            ansi: false,
+            shown_ansi: false,
+            keeps_shown: None,
             made_ansi: false,
             style: 0,
             ex_style: 0,

@@ -1135,7 +1135,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let class = self.classes.find(&self.user_atoms, &name, 0)?;
         let mut window = Window {
             class: class.atom,
-            ansi: class.ansi,
             style: WS_POPUP | WS_CLIPSIBLINGS,
             ex_style: WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             window: at,
@@ -1156,7 +1155,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             max_position: (-1, -1),
             ..Window::default()
         };
-        self.procedures.start(&mut window, (class.fields.procedure, class.ansi));
+        self.procedures.start(&mut window, (class.fields.procedure, class.ansi), class.global);
         self.windows.add(window)
     }
 
