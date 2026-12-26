@@ -349,7 +349,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let wide = part.width() as usize;
             for (y, line) in (part.top..).zip(theirs.chunks_exact(wide)) {
                 let at = (y - area.top) as usize * width + (part.left - area.left) as usize;
-                out[at..at + wide].iter_mut().zip(line).for_each(|(under, pixel)| *under = lay_over(*pixel, *under));
+                out[at..at + wide].iter_mut().zip(line).for_each(|(under, pixel)| match pixel >> 24 {
+                    0 => {}
+                    255 => *under = *pixel,
+                    _ => *under = lay_over(*pixel, *under),
+                });
             }
         }
         out.iter_mut().for_each(|pixel| *pixel &= 0x00ff_ffff);
@@ -374,6 +378,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return;
         };
+        // 平常的（不透明的）窗口一行行抄：录屏的一秒抄几十回整个屏幕，一点点叠一次要几十毫秒
+        let plain = look.is_plain();
+        if plain {
+            let sides = [
+                Rect { bottom: canvas.top, ..window },
+                Rect { top: canvas.bottom, ..window },
+                Rect { top: canvas.top, bottom: canvas.bottom, right: canvas.left, ..window },
+                Rect { top: canvas.top, bottom: canvas.bottom, left: canvas.right, ..window },
+            ];
+            for side in sides {
+                rows(out, area, side, |line, _, _| line.fill(FRAME | 0xff00_0000));
+            }
+            self.with_canvas(top, |surface| {
+                let whole = Rect { left: 0, top: 0, right: surface.width, bottom: surface.height };
+                let part = intersect(&canvas, &base_nt::paint::offset(&whole, canvas.left, canvas.top));
+                rows(out, area, part, |line, x, y| {
+                    let at = ((y - canvas.top) * surface.width + x - canvas.left) as usize;
+                    let from = surface.pixels.get(at..).unwrap_or_default();
+                    line.iter_mut().zip(from).for_each(|(to, pixel)| *to = pixel | 0xff00_0000);
+                });
+            });
+        }
         let mut put = |rect: Rect, color: &dyn Fn(i32, i32) -> Option<u32>| {
             let seen = intersect(&rect, &area);
             for y in seen.top..seen.bottom {
@@ -387,7 +413,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 边框和画面不重叠：半透明的叠两遍就不对了
         let size = (canvas.width(), canvas.height());
-        if !look.layer.is_updated() {
+        if !plain && !look.layer.is_updated() {
             put(window, &|x, y| {
                 let (x, y) = (x + window.left, y + window.top);
                 let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
@@ -395,12 +421,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
             });
         }
-        self.with_canvas(top, |surface| {
-            put(canvas, &|x, y| {
-                let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
-                Some(look.shown(*pixel, (x, y), size))
+        if !plain {
+            self.with_canvas(top, |surface| {
+                put(canvas, &|x, y| {
+                    let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
+                    Some(look.shown(*pixel, (x, y), size))
+                });
             });
-        });
+        }
         if crate::cocoa::headless() {
             // D3D 画的在客户区最上面，撑满（图层平常也是这样摆的）；子窗口的盖住父窗口的
             for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
@@ -414,6 +442,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
     }
+}
+
+/// `area` 那块像素 `out` 里，`part` 盖着的每一行：交给 `f` 这一行、它的头一点在屏幕上的 x、y
+fn rows(out: &mut [u32], area: Rect, part: Rect, mut f: impl FnMut(&mut [u32], i32, i32)) {
+    let part = intersect(&part, &area);
+    if is_empty(&part) {
+        return;
+    }
+    let (width, wide) = (area.width() as usize, part.width() as usize);
+    let lines = out.chunks_exact_mut(width).skip((part.top - area.top) as usize).zip(part.top..part.bottom);
+    let from = (part.left - area.left) as usize;
+    lines.for_each(|(line, y)| f(&mut line[from..from + wide], part.left, y));
 }
 
 /// 同 [`over`]，`back` 也带着透明度（乘过的）：全透明的上面放什么就是什么，不透明的放完还是不透明
