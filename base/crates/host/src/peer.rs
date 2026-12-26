@@ -1809,8 +1809,12 @@ mod tests {
         let one = &all[0];
         assert_eq!((images(&[one]), ask_to_leave(&[one], false)), (vec![None], vec![None]));
         assert!(!one.wait(Some(Instant::now() + Duration::from_millis(20))));
-        // 它走了，进程号给了别人：强行结束也碰不到
+        // 它走了，进程号给了别人：强行结束也碰不到。刚放开的锁，别的测试正在开的子进程还捎带着一会儿
         drop(table);
+        let gone = Instant::now() + Duration::from_secs(10);
+        while !running(&folder).is_empty() && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         one.kill();
         assert!(one.wait(None) && other.try_wait().unwrap().is_none());
         let table = crate::shared::Shared::open(&crate::shared::table_in(&folder)).unwrap();
