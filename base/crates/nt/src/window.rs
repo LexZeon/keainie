@@ -2359,6 +2359,62 @@ mod tests {
         same("父窗口先没");
     }
 
+    /// 子窗口挪来挪去，次序、答的变没变和从头排的（[`zorder::shift`]）一样：老往一处塞、塞到没空的，半路换了父窗口、开了新的、有一扇带
+    /// WS_EX_TOPMOST 的；没塞满的，合用的牌只写自己那一张
+    #[test]
+    fn a_child_moves_alone_among_its_siblings() {
+        let pair = Pair::new();
+        let a = &pair.tables[0];
+        let kid = |parent, ex_style| a.add(Window { style: WS_CHILD, parent, ex_style, ..plain() }).unwrap();
+        let (top, other) = (pair.open(0, 0), pair.open(0, 0));
+        let stranger = kid(other, 0);
+        let mut order: zorder::Order = (0..12).map(|_| (kid(top, 0), false)).collect();
+        let (mut seed, mut slow) = (7u64, 0);
+        let mut next = |most: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % most
+        };
+        let written = || a.desk().times(block_of(top.into()).unwrap());
+        for round in 0..1500 {
+            let one = order[next(order.len())].0;
+            let after = match next(9) {
+                0 => HWND_TOP,
+                1 => zorder::HWND_BOTTOM,
+                2 => order[next(order.len())].0,
+                // 不是兄弟的
+                3 => stranger,
+                // 老往头一扇下面塞
+                _ => order[0].0,
+            };
+            let m = Move { hwnd: one, after, topmost: None, stay: false };
+            let (before, was) = (written(), order.clone());
+            let moved = zorder::shift(&mut order, m);
+            assert_eq!(a.put(m), moved, "第 {round} 回 {m:x?} {was:x?}");
+            assert_eq!(a.children(top), order.iter().map(|&(w, _)| w).collect::<Vec<_>>(), "第 {round} 回 {m:x?}");
+            let wrote = written() - before;
+            slow += u64::from(wrote > 1);
+            assert!(
+                wrote == u64::from(moved) || (2..=order.len()).contains(&(wrote as usize)),
+                "第 {round} 回写了 {wrote} 张"
+            );
+            if round % 100 == 99 {
+                order.push((kid(top, 0), false));
+                let gone = order.remove(3).0;
+                a.set_parent(gone.into(), other);
+            }
+        }
+        assert!((1..150).contains(&slow), "从头排了 {slow} 回");
+        // 文档「SetWindowPos」：本来就不置顶的又取消置顶，不动
+        assert!(!a.put(Move { hwnd: order[5].0, after: HWND_TOP, topmost: None, stay: true }));
+        assert_eq!(a.children(top)[5], order[5].0);
+        // 带 WS_EX_TOPMOST 的在头里，提到最上面的停在它下面
+        let high = kid(top, WS_EX_TOPMOST);
+        a.put(Move { hwnd: high, after: HWND_TOP, topmost: Some(true), stay: false });
+        let last = order.pop().unwrap().0;
+        assert!(a.put(Move { hwnd: last, after: HWND_TOP, topmost: None, stay: false }));
+        assert_eq!(a.children(top)[..2], [high, last]);
+    }
+
     /// 别的进程的窗口开着，在自己的子窗口里走、挪次序：和没有它们时一样，一回也不去问它们；问它们的子窗口照样答得出
     #[test]
     fn walking_ones_own_children_does_not_look_abroad() {

@@ -26,6 +26,9 @@ pub struct Move {
 /// 同一层的窗口从上往下的次序：句柄、是不是置顶
 pub type Order = Vec<(u32, bool)>;
 
+/// 子窗口从头排时隔多少（[`Windows::renumber`]）
+const CHILD_STEP: u64 = 1 << 20;
+
 /// 照 `m` 在 `order` 里挪，答变了没有。置顶的总在不置顶的上面：摆到另一层的窗口下面的，停在自己这一层离它最近的那一头
 pub fn shift(order: &mut Order, m: Move) -> bool {
     let Some(at) = order.iter().position(|&(hwnd, _)| hwnd == m.hwnd) else { return false };
@@ -213,6 +216,9 @@ impl Windows {
 
     /// 照 `m` 落下，答 Z 序（连同置顶不置顶）变了没有
     pub fn put(&self, m: Move) -> bool {
+        if let Some(moved) = self.put_child(m) {
+            return moved;
+        }
         let mut order = self.order(m.hwnd);
         if !shift(&mut order, m) {
             return false;
@@ -226,11 +232,62 @@ impl Windows {
         true
     }
 
-    /// 子窗口照 `order` 从 [`CHILD_Z`] 往下从头数。答动了表里的第几个
+    /// 子窗口在兄弟里挪一个地方，别的都不用动的：只看一遍兄弟、只写它自己的牌，兄弟多也一样快。答 Z 序变了没有；没做的答 None，
+    /// 照 [`shift`] 从头排（要放的地方上下两个挨着、有带 WS_EX_TOPMOST 的、父窗口没了的）
+    fn put_child(&self, m: Move) -> Option<bool> {
+        if m.stay || m.topmost.is_some() {
+            return None;
+        }
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let me = Windows::find(&slots, m.hwnd.into())?;
+        let parent = slots[me].window.as_ref()?.parent;
+        let up = Windows::find(&slots, parent.into())?;
+        // 要放到 `under` 这个 Z 值的下面；最上面的没有上面的
+        let under = match m.after {
+            HWND_TOP => u64::MAX,
+            HWND_BOTTOM => 0,
+            after => {
+                let after = Windows::find(&slots, after.into()).filter(|&at| at != me)?;
+                slots[after].window.as_ref().filter(|w| w.parent == parent)?;
+                slots[after].z
+            }
+        };
+        // 别的兄弟里：`under` 下面最近的一个，最低的一个；它自己上面最近的一个
+        let (mut below, mut lowest, mut above_me) = (None, None, None);
+        let mine = slots[me].z;
+        for (slot, w) in Windows::kids(&slots, up) {
+            if w.ex_style & WS_EX_TOPMOST != 0 {
+                return None;
+            }
+            if slot.index == slots[me].index {
+                continue;
+            }
+            below = below.max(Some(slot.z).filter(|&z| z < under));
+            lowest = Some(lowest.map_or(slot.z, |z: u64| z.min(slot.z)));
+            above_me =
+                Some(slot.z).filter(|&z| z > mine).map_or(above_me, |z| Some(above_me.map_or(z, |a: u64| a.min(z))));
+        }
+        let Some(lowest) = lowest else { return Some(false) };
+        let z = match (m.after, below) {
+            (HWND_BOTTOM, _) if mine < lowest => return Some(false),
+            (HWND_BOTTOM, _) => lowest - 1,
+            (HWND_TOP, _) if above_me.is_none() => return Some(false),
+            (HWND_TOP, below) => below? + 1,
+            _ if above_me == Some(under) => return Some(false),
+            (_, None) => under - 1,
+            (_, Some(below)) if under - below >= 2 => below + (under - below) / 2,
+            _ => return None,
+        };
+        slots[me].z = z;
+        self.show(&slots[me]);
+        Some(true)
+    }
+
+    /// 子窗口照 `order` 从 [`CHILD_Z`] 往下从头数，隔开一点：下回往中间放的只动它自己。答动了表里的第几个
     fn renumber(&self, slots: &mut [Slot], order: &Order) -> Vec<usize> {
         let at: Vec<usize> = order.iter().filter_map(|&(hwnd, _)| Windows::find(slots, u64::from(hwnd))).collect();
         for (i, &index) in at.iter().enumerate() {
-            slots[index].z = CHILD_Z - 1 - i as u64;
+            slots[index].z = CHILD_Z - (i as u64 + 1) * CHILD_STEP;
         }
         at
     }
