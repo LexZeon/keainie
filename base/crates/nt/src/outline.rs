@@ -261,6 +261,12 @@ pub fn scale(steps: &[Step], (x, y): (f64, f64)) -> Vec<Step> {
     map(steps, |p| Point { x: grid(p.x * x), y: grid(p.y * y) })
 }
 
+/// 横着放大 `stretch` 倍，再往右挪 `shift`
+pub fn spread(steps: &[Step], (stretch, shift): (f64, f64)) -> Vec<Step> {
+    let grid = |v: f64| (v * 64.0).round() / 64.0;
+    map(steps, |p| Point { x: grid(p.x * stretch + shift), y: p.y })
+}
+
 /// 每个点照程序给的 `matrix` 变，再落到 1/64 像素上：正好一半的往下（真 Windows：341.5 答 341）
 fn transform(steps: &[Step], matrix: &Matrix) -> Vec<Step> {
     let grid = |v: f64| (v * 64.0 - 0.5).ceil() / 64.0;

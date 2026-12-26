@@ -1,0 +1,65 @@
+window 1 thread 1 process 1
+style 96000000 ex 00200080
+user 0 id 0 wndproc 0
+rect 1 whole 1 client 1 size 1
+visible 1 enabled 1 iconic 0 zoomed 0 unicode 1 hung 0
+parent 0 owner 0 desktop above 1 root 1 rootowner 1
+class 7 Progman
+class w 7 Progman
+class short 3 Pro
+title 15 Program Manager length 15
+title short 7 Program
+asked for title 15 Program Manager
+asked for length 15
+send null 0 error 0
+timeout 1 answer 0 error 0
+post 1 error 0
+notify 1 error 0
+placement 1 show 1 flags 0
+monitor 1
+frame 00000000 whole 1
+cloaked 00000000 0
+find class 1 both 1 title 1 wrong 0 w 1 ex 1 under desktop 1
+listed 1 last 0 visible after it 0
+listed by thread 1
+listed under desktop 1
+listed on desktop 1
+walked to 1
+last in order 1
+child of desktop 0
+open 01000 1 error 0
+open 00400 1 error 0
+open 100000 1 error 0
+open 00010 1 error 0
+open 00040 1 error 0
+open 00080 1 error 0
+open 00001 1 error 0
+image 1 c:\windows\explorer.exe
+there 1
+wait 258 exit 1 259 id 1
+times 1 started before 1
+wow 1 0 session 1 same 1 priority 20
+token 1
+thread 1 of it 1
+snapshot explorer.exe threads 1 parent 1
+times found 1
+its thread 1
+gui 1 flags 0
+  got 001c 1
+  got 0006 1 0
+  got 0007 0 0
+front mine 1
+  got 0006 0 0
+  got 001c 0
+  got 0008 0 0
+give to shell 1 error 0
+front shell 1 active 0 focus 0
+  got 001c 1
+  got 0006 1 0
+  got 0007 0 0
+back 1 front mine 1
+  got 0006 0 0
+  got 001c 0
+  got 0008 0 0
+hidden front 1
+destroyed front 1

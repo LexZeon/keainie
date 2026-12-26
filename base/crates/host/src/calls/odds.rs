@@ -4,6 +4,7 @@
 
 use super::*;
 use base_nt::class::ERROR_INVALID_PARAMETER;
+use base_nt::window::SHELL;
 
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
@@ -249,10 +250,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(0)
     }
 
-    /// 外壳的窗口（GetShellWindow、没写进文档的 GetProgmanWindow、GetTaskmanWindow）：底座上没有资源管理器，桌面归 Mac。
-    /// 文档「GetShellWindow」：没有外壳进程时答 NULL
-    pub(super) fn no_shell_window(&self, _: &Arguments) -> Status {
-        Status(0)
+    /// 外壳的窗口（文档「GetShellWindow」，没写进文档的 GetProgmanWindow，[`crate::progman`]）；GetTaskmanWindow 答 0：任务栏归 Mac
+    pub(super) fn shell_window(&self, progman: bool) -> Status {
+        let there = progman && self.windows.card(SHELL.into()).is_some();
+        Status(if there { SHELL } else { 0 })
     }
 
     /// 当外壳（SetShellWindow 那几个，没写进文档）：有外壳的系统上答 FALSE、错误码 5（`Window/shell_window_set`）

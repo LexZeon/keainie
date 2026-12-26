@@ -397,6 +397,49 @@ fn a_poll_over_before_it_joined_leaves_nothing_behind() {
     }
 }
 
+/// refused.c：没人听的过一会儿再敲，这中间有人听了就接上；敲几回能改，关了的不再敲
+#[test]
+fn a_port_that_opens_late_is_reached() {
+    let nowhere = || made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    for bound in [false, true] {
+        let (at, client) = (nowhere(), made(SOCK_STREAM));
+        if bound {
+            client.bind(&LOCAL).unwrap();
+        }
+        let mine = bound.then(|| client.name().unwrap());
+        let mut call = Call::new(0);
+        assert_eq!(connect_to(&client, at, call.request()), Status::PENDING);
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(client.peer(), Err(status::NOT_CONNECTED));
+        let listener = made(SOCK_STREAM);
+        listener.bind(&at).unwrap();
+        listener.listen(1).unwrap();
+        assert_eq!(call.end().0, Status::SUCCESS);
+        assert_eq!(client.peer(), Ok(at));
+        assert_ne!(client.name(), Ok(at), "连上了自己");
+        if let Some(mine) = mine {
+            assert!(client.name().unwrap().same_port(&mine), "程序绑的端口换了");
+        }
+    }
+    for (times, least, most) in [(0xfe, 0, 400), (1, 500, 1400)] {
+        let client = made(SOCK_STREAM);
+        client.knocks(times).unwrap();
+        let (from, mut call) = (Instant::now(), Call::new(0));
+        let status = match connect_to(&client, nowhere(), call.request()) {
+            Status::PENDING => call.end().0,
+            status => status,
+        };
+        assert_eq!(status, status::REFUSED);
+        let took = from.elapsed().as_millis();
+        assert!((least..most).contains(&took), "{times} 回用了 {took} 毫秒");
+    }
+    let (client, mut call) = (made(SOCK_STREAM), Call::new(0));
+    assert_eq!(connect_to(&client, nowhere(), call.request()), Status::PENDING);
+    client.close();
+    assert_eq!(call.end().0, Status::INVALID_HANDLE);
+    std::thread::sleep(Duration::from_millis(120));
+}
+
 #[test]
 fn nobody_listening_is_told_and_can_be_tried_again() {
     // 绑了没听的，Mac 不答（要等重传），所以先关掉

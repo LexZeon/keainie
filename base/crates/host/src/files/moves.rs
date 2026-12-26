@@ -78,6 +78,12 @@ impl Untold {
         self.asked.store(true, Ordering::Release);
     }
 
+    /// 多给 `more`：慢的机器上 [`JUST_NOW`] 里一回也做不完
+    #[cfg(test)]
+    pub(super) fn given(self, more: Duration) -> Untold {
+        Untold { opened: self.opened.map(|opened| opened + more), ..self }
+    }
+
     #[cfg(test)]
     pub(super) fn was_asked(&self) -> bool {
         self.asked.load(Ordering::Acquire)

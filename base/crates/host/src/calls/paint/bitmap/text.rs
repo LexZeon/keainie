@@ -24,28 +24,26 @@ pub(super) const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
-/// 一段：用哪个字体，字形照微调过的样子拉到位的（[`crate::fonts::Picked::fitted`]），字形和每个离字格左边几个像素
-type Piece = (usize, Option<(f64, f64)>, Vec<(u16, i32)>);
+/// 接连用同一个字体的一段：第几个字体，每个字形的号、离字格左边几个像素、多宽
+type Run = (usize, Vec<(u16, i32, i32)>);
 
-/// 排好的一串字要画的：分好段的字形，和会画到哪（字格左上角是 (0, 0)）
+/// 排好的一串字要画的：照用哪个字体分好段的字形，和会画到哪（字格左上角是 (0, 0)）
 struct Ink<'a> {
     chosen: &'a Chosen,
-    runs: Vec<Piece>,
+    runs: Vec<Run>,
     reach: Rect,
 }
 
 impl<'a> Ink<'a> {
     /// `laid` 每个字多宽 `widths`，一共 `width`。一个字形也没有答 None
     fn new(chosen: &'a Chosen, laid: &[(usize, u16, i32)], widths: &[i32], width: i32) -> Option<Ink<'a>> {
-        let mut runs: Vec<Piece> = Vec::new();
+        let mut runs: Vec<Run> = Vec::new();
         let mut at = 0i32;
         for (l, w) in laid.iter().zip(widths) {
             if l.1 != 0 || l.2 != 0 {
-                let fitted = chosen.picked(l.0).fitted(l.1, l.2);
-                // 只有透明度，先画后画一样：同一种的归在一起，少画几回
-                match runs.iter_mut().rfind(|run| (run.0, run.1) == (l.0, fitted)) {
-                    Some(run) => run.2.push((l.1, at)),
-                    None => runs.push((l.0, fitted, vec![(l.1, at)])),
+                match runs.last_mut() {
+                    Some(run) if run.0 == l.0 => run.1.push((l.1, at, l.2)),
+                    _ => runs.push((l.0, vec![(l.1, at, l.2)])),
                 }
             }
             at = at.saturating_add(*w);
@@ -57,22 +55,25 @@ impl<'a> Ink<'a> {
     /// 画成透明度，只画 `visible`（字格左上角是 (0, 0)）里的：大字号的整个字比画布大得多，看不见的不占地方。
     /// 都看不见、CoreText 装不上、看得见的还是太大答 None
     fn mask(&self, visible: &Rect, smooth: bool) -> Option<glyphs::Mask> {
+        let placed = |(which, laid): &(usize, Vec<(u16, i32, i32)>)| -> Vec<glyphs::Placed> {
+            let p = self.chosen.picked(*which);
+            let place = |&(glyph, at, width)| glyphs::Placed { glyph, at, way: p.way(glyph, width, smooth) };
+            laid.iter().map(place).collect()
+        };
+        let placed: Vec<Vec<glyphs::Placed>> = self.runs.iter().map(placed).collect();
         let runs: Vec<glyphs::Run> = self
             .runs
             .iter()
-            .map(|(which, fitted, g)| {
+            .zip(&placed)
+            .map(|((which, _), glyphs)| {
                 let p = self.chosen.picked(*which);
-                // 不抗锯齿时 CoreText 画的已经是微调过的字形，再拉就过了头（考题 edit/slash.c）
-                let (stretch, shift) = fitted.filter(|_| smooth).unwrap_or((p.face.stretch(&p.sized), 0.0));
                 glyphs::Run {
                     source: &p.source,
                     ppem: p.sized.ppem,
                     slant: p.sized.slant,
                     bold: p.sized.bold,
-                    stretch,
-                    shift,
                     pictures: p.pictures,
-                    glyphs: g,
+                    glyphs,
                 }
             })
             .collect();
@@ -544,7 +545,7 @@ mod tests {
         let chosen = crate::fonts::choose(&lf).unwrap();
         let laid = chosen.layout(&[0x5c, 0x4d], false);
         assert_eq!((laid[0].2, laid[1].2), (5, 9));
-        assert!(chosen.picked(laid[1].0).fitted(laid[1].1, laid[1].2).is_none());
+        assert_eq!(chosen.picked(laid[1].0).way(laid[1].1, laid[1].2, true), (1.0, 0.0));
         let ink = Ink::new(&chosen, &laid[..1], &[5], 5).unwrap();
         let columns = |smooth: bool| -> Vec<(i32, i32)> {
             let m = ink.mask(&Rect { left: -4, top: 0, right: 12, bottom: chosen.sized().height() }, smooth).unwrap();

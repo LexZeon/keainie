@@ -150,8 +150,27 @@ enum Target {
 #[derive(Debug, Default)]
 struct Connecting {
     request: Option<Request>,
+    /// ConnectEx 提的
+    overlapped: bool,
     data: Vec<u8>,
 }
+
+/// 连一个没人听的端口：对面说没有，真 Windows 过半秒再敲，平常一共多敲四回，两秒才答不行；这中间有人开始听了就接上
+///（`tools/nt-answers/refused.c`）。程序开了帮手马上去连，靠的就是它
+#[derive(Debug)]
+struct Knocking {
+    until: Instant,
+    /// 自己的端口是程序绑的。不是的每回换一个：Mac 上刚被拒过的端口马上又拿去连，要多等 0.16 秒（量过）
+    own: bool,
+    /// 被拒了、等着再敲的：定的那个时候的号。这时 fd 是死的，别去看它
+    waits: Option<u64>,
+}
+/// 隔多久敲一回
+const KNOCK: Duration = Duration::from_millis(500);
+/// 本机的敲得勤：不行还是到那时才说，有人听了早点接上
+const KNOCK_NEAR: Duration = Duration::from_millis(50);
+/// 平常多敲几回
+const KNOCKS: u8 = 4;
 
 #[derive(Debug)]
 struct State {
@@ -177,6 +196,9 @@ struct State {
     writes: VecDeque<Writing>,
     accepts: VecDeque<Accepting>,
     connecting: Option<Connecting>,
+    /// 被拒了多敲几回
+    knocks: u8,
+    knocking: Option<Knocking>,
     /// 还给听的那个的连接（WSAAccept 答了 CF_DEFER）
     deferred: VecDeque<Incoming>,
     /// 听的这个接到了哪些还在等头一批数据的（AcceptEx）：从这里撤
@@ -202,6 +224,7 @@ struct State {
 /// 一个套接字。`fd` 归包着它的文件（[`crate::files::MacFile`]），文件没了先叫 [`Socket::close`]
 #[derive(Debug)]
 pub struct Socket {
+    me: Weak<Socket>,
     id: u64,
     fd: RawFd,
     state: Mutex<State>,
@@ -218,7 +241,9 @@ impl Watched for Socket {
         self.look_again(side);
     }
     fn timed_out(self: Arc<Self>, number: u64) {
-        self.give_up(number);
+        if !self.knock(number) {
+            self.give_up(number);
+        }
     }
 }
 
@@ -230,7 +255,8 @@ impl Socket {
 
     fn with(fd: RawFd, create: Option<Create>, phase: Phase) -> Arc<Socket> {
         let connected = phase == Phase::Connected;
-        Arc::new(Socket {
+        Arc::new_cyclic(|me| Socket {
+            me: me.clone(),
             id: next_number(),
             fd,
             state: Mutex::new(State {
@@ -251,6 +277,8 @@ impl Socket {
                 writes: VecDeque::new(),
                 accepts: VecDeque::new(),
                 connecting: None,
+                knocks: KNOCKS,
+                knocking: None,
                 deferred: VecDeque::new(),
                 given: Vec::new(),
                 addresses: None,
@@ -471,6 +499,8 @@ impl Socket {
         state.error = Status::SUCCESS;
         // 又连一次：这次的结果、以后的断开都重新说（Net/connect_again、connect_again_message）
         state.record.enable(flag::CONNECT | flag::CONNECT_ERROR | flag::HUP | flag::RESET);
+        let until = Instant::now() + KNOCK * state.knocks.into();
+        state.knocking = Some(Knocking { until, own: state.bound, waits: None });
         let tried = mac::connect(self.fd, &call.address);
         state.peer = Some(call.address);
         state.bound = true;
@@ -488,17 +518,20 @@ impl Socket {
             return status::WOULD_BLOCK;
         }
         match tried {
-            Err(status) => {
+            Err(status) if status != status::REFUSED || state.knocks == 0 => {
                 self.refused(&mut state, status);
                 self.settle(&mut state);
                 request.finish(status, 0)
             }
             tried => {
                 let status = request.wait();
-                state.connecting = Some(Connecting { request: Some(request), data: call.data });
+                state.connecting =
+                    Some(Connecting { request: Some(request), overlapped: !call.synchronous, data: call.data });
                 state.phase = Phase::Connecting;
-                if tried == Ok(true) {
-                    self.connected(&mut state);
+                match tried {
+                    Ok(true) => self.connected(&mut state),
+                    Ok(false) => {}
+                    Err(status) => self.refused(&mut state, status),
                 }
                 self.settle(&mut state);
                 status
@@ -509,7 +542,7 @@ impl Socket {
     /// 正连着的看一眼 Mac 那边成了没有。kqueue 说的在另一条线程上，会晚一点：对面一接到，这头就算连上了
     /// （`tools/nt-answers/connecting.c`），所以程序每次来都先看
     fn see_connected(&self, state: &mut State) {
-        if state.phase == Phase::Connecting {
+        if state.is_reaching() {
             match mac::connected(self.fd) {
                 Some(Ok(())) => self.connected(state),
                 Some(Err(status)) => self.refused(state, status),
@@ -522,7 +555,8 @@ impl Socket {
     fn connected(&self, state: &mut State) {
         state.phase = Phase::Connected;
         state.connected_at = Some(Instant::now());
-        let Some(Connecting { request, data }) = state.connecting.take() else { return };
+        state.knocking = None;
+        let Some(Connecting { request, data, .. }) = state.connecting.take() else { return };
         self.tell(state, flag::CONNECT, Status::SUCCESS);
         let Some(request) = request else { return };
         if data.is_empty() {
@@ -541,14 +575,77 @@ impl Socket {
         });
     }
 
-    /// 没连上
+    /// 没连上。对面说没人听的，还没到时候就过一会儿再敲
     fn refused(&self, state: &mut State, status: Status) {
+        let (now, near) = (Instant::now(), state.peer.is_some_and(|peer| peer.is_loopback()));
+        if let Some(knocking) = state.knocking.as_mut().filter(|k| status == status::REFUSED && now < k.until) {
+            let number = next_number();
+            knocking.waits = Some(number);
+            let next = now + if near { KNOCK_NEAR } else { KNOCK };
+            engine::at(next.min(knocking.until), self.me.clone(), number);
+            return;
+        }
+        state.knocking = None;
         state.phase = Phase::Failed;
         state.error = status;
         if let Some(Connecting { request: Some(request), .. }) = state.connecting.take() {
             request.finish(status, 0);
         }
         self.tell(state, flag::CONNECT_ERROR, status);
+    }
+
+    /// 到了再敲的时候：Mac 上被拒过的不能再连，换一个新的，选项、自己的端口照旧。答是不是这回事
+    fn knock(self: &Arc<Self>, number: u64) -> bool {
+        let mut state = self.state();
+        let own = match &mut state.knocking {
+            Some(knocking) if knocking.waits == Some(number) => {
+                knocking.waits = None;
+                knocking.own
+            }
+            _ => return false,
+        };
+        let (Some(create), Some(peer)) = (state.create, state.peer) else { return true };
+        state.bound = own;
+        let tried = self.renew(&mut state, create).and_then(|()| {
+            // 挑到的正好是对面那个端口的话，会自己连上自己
+            if !own {
+                mac::bind(self.fd, &Address::any(create.family))?;
+                while mac::name(self.fd).is_some_and(|me| me.same_port(&peer)) {
+                    self.renew(&mut state, create)?;
+                    mac::bind(self.fd, &Address::any(create.family))?;
+                }
+            }
+            mac::connect(self.fd, &peer)
+        });
+        state.bound = true;
+        state.phase = Phase::Connecting;
+        match tried {
+            Ok(true) => self.connected(&mut state),
+            Ok(false) => {}
+            Err(status) => self.refused(&mut state, status),
+        }
+        self.settle(&mut state);
+        let polls = state.polls.clone();
+        drop(state);
+        for poll in polls {
+            poll.check();
+        }
+        true
+    }
+
+    /// SIO_TCP_INITIAL_RTO（文档「TCP_INITIAL_RTO_PARAMETERS」）：没人听的多敲几回。0、0xff 是平常那样，0xfe 是一回也不敲。
+    /// 等多久那一项管的是没有回音的，被拒的照旧隔半秒
+    pub fn knocks(&self, times: u8) -> Result<(), Status> {
+        let (mut state, create) = self.made()?;
+        if create.kind != SOCK_STREAM {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        state.knocks = match times {
+            0 | 0xff => KNOCKS,
+            0xfe => 0,
+            times => times,
+        };
+        Ok(())
     }
 
     /// 程序选了要看的事：记下来，触发事件或者发消息
@@ -1218,11 +1315,12 @@ impl Socket {
     pub fn close(self: &Arc<Self>) {
         let mut state = self.state();
         state.closed = true;
+        state.knocking = None;
         engine::forget(self.id);
         if let Some(changes) = state.addresses.take() {
             changes.close();
         }
-        let connecting = state.connecting.take().and_then(|c| c.request);
+        let connecting = state.connecting.take();
         // 连着的流：收、发答断了（Net/over_own_close、close_under_recv）；别的照 [`taken_away`]
         let connected = state.phase == Phase::Connected && state.create.is_some_and(|c| c.kind == SOCK_STREAM);
         let ended = |overlapped: bool| if connected { status::ABORTED } else { taken_away(overlapped) };
@@ -1240,8 +1338,9 @@ impl Socket {
         state.event = None;
         state.messages = None;
         drop(state);
-        if let Some(request) = connecting {
-            request.finish(status::CANCELLED, 0);
+        if let Some(Connecting { request: Some(request), overlapped, .. }) = connecting {
+            // 正卡在 connect 里的答 10038（refused.c 的 closed_under）
+            request.finish(if overlapped { status::CANCELLED } else { Status::INVALID_HANDLE }, 0);
         }
         for poll in watching {
             poll.check();
@@ -1536,8 +1635,13 @@ impl State {
         let eyes = self.polls.iter().fold(self.record.mask(), |all, poll| all | poll.interest());
         [
             !self.reads.is_empty() || !self.accepts.is_empty() || eyes & READS != 0,
-            !self.writes.is_empty() || self.phase == Phase::Connecting || eyes & WRITES != 0,
+            !self.writes.is_empty() || self.is_reaching() || eyes & WRITES != 0,
         ]
+    }
+
+    /// Mac 那边正连着（不是被拒了、等着再敲的）
+    fn is_reaching(&self) -> bool {
+        self.phase == Phase::Connecting && self.knocking.as_ref().is_none_or(|k| k.waits.is_none())
     }
 }
 

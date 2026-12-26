@@ -31,6 +31,10 @@ impl base_nt::window::Others for Neighbours {
     fn hold(&self, block: usize) -> bool {
         self.0.live_owner(block).is_some()
     }
+
+    fn shell(&self) -> Option<base_nt::desk::Card> {
+        Some(crate::progman::card())
+    }
 }
 
 /// 同 [`Neighbours`]，连这个进程自己的也算在里面：不碰自己的窗口表，只看牌

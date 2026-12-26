@@ -11,12 +11,16 @@
 //! - 一个字多宽照 hdmx 表，表里没有这个字号的照 hmtx 按比例四舍五入；
 //! - 平均宽、最宽照 OS/2 的 xAvgCharWidth、head 的外框宽按比例四舍五入；
 //! - 要粗体（lfWeight 到 600）字体文件不是粗的：加粗一点，每个字、平均宽、最宽都多 1，tmWeight 答 700；
-//! - 外部行距是 hhea 的行距减去 Win 的上下比 hhea 多出来的那段，不少于 0。
+//! - 外部行距是 hhea 的行距减去 Win 的上下比 hhea 多出来的那段，不少于 0；
+//! - 顶着 Windows 的字体用的（Mac 上没有 Segoe UI，拿别的顶），上面这些都照被顶的那个（[`Face::standing_for`]）。
 //!
 //! 字形怎么画（Mac 的 CoreText）在 host；这里只管数，所以在 arm64 上就能测。
 
+use std::collections::HashSet;
+
 use crate::hint::{Look, Size};
 use crate::outline::{self, Fit, Matrix, Reach};
+use crate::standin::{self, Measures};
 
 /// LOGFONTW 多少字节（64 位、32 位程序一样）
 pub const LOGFONT_SIZE: usize = 92;
@@ -524,8 +528,21 @@ pub struct Face {
     advances: Vec<u16>,
     /// `head` 的标志说字形的程序会改字宽（位 4）
     moves_advance: bool,
+    /// 顶替别的字体的（[`Self::standing_for`]）
+    stand: Option<Stand>,
     pub glyphs: u16,
     pub cmap: Cmap,
+}
+
+/// 顶替别的字体：照那个字体的度量（[`crate::standin`]）
+#[derive(Debug, Clone, Default)]
+struct Stand {
+    /// 每个字形自己有多宽
+    natural: Vec<u16>,
+    widest: i32,
+    pitch_and_family: Option<u8>,
+    /// 字号、字形号、多宽：和照比例的不一样的，从小到大排
+    odd: Vec<(u16, u16, u16)>,
 }
 
 /// 文档「TEXTMETRICW」里一个字体在某个字号下的样子
@@ -665,6 +682,66 @@ impl Face {
         Some(face)
     }
 
+    /// 顶着 Windows 的那个字体用时的样子：行高、平均宽、每个字多宽照 `m`，字形还是自己的，照新的宽拉窄或者居中
+    /// （[`Self::placed`]）。字体文件自己的 VDMX、hdmx、LTSH 说的是它自己，不用；单位换成 `m` 的
+    pub fn standing_for(&self, m: &Measures) -> Face {
+        let to = |v: i32| scale(v, standin::EM, self.units);
+        let mut face = self.clone();
+        (face.win_ascent, face.win_descent) = m.win;
+        face.vdmx.clone_from(&m.heights);
+        let mut stand = Stand { widest: m.widest, ..Stand::default() };
+        if m.same {
+            face.stand = Some(stand);
+            return face;
+        }
+        face.units = standin::EM;
+        (face.ascender, face.descender, face.line_gap) = m.lines;
+        face.average = m.average;
+        face.least_room = (to(self.least_room.0), to(self.least_room.1));
+        (face.x_min, face.x_max) = (to(self.x_min), to(self.x_max));
+        (face.y_min, face.y_max) = (to(self.y_min), to(self.y_max));
+        face.underline = (to(self.underline.0), to(self.underline.1));
+        face.strikeout = (to(self.strikeout.0), to(self.strikeout.1));
+        [face.first, face.last, face.default_char, face.break_char] = m.characters;
+        (face.hdmx, face.hdmx_data, face.linear, face.moves_advance) = Default::default();
+        stand.pitch_and_family = Some(m.pitch_and_family);
+        stand.natural = self.advances.iter().map(|&w| to(w.into()) as u16).collect();
+        face.advances.clone_from(&stand.natural);
+        if m.other != 0 {
+            face.advances.iter_mut().filter(|w| **w != 0).for_each(|w| *w = m.other);
+        }
+        // 两个字用同一个字形的（「-」和软连字符）照前一个
+        let mut given = HashSet::new();
+        for (c, wide) in m.characters_wide() {
+            let glyph = face.cmap.glyph(c);
+            if let Some(w) = face.advances.get_mut(usize::from(glyph)).filter(|_| glyph != 0 && given.insert(glyph)) {
+                *w = wide;
+            }
+        }
+        let odd = m.odd.iter().map(|(&(ppem, c), &w)| (ppem, face.cmap.glyph(c), w));
+        stand.odd = odd.filter(|odd| odd.1 != 0).collect();
+        stand.odd.sort_unstable();
+        face.stand = Some(stand);
+        face
+    }
+
+    /// 顶着别的字体用的，字宽照那个字体
+    pub fn stands(&self) -> bool {
+        self.stand.as_ref().is_some_and(|stand| !stand.natural.is_empty())
+    }
+
+    /// 顶替别的字体时，字形 `glyph` 横着拉多少、再往右挪多少（字体单位）：自己比给的格子宽的拉窄，窄的在格子里居中。
+    /// 不是顶替的、照原样的答 None
+    pub fn placed(&self, glyph: u16) -> Option<(f64, f64)> {
+        let own = f64::from(*self.stand.as_ref()?.natural.get(usize::from(glyph))?);
+        let given = f64::from(self.units_wide(glyph));
+        match own - given {
+            0.0 => None,
+            more if more > 0.0 => Some((given / own, 0.0)),
+            less => Some((1.0, -less / 2.0)),
+        }
+    }
+
     /// 所有的字里左边、右边空得最少的各多少像素（负的是出了格子），gdi32 的 GetCharWidthInfo 答的（没有文档；编辑框照它定
     /// 默认的边距，文档「EM_SETMARGINS」的 EC_USEFONTINFO）。照真 Windows（考题 edit/margin.c，174 种字体、字号里 167 种照这个
     /// 算一个不差）：hhea 写的两个数照字号缩放、四舍五入；要斜着画的，左边再出去下沉那么高斜过去的、右边再出去上升那么高的。
@@ -757,6 +834,8 @@ impl Face {
         // lfWidth 给了的：横着照它拉（平均宽正好是它）
         let width = if self.average > 0 { lf.width.saturating_abs() } else { 0 };
         let across = |v: i32| scale(v, width, self.average);
+        let widest = self.stand.as_ref().map_or(self.x_max - self.x_min, |stand| stand.widest);
+        let pitch_and_family = self.stand.as_ref().and_then(|stand| stand.pitch_and_family);
         Sized {
             ppem,
             width,
@@ -764,17 +843,19 @@ impl Face {
             descent,
             external: s(gap).max(0),
             average: if width > 0 { width } else { s(self.average) } + extra,
-            widest: if width > 0 { across(self.x_max - self.x_min) } else { s(self.x_max - self.x_min) } + extra,
+            widest: if width > 0 { across(widest) } else { s(widest) } + extra,
             weight: if bold { FW_BOLD } else { self.weight },
             bold,
             italic: lf.italic != 0,
             slant: lf.italic != 0 && !self.italic,
             underline: lf.underline != 0,
             strike_out: lf.strike_out != 0,
-            pitch_and_family: family
-                | if self.fixed { 0 } else { TMPF_FIXED_PITCH }
-                | TMPF_VECTOR
-                | if self.truetype { TMPF_TRUETYPE } else { 0 },
+            pitch_and_family: pitch_and_family.unwrap_or(
+                family
+                    | if self.fixed { 0 } else { TMPF_FIXED_PITCH }
+                    | TMPF_VECTOR
+                    | if self.truetype { TMPF_TRUETYPE } else { 0 },
+            ),
             char_set: match lf.char_set {
                 // 图形字体要哪个字符集都是它（`Window/marlett_*_cs*`）
                 _ if self.symbol => SYMBOL_CHARSET,
@@ -916,7 +997,15 @@ impl Face {
             let wide = (i64::from(units) * self.across(sized) + (1 << 15)) >> 16;
             return i32::try_from(wide).unwrap_or(i32::MAX - 1) + i32::from(sized.bold);
         }
+        let odd = self.stand.as_ref().and_then(|stand| {
+            let key = (u16::try_from(sized.ppem).ok()?, glyph);
+            // 量字每个字都要问一回，多数字号一个也没有
+            let last = stand.odd.last().filter(|last| last.0 >= key.0);
+            let at = last.and_then(|_| stand.odd.binary_search_by_key(&key, |odd| (odd.0, odd.1)).ok())?;
+            Some(stand.odd[at].2)
+        });
         let from_table = self.recorded(sized).and_then(|at| self.hdmx_data.get(at + g)).map(|&w| i32::from(w));
+        let from_table = odd.map(i32::from).or(from_table);
         let width = from_table.unwrap_or_else(|| scale(i32::from(units), sized.ppem, self.units));
         width + i32::from(sized.bold)
     }
@@ -1818,5 +1907,40 @@ mod tests {
         assert_eq!((long(412), long(416), long(420), long(424)), (0x24_0021, 2048, 2288, 980));
         assert_eq!(long(428 + 16), 0x4000_01ff);
         assert_eq!(Listed { raster: true, ..listed }.entry(script(0, 0))[..4], [1, 0, 0, 0]);
+    }
+
+    /// 顶着 Segoe UI 用的：行高、字宽照它（真 Windows 的 `glyphs/standin.windows-2025.txt`：12 像素上 12、下 3，s 宽 5、m 宽 11），
+    /// 字形比格子宽的拉窄、窄的居中。以前照顶上来的那个字体自己的，s 要 7 个像素，C:\\Users 画成 C:\\Us ers
+    #[test]
+    fn a_stand_in_takes_the_measures_of_the_font_it_stands_for() {
+        let segment = (0x7E, 0x20, -0x1F, 0);
+        let own = Face {
+            units: 1000,
+            win_ascent: 950,
+            win_descent: 200,
+            average: 500,
+            advances: vec![500; 100],
+            moves_advance: true,
+            truetype: true,
+            glyphs: 100,
+            cmap: Cmap { segments: vec![segment], ..Cmap::default() },
+            ..Face::default()
+        };
+        let m = standin::measures("Segoe UI", 400, false).unwrap();
+        let face = own.standing_for(m);
+        let sized = face.size(&LogFont { height: -12, weight: 400, ..LogFont::default() });
+        assert_eq!((sized.ascent, sized.descent, sized.average, sized.widest), (12, 3, 6, 31));
+        assert!(!face.asks_program(&sized) && face.stands() && !own.stands());
+        let wide = |c: char| face.advance(&sized, face.glyph(c.into()));
+        assert_eq!((wide('s'), wide('m'), wide('i'), wide('M')), (5, 11, 3, 11));
+        let (narrow, none) = face.placed(face.glyph('s'.into())).unwrap();
+        assert!((narrow - 869.0 / 1024.0).abs() < 1e-9 && none == 0.0);
+        assert_eq!(
+            face.placed(face.glyph('m'.into())),
+            Some((1.0, f64::from(face.units_wide(face.glyph('m'.into())) - 1024) / 2.0))
+        );
+        // Tahoma 只是老一版：行高换掉，别的照旧
+        let old = own.standing_for(standin::measures("Tahoma", 400, false).unwrap());
+        assert_eq!((old.units, old.stands(), old.placed(5)), (1000, false, None));
     }
 }

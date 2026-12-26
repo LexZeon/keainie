@@ -51,6 +51,8 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - Windows 那一侧的接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/h264.cpp`），不看微软的实现。Wine 的那一份（LGPL）只在找「背景为什么是黑的」时读过、改过一份来试，
   那份没留，这里的代码是另写的，行为以真 Windows 的答案为准。
 - `msmpeg2vdec.dll` 和 D3D12 的两个 dll 一样，静态带了 mingw-w64、GCC 的运行库，许可证原文随 App 附着（`scripts/third-party-licenses.sh`）。
+- 底座运行时里的 `icu.dll`、`icuin.dll` 和它们的数据（`base/icu/build.sh`）从 ICU 的官方源码编，没有改过，许可证是 Unicode-3.0（上面 Rust 依赖也允许的那一种），
+  原文随包放着；静态带了 mingw-w64、GCC 的运行库，同上。导出哪些名字是问真 Windows 有没有问来的（`tools/nt-answers/icunames.c`），不看 Windows 的文件里面。
 - 仓库里的小视频是自己用 ffmpeg 的测试图编的。国际电联的一致性测试流只在开发的机器上下载、测完就删，不进仓库、不分发。
 - 同一个文件夹里的 AAC 解码器（`msauddecmft.dll`，64 位、32 位各一份）也一样：里面没有解码算法，帧头和配置串照公开的 ISO/IEC 14496-3、13818-7 拆，
   声音交给 macOS 自带的 AudioToolbox（公开接口）解。接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/aac.cpp`）。小声音是自己算出来的正弦波、扫频这些，拿 ffmpeg 和 macOS 的 afconvert 编的。

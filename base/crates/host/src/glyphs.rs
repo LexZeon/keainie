@@ -249,22 +249,29 @@ fn key_of(data: &Data) -> String {
     format!(" {}", data.id)
 }
 
-/// 程序拿走了自己带来的字体：建过的 CTFont 放掉
+fn name_of(source: &Source) -> String {
+    match source {
+        Source::Installed(name) => name.clone(),
+        Source::Own(data) => key_of(data),
+    }
+}
+
+/// 程序拿走了自己带来的字体：建过的 CTFont、画过的字形放掉
 pub fn forget(data: &Data) {
     let name = key_of(data);
     if let Some(fonts) = fonts().as_mut() {
         fonts.retain(|key, _| key.0 != name);
+    }
+    if let Some(kept) = tiles().as_mut() {
+        kept.looks.retain(|look, _| look.0 != name);
+        kept.points = kept.looks.values().flat_map(HashMap::values).map(|tile| tile.alpha.len()).sum();
     }
 }
 
 /// 字体 `source`、每 em `ppem` 像素（斜不斜）的 CTFont；建过的留着，太多了清掉（别的线程正用着的由它手里那份留着）。
 /// 名字对不上答 None
 fn font(api: &Api, source: &Source, ppem: i32, slant: bool, stretch: f64) -> Option<Arc<Owned>> {
-    let name = match source {
-        Source::Installed(name) => name.clone(),
-        Source::Own(data) => key_of(data),
-    };
-    let key = (name, ppem, slant, stretch.to_bits());
+    let key = (name_of(source), ppem, slant, stretch.to_bits());
     if let Some(f) = fonts().get_or_insert_default().get(&key) {
         return f.clone();
     }
@@ -339,14 +346,151 @@ pub struct Run<'a> {
     pub slant: bool,
     /// 字体文件不粗、要粗的：往右挪一点再画一遍
     pub bold: bool,
-    /// 横着拉多少（lfWidth 给了的，1 是不拉）
-    pub stretch: f64,
-    /// 往右挪几个像素
-    pub shift: f64,
     /// 字形是彩色的图片
     pub pictures: bool,
-    /// 字形号、离字格左边几个像素
-    pub glyphs: &'a [(u16, i32)],
+    pub glyphs: &'a [Placed],
+}
+
+/// 一个字形画在哪、怎么画
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub glyph: u16,
+    /// 离字格左边几个像素
+    pub at: i32,
+    /// 横着拉多少（1 是不拉）、拉完往右挪几个像素
+    pub way: (f64, f64),
+}
+
+/// 一个字形画好的深浅，去掉了四边空的：左上角离它那一格的左边、基线几个像素，一行几个点。什么也没画的是空的
+struct Tile {
+    left: i32,
+    top: i32,
+    width: usize,
+    alpha: Vec<u8>,
+}
+
+/// 哪个字形，横着拉多少、往右挪多少（两个数的二进制）
+type Which = (u16, u64, u64);
+/// 一个字体在一个字号下的一种画法：哪个字体（[`name_of`]）、字号、斜不斜、加不加粗、抗不抗锯齿
+type Look = (String, i32, bool, bool, bool);
+
+/// 画过的字形：同一个字形在同一个字号下，摆在哪个整数像素上都是一个样子，画一回就够，不用每写一行字都去叫 CoreText
+#[derive(Default)]
+struct Kept {
+    looks: HashMap<Look, HashMap<Which, Arc<Tile>>>,
+    /// 一共多少个点
+    points: usize,
+}
+
+static TILES: Mutex<Option<Kept>> = Mutex::new(None);
+
+fn tiles() -> MutexGuard<'static, Option<Kept>> {
+    TILES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 最大的字号到多少留着：再大的一个字就有几万个点，也不会一行一行地写
+const LARGEST_TILE: i32 = 64;
+/// 最多一共留多少个点（一个点一个字节）、多少个字形，满了清掉重来
+const MOST_POINTS: usize = 8 << 20;
+const MOST_TILES: usize = 32768;
+
+/// `run` 里每个字形画好的深浅，没画过的现画
+fn tiles_of(api: &Api, run: &Run, smooth: bool) -> Option<Vec<Arc<Tile>>> {
+    let which = |g: &Placed| (g.glyph, g.way.0.to_bits(), g.way.1.to_bits());
+    let look = (name_of(run.source), run.ppem, run.slant, run.bold, smooth);
+    let found: Vec<Option<Arc<Tile>>> = {
+        let kept = tiles();
+        let of = kept.as_ref().and_then(|kept| kept.looks.get(&look));
+        run.glyphs.iter().map(|g| of.and_then(|of| of.get(&which(g)).cloned())).collect()
+    };
+    if found.iter().all(Option::is_some) {
+        return found.into_iter().collect();
+    }
+    let missing: Vec<Placed> = run.glyphs.iter().zip(&found).filter(|(_, f)| f.is_none()).map(|(g, _)| *g).collect();
+    let mut fresh = Vec::with_capacity(missing.len());
+    for some in missing.chunks(MOST_AT_ONCE) {
+        fresh.extend(draw_tiles(api, run, some, smooth)?.into_iter().map(Arc::new));
+    }
+    let mut fresh = fresh.into_iter();
+    let all: Vec<Arc<Tile>> = found.into_iter().map(|f| f.or_else(|| fresh.next())).collect::<Option<_>>()?;
+    let mut kept = tiles();
+    let kept = kept.get_or_insert_default();
+    let count: usize = kept.looks.values().map(HashMap::len).sum();
+    if kept.points > MOST_POINTS || count > MOST_TILES {
+        *kept = Kept::default();
+    }
+    let of = kept.looks.entry(look).or_default();
+    for (g, tile) in run.glyphs.iter().zip(&all) {
+        if of.insert(which(g), tile.clone()).is_none() {
+            kept.points += tile.alpha.len();
+        }
+    }
+    Some(all)
+}
+
+/// 一回最多画几个没画过的字形
+const MOST_AT_ONCE: usize = 64;
+
+/// 把 `glyphs` 分开画在一张图上，一个占一大格（格子左边、基线在 (0, 0)），再一个个切出来
+fn draw_tiles(api: &Api, run: &Run, glyphs: &[Placed], smooth: bool) -> Option<Vec<Tile>> {
+    let room = run.ppem.max(1) + 2;
+    let cell = 5 * room;
+    let across = cell * glyphs.len() as i32;
+    let area = Rect { left: -room, top: -2 * room, right: across - room, bottom: room };
+    let (width, height) = (across as usize, 3 * room as usize);
+    let mut alpha = vec![0u8; width * height];
+    let apart: Vec<Placed> = glyphs.iter().zip(0..).map(|(g, i)| Placed { at: i * cell, ..*g }).collect();
+    let alone = Run { glyphs: &apart, ..*run };
+    // 安全：缓冲一行 `width` 个字节，画完放掉画布以后才用
+    unsafe {
+        let buffer = alpha.as_mut_ptr().cast();
+        let context = (api.context_create)(buffer, width, height, 8, width, std::ptr::null(), ALPHA_ONLY);
+        draw_on(api, context, &mut [&alone].into_iter(), 0, &area, smooth)?;
+    }
+    let cut = |i: usize| {
+        let columns = i * cell as usize..(i + 1) * cell as usize;
+        let rows = || alpha.chunks_exact(width).map(|row| &row[columns.clone()]);
+        let inked = |row: &[u8]| row.iter().any(|&a| a != 0);
+        let Some(top) = rows().position(inked) else {
+            return Tile { left: 0, top: 0, width: 0, alpha: Vec::new() };
+        };
+        let bottom = height - rows().rev().position(inked).unwrap_or(0);
+        let left = rows().filter_map(|row| row.iter().position(|&a| a != 0)).min().unwrap_or(0);
+        let right = rows().filter_map(|row| row.iter().rposition(|&a| a != 0)).max().map_or(0, |x| x + 1);
+        let alpha = rows().take(bottom).skip(top).flat_map(|row| row[left..right].iter().copied()).collect();
+        Tile { left: area.left + left as i32, top: area.top + top as i32, width: right - left, alpha }
+    };
+    Some((0..glyphs.len()).map(cut).collect())
+}
+
+impl Tile {
+    /// 摆到 `mask` 上：基线在字格往下 `ascent`，格子左边离字格左边 `at`。两个字叠着的地方照一层盖一层的算法合
+    fn put(&self, mask: &mut Mask, at: i32, ascent: i32) {
+        if self.width == 0 {
+            return;
+        }
+        let left = i64::from(at) + i64::from(self.left) - i64::from(mask.left);
+        let top = i64::from(ascent) + i64::from(self.top) - i64::from(mask.top);
+        // 看得见的那几列
+        let from = (-left).clamp(0, self.width as i64) as usize;
+        let to = (mask.width as i64 - left).clamp(0, self.width as i64) as usize;
+        if from >= to {
+            return;
+        }
+        for (row, y) in self.alpha.chunks_exact(self.width).zip(top..) {
+            let Some(y) = usize::try_from(y).ok().filter(|&y| y < mask.height) else { continue };
+            let start = y * mask.width + (left + from as i64) as usize;
+            for (under, &over) in mask.alpha[start..start + to - from].iter_mut().zip(&row[from..to]) {
+                *under = match (*under, over) {
+                    (0, over) => over,
+                    (under, 0) => under,
+                    (under, over) => {
+                        (u32::from(over) + (u32::from(under) * (255 - u32::from(over)) + 127) / 255).min(255) as u8
+                    }
+                };
+            }
+        }
+    }
 }
 
 /// 画出来的透明度：左上角是 (`left`, `top`)（字格左上角是 (0, 0)），一行 `width` 个点
@@ -374,11 +518,19 @@ pub fn draw(runs: &[Run], ascent: i32, area: &Rect, smooth: bool) -> Option<Mask
         return None;
     }
     let mut mask = Mask { left: area.left, top: area.top, width, height, alpha: vec![0u8; width * height] };
-    // 安全：缓冲一行 `width` 个字节，画完放掉画布以后才用
-    unsafe {
-        let buffer = mask.alpha.as_mut_ptr().cast();
-        let context = (api.context_create)(buffer, width, height, 8, width, std::ptr::null(), ALPHA_ONLY);
-        draw_on(api, context, &mut runs.iter().filter(|run| !run.pictures), ascent, area, smooth)?;
+    let is_large = |run: &&Run| !run.pictures && run.ppem > LARGEST_TILE;
+    if runs.iter().any(|run| is_large(&run)) {
+        // 安全：缓冲一行 `width` 个字节，画完放掉画布以后才用
+        unsafe {
+            let buffer = mask.alpha.as_mut_ptr().cast();
+            let context = (api.context_create)(buffer, width, height, 8, width, std::ptr::null(), ALPHA_ONLY);
+            draw_on(api, context, &mut runs.iter().filter(is_large), ascent, area, smooth)?;
+        }
+    }
+    for run in runs.iter().filter(|run| !run.pictures && run.ppem <= LARGEST_TILE) {
+        for (g, tile) in run.glyphs.iter().zip(tiles_of(api, run, smooth)?) {
+            tile.put(&mut mask, g.at, ascent);
+        }
     }
     if runs.iter().any(|run| run.pictures) {
         let mut colors = vec![0u8; width * height * 4];
@@ -421,18 +573,15 @@ unsafe fn draw_on(
         // CoreGraphics 的 y 从下往上：缓冲第一行是最上面
         let baseline = f64::from(area.bottom) - f64::from(ascent);
         for run in runs {
-            let Some(font) = font(api, run.source, run.ppem, run.slant, run.stretch) else { continue };
-            let glyphs: Vec<u16> = run.glyphs.iter().map(|g| g.0).collect();
-            for shift in 0..=i32::from(run.bold) {
-                let points: Vec<Point> = run
-                    .glyphs
-                    .iter()
-                    .map(|g| Point {
-                        x: f64::from(g.1) + run.shift + f64::from(shift) - f64::from(area.left),
-                        y: baseline,
-                    })
-                    .collect();
-                (api.draw_glyphs)(font.0 as Ref, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
+            // 拉得一样宽的一起画
+            for same in run.glyphs.chunk_by(|a, b| a.way.0 == b.way.0) {
+                let Some(font) = font(api, run.source, run.ppem, run.slant, same[0].way.0) else { continue };
+                let glyphs: Vec<u16> = same.iter().map(|g| g.glyph).collect();
+                for more in 0..=i32::from(run.bold) {
+                    let x = |g: &Placed| f64::from(g.at) + g.way.1 + f64::from(more) - f64::from(area.left);
+                    let points: Vec<Point> = same.iter().map(|g| Point { x: x(g), y: baseline }).collect();
+                    (api.draw_glyphs)(font.0 as Ref, glyphs.as_ptr(), points.as_ptr(), glyphs.len(), context);
+                }
             }
         }
         (api.context_release)(context);
@@ -527,10 +676,8 @@ mod tests {
             ppem: 16,
             slant: false,
             bold: false,
-            stretch: 1.0,
-            shift: 0.0,
             pictures: false,
-            glyphs: &[(laid[0].1, 0)],
+            glyphs: &[Placed { glyph: laid[0].1, at: 0, way: (1.0, 0.0) }],
         };
         let mask = draw(&[run], 15, &reach(16, laid[0].2, 18), false).unwrap();
         let ink = mask.alpha.iter().filter(|&&a| a != 0).count();

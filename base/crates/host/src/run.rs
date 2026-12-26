@@ -131,6 +131,7 @@ impl process::Process for MacProcess {
             MacProcess::This => Err(Status::NOT_IMPLEMENTED),
             // 结束了的问不到了
             gone if gone.exit_code().is_some() => Err(Status::NOT_IMPLEMENTED),
+            other if crate::jobs::mac_of(other) == crate::progman::MAC => crate::progman::token(),
             other => crate::peer::token(crate::jobs::mac_of(other)),
         }
     }
@@ -192,6 +193,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     }
     fn read_picture(&self, top: u32, r: base_nt::metrics::Rect, out: &mut [u32]) {
         self.give_picture(top, r, out);
+    }
+    fn read_layer(&self, top: u32, area: base_nt::metrics::Rect, out: &mut [u32]) {
+        self.give_layer(top, area, out);
     }
     fn write_picture(&self, top: u32, r: base_nt::metrics::Rect, parts: &[base_nt::metrics::Rect], pixels: &[u32]) {
         self.take_strokes(top, r, parts, pixels);
@@ -336,7 +340,11 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
         }
         // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
         let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
-        *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
+        // 能继承：真 Windows 上哪种开法开出来的都是（tools/nt-answers/stdinherit.c）。不能的话，再开的子进程里号码会换，
+        // 把号码记在自己内存里、fork 出去照旧用的（MSYS2 的 shell）就写到别处去了
+        let flags = HandleFlags { inherit: true, protect: false };
+        *handle = file
+            .map_or(0, |(file, access)| calls.handles.insert_with(Object::File(Arc::new(file)), access, flags, None));
     }
     Ok(())
 }
@@ -536,6 +544,13 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         let data = root.join("share").join("wine");
         crate::fonts::bring_from(data.join("fonts"));
         bundled = crate::bundled::mount(drives, &c, &data);
+        // ICU 的数据，两种位数的 icu.dll 都到这里拿，真 Windows 也摆在这里（tools/nt-answers/icunames.c）
+        let icu = root.join("share").join("icu");
+        if icu.is_dir() {
+            // 上一层是真的文件夹，列得出来，同 [`crate::bundled::mount`]
+            let _ = std::fs::create_dir_all(c.join("windows").join("Globalization").join("ICU"));
+            drives.mount_read_only(b'C', r"windows\Globalization\ICU", icu);
+        }
     }
     // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
     if let Some(print) = print {
@@ -560,6 +575,13 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
         }
     }
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
+    // 真 Windows 上直接放在 `C:\Windows` 里的几个系统程序（progman.c 的 `there`）：有的程序照全路径开它们
+    for name in ["explorer", "notepad", "regedit", "hh", "winhlp32", "write"] {
+        let file = system.join(format!("{name}.exe"));
+        if file.is_file() {
+            drives.mount_read_only(b'C', &format!(r"windows\{name}.exe"), file);
+        }
+    }
     // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
     let narrow = crate::runtime_registry::narrow_folder(system);
     let there = narrow.is_dir();
@@ -663,6 +685,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         base_nt::wow::turn_on(image.large_address_aware());
     }
     let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
+    crate::progman::keep_token(&calls.token);
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
     }

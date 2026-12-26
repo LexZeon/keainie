@@ -270,6 +270,43 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         matches!(told, Ok(Some(told)) if told.status == Status(2))
     }
 
+    /// `hwnd` 是外壳的窗口（[`crate::progman`]）
+    pub(super) fn is_shell(&self, hwnd: u64) -> bool {
+        hwnd as u32 == base_nt::window::SHELL && self.windows.card(hwnd).is_some()
+    }
+
+    /// 发给外壳的消息（参数同 NtUserMessageCall）：答标题、标题多长（progman.c 的 `asked for title`），别的它那边没有人做，答 0
+    pub(super) fn sent_to_shell(&self, a: &Arguments) -> Status {
+        let title: Vec<u16> = crate::progman::TITLE.encode_utf16().collect();
+        match a.get(1) as u32 {
+            base_nt::window::WM_GETTEXTLENGTH => Status(title.len() as u32),
+            base_nt::window::WM_GETTEXT if a.get(2) > 0 => {
+                let count = title.len().min(a.get(2).min(u64::from(u32::MAX)) as usize - 1);
+                let ansi = a.get(6) as u32 != 0;
+                let bytes: Vec<u8> = title[..count]
+                    .iter()
+                    .chain([&0])
+                    .flat_map(|c| c.to_le_bytes().into_iter().take(if ansi { 1 } else { 2 }))
+                    .collect();
+                Status(if self.memory.write(a.get(3), &bytes) { count as u32 } else { 0 })
+            }
+            _ => Status(0),
+        }
+    }
+
+    /// SetForegroundWindow(外壳的窗口)：前台让出去，谁也不在前台（progman.c 的 `give to shell`）。不许换前台的答 FALSE
+    pub(super) fn front_to_shell(&self) -> Status {
+        if self.input.foreground() == 0 {
+            return Status(1);
+        }
+        if !self.may_take_front() || self.front_locked() {
+            return Status(0);
+        }
+        self.move_front(0, 0);
+        self.set_last_error(0);
+        Status(1)
+    }
+
     /// AllowSetForegroundWindow(进程)（文档；`allow` 的几行）：没有这个进程的答 FALSE、错误码 87，自己这时也不许换前台的答 FALSE、错误码 5
     pub(super) fn allow_front(&self, process: u32) -> Status {
         const ERROR_INVALID_PARAMETER: u32 = 87;

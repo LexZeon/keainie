@@ -1,0 +1,45 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi: IDXGIOutput::WaitForVBlank waits until the next refresh.
+
+It returned S_OK at once. MS Learn says it stops the thread until the next
+vertical blank; Windows Server 2025 comes back every 15.89 ms at 64 Hz, never
+early in 60 calls (tools/nt-answers/vblank.c).
+
+Qt 6.10 paces every D3D window with a thread that calls it and does not count a
+wait of one millisecond or less (qtbase, src/gui/rhi/qdxgivsyncservice.cpp): the
+window was drawn once and never again until it was resized (seen with
+Audacity 4: menus and tracks never showed up).
+
+The next refresh is counted from the refresh rate of the display. The time is
+rounded up: waking up just before the refresh makes the next call return at once.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/src/dxgi/dxgi_output.cpp
++++ b/src/dxgi/dxgi_output.cpp
+@@ -276,7 +276,24 @@
+ 
+   HRESULT
+   STDMETHODCALLTYPE
+-  WaitForVBlank() final { return S_OK; }
++  WaitForVBlank() final {
++    // Wait until the next refresh of this display, counted from its refresh rate.
++    // Rounded up: a wait that ends just before the refresh makes the next one return at once.
++    wsi::WsiMode mode = {};
++    uint64_t rate = 60, per = 1;
++    if (wsi::getCurrentDisplayMode(monitor_, &mode) && mode.refreshRate.numerator > mode.refreshRate.denominator &&
++        mode.refreshRate.denominator) {
++      rate = mode.refreshRate.numerator;
++      per = mode.refreshRate.denominator;
++    }
++    LARGE_INTEGER now, frequency;
++    QueryPerformanceFrequency(&frequency);
++    QueryPerformanceCounter(&now);
++    uint64_t period = frequency.QuadPart * per / rate;
++    uint64_t left = period - now.QuadPart % period;
++    Sleep((DWORD)((left * 1000 + frequency.QuadPart - 1) / frequency.QuadPart));
++    return S_OK;
++  }
+ 
+   HRESULT
+   STDMETHODCALLTYPE

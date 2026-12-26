@@ -1,0 +1,9 @@
+shell: window 1 class Progman title [Program Manager] process explorer.exe visible 1 thread 1 whole screen 1
+desktop: window 1 class #32769 title [] process csrss.exe visible 1 thread 1 whole screen 1
+shown: window 1 class mine title [mine] process self visible 1 thread 1 whole screen 0
+hidden at once: window 1 thread 1
+hidden later: window 1 thread 1
+shown again: window 1 class mine title [mine] process self visible 1 thread 1 whole screen 0
+minimized: window 1 thread 1
+shell asked: window 1 class Progman title [Program Manager] process explorer.exe visible 1 thread 1 whole screen 1
+destroyed: window 1 class Progman title [Program Manager] process explorer.exe visible 1 thread 1 whole screen 1

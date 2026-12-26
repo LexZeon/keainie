@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use base_nt::font::{self, Directory, Face, Listed, LogFont, Naming, Sized};
 use base_nt::hint::{Glyph, Program, Size, Strike};
 use base_nt::outline::{self, Gaps, Matrix, Shape, Step};
+use base_nt::standin::{self, Measures};
 
 use crate::glyphs;
 
@@ -393,6 +394,19 @@ fn face_of(i: usize) -> Option<Arc<Face>> {
     face
 }
 
+/// 第 `i` 个字体照 `m` 的度量用时的样子（算过的留着）：顶着 Mac 上没有的 Windows 字体，或者 Mac 上的是老一版
+fn standing(i: usize, m: &'static Measures) -> Option<Arc<Face>> {
+    type Kept = HashMap<(usize, usize), Arc<Face>>;
+    static STANDING: Mutex<Option<Kept>> = Mutex::new(None);
+    let kept = || STANDING.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (i, std::ptr::from_ref(m) as usize);
+    if let Some(face) = kept().get_or_insert_default().get(&key) {
+        return Some(face.clone());
+    }
+    let face = Arc::new(face_of(i)?.standing_for(m));
+    Some(kept().get_or_insert_default().entry(key).or_insert(face).clone())
+}
+
 fn is_symbol(family: &str) -> bool {
     family.eq_ignore_ascii_case("Symbol")
 }
@@ -581,11 +595,33 @@ struct Hinter {
 struct Tuned {
     strike: Strike,
     glyphs: Mutex<HashMap<u16, Option<Arc<Glyph>>>>,
-    /// 256 个字形一页，用到才建；没问过的是 [`UNASKED`]
-    advances: Box<[OnceLock<Box<[AtomicI32; 256]>>]>,
+    advances: Advances,
 }
 
+/// 问过的字宽：256 个字形一页，用到才建；没问过的是 [`UNASKED`]
+struct Advances(Box<[OnceLock<Box<[AtomicI32; 256]>>]>);
+
 const UNASKED: i32 = i32::MIN;
+
+impl Advances {
+    fn new(glyphs: u16) -> Advances {
+        Advances(std::iter::repeat_with(OnceLock::new).take(usize::from(glyphs).div_ceil(256)).collect())
+    }
+
+    /// 字形 `glyph` 多宽，没问过的用 `ask` 算；没有这个字形、算不出答 None
+    fn get(&self, glyph: u16, ask: impl FnOnce() -> Option<i32>) -> Option<i32> {
+        let page = self.0.get(usize::from(glyph) / 256)?;
+        let page = page.get_or_init(|| Box::new([const { AtomicI32::new(UNASKED) }; 256]));
+        let slot = &page[usize::from(glyph) % 256];
+        let known = slot.load(Ordering::Relaxed);
+        if known != UNASKED {
+            return Some(known);
+        }
+        let advance = ask()?;
+        slot.store(advance, Ordering::Relaxed);
+        Some(advance)
+    }
+}
 
 /// 第 `i` 个字体（[`at`]）的微调程序。不是 TrueType 轮廓的、可变字体、`fpgm` 写坏了的没有：轮廓用 CoreText 的，字宽照表。
 /// 程序自己带来的跟着它自己留着，拿走了一起没
@@ -627,8 +663,7 @@ impl Hinter {
         }
         let strike = if plain { None } else { self.program.strike(size) };
         let strike = strike.unwrap_or_else(|| self.program.plain(size.ppem));
-        let advances = std::iter::repeat_with(OnceLock::new).take(usize::from(glyphs).div_ceil(256)).collect();
-        let made = Arc::new(Tuned { strike, glyphs: Mutex::default(), advances });
+        let made = Arc::new(Tuned { strike, glyphs: Mutex::default(), advances: Advances::new(glyphs) });
         let mut kept = kept();
         if kept.len() >= MOST {
             kept.clear();
@@ -658,16 +693,7 @@ impl Hinter {
 
     /// 字形 `glyph` 跑过程序以后多宽（像素）；没有这个字形、数据坏了答 None
     fn advance(&self, tuned: &Tuned, glyph: u16) -> Option<i32> {
-        let page = tuned.advances.get(usize::from(glyph) / 256)?;
-        let page = page.get_or_init(|| Box::new([const { AtomicI32::new(UNASKED) }; 256]));
-        let slot = &page[usize::from(glyph) % 256];
-        let known = slot.load(Ordering::Relaxed);
-        if known != UNASKED {
-            return Some(known);
-        }
-        let advance = self.glyph(tuned, glyph)?.pixels();
-        slot.store(advance, Ordering::Relaxed);
-        Some(advance)
+        tuned.advances.get(glyph, || Some(self.glyph(tuned, glyph)?.pixels()))
     }
 }
 
@@ -684,6 +710,8 @@ pub struct Picked {
     index: usize,
     /// 字宽要跑微调程序才知道的（[`Face::asks_program`]），头一回问字宽时挑好；None 是照表
     asked: OnceLock<Option<(Arc<Hinter>, Arc<Tuned>)>>,
+    /// 顶替别的字体的（[`Face::stands`]），问过的字宽
+    given: Option<Advances>,
     /// 字宽差到一个像素的字形怎么拉（[`Self::fitted`]），算过的
     fits: Mutex<HashMap<u16, Option<(f64, f64)>>>,
 }
@@ -691,6 +719,10 @@ pub struct Picked {
 impl Picked {
     /// 字形 `glyph` 多宽（像素）
     pub fn advance(&self, glyph: u16) -> i32 {
+        if let Some(given) = &self.given {
+            let wide = || self.face.advance(&self.sized, glyph);
+            return given.get(glyph, || Some(wide())).unwrap_or_else(wide);
+        }
         let asked = self.asked.get_or_init(|| {
             let hinter = self.face.asks_program(&self.sized).then(|| hinter(self.index))??;
             let fit = self.face.fit(&self.sized, &Matrix::SAME, outline::GGO_METRICS);
@@ -702,17 +734,23 @@ impl Picked {
         own.map_or_else(|| self.face.advance(&self.sized, glyph), |w| w + i32::from(self.sized.bold))
     }
 
-    /// 画字形 `glyph`（字宽 `width`）时横着拉多少、往右挪几个像素；None 是照原样，多数字都是。字宽是微调程序挪过点的，
-    /// CoreText 画的却是没微调的轮廓：两边的宽差到一个像素的（11 像素的 Microsoft Sans Serif，反斜杠本来 3 个、微调成 5 个），
-    /// 左右边照微调过的摆，不然后面空出一块（考题 edit/slash.c）
-    pub fn fitted(&self, glyph: u16, width: i32) -> Option<(f64, f64)> {
+    /// 画字形 `glyph`（字宽 `width`）时横着拉多少、往右挪几个像素；`smooth` 是要不要抗锯齿。
+    /// - 顶替别的字体的照它给的格子拉窄、居中（[`Face::placed`]）；
+    /// - 字宽是微调程序挪过点的，CoreText 抗锯齿时画的却是没微调的轮廓：两边的宽差到一个像素的（11 像素的 Microsoft Sans Serif，
+    ///   反斜杠本来 3 个、微调成 5 个），左右边照微调过的摆，不然后面空出一块（考题 edit/slash.c）。不抗锯齿的画的已经是微调过的
+    pub fn way(&self, glyph: u16, width: i32, smooth: bool) -> (f64, f64) {
         let sized = &self.sized;
-        let plain_wide = self.face.linear_advance(sized, glyph, f64::from(sized.ppem));
-        if sized.width != 0 || self.pictures || (f64::from(width) - plain_wide).abs() < 1.0 {
-            return None;
+        let across = self.face.stretch(sized);
+        if let Some((stretch, shift)) = self.face.placed(glyph) {
+            let em = f64::from(sized.ppem) * across / f64::from(self.face.units.max(1));
+            return (stretch * across, shift * em);
+        }
+        let plain_wide = || self.face.linear_advance(sized, glyph, f64::from(sized.ppem));
+        if !smooth || sized.width != 0 || self.pictures || (f64::from(width) - plain_wide()).abs() < 1.0 {
+            return (across, 0.0);
         }
         let mut fits = self.fits.lock().unwrap_or_else(PoisonError::into_inner);
-        *fits.entry(glyph).or_insert_with(|| self.fit_sides(glyph))
+        fits.entry(glyph).or_insert_with(|| self.fit_sides(glyph)).unwrap_or((across, 0.0))
     }
 
     /// 没微调的轮廓横着拉多少、再挪几个像素，左右边就到了微调过的地方；没有微调程序、什么也不画的答 None
@@ -738,7 +776,20 @@ impl Picked {
             let only_picture = self.pictures && outline::is_hollow(steps);
             only_picture.then(|| self.traced(glyph, fit.size.ppem)).flatten()
         };
+        // 顶替别的字体的：照它给的格子摆，微调过的是照自己的宽摆的，不用
+        let placed = self.face.placed(glyph);
+        let to_pixels = f64::from(fit.size.ppem.0) / f64::from(self.face.units.max(1));
+        let place = |steps: Vec<Step>| match placed {
+            Some((stretch, shift)) => outline::spread(&steps, (stretch, shift * to_pixels)),
+            None => steps,
+        };
         let mut shape = match hinter(self.index) {
+            Some(h) if self.face.stands() => {
+                let g = h.glyph(&h.tuned(fit.size, true, self.face.glyphs), glyph)?;
+                let steps = g.steps();
+                let steps = traced(&steps).unwrap_or(steps);
+                fit.shape(place(steps), Gaps::NONE, by_table(), units)
+            }
             Some(h) => {
                 let tuned = h.tuned(fit.size, fit.plain, self.face.glyphs);
                 let g = h.glyph(&tuned, glyph)?;
@@ -753,7 +804,7 @@ impl Picked {
                 let ppem = (f64::from(fit.size.ppem.0) / em, f64::from(fit.size.ppem.1) / em);
                 let drawn = self.drawn(glyph)?;
                 let steps = traced(&drawn).unwrap_or_else(|| outline::scale(&drawn, ppem));
-                fit.shape(steps, Gaps::of(4), by_table(), units)
+                fit.shape(place(steps), Gaps::of(4), by_table(), units)
             }
         };
         // 没变过的照 GetCharWidth32W 说的（hdmx、LTSH 也算）
@@ -813,10 +864,8 @@ impl Picked {
             ppem: drawn_at,
             slant: false,
             bold: false,
-            stretch: 1.0,
-            shift: 0.0,
             pictures: true,
-            glyphs: &[(glyph, 0)],
+            glyphs: &[glyphs::Placed { glyph, at: 0, way: (1.0, 0.0) }],
         };
         let wide = i32::from(self.face.units_wide(glyph)) * drawn_at / self.face.units.max(1);
         let mask = glyphs::draw(&[run], drawn_at, &glyphs::reach(drawn_at, wide, drawn_at), true)?;
@@ -854,15 +903,18 @@ impl Picked {
     }
 }
 
-fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
-    let face = face_of(i)?;
+/// 第 `i` 个字体照 `lf` 用时的样子；`like` 是照哪个 Windows 字体的度量（[`standing`]），没有照它自己
+fn pick(i: usize, lf: &LogFont, like: Option<&'static Measures>) -> Option<Picked> {
+    let face = like.map_or_else(|| face_of(i), |m| standing(i, m))?;
     let sized = face.size(lf);
     let of = at(i)?;
     let source = of.source();
     // 从字节建的画的是轮廓（[`glyphs::Data`]）
     let pictures = matches!(source, glyphs::Source::Installed(_)) && of.directory.find(b"sbix").is_some();
     let own = matches!(of, Of::Own(_));
-    Some(Picked { source, face, sized, pictures, own, index: i, asked: OnceLock::new(), fits: Mutex::default() })
+    let given = face.stands().then(|| Advances::new(face.glyphs));
+    let (asked, fits) = (OnceLock::new(), Mutex::default());
+    Some(Picked { source, face, sized, pictures, own, index: i, asked, given, fits })
 }
 
 /// 程序要的字体在 Mac 上是哪个
@@ -879,6 +931,8 @@ pub struct Chosen {
 /// 它是 [`Chosen::fallbacks`] 的头一个，它的字形号接在主字体的后面编（[`Chosen::glyph_of`]）
 struct First {
     family: &'static str,
+    /// 照哪个 Windows 字体的度量
+    like: Option<&'static Measures>,
     is: fn(u32) -> bool,
 }
 
@@ -925,12 +979,11 @@ impl Chosen {
         self.fallbacks.get_or_init(|| {
             let lf = LogFont { height: -self.main.sized.ppem, ..self.lf };
             let italic = self.lf.italic != 0;
-            let first = self.first.as_ref().map(|first| &first.family);
+            let first = self.first.as_ref().map(|first| (first.family, first.like));
             first
                 .into_iter()
-                .chain(FALLBACK)
-                .filter_map(|family| member(family, weight_of(&self.lf), italic))
-                .filter_map(|i| pick(i, &lf))
+                .chain(FALLBACK.iter().map(|family| (*family, None)))
+                .filter_map(|(family, like)| pick(member(family, weight_of(&self.lf), italic)?, &lf, like))
                 .collect()
         })
     }
@@ -1053,7 +1106,13 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
     // 别的几样照真 Windows 的 Window/text_metrics_system；要多大都是这个字号（Window/text_faces）
     // 库存的 SYSTEM_FONT 带着 lfWidth 7，点阵字体不照它横着拉
     let sized_as = if system { LogFont { height: 16, width: 0, weight: font::FW_BOLD, ..*lf } } else { *lf };
-    let mut main = pick(i, &sized_as)?;
+    let plain = name.trim_start_matches('@');
+    // 真装了这个字体的照它自己；Mac 上有、只是老一版的（Tahoma）只有行高照新的，程序自己带来的不改
+    let instead = matches!(substitute(plain), Some((_, _, Font(..)))) && !exists(plain);
+    let asked_like = if instead { plain.to_string() } else { family(i) };
+    let like = standin::measures(&asked_like, weight, italic);
+    let like = like.filter(|m| instead != m.same && (instead || matches!(at(i), Some(Of::Installed(_)))));
+    let mut main = pick(i, &sized_as, like)?;
     if system {
         main.sized.widest = 14;
         main.sized.last = 8482;
@@ -1064,10 +1123,11 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
     }
     let has = |family: &&'static str| member(family, weight, italic).is_some();
     let first = match name.as_str() {
-        SYMBOL if !exists(SYMBOL) => Some(First { family: ICONS_FAMILY, is: is_symbol_icon }),
+        SYMBOL if !exists(SYMBOL) => Some(First { family: ICONS_FAMILY, like: None, is: is_symbol_icon }),
         EMOJI_ASKED if !exists(EMOJI_ASKED) => {
             let letters = substitute("Segoe UI").and_then(|(_, families, _)| families.iter().copied().find(has));
-            letters.map(|family| First { family, is: is_letter })
+            let like = standin::measures("Segoe UI", weight, italic);
+            letters.map(|family| First { family, like, is: is_letter })
         }
         _ => None,
     };
@@ -1670,10 +1730,8 @@ mod tests {
                 ppem: picked.sized.ppem,
                 slant: false,
                 bold: false,
-                stretch: 1.0,
-                shift: 0.0,
                 pictures: picked.pictures,
-                glyphs: &[(glyph, 0)],
+                glyphs: &[glyphs::Placed { glyph, at: 0, way: (1.0, 0.0) }],
             };
             let ascent = chosen.sized().ascent;
             let mask = glyphs::draw(&[run], ascent, &glyphs::reach(32, wide, 43), true).unwrap();

@@ -37,6 +37,9 @@ pub(crate) mod threads {
     pub(crate) fn held(_: u64) -> Option<Arc<Thread>> {
         None
     }
+    pub(crate) fn progman() -> Option<Arc<Thread>> {
+        None
+    }
     pub(crate) fn open(_: u32, _: u64) -> Option<Arc<Thread>> {
         None
     }

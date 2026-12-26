@@ -46,11 +46,13 @@ pub struct MacFile {
     /// 管道的一端：读写都归它（[`crate::pipes::End`]，ADR 0173）
     pipe: Option<std::sync::Arc<crate::pipes::End>>,
     /// 管道的根（`\??\pipe\`）：只能在上面等有空的实例
-    pipe_root: bool,
+    pipe_root: Option<PipeRoot>,
     /// 套接字（`\Device\Afd`）：收发都归它
     socket: Option<std::sync::Arc<crate::net::Socket>>,
     /// 设备 `\\.\Nsi`：等着网卡、地址变的（[`crate::adapters`]）
     changes: Option<std::sync::Arc<crate::adapters::Changes>>,
+    /// 设备 `\\.\KeainieParked`：挂着等我们自己的 dll 来做完的（[`crate::parked`]）
+    parked: Option<std::sync::Arc<crate::parked::Parked>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -293,6 +295,9 @@ impl Drop for MacFile {
         }
         if let Some(changes) = &self.changes {
             changes.close();
+        }
+        if let Some(parked) = &self.parked {
+            parked.cancel(|_| true);
         }
         if let Some(end) = &self.pipe {
             end.close();
@@ -618,9 +623,10 @@ fn wrap_with(
             apart,
             regular,
             pipe,
-            pipe_root: false,
+            pipe_root: None,
             socket: None,
             changes: None,
+            parked: None,
             root,
             guarded,
             hides_links,
@@ -2038,11 +2044,35 @@ pub fn open_network(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     Ok(File::new(mac, Kind::Stream(Stream::Network)))
 }
 
-/// 管道的根（`\??\pipe\`）：WaitNamedPipe 打开它，在上面等
-pub fn open_pipe_root(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+/// 设备 `\\.\KeainieParked`（[`crate::parked`]）。只收控制码，读写不行，和上面那个一样
+pub fn open_parked(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     let mut mac = open_nul(how)?.into_storage();
-    mac.pipe_root = true;
-    Ok(File::new(mac, Kind::Stream(Stream::Null)))
+    mac.parked = Some(Default::default());
+    Ok(File::new(mac, Kind::Stream(Stream::Network)))
+}
+
+/// 放管道的那个设备打开的是它自己，还是它里面的根（`base_nt::dos::Target` 的 PipeDevice、PipeRoot）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PipeRoot {
+    Device,
+    Root,
+}
+
+impl PipeRoot {
+    /// 对象名（piperoot.c 的 `device_object`、`root_object`）
+    pub fn name(self) -> &'static str {
+        match self {
+            PipeRoot::Device => r"\Device\NamedPipe",
+            PipeRoot::Root => r"\Device\NamedPipe\",
+        }
+    }
+}
+
+/// 管道的根（`\??\pipe\`）：WaitNamedPipe 打开它，在上面等；照它写名字建管道、开另一头。种类和管道一样（`root_device`）
+pub fn open_pipe_root(how: base_nt::file::Open, which: PipeRoot) -> Result<File<MacFile>, Status> {
+    let mut mac = open_nul(how)?.into_storage();
+    mac.pipe_root = Some(which);
+    Ok(File::new(mac, Kind::Stream(Stream::Pipe)))
 }
 
 /// Mac 打不开：没权限是 C0000022，刚被删了是 C0000034。找到以后路上被人换成了链接的（[`nolinks`]），当那条路没有了。别的没问过
@@ -2726,6 +2756,11 @@ impl MacFile {
         self.changes.as_ref()
     }
 
+    /// 是 `\\.\KeainieParked` 的话
+    pub(crate) fn parked(&self) -> Option<&std::sync::Arc<crate::parked::Parked>> {
+        self.parked.as_ref()
+    }
+
     pub(crate) fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
@@ -2785,8 +2820,8 @@ impl MacFile {
         self.pipe.as_ref()
     }
 
-    /// 是不是管道的根
-    pub(crate) fn is_pipe_root(&self) -> bool {
+    /// 是放管道的那个设备、它里面的根的话，是哪个
+    pub(crate) fn pipe_root(&self) -> Option<PipeRoot> {
         self.pipe_root
     }
 }
@@ -2924,7 +2959,7 @@ impl Storage for MacFile {
             return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
         }
         // Adapters/device_size_*
-        if self.changes.is_some() {
+        if self.changes.is_some() || self.parked.is_some() {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
         let stat = self.stat()?;

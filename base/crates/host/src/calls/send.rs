@@ -606,6 +606,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Ok(1)
         } else {
+            if self.is_shell(hwnd) {
+                self.memory.write(params + 8, &1u64.to_le_bytes());
+                return self.sent_to_shell(a);
+            }
             let Some((full, owner)) = owner_of(hwnd) else {
                 self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
                 self.memory.write(params + 8, &0u64.to_le_bytes());

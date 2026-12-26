@@ -1,0 +1,89 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: Add D3DKMTSetProcessSchedulingPriorityClass() and its Get.
+
+OBS Studio 33 imports the first one, so it did not start. The class is kept for
+the program to read back: Metal has no such setting for a process.
+
+What Windows answers: tools/nt-answers/d3dkmt.c.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/gdi32/gdi32.spec
++++ b/dlls/gdi32/gdi32.spec
+@@ -121,6 +121,7 @@
+ @ stdcall D3DKMTEnumAdapters(ptr) win32u.NtGdiDdDDIEnumAdapters
+ @ stdcall D3DKMTEnumAdapters2(ptr) win32u.NtGdiDdDDIEnumAdapters2
+ @ stdcall D3DKMTEscape(ptr) win32u.NtGdiDdDDIEscape
++@ stdcall D3DKMTGetProcessSchedulingPriorityClass(long ptr)
+ @ stdcall D3DKMTOpenAdapterFromDeviceName(ptr) win32u.NtGdiDdDDIOpenAdapterFromDeviceName
+ @ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr)
+ @ stdcall D3DKMTOpenAdapterFromHdc(ptr) win32u.NtGdiDdDDIOpenAdapterFromHdc
+@@ -143,6 +144,7 @@
+ @ stdcall D3DKMTQueryVideoMemoryInfo(ptr) win32u.NtGdiDdDDIQueryVideoMemoryInfo
+ @ stdcall D3DKMTReleaseKeyedMutex(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex
+ @ stdcall D3DKMTReleaseKeyedMutex2(ptr) win32u.NtGdiDdDDIReleaseKeyedMutex2
++@ stdcall D3DKMTSetProcessSchedulingPriorityClass(long long)
+ @ stdcall D3DKMTSetQueuedLimit(ptr) win32u.NtGdiDdDDISetQueuedLimit
+ @ stdcall D3DKMTSetVidPnSourceOwner(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
+ @ stdcall D3DKMTShareObjects(long ptr ptr long ptr) win32u.NtGdiDdDDIShareObjects
+--- a/dlls/gdi32/objects.c
++++ b/dlls/gdi32/objects.c
+@@ -891,9 +891,58 @@
+ UINT WINAPI SetDIBColorTable( HDC hdc, UINT start, UINT count, const RGBQUAD *colors )
+ {
+     return NtGdiDoPalette( hdc, start, count, (void *)colors, NtGdiSetDIBColorTable, FALSE );
++}
++
++/* the priority the GPU scheduler gives a process: kept for the program to read back, there is no such scheduler here */
++static LONG gpu_priority_class = 2;  /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
++
++static NTSTATUS check_process_access( HANDLE process, ACCESS_MASK access )
++{
++    OBJECT_BASIC_INFORMATION info;
++    PROCESS_BASIC_INFORMATION basic;
++    NTSTATUS status;
++
++    if (process == GetCurrentProcess()) return STATUS_SUCCESS;
++    if ((status = NtQueryObject( process, ObjectBasicInformation, &info, sizeof(info), NULL ))) return status;
++    if ((info.GrantedAccess & access) != access) return STATUS_ACCESS_DENIED;
++    return NtQueryInformationProcess( process, ProcessBasicInformation, &basic, sizeof(basic), NULL );
+ }
+ 
+ /***********************************************************************
++ *           D3DKMTSetProcessSchedulingPriorityClass    (GDI32.@)
++ */
++NTSTATUS WINAPI D3DKMTSetProcessSchedulingPriorityClass( HANDLE process, LONG priority )
++{
++    NTSTATUS status;
++
++    TRACE( "(%p, %ld)\n", process, priority );
++
++    if (priority < 0 || priority > 5) return STATUS_INVALID_PARAMETER;
++    if ((status = check_process_access( process, PROCESS_SET_INFORMATION ))) return status;
++    if (process == GetCurrentProcess() || GetProcessId( process ) == GetCurrentProcessId())
++        InterlockedExchange( &gpu_priority_class, priority );
++    return STATUS_SUCCESS;
++}
++
++/***********************************************************************
++ *           D3DKMTGetProcessSchedulingPriorityClass    (GDI32.@)
++ */
++NTSTATUS WINAPI D3DKMTGetProcessSchedulingPriorityClass( HANDLE process, LONG *priority )
++{
++    NTSTATUS status;
++
++    TRACE( "(%p, %p)\n", process, priority );
++
++    if (!priority) return STATUS_INVALID_PARAMETER;
++    if ((status = check_process_access( process, PROCESS_QUERY_INFORMATION ))) return status;
++    if (process == GetCurrentProcess() || GetProcessId( process ) == GetCurrentProcessId())
++        *priority = gpu_priority_class;
++    else
++        *priority = 2;
++    return STATUS_SUCCESS;
++}
++
++/***********************************************************************
+  *           D3DKMTOpenAdapterFromGdiDisplayName    (GDI32.@)
+  */
+ NTSTATUS WINAPI D3DKMTOpenAdapterFromGdiDisplayName( D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *desc )

@@ -1,0 +1,200 @@
+空 GetPointerDevices 答 0 错误 57
+只问个数 GetPointerDevices 答 1 错误 dead
+个数 0
+要 GetPointerDevices 答 0 错误 3bc3
+个数 4
+0 号 GetPointerDevice 答 0 错误 57
+1 号 GetPointerDevice 答 0 错误 6
+-1 号 GetPointerDevice 答 0 错误 6
+鼠标 GetPointerDevice 答 0 错误 6
+键盘 GetPointerDevice 答 0 错误 6
+没地方放 GetPointerDevice 答 0 错误 57
+0 号 GetPointerDeviceProperties 答 0 错误 57
+个数 4
+1 号 GetPointerDeviceProperties 答 0 错误 6
+个数 4
+-1 号 GetPointerDeviceProperties 答 0 错误 6
+个数 4
+鼠标 GetPointerDeviceProperties 答 0 错误 6
+个数 4
+键盘 GetPointerDeviceProperties 答 0 错误 6
+个数 4
+没地方放 GetPointerDeviceProperties 答 0 错误 57
+0 号 GetPointerDeviceCursors 答 0 错误 57
+个数 4
+1 号 GetPointerDeviceCursors 答 0 错误 6
+个数 4
+-1 号 GetPointerDeviceCursors 答 0 错误 6
+个数 4
+鼠标 GetPointerDeviceCursors 答 0 错误 6
+个数 4
+键盘 GetPointerDeviceCursors 答 0 错误 6
+个数 4
+没地方放 GetPointerDeviceCursors 答 0 错误 57
+0 号 GetPointerDeviceRects 答 0 错误 57
+1 号 GetPointerDeviceRects 答 0 错误 57
+-1 号 GetPointerDeviceRects 答 1 错误 dead
+鼠标 GetPointerDeviceRects 答 1 错误 dead
+键盘 GetPointerDeviceRects 答 0 错误 57
+没地方放 GetPointerDeviceRects 答 0 错误 57
+指针 0 GetPointerInfo 答 0 错误 57
+指针 1 GetPointerInfo 答 0 错误 57
+指针 2 GetPointerInfo 答 0 错误 57
+指针 99 GetPointerInfo 答 0 错误 57
+没地方放 GetPointerInfo 答 0 错误 57
+指针 0 GetPointerPenInfo 答 0 错误 57
+指针 1 GetPointerPenInfo 答 0 错误 57
+指针 2 GetPointerPenInfo 答 0 错误 57
+指针 99 GetPointerPenInfo 答 0 错误 57
+没地方放 GetPointerPenInfo 答 0 错误 57
+指针 0 GetPointerTouchInfo 答 0 错误 57
+指针 1 GetPointerTouchInfo 答 0 错误 57
+指针 2 GetPointerTouchInfo 答 0 错误 57
+指针 99 GetPointerTouchInfo 答 0 错误 57
+没地方放 GetPointerTouchInfo 答 0 错误 57
+指针 0 GetPointerType 答 0 错误 57
+指针 1 GetPointerType 答 1 错误 dead
+指针 2 GetPointerType 答 0 错误 57
+指针 99 GetPointerType 答 0 错误 57
+没地方放 GetPointerType 答 0 错误 57
+指针 0 GetPointerCursorId 答 0 错误 57
+指针 1 GetPointerCursorId 答 0 错误 57
+指针 2 GetPointerCursorId 答 0 错误 57
+指针 99 GetPointerCursorId 答 0 错误 57
+没地方放 GetPointerCursorId 答 0 错误 57
+指针 1 GetPointerInfoHistory 答 0 错误 57
+个数 4
+指针 0 GetPointerInfoHistory 答 0 错误 57
+只问个数 GetPointerInfoHistory 答 0 错误 57
+个数 0
+没地方放个数 GetPointerInfoHistory 答 0 错误 57
+指针 1 GetPointerPenInfoHistory 答 0 错误 57
+个数 4
+指针 0 GetPointerPenInfoHistory 答 0 错误 57
+只问个数 GetPointerPenInfoHistory 答 0 错误 57
+个数 0
+没地方放个数 GetPointerPenInfoHistory 答 0 错误 57
+指针 1 GetPointerTouchInfoHistory 答 0 错误 57
+个数 4
+指针 0 GetPointerTouchInfoHistory 答 0 错误 57
+只问个数 GetPointerTouchInfoHistory 答 0 错误 57
+个数 0
+没地方放个数 GetPointerTouchInfoHistory 答 0 错误 57
+指针 1 GetPointerFrameInfo 答 0 错误 57
+个数 4
+指针 0 GetPointerFrameInfo 答 0 错误 57
+只问个数 GetPointerFrameInfo 答 0 错误 57
+个数 0
+没地方放个数 GetPointerFrameInfo 答 0 错误 57
+指针 1 GetPointerFramePenInfo 答 0 错误 57
+个数 4
+指针 0 GetPointerFramePenInfo 答 0 错误 57
+只问个数 GetPointerFramePenInfo 答 0 错误 57
+个数 0
+没地方放个数 GetPointerFramePenInfo 答 0 错误 57
+指针 1 GetPointerFrameTouchInfo 答 0 错误 57
+个数 4
+指针 0 GetPointerFrameTouchInfo 答 0 错误 57
+只问个数 GetPointerFrameTouchInfo 答 0 错误 57
+个数 0
+没地方放个数 GetPointerFrameTouchInfo 答 0 错误 57
+指针 1 GetPointerFrameInfoHistory 答 0 错误 57
+个数 4 4
+没地方放个数 GetPointerFrameInfoHistory 答 0 错误 57
+指针 1 GetPointerFramePenInfoHistory 答 0 错误 57
+个数 4 4
+没地方放个数 GetPointerFramePenInfoHistory 答 0 错误 57
+指针 1 GetPointerFrameTouchInfoHistory 答 0 错误 57
+个数 4 4
+没地方放个数 GetPointerFrameTouchInfoHistory 答 0 错误 57
+指针 1 SkipPointerFrameMessages 答 0 错误 5
+指针 0 SkipPointerFrameMessages 答 0 错误 57
+指针 1 GetPointerInputTransform 答 0 错误 57
+指针 1 GetRawPointerDeviceData 答 0 错误 57
+自己的 RegisterPointerInputTarget 答 0 错误 5
+鼠标 RegisterPointerInputTarget 答 0 错误 5
+空窗口 RegisterPointerInputTarget 答 0 错误 578
+自己的 UnregisterPointerInputTarget 答 0 错误 5
+自己的 RegisterPointerInputTargetEx 答 0 错误 32
+自己的 UnregisterPointerInputTargetEx 答 0 错误 32
+消息在哪 GetUnpredictedMessagePos 答 0 错误 dead
+和 GetMessagePos 一样 1
+碰得到 EvaluateProximityToPolygon 答 1 错误 dead
+分 0 点 50 50
+碰不到 EvaluateProximityToPolygon 答 1 错误 dead
+分 ffe
+没有点 EvaluateProximityToPolygon 答 0 错误 a0
+不成的个数 InitializeTouchInjection 答 0 错误 57
+太多 InitializeTouchInjection 答 0 错误 57
+不成的样子 InitializeTouchInjection 答 0 错误 57
+没准备 InjectTouchInput 答 0 错误 5
+空的 DestroySyntheticPointerDevice 答 0 错误 6
+空的 InjectSyntheticPointerInput 答 0 错误 6
+设 SetDialogControlDpiChangeBehavior 答 1 错误 dead
+问 GetDialogControlDpiChangeBehavior 答 1 错误 dead
+设不认的 SetDialogControlDpiChangeBehavior 答 1 错误 dead
+空窗口 SetDialogControlDpiChangeBehavior 答 0 错误 578
+空窗口 GetDialogControlDpiChangeBehavior 答 0 错误 578
+不是对话框 SetDialogDpiChangeBehavior 答 0 错误 58c
+问 GetDialogDpiChangeBehavior 答 0 错误 58c
+空窗口 SetDialogDpiChangeBehavior 答 0 错误 578
+空窗口 GetDialogDpiChangeBehavior 答 0 错误 578
+没设过 GetWindowFeedbackSetting 答 0 错误 dead
+值 0 4
+设 SetWindowFeedbackSetting 答 1 错误 dead
+设过 GetWindowFeedbackSetting 答 1 错误 dead
+值 0 4
+子窗口不带上级 GetWindowFeedbackSetting 答 0 错误 dead
+子窗口带上级 GetWindowFeedbackSetting 答 1 错误 dead
+值 0
+不认的种类 SetWindowFeedbackSetting 答 0 错误 57
+不认的种类 SetWindowFeedbackSetting 答 1 错误 dead
+有标志 SetWindowFeedbackSetting 答 0 错误 57
+大小不对 SetWindowFeedbackSetting 答 0 错误 57
+空窗口 SetWindowFeedbackSetting 答 0 错误 578
+撤掉 SetWindowFeedbackSetting 答 1 错误 dead
+撤掉以后 GetWindowFeedbackSetting 答 0 错误 dead
+自己 IsImmersiveProcess 答 0 错误 dead
+空的 IsImmersiveProcess 答 0 错误 57
+要 SetProcessRestrictionExemption 答 1 错误 dead
+不要 SetProcessRestrictionExemption 答 1 错误 dead
+没说过 ShutdownBlockReasonQuery 答 0 错误 57
+长 32
+说过 ShutdownBlockReasonQuery 答 1 错误 dead
+长 7 saving
+放不下 ShutdownBlockReasonQuery 答 1 错误 dead
+长 7
+只问多长 ShutdownBlockReasonQuery 答 1 错误 dead
+长 7
+照自己 InheritWindowMonitor 答 1 错误 dead
+照空的 InheritWindowMonitor 答 1 错误 dead
+空窗口 InheritWindowMonitor 答 0 错误 578
+左上 CalculatePopupWindowPosition 答 1 错误 dead
+左上 在 200 200 250 240
+居中 CalculatePopupWindowPosition 答 1 错误 dead
+居中 在 175 180 225 220
+右下 CalculatePopupWindowPosition 答 1 错误 dead
+右下 在 150 160 200 200
+出左上角 CalculatePopupWindowPosition 答 1 错误 dead
+出左上角 在 0 0 50 40
+躲开 竖 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 竖 在 200 220 250 260
+躲开 横 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 横 在 260 200 310 240
+躲开 往上 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 往上 在 200 140 250 180
+躲开 往左 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 往左 在 130 200 180 240
+躲得开的 CalculatePopupWindowPosition 答 1 错误 dead
+躲得开的 在 200 230 250 270
+躲开 顶上没地方 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 顶上没地方 在 20 30 70 70
+躲开 左边没地方 CalculatePopupWindowPosition 答 1 错误 dead
+躲开 左边没地方 在 40 20 90 60
+出负的 CalculatePopupWindowPosition 答 1 错误 dead
+出负的 在 0 0 50 40
+工作区 CalculatePopupWindowPosition 答 1 错误 dead
+工作区 在 200 200 250 240
+不认的标志 CalculatePopupWindowPosition 答 0 错误 3ec
+不认的标志 在 -1 -1 -1 -1
+没地方放 CalculatePopupWindowPosition 答 0 错误 57

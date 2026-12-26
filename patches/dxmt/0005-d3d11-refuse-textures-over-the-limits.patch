@@ -1,0 +1,69 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11: refuse textures over the limits.
+
+libplacebo (mpv and others) asks at startup for 2D textures of twice the size,
+again and again, to find how large they may be. Metal ends the process at 32768:
+"MTLTextureDescriptor has width (32768) greater than the maximum allowed size of
+16384". Windows answers E_INVALIDARG, also for too many mip levels, a cube that
+is not square or not six layers, no description at all, and an immutable texture
+without contents. With no place for the texture it checks the description and
+answers S_FALSE, as documented; DXMT wrote through the null pointer
+(tools/nt-answers/texlimit.c).
+
+License: LGPL-2.1-or-later, the same as DXMT.
+---
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -143,6 +143,9 @@
+   CreateTexture2D(const D3D11_TEXTURE2D_DESC *pDesc,
+                   const D3D11_SUBRESOURCE_DATA *pInitialData,
+                   ID3D11Texture2D **ppTexture2D) override {
++    if (!pDesc)
++      return E_INVALIDARG;
++
+     D3D11_TEXTURE2D_DESC1 desc1;
+     UpgradeResourceDescription(pDesc, desc1);
+     return CreateTexture2D1(&desc1, pInitialData,
+@@ -153,6 +156,9 @@
+   CreateTexture3D(const D3D11_TEXTURE3D_DESC *pDesc,
+                   const D3D11_SUBRESOURCE_DATA *pInitialData,
+                   ID3D11Texture3D **ppTexture3D) override {
++    if (!pDesc)
++      return E_INVALIDARG;
++
+     D3D11_TEXTURE3D_DESC1 desc1;
+     UpgradeResourceDescription(pDesc, desc1);
+     return CreateTexture3D1(&desc1, pInitialData,
+--- a/src/d3d11/d3d11_resource_helper.cpp
++++ b/src/d3d11/d3d11_resource_helper.cpp
+@@ -306,6 +306,17 @@
+   if (Width == 0 || Height == 0 || Depth == 0 || ArraySize == 0 || SampleCount == 0)
+     return E_INVALIDARG;
+ 
++  // Programs ask for textures that are too large to find the limit (libplacebo does), and Metal ends the process.
++  UINT Limit = Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION
++                                                               : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
++  UINT Largest = std::max(std::max(Width, Height), Depth);
++  if (Largest > Limit || ArraySize > D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)
++    return E_INVALIDARG;
++  if (MipLevels > 1 && (Largest >> (std::min(MipLevels, 32u) - 1)) == 0)
++    return E_INVALIDARG;
++  if ((MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) && (Width != Height || ArraySize % 6))
++    return E_INVALIDARG;
++
+   MTL_DXGI_FORMAT_DESC metal_format;
+   if (FAILED(MTLQueryDXGIFormat(pDevice->GetMTLDevice(), Format, metal_format))) {
+     ERR("CreateMTLTextureDescriptorInternal: creating a texture of invalid "
+--- a/src/d3d11/d3d11_texture_device.cpp
++++ b/src/d3d11/d3d11_texture_device.cpp
+@@ -364,6 +364,10 @@
+   if (FAILED(CreateMTLTextureDescriptor(pDevice, pDesc, &finalDesc, &info))) {
+     return E_INVALIDARG;
+   }
++  if (finalDesc.Usage == D3D11_USAGE_IMMUTABLE && !pInitialData)
++    return E_INVALIDARG;
++  if (!ppTexture) // only the description is checked
++    return S_FALSE;
+   bool single_subresource = info.mipmap_level_count == 1 && info.array_length == 1 &&
+                             !(finalDesc.MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE);
+   auto texture = Rc<Texture>(new Texture(info, pDevice->GetMTLDevice()));

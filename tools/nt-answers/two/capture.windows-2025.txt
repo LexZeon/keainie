@@ -1,0 +1,13 @@
+his left               blt 2010c8 with 2010c8 pixel 2010c8 whole 2010c8
+his right              blt 28b408 with 28b408 pixel 28b408 whole 28b408
+beside him             blt f0f0f0 with f0f0f0 pixel f0f0f0 whole f0f0f0
+faint over his left    blt 8d0864 with 8d0864 pixel 8d0864 whole 8d0864
+faint over his right   blt 915a04 with 915a04 pixel 915a04 whole 915a04
+faint over mine        blt f57878 with f57878 pixel f57878 whole f57878
+mine over his          blt 402010 with 402010 pixel 402010 whole 402010
+his beside mine        blt 2010c8 with 2010c8 pixel 2010c8 whole 2010c8
+he moved: above        blt f0f0f0 with f0f0f0 pixel f0f0f0 whole f0f0f0
+he moved: in           blt 8d0864 with 8d0864 pixel 8d0864 whole 8d0864
+he hid                 blt f0f0f0 with f0f0f0 pixel f0f0f0 whole f0f0f0
+faint alone            blt f57878 with f57878 pixel f57878 whole f57878
+gone 0 0

@@ -1,0 +1,38 @@
+manager 00000000
+reset 00000000
+filter 00000000
+streams 00000000 1 pins 1
+set 0: 80070057 now 1 pins 1
+set 1: 00000000 now 1 pins 1
+set 3: 00000000 now 3 pins 3
+set 4: 80040227 now 3 pins 3
+set 16: 00000000 now 16 pins 16
+set 17: 80070057 now 16 pins 16
+set 1: 00000000 now 1 pins 1
+set 2: 80040227 now 1 pins 1
+null 80004003
+pin EVR Input0 id EVR Input0 dir 0
+pin EVR Input1 id EVR Input1 dir 0
+pin EVR Input2 id EVR Input2 dir 0
+renderer 00000000 1
+same way 00000000 same 1
+mixer before 80004002 0
+initialize 0
+  which device
+  asked render manager
+initialized c00d36ba
+initialize 1
+  which device
+  asked render manager
+initialized 00000000
+again
+  stop
+default 00000000
+  which device
+  asked render manager
+mine 00000000
+  asked render other
+display 80004002 0
+mixer 80004002 0
+mixer control 00000000 1
+streams after 80040227

@@ -189,6 +189,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return None;
         }
         let right = |owner: u32| process == 0 || process == u64::from(owner);
+        if id == u64::from(crate::progman::THREAD) {
+            return right(crate::progman::process()).then(crate::peer::threads::progman).flatten();
+        }
         if let Some(thread) = crate::peer::threads::held(id) {
             return right(thread.process()).then_some(thread);
         }

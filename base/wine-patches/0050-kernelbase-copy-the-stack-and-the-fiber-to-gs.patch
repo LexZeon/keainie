@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Copy the stack and the fiber to gs when switching fibers.
+
+Programs read some fields of the TEB straight from gs: MSVC's stack probe
+loads gs:0x10, GetCurrentFiber() is an intrinsic that loads gs:0x20, and the
+Cygwin runtime finds its thread data below gs:0x08. macOS keeps its own thread
+data at gs, so what the program finds there is a copy that is made at the end
+of every system call. ConvertThreadToFiberEx(), SwitchToFiber() and
+ConvertFiberToThread() change the fields in the TEB without making a system
+call, so the copy went stale. Write it here as well.
+
+What Windows Server 2025 answers: tools/nt-answers/ownstack.c.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -1028,7 +1028,22 @@
+     FIXME( "not implemented\n" );
+     DbgBreakPoint();
+ }
++#endif
++
++/* Programs also read these three fields straight from gs: GetCurrentFiber() is an intrinsic that loads gs:0x20.
++ * On macOS gs points at the system's own thread data, so what is there is a copy, taken from the TEB at the end of
++ * every system call. Nothing below makes one, so write the copy here as well. */
++static void copy_stack_and_fiber_to_gs(void)
++{
++#if defined(__x86_64__) && !defined(__arm64ec__)
++    const NT_TIB *tib = &NtCurrentTeb()->Tib;
++
++    __asm__ volatile( "movq %0,%%gs:0x08\n\t"
++                      "movq %1,%%gs:0x10\n\t"
++                      "movq %2,%%gs:0x20"
++                      : : "r" (tib->StackBase), "r" (tib->StackLimit), "r" (tib->FiberData) );
+ #endif
++}
+ 
+ /* call the fiber initial function once we have switched stack */
+ static void CDECL start_fiber(void)
+@@ -1156,6 +1171,7 @@
+     {
+         relocate_thread_actctx_stack( &NtCurrentTeb()->ActivationContextStack );
+         NtCurrentTeb()->Tib.FiberData = NULL;
++        copy_stack_and_fiber_to_gs();
+         HeapFree( GetProcessHeap(), 0, fiber );
+     }
+     return TRUE;
+@@ -1218,6 +1234,7 @@
+     fiber->fls_slots        = NtCurrentTeb()->FlsSlots;
+     relocate_thread_actctx_stack( &fiber->actctx.stack_space );
+     NtCurrentTeb()->Tib.FiberData = fiber;
++    copy_stack_and_fiber_to_gs();
+     return fiber;
+ }
+ 
+@@ -1274,6 +1291,7 @@
+     NtCurrentTeb()->DeallocationStack = new_fiber->stack_allocation;
+     NtCurrentTeb()->FlsSlots          = new_fiber->fls_slots;
+     NtCurrentTeb()->ActivationContextStackPointer = new_fiber->actctx.stack_ptr;
++    copy_stack_and_fiber_to_gs();
+     switch_fiber( &current_fiber->context, &new_fiber->context );
+ }
+ 

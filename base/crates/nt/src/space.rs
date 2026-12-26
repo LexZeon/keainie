@@ -1332,6 +1332,55 @@ impl<P: Pages> Space<P> {
         }
     }
 
+    /// 刚提交了 `new`：提交完成了一块照规矩摆的栈（文档「Thread Stack Size」：预留的最上面一段用着，下面是保护页，再下面只预留；
+    /// MSYS2 的运行时自己要的栈、自己写协程的）的话，趁还没人往下压，提交到离底 [`STACK_GROWS_BELOW`]、保护页挪到那下面，
+    /// 和底座给的栈一样——Rosetta 碰不起一串 push 撞上保护页。等换上去再做来不及：换上去以后可以一次系统调用都不叫。
+    ///
+    /// 差别和那里写的一样：程序问得到保护页低了；不是拿它当栈、自己接保护页异常的，要碰到更低的地方才接到
+    pub fn lay_stack(&self, new: &Range<u64>) {
+        let laid = || -> Option<()> {
+            let at = |at: u64| self.query(at).ok();
+            let first = at(new.start)?;
+            let (guard, used) = if first.protect & PAGE_GUARD != 0 {
+                (first, at(first.base + first.size)?)
+            } else {
+                // 先摆保护页、后提交上面的
+                (at(new.start.checked_sub(PAGE)?)?, first)
+            };
+            let bottom = used.allocation_base;
+            let lowest = bottom.checked_add(STACK_GROWS_BELOW).filter(|lowest| *lowest < guard.base)?;
+            let top = used.base + used.size;
+            let free = at(lowest)?;
+            // BaseAddress 是问的那一页，长度才说这一段到哪（文档「MEMORY_BASIC_INFORMATION」）
+            let as_made = (used.state, used.protect) == (MEM_COMMIT, PAGE_READWRITE)
+                && (guard.state, guard.protect) == (MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD)
+                && (free.state, free.allocation_base) == (MEM_RESERVE, bottom)
+                && at(top).is_none_or(|above| above.allocation_base != bottom);
+            // 保护页不止一页的（保底大的）从最下面那页算
+            let guard = free.base + free.size..used.base;
+            let whole =
+                at(guard.start).is_some_and(|it| it.protect & PAGE_GUARD != 0 && it.base + it.size == guard.end);
+            if !as_made || !whole {
+                return None;
+            }
+            self.allocate(lowest, 0, guard.start - lowest, MEM_COMMIT, PAGE_READWRITE).ok()?;
+            self.allocate(lowest - PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).ok()?;
+            self.protect(guard.start, guard.end - guard.start, PAGE_READWRITE).ok()?;
+            Some(())
+        };
+        laid();
+    }
+
+    /// `top` 下面是不是 [`Space::lay_stack`] 往下提交过的栈：是的话答提交到哪，程序自己写的 StackLimit 不会这么低
+    pub fn laid_limit(&self, top: u64) -> Option<u64> {
+        let bottom = self.query(top.checked_sub(PAGE)?).ok()?.allocation_base;
+        let lowest = bottom.checked_add(STACK_GROWS_BELOW).filter(|lowest| *lowest < top)?;
+        let used = self.query(lowest).ok()?;
+        let laid = (used.state, used.protect) == (MEM_COMMIT, PAGE_READWRITE) && used.base + used.size >= top;
+        let guard = self.query(lowest - PAGE).ok()?;
+        (laid && guard.protect & PAGE_GUARD != 0).then_some(lowest)
+    }
+
     /// 整块提交着的小栈（预留从 `bottom` 起）摆回平常的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
     ///
     /// 照真 Windows 预留 64 KB、提交得多的几档（答案 `small_stack_*`）：保护页离底至少两页才摆，碰到照样收到 STATUS_STACK_OVERFLOW
@@ -3387,6 +3436,52 @@ mod tests {
             assert_eq!(s.query(mine).unwrap().protect, PAGE_READWRITE);
             s.consistent();
         }
+    }
+
+    /// 程序自己摆的栈：摆完就提交到离底 64 KB，保护页在它下面，还能照常一页页长；先摆保护页的、保护页有几页的也一样；
+    /// 小的、不在最上面的、下面没有预留的不动
+    #[test]
+    fn a_stack_the_program_lays_is_grown_ahead() {
+        let s = space(0x1000);
+        let size = 0x4_0000;
+        let commit = |at: u64, pages: u64, protect: u32| {
+            let new = s.allocate(at, 0, pages * PAGE, MEM_COMMIT, protect).unwrap();
+            s.lay_stack(&new);
+        };
+        const GUARD: u32 = PAGE_READWRITE | PAGE_GUARD;
+        for (guards, guard_first) in [(1, false), (3, false), (1, true), (3, true)] {
+            let bottom = s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+            let (top, lowest) = (bottom + size, bottom + STACK_GROWS_BELOW);
+            let (used, guard) = ((top - 2 * PAGE, 2, PAGE_READWRITE), (top - (2 + guards) * PAGE, guards, GUARD));
+            let [one, two] = if guard_first { [guard, used] } else { [used, guard] };
+            commit(one.0, one.1, one.2);
+            assert_eq!(s.laid_limit(top), None, "还差一半");
+            commit(two.0, two.1, two.2);
+            assert_eq!(s.laid_limit(top), Some(lowest), "{guards} {guard_first}");
+            let used = s.query(lowest).unwrap();
+            assert_eq!((used.state, used.size, used.protect), (MEM_COMMIT, top - lowest, PAGE_READWRITE));
+            let guard = s.query(lowest - PAGE).unwrap();
+            assert_eq!((guard.state, guard.protect, guard.size), (MEM_COMMIT, GUARD, PAGE));
+            assert_eq!(s.query(bottom).unwrap().state, MEM_RESERVE);
+            assert_eq!(s.fault(lowest - 8, true), Fault::Guard);
+            assert_eq!(s.grow_stack(lowest - 8, 2 * PAGE), Ok(Growth::Grew(lowest - PAGE)));
+        }
+        // 上面还空着一页的不是栈
+        let bottom = s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        let top = bottom + size - PAGE;
+        commit(top - PAGE, 1, PAGE_READWRITE);
+        commit(top - 2 * PAGE, 1, GUARD);
+        assert_eq!(s.query(top - 3 * PAGE).unwrap().state, MEM_RESERVE);
+        // 小的照原样
+        let small = s.allocate(0, 0, STACK_GROWS_BELOW, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        commit(small.end - PAGE, 1, PAGE_READWRITE);
+        commit(small.end - 2 * PAGE, 1, GUARD);
+        assert_eq!(s.query(small.start).unwrap().size, STACK_GROWS_BELOW - 2 * PAGE);
+        // 保护页就在底上（RtlCreateUserStack 那样）
+        let full = s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        commit(full.start, 1, GUARD);
+        commit(full.start + PAGE, size / PAGE - 1, PAGE_READWRITE);
+        assert_eq!(s.query(full.start).unwrap().protect, GUARD);
     }
 
     /// 线程的栈一页一页往下长（答案 start_stack_grow、start_stack_guard、start_stack_bottom），长到底就是栈用完了。
