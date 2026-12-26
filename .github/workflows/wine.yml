@@ -6,6 +6,11 @@ name: wine
 
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: 编给底座（base/）借用的那一份：再打上 base/wine-patches
+        type: boolean
+        default: false
   push:
     tags: ["wine-cx*"]
 
@@ -16,6 +21,7 @@ env:
   # 依赖库的来源：钉死的 Gcenx 构建（社区维护的 x86_64 上游 Wine；和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
   DEPS_URL: https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz
   DEPS_SHA256: b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388
+  KEAINIE_BASE: ${{ inputs.base && '1' || '' }}
 
 jobs:
   build:
@@ -73,6 +79,10 @@ jobs:
           mkdir -p "$doc/patches"
           cp "$work/src/wine/COPYING.LIB" "$work/src/wine/LICENSE" "$work/src/wine/AUTHORS" "$doc/"
           cp "$GITHUB_WORKSPACE"/patches/wine/*.patch "$GITHUB_WORKSPACE/patches/wine/README.md" "$doc/patches/"
+          if [ -n "$KEAINIE_BASE" ]; then
+            mkdir -p "$doc/base-patches"
+            cp "$GITHUB_WORKSPACE"/base/wine-patches/*.patch "$doc/base-patches/"
+          fi
           eval "$(grep -E '^CX_(VERSION|SHA256|URL)=' "$GITHUB_WORKSPACE/scripts/build-wine.sh")"
           {
             echo "Keainie Wine：从 CodeWeavers 公开的 CrossOver LGPL 源码构建，加上 patches/ 里的补丁。"
@@ -84,7 +94,7 @@ jobs:
           } > "$doc/SOURCE.txt"
           case "$GITHUB_REF" in
             refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
-            *) asset="$name-dev" ;;
+            *) asset="$name${KEAINIE_BASE:+-base}-dev" ;;
           esac
           tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
           # 对应源码：构建时用的 CrossOver 源码包，和运行时放在一起上传
