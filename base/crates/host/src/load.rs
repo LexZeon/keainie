@@ -84,6 +84,7 @@ impl Head {
     }
 
     /// `path` 的 CLR 头（.NET 程序才有）。它可以在文件的任何地方，不一定在读进来的这一段里
+    #[cfg(target_arch = "x86_64")]
     pub(crate) fn clr(&self, path: &Path) -> Option<base_pe::Clr> {
         use std::os::unix::fs::FileExt;
         let place = self.image().ok()?.clr_header()?;

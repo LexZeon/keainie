@@ -23,6 +23,8 @@ pub mod count;
 pub mod dirty;
 pub mod display;
 mod dosdevices;
+// 同 side_by_side：只有在 ntdll.dll 里跑时摆
+#[cfg(target_arch = "x86_64")]
 mod dotnet;
 mod engine;
 pub mod files;

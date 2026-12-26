@@ -78,6 +78,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 启动参数摆好以后：这个程序有没有控制台，写进那一格
+    #[cfg(target_arch = "x86_64")]
     pub(crate) fn start_console(&self, start: console::Start) -> Result<(), Status> {
         HIDDEN.store(start == console::Start::Hidden, Ordering::Relaxed);
         if start == console::Start::None {
