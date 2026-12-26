@@ -1735,6 +1735,20 @@ pub fn open_nul(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     wrap(file.into(), how.keeps_position).map_err(mac_error)
 }
 
+/// 照名字开的控制台（`CONIN$` 这些）：有终端的就是终端，标准句柄换成了文件、管道也找得到（`man 4 tty` 的 /dev/tty）。
+/// 没有终端（App 开的）、`hidden` 的是一个看不见的控制台：写什么都收，没有人按键
+pub fn open_console(
+    how: base_nt::file::Open,
+    end: base_nt::console::End,
+    hidden: bool,
+) -> Result<File<MacFile>, Status> {
+    let open = |path: &str| std::fs::OpenOptions::new().read(true).write(true).open(path);
+    let terminal = if hidden { None } else { open("/dev/tty").ok() };
+    let file = terminal.map_or_else(|| open("/dev/null"), Ok).map_err(mac_error)?;
+    let mac = wrap(file.into(), how.keeps_position).map_err(mac_error)?.into_storage();
+    Ok(File::new(mac, Kind::Stream(Stream::Console(end))))
+}
+
 /// 打开 `\Device\Afd`：还没建套接字，先占一个 fd（[`crate::net::placeholder`]）
 pub fn open_socket() -> Result<File<MacFile>, Status> {
     let fd = crate::net::placeholder()?;
@@ -2136,6 +2150,8 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     let write = if file.is_disk() { write } else { write & !FILE_APPEND_DATA };
     let read = base_nt::file::file_access(0x8000_0000);
     let access = match mode {
+        // 控制台的两端都又能读又能写：问模式要读、设模式要写（文档「GetConsoleMode」「SetConsoleMode」）
+        _ if matches!(file.kind(), Kind::Stream(Stream::Console(_))) => read | write,
         libc::O_RDONLY => read,
         libc::O_WRONLY => write,
         _ => read | write,

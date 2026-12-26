@@ -229,6 +229,7 @@ mod vmem;
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod parameters {
     pub const FLAGS: u64 = 0x08;
+    pub const CONSOLE: u64 = base_nt::console::PARAMETER;
     pub const STANDARD_INPUT: u64 = 0x20;
     pub const STANDARD_OUTPUT: u64 = 0x28;
     pub const STANDARD_ERROR: u64 = 0x30;
@@ -3176,6 +3177,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = self.name_of_a_file(a.get(2))?;
             let file = match self.target_named(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
+                base_nt::dos::Target::Console(named) => self.open_console(named, how)?,
                 base_nt::dos::Target::Socket => crate::files::open_socket()?,
                 base_nt::dos::Target::Network => crate::files::open_network(how)?,
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
@@ -3274,6 +3276,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match self.target_named(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
+                // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
+                base_nt::dos::Target::Console(named) => (self.open_console(named, how.open)?, file::FILE_CREATED),
                 base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
                 base_nt::dos::Target::Network => (crate::files::open_network(how.open)?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
@@ -3360,6 +3364,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::PipeRoot => return Err(Status::OBJECT_NAME_INVALID),
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul
+                | base_nt::dos::Target::Console(_)
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
                 | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
@@ -3394,8 +3399,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let found = match self.target_named(&self.name_of_a_file(a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
-                // 管道、网络的两个设备答什么还没问过
+                // 管道、控制台、网络的两个设备答什么还没问过
                 base_nt::dos::Target::Pipe(_)
+                | base_nt::dos::Target::Console(_)
                 | base_nt::dos::Target::PipeRoot
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network => return Err(Status::NOT_IMPLEMENTED),
@@ -9951,6 +9957,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             desktop: self.place.for_child(Self::thread_id(), &text(DESKTOP)?),
             startup,
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
+            console: u64_at(CONSOLE),
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),

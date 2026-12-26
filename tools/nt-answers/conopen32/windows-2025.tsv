@@ -1,0 +1,110 @@
+ConOpen/new/conout	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conin	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/conout_lower	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conin_mixed	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/conout_read	ok err=0 type=2 mode=1 input=0 buffer=1 write=0
+ConOpen/new/conout_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/conout_write_share_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/conout_no_access	ok err=0 type=2 mode=0 input=0 buffer=0 write=0
+ConOpen/new/conout_no_share	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_no_share_again	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conin_read	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/conin_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=0
+ConOpen/new/conout_create_new	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_create_always	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_open_always	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_truncate	fail err=1 status=c0000010
+ConOpen/new/conout_overlapped	ok err=0 type=2 mode=1 input=0 buffer=1 write=0
+ConOpen/new/conout_backup	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/con_read	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/con_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/con_both	fail err=87 status=c000000d
+ConOpen/new/con_none	fail err=87 status=c000000d
+ConOpen/new/con_lower_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/con_colon	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/conout_colon	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_space	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/conout_dot	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/device_conout	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/device_conin	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/device_con_write	ok err=0 type=2 mode=0 input=0 buffer=0 write=1
+ConOpen/new/device_con_read	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/new/question_conout	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/new/dot_conout	fail err=2 status=c0000034
+ConOpen/new/folder_conout	fail err=2 status=c0000034
+ConOpen/new/folder_con_write	fail err=2 status=c0000034
+ConOpen/new/conout_below	fail err=3 status=c000003a
+ConOpen/new/attributes_conout	20 err=0
+ConOpen/new/attributes_conin	20 err=0
+ConOpen/new/attributes_con	20 err=0
+ConOpen/new/mode_is_shared	1 1
+ConOpen/new/mode_of_write_only	0 err=5
+ConOpen/new/set_mode_of_read_only	0 err=5
+ConOpen/new/write_of_read_only	0 err=5
+ConOpen/new/write_file	1 n=3 err=0
+ConOpen/new/write_console_a	1 n=3 err=0
+ConOpen/new/native_0	0 information=2
+ConOpen/new/native_1	0 information=2
+ConOpen/new/native_2	0 information=2
+ConOpen/new/native_3	0 information=2
+ConOpen/new/native_4	0 information=2
+ConOpen/new/native_5	0 information=2
+ConOpen/new/write_file_to_input	0 n=0 err=6
+ConOpen/new/write_nothing_to_input	0 n=0 err=6
+ConOpen/new/write_console_a_to_input	0 n=57005 err=6
+ConOpen/new/colour_at_first	7
+ConOpen/new/colour_4a	1 err=0 now=4a
+ConOpen/new/colour_7	1 err=0 now=7
+ConOpen/new/colour_100	1 err=0 now=0
+ConOpen/new/colour_c007	1 err=0 now=c007
+ConOpen/new/colour_ffff	0 err=87 now=c007
+ConOpen/new/colour_of_read_only	0 err=5
+ConOpen/new/colour_of_input	0 err=6
+ConOpen/new/conout_after_free	fail err=6 status=c0000008
+ConOpen/new/conin_after_free	fail err=6 status=c0000008
+ConOpen/new/con_after_free	fail err=6 status=c0000008
+ConOpen/new/exit	7
+ConOpen/no_window/conout	ok err=0 type=2 mode=1 input=0 buffer=1 write=1
+ConOpen/no_window/conin	ok err=0 type=2 mode=1 input=1 buffer=0 write=0
+ConOpen/no_window/exit	7
+ConOpen/none/conout	fail err=6 status=c0000008
+ConOpen/none/conin	fail err=6 status=c0000008
+ConOpen/none/conout_lower	fail err=6 status=c0000008
+ConOpen/none/conin_mixed	fail err=6 status=c0000008
+ConOpen/none/conout_read	fail err=6 status=c0000008
+ConOpen/none/conout_write	fail err=6 status=c0000008
+ConOpen/none/conout_write_share_write	fail err=6 status=c0000008
+ConOpen/none/conout_no_access	fail err=6 status=c0000008
+ConOpen/none/conout_no_share	fail err=6 status=c0000008
+ConOpen/none/conout_no_share_again	fail err=6 status=c0000008
+ConOpen/none/conin_read	fail err=6 status=c0000008
+ConOpen/none/conin_write	fail err=6 status=c0000008
+ConOpen/none/conout_create_new	fail err=6 status=c0000008
+ConOpen/none/conout_create_always	fail err=6 status=c0000008
+ConOpen/none/conout_open_always	fail err=6 status=c0000008
+ConOpen/none/conout_truncate	fail err=6 status=c0000008
+ConOpen/none/conout_overlapped	fail err=6 status=c0000008
+ConOpen/none/conout_backup	fail err=6 status=c0000008
+ConOpen/none/con_read	fail err=6 status=c0000008
+ConOpen/none/con_write	fail err=6 status=c0000008
+ConOpen/none/con_both	fail err=6 status=c0000008
+ConOpen/none/con_none	fail err=6 status=c0000008
+ConOpen/none/con_lower_write	fail err=6 status=c0000008
+ConOpen/none/con_colon	fail err=6 status=c0000008
+ConOpen/none/conout_colon	fail err=6 status=c0000008
+ConOpen/none/conout_space	fail err=6 status=c0000008
+ConOpen/none/conout_dot	fail err=6 status=c0000008
+ConOpen/none/device_conout	fail err=6 status=c0000008
+ConOpen/none/device_conin	fail err=6 status=c0000008
+ConOpen/none/device_con_write	fail err=6 status=c0000008
+ConOpen/none/device_con_read	fail err=6 status=c0000008
+ConOpen/none/question_conout	fail err=6 status=c0000008
+ConOpen/none/dot_conout	fail err=2 status=c0000034
+ConOpen/none/folder_conout	fail err=2 status=c0000034
+ConOpen/none/folder_con_write	fail err=2 status=c0000034
+ConOpen/none/conout_below	fail err=3 status=c000003a
+ConOpen/none/attributes_conout	20 err=0
+ConOpen/none/attributes_conin	20 err=0
+ConOpen/none/attributes_con	20 err=0
+ConOpen/none/exit	7
+END	ok

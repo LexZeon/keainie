@@ -15,6 +15,8 @@ pub enum Target {
     File(FilePath),
     /// `\??\NUL`：NUL 设备
     Nul,
+    /// `\??\CONIN$`、`\??\CONOUT$`、`\??\CON`：控制台（conopen.c）
+    Console(crate::console::Named),
     /// `\Device\Afd`、`\Device\Afd\随便什么`：套接字（Net/afd_open；libuv、wepoll、mio 在后面加自己的名字）
     Socket,
     /// `\??\Nsi`：问网卡、地址、路由的设备（[`crate::adapters`]，Adapters/device_open_0）
@@ -147,6 +149,9 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
     if same_letters(rest, "NUL") {
         return Ok(Root::Other(Target::Nul));
     }
+    if let Some(console) = crate::console::Named::of(rest) {
+        return Ok(Root::Other(Target::Console(console)));
+    }
     if same_letters(rest, "Nsi") {
         return Ok(Root::Other(Target::Network));
     }
@@ -226,6 +231,10 @@ mod tests {
         assert_eq!(parse_str(r"\??\C:\"), file(b'C', &[], true));
         assert_eq!(parse_str(r"\??\C:\a\b.txt."), file(b'C', &["a", "b.txt."], false));
         assert_eq!(parse_str(r"\??\nul"), Ok(Target::Nul));
+        // conopen.c：`device_conout`、`question_conout` 和 `CONOUT$` 一样，后面还有一段的是 C000003A（`conout_below`）
+        let output = crate::console::Named::This(crate::console::End::Output);
+        assert_eq!(parse_str(r"\??\conout$"), Ok(Target::Console(output)));
+        assert_eq!(parse_str(r"\??\CONOUT$\a"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\NSI"), Ok(Target::Network));
         assert_eq!(parse_str(r"\??\Nsi2"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));

@@ -136,6 +136,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             fds,
             desktop: launch.desktop.clone(),
             token: Some(token),
+            console: Some(launch.console),
         };
         let Err(error) = crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, parent);
         crate::child::report_failure(crate::child::status_of(&error));

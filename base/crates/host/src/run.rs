@@ -626,6 +626,8 @@ pub struct FromParent {
     pub desktop: String,
     /// 用哪个令牌；没有的照这台机器的用户
     pub token: Option<base_nt::token::Token>,
+    /// 启动参数里控制台那一格，父进程填的（[`base_nt::console::at_start`]）
+    pub console: Option<u64>,
 }
 
 /// 是不是开起来就要是管理员的（[`base_nt::installer`]）。程序里没有清单的看旁边的 `<程序>.manifest`
@@ -837,6 +839,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     };
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
+    calls.start_console(base_nt::console::at_start(image.subsystem, parent.console)).map_err(Error::Status)?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
     match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {
