@@ -10,7 +10,7 @@
 //!
 //! 依据：上面的文档和 tools/nt-answers/w_watch.h 的题（题目名写在规则旁边）。
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::Status;
 use std::time::Duration;
@@ -170,6 +170,11 @@ fn folder_of(name: &[u16]) -> &[u16] {
     &name[..name.iter().rposition(|&unit| unit == u16::from(b'\\')).unwrap_or(0)]
 }
 
+/// `name` 在文件夹 `folder` 里头，隔几层都算
+fn is_inside(name: &[u16], folder: &[u16]) -> bool {
+    name.strip_prefix(folder).is_some_and(|rest| rest.first() == Some(&u16::from(b'\\')))
+}
+
 /// 一次盯：头一回要时给的条件一直用到句柄关掉（文档「ReadDirectoryChangesW」）
 #[derive(Debug)]
 pub struct Watcher {
@@ -181,7 +186,8 @@ pub struct Watcher {
     first: Option<u64>,
     /// 没人来拿时最多攒多少字节（头一回给的地方多大），超过就只记「变得太多」
     most: usize,
-    known: HashMap<Vec<u16>, Known>,
+    /// 照名字排着：一个文件夹里头的挨在一起（[`Watcher::inside`]）
+    known: BTreeMap<Vec<u16>, Known>,
     /// 这一层开始的时候有什么都在 `known` 里：不在的就是新来的
     listed: bool,
     /// 底座自己在子文件夹里刚建的，还没听 Mac 说到
@@ -220,7 +226,7 @@ impl Watcher {
             since,
             first: None,
             most,
-            known: HashMap::new(),
+            known: BTreeMap::new(),
             listed: false,
             made: HashSet::new(),
             gone: VecDeque::new(),
@@ -391,16 +397,29 @@ impl Watcher {
             }
         }
         // 走了、又不是改名的：给改名过来的盖掉了
-        let mut over: HashMap<&[u16], usize> = HashMap::new();
+        let mut over: HashMap<&[u16], Vec<usize>> = HashMap::new();
         for (at, one) in batch.iter().enumerate().filter(|_| !renames.is_empty()) {
             if one.renamed && one.left() && !paired.contains(&at) {
-                over.entry(&one.name).or_insert(at);
+                over.entry(&one.name).or_default().push(at);
             }
         }
         let (mut done, mut told) = (vec![false; batch.len()], vec![false; renames.len()]);
         let past = again.iter().map(|one| one.from).chain(swapped.iter().map(|one| one.to));
         halves.iter().copied().chain(past).for_each(|at| done[at] = true);
+        // 文件夹走了又回来，一批里合着说的，中间那个名字底下出过事：走的那一下也要说，不然里头的对不上
+        let trip = |one: &&Rename| {
+            let is = |at: usize| self.known.get(&batch[at].name).is_some_and(|known| known.id == one.file);
+            batch[one.to].folder && is(one.to) && !is(one.from)
+        };
+        let mut trips: Vec<Rename> = renames.iter().filter(trip).copied().collect();
         for (at, one) in batch.iter().enumerate() {
+            let gone = |trip: &mut Rename| {
+                let left = &batch[trip.from];
+                is_inside(&one.name, &left.name) || [trip.from, trip.to].contains(&at) && !self.told_gone(left)
+            };
+            for Rename { from, to, file } in trips.extract_if(.., gone).collect::<Vec<_>>() {
+                self.moved(&batch[to], &batch[from], file, None);
+            }
             // 名字上现在的是改名过来的：先说改名，再说别的
             let came = arrived.get(&one.name[..]).filter(|_| !one.left());
             if let Some(&last) = came.or_else(|| leaving.get(&at)).filter(|&&rename| !told[rename]) {
@@ -411,8 +430,8 @@ impl Watcher {
                     told[n] = true;
                     done[from] = true;
                     done[to] |= !batch[to].left();
-                    let old = over.get(&batch[to].name[..]).copied();
-                    let old = old.filter(|&old| !done[old] && batch[old].file != Some(file)).map(|old| {
+                    let mut old = over.get(&batch[to].name[..]).into_iter().flatten().copied();
+                    let old = old.find(|&old| !done[old] && batch[old].file != Some(file)).map(|old| {
                         done[old] = true;
                         &batch[old]
                     });
@@ -462,9 +481,9 @@ impl Watcher {
 
     /// 记着的在不在，和看 `one` 那时的不一样。没记着、也说不准在不在的不算
     fn is_off(&self, one: &Happened) -> bool {
-        match self.known.contains_key(&one.name) {
-            true => one.now.is_none(),
-            false => one.now.is_some() && self.known_gone(&one.name),
+        match self.known.get(&one.name) {
+            Some(known) => one.now.is_none_or(|now| now.id != known.id || known.unsure && self.is_new(one, now)),
+            None => one.now.is_some() && self.known_gone(&one.name),
         }
     }
 
@@ -515,6 +534,14 @@ impl Watcher {
         // 旧名字上记着的已经是别的文件，换人的时候说过了：只说新名字来了
         let taken = was.is_none() && self.known.contains_key(&left.name);
         let renamed = renamed && !taken;
+        // 文件夹带着里头的走，Mac 不单说
+        if came.folder && !old_news && !taken {
+            self.forget_gone_inside(&came.name);
+            self.forget_gone_inside(&left.name);
+            self.carry(&left.name, &came.name);
+        } else if let Some(now) = now.filter(|_| came.folder) {
+            self.doubt_gone_inside(&came.name, now);
+        }
         // 搬到别的文件夹里的不算改名：旧的没了、新的来了（Window/watch_move_tree）
         if !renamed && !taken {
             self.gone(left, was);
@@ -549,11 +576,60 @@ impl Watcher {
         self.note_gone(left);
     }
 
+    /// 记着的在 `folder` 里头的
+    fn inside(&self, folder: &[u16]) -> Vec<Vec<u16>> {
+        let all = self.known.range([folder, &[u16::from(b'\\')]].concat()..);
+        all.map(|(name, _)| name).take_while(|name| is_inside(name, folder)).cloned().collect()
+    }
+
+    /// 文件夹从 `from` 搬到了 `to`：里头的名字跟着走。照新名字已经说到过的，照那个
+    fn carry(&mut self, from: &[u16], to: &[u16]) {
+        let moved = |name: &[u16]| [to, &name[from.len()..]].concat();
+        for name in self.inside(from) {
+            if let Some(known) = self.known.remove(&name) {
+                self.known.entry(moved(&name)).or_insert(known);
+            }
+        }
+        // 等着新名字的，其实是跟着文件夹走的：收拾的时候看一眼在不在
+        let halves: Vec<_> = self.halves.extract_if(.., |half| is_inside(&half.name, from)).collect();
+        for half in halves {
+            let name = moved(&half.name);
+            self.known
+                .entry(name.clone())
+                .or_insert(Known { unsure: true, ..known(half.file.unwrap_or_default(), half.folder, None) });
+            self.doubts.insert(name.clone(), (Happened { name, ..half }, false));
+        }
+        let doubts: Vec<_> = self.doubts.extract_if(|name, _| is_inside(name, from)).collect();
+        for (name, (one, waited)) in doubts {
+            let name = moved(&name);
+            self.doubts.entry(name.clone()).or_insert((Happened { name, ..one }, waited));
+        }
+    }
+
+    /// 文件夹 `folder` 还在，可能走开过一下：里头刚说没了的，也许只是那时看不到，收拾的时候再看一眼
+    fn doubt_gone_inside(&mut self, folder: &[u16], now: Now) {
+        for (name, file) in self.gone.iter().filter(|(name, _)| is_inside(name, folder)) {
+            let gone = Happened {
+                name: name.clone(),
+                file: Some(*file),
+                renamed: true,
+                now: Some(now),
+                ..Happened::default()
+            };
+            self.doubts.entry(name.clone()).or_insert((gone, false));
+        }
+    }
+
+    /// 文件夹 `folder` 换了人、搬了家：里头什么没了，不作数了。有的还没听 Mac 说到、去看的时候已经跟着走了，说不准，
+    /// 宁可多说一遍没了，不能少说
+    fn forget_gone_inside(&mut self, folder: &[u16]) {
+        self.gone.retain(|(name, _)| !is_inside(name, folder));
+    }
+
     /// 记着的 `one` 说的那个文件；名字上记着的是别的文件的，留着，答 None
     fn take_known(&mut self, one: &Happened) -> Option<Known> {
         let known = self.known.get(&one.name)?;
-        let other = one.left() && !one.passing() && one.file.is_some_and(|file| file != known.id);
-        if other && (one.now.is_some_and(|now| now.id == known.id) || self.told_gone(one)) {
+        if one.left() && !one.passing() && one.file.is_some_and(|file| file != known.id) {
             return None;
         }
         self.known.remove(&one.name)
@@ -632,6 +708,13 @@ impl Watcher {
         if self.names(one.folder) {
             self.push(Action::Removed, &one.name);
         }
+        // 里头的跟着都不在了，不一个个说。刚说过没了的留着：Mac 会再说一遍
+        if one.folder {
+            for name in self.inside(&one.name) {
+                self.known.remove(&name);
+            }
+            self.doubts.retain(|name, _| !is_inside(name, &one.name));
+        }
     }
 
     /// 没列过的地方，头一回见到的名字是不是新来的（Window/watch_copy_tree、watch_write_tree）。不知道号的盘上：建的时间在开始盯以后；
@@ -653,7 +736,7 @@ impl Watcher {
             // （号是照放在哪一格算的，本机量过）
             Some(before) => {
                 let renumbered = one.file == Some(now.id) && !one.created && !one.renamed && !one.removed;
-                (before.id == now.id || renumbered) && !(before.unsure && one.renamed)
+                (before.id == now.id || renumbered) && !(before.unsure && (one.renamed || self.is_new(one, now)))
             }
             None => !self.known_gone(&one.name) && !one.renamed && !self.is_new(one, now),
         };
@@ -673,8 +756,14 @@ impl Watcher {
             if contents && written || description && described || self.retimed(one, now, before) {
                 self.push(Action::Modified, &one.name);
             }
+            if one.folder && one.renamed {
+                self.doubt_gone_inside(&one.name, now);
+            }
             let fresh = before.is_some_and(|before| before.fresh) && !written;
             return known(Some(now), before.is_none_or(|before| before.unsure), fresh);
+        }
+        if one.folder {
+            self.forget_gone_inside(&one.name);
         }
         let names = self.names(one.folder);
         if names {
@@ -1273,7 +1362,7 @@ mod tests {
     }
 
     /// 真 Windows Server 2025（文件夹里刚写过一笔就搬走、又搬回，六回都没有一条说文件没了）：说写过的那件，去看的时候文件夹
-    /// 正不在；以后文件夹回来了，不报
+    /// 正不在；以后文件夹回来了、收拾以前又搬到别处了，都不报，照新地方有没有
     #[test]
     fn a_folder_away_for_a_moment_loses_nothing() {
         let start = || {
@@ -1284,15 +1373,24 @@ mod tests {
         let wrote = Happened { written: true, file: Some(10), ..event("s\\f", None) };
         let go = |from, to| [folder(left(from, 3)), folder(came(to, 3))];
         let there = |name| on(vec![(name, now(10, 5, 900, 1001))]);
-        // 说走了、说回来了各一批；一件没说
+        // 说走了、说回来了各一批；走了又回来，Mac 一批里合着说（两个名字各说一件）；一件没说
         let apart = vec![go("s", "t").to_vec(), go("t", "s").to_vec()];
-        for (moves, told) in [(apart, 4), (vec![], 0)] {
+        for (moves, told) in [(apart, 4), (vec![go("t", "s").to_vec()], 4), (vec![], 0)] {
             let mut watcher = start();
             watcher.saw(std::slice::from_ref(&wrote));
             moves.iter().for_each(|batch| watcher.saw(batch));
             assert_eq!(read(&mut watcher).len(), told);
             (0..3).for_each(|_| watcher.tidy(there("s\\f")));
             assert_eq!(read(&mut watcher), ["3:s\\f"]);
+        }
+        // 没回来：里头的跟着到了新名字底下；那以后真没了的照样报
+        for (disk, want) in [(there("t\\f"), vec!["3:t\\f"]), (on(vec![]), vec!["2:t\\f"])] {
+            let mut watcher = start();
+            watcher.saw(std::slice::from_ref(&wrote));
+            watcher.saw(&go("s", "t"));
+            read(&mut watcher);
+            (0..3).for_each(|_| watcher.tidy(&disk));
+            assert_eq!(read(&mut watcher), want);
         }
         // 反过来：看的时候在，收拾的时候不在了，不说它来了
         for (disk, want) in [(vec![], vec![]), (vec![("s\\f", now(11, 5, 900, 1001))], vec!["1:s\\f"])] {
@@ -1303,6 +1401,80 @@ mod tests {
             (0..3).for_each(|_| watcher.tidy(on(disk.clone())));
             assert_eq!(read(&mut watcher), want);
         }
+    }
+
+    /// 真 Windows Server 2025（删 a\f，把里头也有 f 的 b 改名成 a，再删 a\f，六回都报第二次）：文件夹换了人，它底下的名字从头算。
+    /// 搬到别处的带着走，在那儿照样知道没了的没了、报过的报过
+    #[test]
+    fn a_name_in_another_folder_is_another_file() {
+        let start = || {
+            let mut watcher = Watcher::new(ALL, true, START, 4096);
+            watcher.has([(event("a", None).name, 3, true), (event("b", None).name, 4, true)]);
+            watcher.numbered_from(50);
+            watcher
+        };
+        let gone = |name, file, created| Happened { removed: true, created, ..left(name, file) };
+        let write = |name, file| Happened { written: true, ..event(name, Some(now(file, 6, 900, 1003))) };
+        let (away, back) =
+            ([folder(left("a", 3)), folder(came("old", 3))], [folder(left("b", 4)), folder(came("a", 4))]);
+        let swap = [away.clone(), back.clone()].concat();
+        // 改名走的、搬到盯着的地方外面的、删掉的，换上来的都是另一个
+        let out = [folder(left("a", 3)), back[0].clone(), back[1].clone()];
+        let deleted = [Happened { removed: true, ..folder(left("a", 3)) }, folder(came("a", 4))];
+        for (change, told) in [
+            (&swap[..], vec!["4:a", "5:old", "4:b", "5:a"]),
+            (&out, vec!["2:a", "4:b", "5:a"]),
+            (&deleted, vec!["2:a", "1:a"]),
+        ] {
+            for created in [false, true] {
+                let mut watcher = start();
+                watcher.saw(&[gone("a\\f", 10, created)]);
+                assert_eq!(read(&mut watcher), ["2:a\\f"]);
+                watcher.saw(change);
+                assert_eq!(read(&mut watcher), told);
+                let mut other = start();
+                std::mem::swap(&mut watcher, &mut other);
+                // 只改内容的只说改了
+                watcher.saw(&[gone("a\\f", 10, created)]);
+                watcher.saw(change);
+                read(&mut watcher);
+                watcher.saw(&[write("a\\f", 11)]);
+                assert_eq!(read(&mut watcher), ["3:a\\f"]);
+                other.saw(&[gone("a\\f", 11, created)]);
+                assert_eq!(read(&mut other), ["2:a\\f"], "{told:?}");
+                // Mac 又说一遍的不再报
+                other.saw(&[gone("a\\f", 11, created)]);
+                assert_eq!(read(&mut other), Vec::<String>::new());
+                // 里头记着的是以前那个的：换来的没了当场就说，不等收拾
+                let mut known = start();
+                known.saw(&[write("a\\f", 10)]);
+                known.saw(change);
+                read(&mut known);
+                known.saw(&[gone("a\\f", 11, created)]);
+                assert_eq!(read(&mut known), ["2:a\\f"], "{told:?}");
+            }
+        }
+        // 跟着走的：报过来了的，在新地方、又搬回来，都不再报来了
+        let mut watcher = start();
+        let new = Happened { created: true, written: true, ..event("a\\g", Some(now(60, 5, 1001, 1001))) };
+        watcher.saw(&[gone("a\\f", 10, false), new]);
+        assert_eq!(read(&mut watcher), ["2:a\\f", "1:a\\g", "3:a\\g"]);
+        watcher.saw(&away);
+        read(&mut watcher);
+        watcher.saw(&[write("old\\g", 60)]);
+        assert_eq!(read(&mut watcher), ["3:old\\g"]);
+        watcher.saw(&[folder(left("old", 3)), folder(came("a", 3))]);
+        assert_eq!(read(&mut watcher), ["4:old", "5:a"]);
+        let more = Now { size: 7, ..now(60, 7, 1001, 1004) };
+        watcher.saw(&[Happened { now: Some(more), ..write("a\\g", 60) }]);
+        assert_eq!(read(&mut watcher), ["3:a\\g"]);
+        // 文件夹先说了里头的、后说自己来了：里头报过的不再报
+        let inside = Happened { created: true, ..event("n\\f", Some(now(71, 0, 1005, 1005))) };
+        let itself = Happened { created: true, ..folder(event("n", Some(now(70, 0, 1004, 1005)))) };
+        watcher.saw(&[inside, itself]);
+        watcher
+            .saw(&[Happened { described: true, ..event("n\\f", Some(Now { mode: 0o600, ..now(71, 0, 1005, 1006) })) }]);
+        assert_eq!(read(&mut watcher), ["1:n\\f", "1:n", "3:n\\f"]);
     }
 
     #[test]
@@ -1394,12 +1566,14 @@ mod tests {
 
     /// 真 Mac 的样子（本机量过）：同一个名字上的同一个文件，一批里的几件合成一件，排在最后那件的位置，以前的标志可能还挂着；
     /// 改名是两头各一件，给盖掉的那个再一件；一批在哪里断开、去看盘时又过了几下，都不一定。
-    /// 随便动一串，等它都说完、安静了，照报的记账，名单要和盘上的一样
+    /// 一半的串里还动文件夹：改名、对换、走了又回来、搬到外面再搬回来、整个删掉再建、拿装好的换上来，里头的文件 Mac 都不单说。
+    /// 随便动一串，等它都说完、安静了，照报的记账（文件夹来了的，看一眼里头有什么），名单要和盘上的一样
     #[test]
     fn what_is_told_adds_up_to_what_is_there() {
         let seeds = std::env::var("WATCH_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(4000u64);
+        let from = std::env::var("WATCH_FROM").ok().and_then(|n| n.parse().ok()).unwrap_or(1u64);
         let mut wrong = 0;
-        for seed in 1..=seeds {
+        for seed in from..=seeds {
             let (told, there, log) = random_folder(seed);
             if told != there {
                 wrong += 1;
@@ -1426,18 +1600,24 @@ mod tests {
         const RENAMED: u8 = 4;
         const WRITTEN: u8 = 8;
         let names = ["f", "g", "h", "a\\f", "a\\g", "b\\f"];
+        let folders = ["a", "b", "c", "a", "b", "c.old"];
+        let moves = seed.is_multiple_of(2);
         let mut disk = Disk::new();
         for (at, name) in names.iter().enumerate().filter(|_| roll(2) == 0).collect::<Vec<_>>() {
             disk.insert((*name).into(), now(10 + at as u64, 3, 900, 900));
         }
+        disk.extend([("a", 3), ("b", 4)].map(|(name, id)| (name.to_string(), folder_now(id, 900))));
         let mut watcher = Watcher::new(ALL, true, START, 1 << 20);
         let top = disk.iter().filter(|(name, _)| !name.contains('\\'));
-        watcher.has(top.map(|(name, now)| file(name, now.id)).collect::<Vec<_>>());
+        let list = |(name, now): (&String, &Now)| (name.encode_utf16().collect(), now.id, is_folder(now));
+        watcher.has(top.map(list).collect::<Vec<_>>());
+        // 搬到外面去了的
+        let mut outside = Disk::new();
         if roll(2) == 0 {
             watcher.numbered_from(50);
         }
-        let mut told: std::collections::BTreeSet<String> = disk.keys().cloned().collect();
-        let (mut log, mut next) = (vec![format!("  开始 {told:?}")], 100);
+        let mut told = Heard { names: disk.keys().cloned().collect(), ..Heard::default() };
+        let (mut log, mut next) = (vec![format!("  开始 {:?}", told.names)], 100);
         // 每动一下以后盘上的样子，和 Mac 要说的
         let mut after = vec![disk.clone()];
         let mut says: Vec<(usize, String, u64, u8)> = Vec::new();
@@ -1447,7 +1627,19 @@ mod tests {
             let mut steps: Vec<(&str, String, String)> = Vec::new();
             let step = |what, p: &str, q: &str| (what, p.to_string(), q.to_string());
             let aside = format!("{p}.tmp");
+            let (d, e) = (folders[roll(6) as usize], folders[roll(6) as usize]);
             match roll(if swaps { 9 } else { 8 }) {
+                _ if moves && roll(4) == 0 => match roll(6) {
+                    0 | 1 => steps.push(step("改名", d, e)),
+                    2 => steps.extend([step("改名", d, "s"), step("改名", e, d), step("改名", "s", e)]),
+                    3 => steps.extend([step("改名", d, "s"), step("写", p, ""), step("改名", "s", d)]),
+                    4 => steps.extend([step("搬走", d, ""), step("写", p, ""), step("搬来", d, "")]),
+                    _ => {
+                        let inside = [format!("{d}\\f"), format!("{d}\\g")];
+                        steps.extend(inside.iter().map(|name| step("删", name, "")));
+                        steps.extend([step("删", d, ""), step("建", d, "")]);
+                    }
+                },
                 0 | 1 => steps.push(step("写", p, "")),
                 2 | 3 => steps.push(step("删", p, "")),
                 4 => steps.push(step("改名", p, q)),
@@ -1458,8 +1650,30 @@ mod tests {
             }
             for (what, p, q) in steps {
                 let (at, time) = (after.len(), START + after.len() as i128);
+                // 上面的文件夹不在的动不了；有东西的文件夹删不掉
+                let nowhere = |name: &str| name.split_once('\\').is_some_and(|(folder, _)| !disk.contains_key(folder));
+                if nowhere(&p) || nowhere(&q) || what == "删" && !inside_of(&disk, &p).is_empty() {
+                    continue;
+                }
                 let mut say = |name: &str, file: u64, flag| says.push((at, name.to_string(), file, flag));
                 match (what, disk.get(&p).copied(), disk.get(&q).copied()) {
+                    ("建", None, _) => {
+                        next += 1;
+                        disk.insert(p.clone(), folder_now(next, time));
+                        say(&p, next, CREATED);
+                    }
+                    ("搬走", Some(old), _) if outside.is_empty() => {
+                        for name in inside_of(&disk, &p).into_iter().chain([p.clone()]) {
+                            outside.insert(name[p.len()..].into(), disk.remove(&name).unwrap());
+                        }
+                        say(&p, old.id, RENAMED);
+                    }
+                    ("搬来", None, _) if !outside.is_empty() => {
+                        say(&p, outside[""].id, RENAMED);
+                        disk.extend(
+                            std::mem::take(&mut outside).into_iter().map(|(rest, now)| (format!("{p}{rest}"), now)),
+                        );
+                    }
                     ("写", None, _) => {
                         next += 1;
                         disk.insert(p.clone(), now(next, 5, time, time));
@@ -1474,6 +1688,10 @@ mod tests {
                         say(&p, old.id, REMOVED);
                     }
                     ("改名", Some(old), None) | ("盖", Some(old), _) if p != q => {
+                        for name in inside_of(&disk, &p) {
+                            let now = disk.remove(&name).unwrap();
+                            disk.insert(format!("{q}{}", &name[p.len()..]), now);
+                        }
                         let over = disk.insert(q.clone(), Now { changed: time, ..old });
                         disk.remove(&p);
                         say(&p, old.id, RENAMED);
@@ -1517,6 +1735,7 @@ mod tests {
                 *old |= flags;
                 all.push(Happened {
                     file: Some(file),
+                    folder: !name.contains('\\') && !["f", "g", "h"].contains(&&name[..1]),
                     created: flags & CREATED != 0,
                     removed: flags & REMOVED != 0,
                     renamed: flags & RENAMED != 0,
@@ -1540,29 +1759,75 @@ mod tests {
                 ));
             }
             watcher.saw(&all);
+            let seen = |look: usize| {
+                let there = &after[look];
+                move |name: &[u16]| there.get(&String::from_utf16_lossy(name)).copied()
+            };
             if roll(6) == 0 {
-                watcher.tidy(|name| after[look].get(&String::from_utf16_lossy(name)).copied());
+                watcher.tidy(seen(look));
                 log.push("    收拾".into());
             }
-            hear(&mut watcher, &mut told, &mut log);
+            hear(&mut watcher, &mut told, &mut log, &after[look]);
         }
         for _ in 0..3 {
             watcher.tidy(|name| disk.get(&String::from_utf16_lossy(name)).copied());
-            hear(&mut watcher, &mut told, &mut log);
+            hear(&mut watcher, &mut told, &mut log, &disk);
         }
-        (told.into_iter().collect(), disk.into_keys().collect(), log)
+        (told.names.into_iter().collect(), disk.into_keys().collect(), log)
     }
 
-    fn hear(watcher: &mut Watcher, told: &mut std::collections::BTreeSet<String>, log: &mut Vec<String>) {
-        let Some(taken) = watcher.take(1 << 20) else { return };
-        for one in unpack(&taken.bytes) {
+    const FOLDER: u32 = 0o40000;
+    fn folder_now(id: u64, time: i128) -> Now {
+        Now { mode: FOLDER, ..now(id, 0, time, time) }
+    }
+    fn is_folder(now: &Now) -> bool {
+        now.mode & FOLDER != 0
+    }
+    fn inside_of(disk: &Disk, name: &str) -> Vec<String> {
+        disk.keys().filter(|one| one.strip_prefix(name).is_some_and(|rest| rest.starts_with('\\'))).cloned().collect()
+    }
+
+    /// 盯着文件夹的程序记的账
+    #[derive(Default)]
+    struct Heard {
+        names: std::collections::BTreeSet<String>,
+        /// 来了的文件夹，去看的时候又不在，等它回来再看：Mac 把走和回合成一件说，回来的那一下报不出来
+        missed: std::collections::BTreeSet<String>,
+    }
+
+    /// 照报的记账，和平常盯着文件夹的程序一样：改了名的，里头的跟着走；来了个文件夹，看一眼里头有什么。`disk` 是听到的时候盘上的样子
+    fn hear(watcher: &mut Watcher, told: &mut Heard, log: &mut Vec<String>, disk: &Disk) {
+        let Heard { names, missed } = told;
+        let look = |names: &mut std::collections::BTreeSet<String>, name: &str| {
+            let there = disk.get(name).is_some_and(is_folder);
+            if there {
+                names.retain(|one| !one.starts_with(&format!("{name}\\")));
+                names.extend(inside_of(disk, name));
+            }
+            there
+        };
+        let mut carried: Vec<String> = Vec::new();
+        for one in watcher.take(1 << 20).map(|taken| unpack(&taken.bytes)).unwrap_or_default() {
             let (action, name) = one.split_once(':').unwrap();
-            match action {
-                "1" | "5" => drop(told.insert(name.into())),
-                "2" | "4" => drop(told.remove(name)),
-                _ => {}
+            let inside =
+                |one: &String| one.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'));
+            if ["2", "4", "5"].contains(&action) {
+                let gone: Vec<String> = names.extract_if(.., |one| inside(one)).collect();
+                missed.remove(name);
+                match action {
+                    "4" => carried = gone.iter().map(|one| one[name.len()..].to_string()).collect(),
+                    "5" => names.extend(carried.drain(..).map(|rest| format!("{name}{rest}"))),
+                    _ => {}
+                }
+            }
+            if ["1", "5"].contains(&action) {
+                names.insert(name.into());
+                if !look(names, name) {
+                    missed.insert(name.into());
+                }
             }
             log.push(format!("      报 {one}"));
         }
+        missed.retain(|name| names.contains(name) && !look(names, name));
     }
 }
