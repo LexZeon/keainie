@@ -17,7 +17,7 @@ use crate::pins::{self, Pin};
 use crate::Words;
 
 /// 退出码：被信号停掉的没有码，打它退出的样子
-fn code(status: &std::process::ExitStatus) -> String {
+pub(crate) fn code(status: &std::process::ExitStatus) -> String {
     status.code().map_or_else(|| status.to_string(), |c| c.to_string())
 }
 
@@ -282,7 +282,7 @@ fn lib_dir(root: &Path, entry: &Path) -> PathBuf {
 }
 
 /// 运行时的 `share/wine` 目录：Mono 和 Gecko 放在它下面。
-fn share_dir(root: &Path, entry: &Path) -> PathBuf {
+pub(crate) fn share_dir(root: &Path, entry: &Path) -> PathBuf {
     lib_dir(root, entry).with_file_name("share").join("wine")
 }
 

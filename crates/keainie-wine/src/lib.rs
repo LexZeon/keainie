@@ -10,6 +10,7 @@
 //! 图形后端：`wined3d` 是 Wine 自带的；`dxmt` 需要运行时具备 [`Features::dxmt`]（Keainie 从 CrossOver
 //! 源码自建的 Wine，见 scripts/build-wine.sh）并装好 DXMT 组件。
 
+pub mod addons;
 pub mod base;
 pub mod chromium;
 pub mod components;
