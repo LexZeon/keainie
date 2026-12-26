@@ -25,7 +25,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use crate::input::{Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
 use crate::letter::Letter;
@@ -202,9 +201,9 @@ pub type Mark = std::sync::Weak<dyn std::any::Any + Send + Sync>;
 struct Outer {
     stack: u64,
     with: Vec<Mark>,
-    since: Instant,
+    since: u64,
     /// 最近一回睡在这儿
-    seen: Instant,
+    seen: u64,
 }
 
 /// 投递的一条消息；`hwnd` 是完整的窗口句柄，线程消息是 0
@@ -595,27 +594,40 @@ impl Queue {
     ///
     /// 菜单、对话框自己的消息循环在更里面，出来还回到外面那一处，不算换；一样往外的地方换了东西等，是离开原来的循环了，从头算。
     /// 同一个函数里叫 GetMessage、叫 MsgWaitForMultipleObjects，深浅差一点，1 KB 以内的当一样；外面那处一分钟没再睡过，它多半早就返回了
-    pub fn sleep_at(&mut self, look: Look, stack: u64, with: Option<Vec<Mark>>) {
+    ///
+    /// 每睡一回都来：先比（`same` 答是不是还等着这几样），换了才向 `with` 要新的一份。`now` 是叫的人已经看过的时刻
+    pub fn sleep_at(
+        &mut self,
+        look: Look,
+        stack: u64,
+        now: u64,
+        same: impl Fn(&[Mark]) -> bool,
+        with: impl FnOnce() -> Option<Vec<Mark>>,
+    ) {
         const ALIKE: u64 = 1024;
-        const STALE: Duration = Duration::from_secs(60);
+        const STALE: u64 = 60 * 10_000_000;
         self.sleep(look);
-        let Some(with) = with else { return };
-        let now = Instant::now();
-        let same = |outer: &Outer| {
-            let alike = |(a, b): (&Mark, &Mark)| std::ptr::addr_eq(a.as_ptr(), b.as_ptr());
-            outer.stack == stack && outer.with.len() == with.len() && outer.with.iter().zip(&with).all(alike)
-        };
         match &mut self.outer {
-            Some(outer) if same(outer) => outer.seen = now,
-            Some(outer) if stack + ALIKE < outer.stack && now - outer.seen < STALE => return,
-            outer => *outer = Some(Outer { stack, with, since: now, seen: now }),
+            Some(outer) if outer.stack == stack && same(&outer.with) => outer.seen = now,
+            outer => {
+                let Some(with) = with() else { return };
+                if outer.as_ref().is_some_and(|outer| stack + ALIKE < outer.stack && now < outer.seen + STALE) {
+                    return;
+                }
+                *outer = Some(Outer { stack, with, since: now, seen: now });
+            }
         }
         self.at_outer = true;
     }
 
+    /// 投递的都取完了，又回到了消息循环里睡着
+    pub fn caught_up(&self) -> bool {
+        self.asleep.is_some() && self.posted.is_empty()
+    }
+
     /// 正睡在最外面的消息循环里、看得见输入，从 `before` 以前就一直是这个循环。带着自己的事件等消息的循环（Chromium 这样写）
     /// 和关了窗口在等存盘的，靠这个分开：后一种是换了地方、换了东西等
-    pub fn keeps_looping(&self, before: Instant) -> bool {
+    pub fn keeps_looping(&self, before: u64) -> bool {
         self.at_outer
             && self.asleep.is_some_and(|look| look.some)
             && self.outer.as_ref().is_some_and(|outer| outer.since < before)
@@ -1154,36 +1166,58 @@ mod tests {
         let (wake, saved) = (Arc::new(1), Arc::new(2));
         let look = Look::ALL.and(1);
         let (loop_at, menu_at) = (0x10000, 0x8000);
-        let pause = || std::thread::sleep(Duration::from_millis(2));
+        // 每睡一回过 10；窗口是 15 的时候关的
+        let (mut at, closed) = (0, 15);
+        let mut sleeps = |q: &mut Queue, look: Look, stack: u64, with: Option<Vec<Mark>>| {
+            at += 10;
+            let alike = |(a, b): (&Mark, &Mark)| std::ptr::addr_eq(a.as_ptr(), b.as_ptr());
+            let same = |was: &[Mark]| {
+                with.as_ref().is_some_and(|with| was.len() == with.len() && was.iter().zip(with).all(alike))
+            };
+            q.sleep_at(look, stack, at, same, || with.clone());
+            at
+        };
         let mut q = Queue::new(0);
-        q.sleep_at(look, loop_at, Some(vec![mark(&wake)]));
-        pause();
-        let closed = Instant::now();
+        sleeps(&mut q, look, loop_at, Some(vec![mark(&wake)]));
         assert!(q.keeps_looping(closed));
         // 菜单在更里面：睡在里面时不算，出来还是原来那个循环
-        q.sleep_at(Look::ALL, menu_at, Some(vec![]));
+        sleeps(&mut q, Look::ALL, menu_at, Some(vec![]));
         assert!(!q.keeps_looping(closed));
-        q.sleep_at(look, loop_at, Some(vec![mark(&wake)]));
+        sleeps(&mut q, look, loop_at, Some(vec![mark(&wake)]));
         assert!(q.keeps_looping(closed) && !q.only_waits());
         q.wake(1);
         assert!(!q.keeps_looping(closed), "醒着的不算");
         // 等线程、进程的，更里面等别的的，只看投递的，都不算
-        q.sleep_at(look, loop_at, None);
+        sleeps(&mut q, look, loop_at, None);
         assert!(!q.keeps_looping(closed));
-        q.sleep_at(look, menu_at, Some(vec![mark(&saved)]));
+        sleeps(&mut q, look, menu_at, Some(vec![mark(&saved)]));
         assert!(!q.keeps_looping(closed));
-        q.sleep_at(Look::of_mask(QS_POSTMESSAGE).and(1), loop_at, Some(vec![mark(&wake)]));
+        sleeps(&mut q, Look::of_mask(QS_POSTMESSAGE).and(1), loop_at, Some(vec![mark(&wake)]));
         assert!(!q.keeps_looping(closed));
         // 原处换了东西等：从头算，换回来也是。差不多深的也算原处
         for (stack, thing) in [(loop_at, &saved), (loop_at, &wake), (loop_at - 0x200, &wake), (loop_at + 0x200, &wake)]
         {
-            q.sleep_at(look, stack, Some(vec![mark(thing)]));
-            assert!(!q.keeps_looping(closed) && q.keeps_looping(Instant::now() + STEP), "{stack:x}");
+            let now = sleeps(&mut q, look, stack, Some(vec![mark(thing)]));
+            assert!(!q.keeps_looping(now) && q.keeps_looping(now + 1), "{stack:x}");
         }
         q.sleep(look);
-        assert!(!q.keeps_looping(Instant::now() + STEP));
+        assert!(!q.keeps_looping(u64::MAX));
     }
-    const STEP: Duration = Duration::from_millis(1);
+
+    /// 给自己投的还没取完，或者取走了正在做：还没回到消息循环里（ADR 0320）
+    #[test]
+    fn caught_up_after_posting_to_itself() {
+        let mut q = Queue::new(0);
+        assert!(!q.caught_up());
+        q.sleep(Look::ALL);
+        assert!(q.caught_up());
+        q.post(message(W, LOW));
+        assert!(!q.caught_up());
+        q.looked(1, Look::ALL);
+        assert!(q.take(only(0, 0), true).is_some() && !q.caught_up());
+        q.sleep(Look::ALL.and(1));
+        assert!(q.caught_up());
+    }
 
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等
     #[test]

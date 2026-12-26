@@ -5,7 +5,9 @@
 //! 用的都是苹果公开的接口：`proc_pidinfo` 的 PROC_PIDTBSDINFO（libproc.h）、`getrusage`（man getrusage）、
 //! `thread_info` 的 THREAD_BASIC_INFO（mach/thread_info.h）、`pthread_mach_thread_np`（pthread.h）。
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// 调用它的这条 Mac 线程（线程开始跑时记进 [`base_nt::thread::Thread::set_host`]，以后取它的 CPU 时间）
 pub fn this_mac_thread() -> u64 {
@@ -150,14 +152,13 @@ pub fn process_nanoseconds() -> u64 {
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
 
-/// CPU 时间换成周期（文档「QueryThreadCycleTime」「QueryProcessCycleTime」：说明数是处理器周期，别拿它换算时间）。
-/// 这个进程往盘上写了多少（`proc_pid_rusage` 的 ri_logical_writes、ri_diskio_byteswritten，libproc.h、sys/resource.h），问不到答 0。
+/// 进程 `mac` 往盘上写了多少（`proc_pid_rusage` 的 ri_logical_writes、ri_diskio_byteswritten，libproc.h、sys/resource.h），问不到答 0。
 /// 看得出往映射的内存里写的（[`base_nt::traffic::Saving`] 看不见）。照页算，写脏了、还没写回去的那一页再写不算
-pub fn written() -> (u64, u64) {
+fn written(mac: u32) -> (u64, u64) {
     // 安全：全是整数的结构
     let mut usage: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
     // 安全：要第 4 版，给的就是第 4 版的结构
-    let ok = unsafe { libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut usage).cast()) };
+    let ok = unsafe { libc::proc_pid_rusage(mac as i32, libc::RUSAGE_INFO_V4, (&raw mut usage).cast()) };
     if ok == 0 {
         (usage.ri_logical_writes, usage.ri_diskio_byteswritten)
     } else {
@@ -165,6 +166,89 @@ pub fn written() -> (u64, u64) {
     }
 }
 
+/// 从某一刻起看着一个进程，有没有事在做：有哪条线程在忙，往盘上写了没有（停环境时看，ADR 0320 第 4 条）。
+///
+/// 看线程在不在跑，不看整个进程用了多少处理器：机器忙的时候，一直在算的线程也只分到两成，和闲着的火狐百来条线程加起来一样多；
+/// 可它每回看都在跑、在排队等处理器（2026-12-26 量的：40 个进程抢着算的时候，一直在算的回回都在跑，用掉的只有 0.19 到 0.28 秒；
+/// 藏起来的 VS Code、VLC、火狐、PuTTY、7-Zip、收进托盘的 Electron，最忙的那条线程 1 秒里不到两成在跑）
+#[derive(Debug)]
+pub struct Watch {
+    mac: u32,
+    since: Instant,
+    written: (u64, u64),
+    looks: u32,
+    /// 每条线程（libproc.h 给的句柄）有几回看到它在跑
+    running: HashMap<u64, u32>,
+}
+
+impl Watch {
+    pub fn new(mac: u32) -> Watch {
+        Watch { mac, since: Instant::now(), written: written(mac), looks: 0, running: HashMap::new() }
+    }
+
+    /// 看了多久
+    pub fn time(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// 再看一眼，答到现在为止是不是闲着。隔几十毫秒看一回，看的这条线程自己不算
+    pub fn idle(&mut self) -> bool {
+        // 看过这么多回才说得准谁忙
+        const ENOUGH: u32 = 6;
+        self.looks += 1;
+        for thread in running_threads(self.mac) {
+            *self.running.entry(thread).or_default() += 1;
+        }
+        // 三成的回数都在跑的就是忙着：闲着的不到两成，在算的回回都是
+        let busy = self.looks >= ENOUGH && self.running.values().any(|&times| times * 10 >= self.looks * 3);
+        !busy && written(self.mac) == self.written
+    }
+}
+
+/// 进程 `mac` 里正在跑、等着处理器、等着盘的线程（`proc_pidinfo` 的 PROC_PIDLISTTHREADS、PROC_PIDTHREADINFO，libproc.h）。
+/// 叫的这条线程自己不算
+fn running_threads(mac: u32) -> Vec<u64> {
+    // sys/proc_info.h；libc 没有这一个
+    const PROC_PIDLISTTHREADS: i32 = 6;
+    let mut handles = vec![0u64; 1024];
+    let size = size_of_val(&handles[..]) as i32;
+    // 安全：给的是自己的一块内存和它多大
+    let got = unsafe { libc::proc_pidinfo(mac as i32, PROC_PIDLISTTHREADS, 0, handles.as_mut_ptr().cast(), size) };
+    handles.truncate(usize::try_from(got).unwrap_or(0) / size_of::<u64>());
+    let me = (mac == std::process::id()).then(this_handle);
+    // Rosetta 自己的那条句柄是 0，问不了
+    handles.retain(|&handle| handle != 0 && Some(handle) != me);
+    handles.retain(|&handle| {
+        // 安全：全是整数的结构
+        let mut info: libc::proc_threadinfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<libc::proc_threadinfo>() as i32;
+        // 安全：给的是这个结构和它多大
+        let got =
+            unsafe { libc::proc_pidinfo(mac as i32, libc::PROC_PIDTHREADINFO, handle, (&raw mut info).cast(), size) };
+        got == size && matches!(info.pth_run_state, libc::TH_STATE_RUNNING | libc::TH_STATE_UNINTERRUPTIBLE)
+    });
+    handles
+}
+
+/// 这条线程在 `proc_pidinfo` 里的句柄（`thread_info` 的 THREAD_IDENTIFIER_INFO，mach/thread_info.h）
+fn this_handle() -> u64 {
+    // 安全：全是整数的结构
+    let mut info: libc::thread_identifier_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::THREAD_IDENTIFIER_INFO_COUNT;
+    // 安全：给的是这个结构和它有几个 integer_t 大；问不到的是 0，哪条都不是
+    #[allow(deprecated)] // libc 建议换 mach2，这里只用这一个
+    unsafe {
+        libc::thread_info(
+            this_mac_thread() as libc::mach_port_t,
+            libc::THREAD_IDENTIFIER_INFO as u32,
+            (&raw mut info).cast(),
+            &mut count,
+        )
+    };
+    info.thread_handle
+}
+
+/// CPU 时间换成周期（文档「QueryThreadCycleTime」「QueryProcessCycleTime」：说明数是处理器周期，别拿它换算时间）。
 /// 一纳秒几个周期看这个进程到头一回问为止用掉的（`proc_pid_rusage` 的 ri_cycles，libproc.h、sys/resource.h），问不到当 3；
 /// 只算一回，以后一直用它：两次相减不会倒着走，线程加起来和进程对得上
 pub fn cycles(nanoseconds: u64) -> u64 {
@@ -280,6 +364,30 @@ pub fn bytes(created: u64, exited: u64, (kernel, user): (u64, u64)) -> [u8; 32] 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 一直在算的看得出来，机器多忙都一样；睡着的不算。看自己时，看的这条线程不算
+    #[test]
+    fn a_thread_that_keeps_computing_is_seen() {
+        let busy = |script: &str| {
+            let mut child = std::process::Command::new("/bin/sh").args(["-c", script]).spawn().unwrap();
+            // 开门那一下不算
+            std::thread::sleep(Duration::from_millis(300));
+            let mut watch = Watch::new(child.id());
+            let busy = (0..20).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                !watch.idle()
+            });
+            child.kill().unwrap();
+            child.wait().unwrap();
+            busy
+        };
+        assert!(busy("while :; do :; done"));
+        assert!(!busy("exec /bin/sleep 60"));
+        let me = this_handle();
+        assert!(me != 0 && !running_threads(std::process::id()).contains(&me));
+        let other = std::thread::spawn(this_handle).join().unwrap();
+        assert!(other != 0 && other != me);
+    }
 
     #[test]
     fn this_process_started_before_now_and_has_used_some_cpu() {

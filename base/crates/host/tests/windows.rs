@@ -2369,6 +2369,7 @@ fn raw_input_registration_follows_windows() {
 /// 只关这个程序的被拒绝以后马上再要退出：强制，照重启管理器强制关的（`refuse_force`）照样问、接着 WM_ENDSESSION(TRUE)、WM_CLOSE
 #[test]
 fn ending_the_session_asks_the_windows_first() {
+    use base_host::mac_input::MacInput;
     use base_nt::session::{Reason, ENDSESSION_CLOSEAPP, ENDSESSION_LOGOFF, WM_ENDSESSION, WM_QUERYENDSESSION};
     use base_nt::window::WM_CLOSE;
     let _serial = one_at_a_time();
@@ -2445,9 +2446,16 @@ fn ending_the_session_asks_the_windows_first() {
     assert_eq!(probe.messages_to().into_iter().filter(session).collect::<Vec<_>>(), closed(q, p));
     assert!(!alive(p) && !alive(q));
 
-    // 都答应、注销：不发 WM_CLOSE，窗口还在（底座接着结束进程）
+    // 跟这条线程说过要结束了，用户没再碰过键盘鼠标：注销不再问一遍（ADR 0320 第 4 条）
     reset_answers();
     let (p, q) = windows();
+    assert_eq!(probe.end_session(Reason::LogOut), Some(true));
+    assert_eq!(probe.messages_to().into_iter().filter(session).count(), 0);
+
+    // 碰过的从头问。都答应、注销：不发 WM_CLOSE，窗口还在（底座接着结束进程）
+    let button = base_nt::input::Button::Left;
+    probe.calls.mac_input(MacInput::Button { button, up: false, x: 900, y: 600 });
+    probe.calls.mac_input(MacInput::Button { button, up: true, x: 900, y: 600 });
     assert_eq!(probe.end_session(Reason::LogOut), Some(true));
     let asked: Vec<_> = probe.messages_to().into_iter().filter(session).map(|m| (m.0, m.1, m.2)).collect();
     assert_eq!(

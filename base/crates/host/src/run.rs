@@ -180,8 +180,8 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn call_off(&self, caller: u64) {
         Calls::call_off(self, caller);
     }
-    fn leaving(&self) -> base_nt::session::Leaving {
-        Calls::leaving(self)
+    fn standing(&self) -> base_nt::session::Standing {
+        Calls::standing(self)
     }
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)

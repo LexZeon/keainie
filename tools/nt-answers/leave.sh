@@ -20,7 +20,8 @@ for home in "$one" "$two"; do
     mkdir -p "$home/drive_c/leave" "$home/dosdevices" && ln -s ../drive_c "$home/dosdevices/c:"
     x86_64-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -static -o "$home/drive_c/leave/leave.exe" "$here/leave.c" -ladvapi32 -lshell32 || exit 2
 done
-of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}"; }
+# 等久了隔 10 秒说一句在等谁，不看
+of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}" | sed '/^asking/d'; }
 # 在环境 $1 里开一个，等它说 ready；Mac 进程号在 pid 里
 open() {
     local out="$1/$2.out"; rm -f "$out"

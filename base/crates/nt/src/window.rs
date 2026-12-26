@@ -18,7 +18,7 @@ use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use crate::region::Region;
 use crate::shape::extent;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 mod edges;
@@ -774,6 +774,8 @@ pub struct Windows {
     activations: AtomicU64,
     /// 收起过看得见的顶层窗口的线程，各收过几回（[`Windows::on_screen`]）；最近一回是什么时候
     put_away: Mutex<(BTreeMap<u64, u64>, Option<std::time::Instant>)>,
+    /// 有过顶层窗口，看得见看不见都算（[`Windows::had_any`]）
+    had: AtomicBool,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
     claim: std::sync::OnceLock<Claim>,
 }
@@ -840,6 +842,9 @@ impl Windows {
         }
         let at = slots.iter().position(|slot| slot.window.is_none())?;
         let parent = window.parent;
+        if window.is_top() {
+            self.had.store(true, Ordering::Relaxed);
+        }
         let slot = &mut slots[at];
         slot.uses = slot.uses.wrapping_add(1).max(1);
         slot.window = Some(window);
@@ -997,10 +1002,11 @@ impl Windows {
         put_away.1 = Some(std::time::Instant::now());
     }
 
-    /// 线程 `gone` 没了。它收起过看得见的窗口的，换看 `heir`：接着收尾的多半是等着它的那条（主线程）
-    pub fn thread_gone(&self, gone: u64, heir: Option<u64>) {
+    /// 线程 `gone` 没了。它收起过看得见的窗口的、跟它说过「结束」的（`told`），换看 `heir`：接着收尾的多半是等着它的那条（主线程）
+    pub fn thread_gone(&self, gone: u64, heir: Option<u64>, told: bool) {
         let threads = &mut self.put_away().0;
-        if let (Some(_), Some(heir)) = (threads.remove(&gone), heir) {
+        let watched = threads.remove(&gone).is_some() || told;
+        if let Some(heir) = heir.filter(|_| watched) {
             threads.entry(heir).or_default();
         }
     }
@@ -1009,6 +1015,11 @@ impl Windows {
     pub fn on_screen(&self) -> (Vec<Seen>, BTreeMap<u64, u64>) {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         (Windows::seen_in(&slots), self.put_away().0.clone())
+    }
+
+    /// 开过顶层窗口没有，看得见看不见、还在不在都算，消息窗口不算
+    pub fn had_any(&self) -> bool {
+        self.had.load(Ordering::Relaxed)
     }
 
     /// 最近一回收起看得见的顶层窗口是什么时候
@@ -2312,7 +2323,9 @@ mod tests {
         let remove = |hwnd: u32| windows.remove(u64::from(hwnd));
         // 只有消息窗口的线程没有可问的，显示、藏起来也不算有过窗口；子窗口也不算
         let com = windows.add(Window { message: true, ..of(4) }).unwrap();
+        assert!(!windows.had_any());
         let hidden = windows.add(of(8)).unwrap();
+        assert!(windows.had_any());
         let child = windows.add(Window { parent: hidden, style: WS_CHILD, ..of(12) }).unwrap();
         for hwnd in [com, child] {
             show(hwnd, true);
@@ -2337,13 +2350,16 @@ mod tests {
         remove(second);
         assert_eq!((windows.seen(), away()), (vec![seen(first, 20, false)], vec![(16, 2), (24, 1)]));
         // 线程没了，换看主线程，不算它自己收的；没收起过窗口的没了不相干
-        windows.thread_gone(20, Some(2));
+        windows.thread_gone(20, Some(2), false);
         assert_eq!(away(), [(16, 2), (24, 1)]);
-        windows.thread_gone(24, Some(2));
-        windows.thread_gone(16, Some(2));
+        windows.thread_gone(24, Some(2), false);
+        windows.thread_gone(16, Some(2), false);
         assert_eq!(away(), [(2, 0)]);
-        windows.thread_gone(2, None);
+        windows.thread_gone(2, None, false);
         assert_eq!(away(), []);
+        // 只有藏着的窗口、可是跟它说过「结束」的，一样换看主线程
+        windows.thread_gone(8, Some(2), true);
+        assert_eq!(away(), [(2, 0)]);
     }
 
     /// 别的线程不停地显示、藏起的时候读：不许读到「没有看得见的，也没有谁收起过」

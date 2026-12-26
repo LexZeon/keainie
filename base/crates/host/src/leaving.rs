@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 停一个环境（ADR 0320 第 4 条）：照真 Windows 结束会话分两步。先请每个有看得见的窗口的程序走（[`Asking::ask`]），问到没有新的、
 //! 没问过的；都答应了才让它们一起走（[`Asking::go`]），这以前谁都没走，有一个说不走的、叫停的人放手了，就整个作罢。
-//! 它们走了再收没有看得见的窗口的（[`end`]）。
+//! 它们走了再收没有看得见的窗口的（[`Asking::end`]）。
 //! 程序在问用户「存不存」的时候一直等；用户说不走的、不理人的不动手，告诉叫停的人是谁，由他定。
 
 use crate::peer::Running;
-use base_nt::session::Leaving;
+use crate::times::Watch;
+use base_nt::session::{Leaving, Standing};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -27,10 +28,16 @@ fn others(folder: &Path, except: Option<u32>) -> Vec<Running> {
 }
 
 /// 停一个环境，从头做到尾。答留着的（空的是都停了）；`Err` 是说了结束还结束不掉的有几个。
-/// 没有 `until` 时有一个不走就停在那儿；有的是硬停：没响应的、不答应的都不管，到点还在的强行结束
-pub(crate) fn stop(folder: &Path, except: Option<u32>, until: Option<Instant>) -> Result<Left, usize> {
+/// 没有 `until` 时有一个不走就停在那儿；有的是硬停：没响应的、不答应的都不管，到点还在的强行结束。
+/// 等着的时候隔一会儿跟 `waiting` 说一声在等谁：没有 `until` 的，用户对着「存不存」的框想多久就等多久
+pub(crate) fn stop(
+    folder: &Path,
+    except: Option<u32>,
+    until: Option<Instant>,
+    waiting: &dyn Fn(&Running),
+) -> Result<Left, usize> {
     loop {
-        let mut asking = Asking::new(folder, except, until);
+        let mut asking = Asking { waiting, ..Asking::new(folder, except, until) };
         let mut left = asking.ask();
         if left.is_empty() {
             left = asking.go();
@@ -39,7 +46,7 @@ pub(crate) fn stop(folder: &Path, except: Option<u32>, until: Option<Instant>) -
             return Ok(left);
         }
         // 收的时候刚好又开了一个有窗口的：从头再问
-        match end(folder, except, until) {
+        match asking.end() {
             Ending::Over => return Ok(Vec::new()),
             Ending::Left(left) => return Ok(left),
             Ending::AskAgain => {}
@@ -57,17 +64,19 @@ pub(crate) struct Asking<'a> {
     held: HashMap<u32, Running>,
     /// 问它答不上来的，从什么时候起
     quiet_since: HashMap<u32, Instant>,
+    /// 在等谁，见 [`stop`]
+    waiting: &'a dyn Fn(&Running),
 }
 
 impl<'a> Asking<'a> {
     pub fn new(folder: &'a Path, except: Option<u32>, until: Option<Instant>) -> Self {
-        Asking { folder, except, until, held: HashMap::new(), quiet_since: HashMap::new() }
+        Asking { folder, except, until, held: HashMap::new(), quiet_since: HashMap::new(), waiting: &|_| () }
     }
 
     /// 都问一遍，问的时候新开的也问，直到没有新的、都答完。空的是都答应了：没有 `until` 的谁都还没走，等 [`Asking::go`]；
-    /// 有的问完就走了。没有看得见的窗口的不问，还在，见 [`end`]。
+    /// 有的问完就走了。没有看得见的窗口的不问，还在，见 [`Asking::end`]。
     ///
-    /// 没有 `until` 时在问用户的一直等，不设时限；有不走的，等别的都答完再说。有的等到点为止，留着的由 [`end`] 收
+    /// 没有 `until` 时在问用户的一直等，不设时限；有不走的，等别的都答完再说。有的等到点为止，留着的由 [`Asking::end`] 收
     pub fn ask(&mut self) -> Left {
         self.settle(false)
     }
@@ -97,17 +106,18 @@ impl<'a> Asking<'a> {
                 continue;
             }
             let asking: Vec<_> = all.iter().filter(|one| self.held.contains_key(&one.mac)).collect();
-            let states: HashMap<u32, Option<Leaving>> =
+            let states: HashMap<u32, Option<Standing>> =
                 asking.iter().map(|one| one.mac).zip(crate::peer::how_they_leave(&asking)).collect();
+            let said = |mac: &u32| states.get(mac).map(|standing| standing.as_ref().map(|standing| standing.how));
             let now = Instant::now();
             let quiet_since = &mut self.quiet_since;
             let mut unanswered =
                 |mac: u32| now.duration_since(*quiet_since.entry(mac).or_insert(began)) >= SILENT_AFTER;
-            let mut state = |one: &Running| match states.get(&one.mac) {
+            let mut state = |one: &Running| match said(&one.mac) {
                 // 刚走了的、停住了的都答不上来：走了的下一圈就没有它，停住了的久了才算。答没问过的，是说好了去问、还没问到
                 Some(None | Some(Leaving::NotAsked)) if unanswered(one.mac) => Leaving::Silent,
                 Some(None | Some(Leaving::NotAsked)) => Leaving::Asking,
-                Some(Some(state)) => *state,
+                Some(Some(state)) => state,
                 None if !silent.contains(&one.mac) => Leaving::NotAsked,
                 // 正在开门的马上就露面。久了还不露面，它也没有要问用户的
                 None if one.starting && unanswered(one.mac) => Leaving::NotAsked,
@@ -115,31 +125,188 @@ impl<'a> Asking<'a> {
                 None => Leaving::Asking,
             };
             let how: HashMap<u32, Leaving> = all.iter().map(|one| (one.mac, state(one))).collect();
-            self.quiet_since.retain(|mac, _| {
-                silent.contains(mac) || matches!(states.get(mac), Some(None | Some(Leaving::NotAsked)))
-            });
+            self.quiet_since
+                .retain(|mac, _| silent.contains(mac) || matches!(said(mac), Some(None | Some(Leaving::NotAsked))));
             if going {
                 let agreed = how.iter().filter(|(_, how)| **how == Leaving::Agreed);
                 agreed.filter_map(|(mac, _)| self.held.get(mac)).for_each(Running::go);
             }
+            // 停在一个没有窗口可问的孩子上的，要那个先走
+            let behind_a_kid = |one: &Running| {
+                let standing = states.get(&one.mac).and_then(Option::as_ref);
+                standing.is_some_and(|s| s.awaits.iter().any(|kid| how.get(kid) == Some(&Leaving::NotAsked)))
+            };
             let waiting = |one: &&Running| match (self.until, how[&one.mac]) {
                 (None, how) => how == Leaving::Asking || going && how == Leaving::Agreed,
                 // 硬停：问过的等到点；问都问不到的不等，马上去收
-                (Some(_), how) => how != Leaving::NotAsked && self.held.contains_key(&one.mac),
+                (Some(_), how) => how != Leaving::NotAsked && self.held.contains_key(&one.mac) && !behind_a_kid(one),
             };
             let next = all.iter().find(waiting).filter(|_| self.until.is_none_or(|until| now < until));
             let Some(one) = next else {
                 let left = all.into_iter().map(|one| (how[&one.mac], one)).map(|(how, one)| (one, how));
                 return left.filter(|(_, how)| !matches!(how, Leaving::NotAsked | Leaving::Agreed)).collect();
             };
+            (self.waiting)(one);
             let until = now + glance;
             one.wait(Some(self.until.map_or(until, |over| over.min(until))));
             glance = GLANCE.min(glance * 2);
         }
     }
+
+    /// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
+    /// 一家子的从上往下说，见 [`Families`]。
+    ///
+    /// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
+    /// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问（[`Asking::ask`] 问过），到了点马上走。停在孩子上的，孩子没了再给它 5 秒收尾
+    pub fn end(&mut self) -> Ending {
+        // 问不到的、强行结束了的，再等这么久
+        const AT_ONCE: Duration = Duration::from_secs(2);
+        // 停的时候又冒出来、又说过这么多个：是互相看着的，走一个开一个，没完
+        const RESTLESS: usize = 20;
+        /// 说过了没有，等到什么时候
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Told {
+            NotYet,
+            Yes,
+            Killed,
+        }
+        let began = Instant::now();
+        let until = self.until;
+        let over = until.map(|until| until.max(began + SILENT_AFTER + AT_ONCE));
+        // 问过的、还没走的有窗口的，等到什么时候：再说一声它马上就走
+        let mut asked: HashMap<u32, Instant> =
+            until.map(|until| self.held.keys().map(|&mac| (mac, until)).collect()).unwrap_or_default();
+        let mut told: HashMap<u32, (Told, Instant)> = HashMap::new();
+        let mut starting: HashSet<u32> = HashSet::new();
+        // 停在孩子上、多给过 5 秒的
+        let mut spared: HashSet<u32> = HashSet::new();
+        // 说过的，连接留到收完：断了它就当没停过
+        let mut held = HashMap::new();
+        let mut families = Families::default();
+        let (mut first, mut came) = (None, 0);
+        let mut glance = FIRST_GLANCE;
+        loop {
+            let all = others(self.folder, self.except);
+            let first = first.get_or_insert_with(|| all.iter().map(|one| one.mac).collect::<HashSet<u32>>());
+            let kind = |mac: u32| told.get(&mac).map(|&(kind, _)| kind);
+            let kin = families.kin(&all);
+            // 说过的怎么样了；一家子的，谁在等谁
+            let doing: Vec<_> = all
+                .iter()
+                .filter(|one| kind(one.mac) == Some(Told::Yes) || kind(one.mac).is_none() && kin.contains(&one.mac))
+                .collect();
+            let standings: HashMap<u32, Standing> = (doing.iter().map(|one| one.mac))
+                .zip(crate::peer::how_they_leave(&doing))
+                .filter_map(|(mac, standing)| Some((mac, standing?)))
+                .collect();
+            let now = Instant::now();
+            // 带秒数的，到点以前总要都说过，也给够 5 秒
+            let hurry = over.is_some_and(|over| now + SILENT_AFTER >= over);
+            let said = |mac: u32| kind(mac) == Some(Told::Yes) || asked.contains_key(&mac);
+            let behind = families.behind(&all, &standings, said, hurry, now);
+            let behind: HashSet<u32> =
+                behind.into_iter().filter(|mac| kind(*mac).is_none() && !asked.contains_key(mac)).collect();
+            if until.is_none() {
+                let mut staying = HashMap::new();
+                for one in &all {
+                    if !matches!(told.get(&one.mac), Some((Told::Yes, _))) {
+                        continue;
+                    }
+                    match standings.get(&one.mac).map(|standing| standing.how) {
+                        Some(how @ (Leaving::Refused | Leaving::Silent)) => _ = staying.insert(one.mac, how),
+                        Some(Leaving::Asking | Leaving::Agreed) => {
+                            told.insert(one.mac, (Told::Yes, now + SILENT_AFTER + AT_ONCE));
+                        }
+                        // 刚走了的、半路停住了的都答不上来，停住了的久了才算
+                        Some(Leaving::NotAsked) | None if now >= told[&one.mac].1 => {
+                            staying.insert(one.mac, Leaving::Silent);
+                        }
+                        Some(Leaving::NotAsked) | None => {}
+                    }
+                }
+                families.spare(&mut staying, &behind, now);
+                // 等别的都有了着落再说。还没轮到说的跟着留下，不用报
+                if !staying.is_empty() && staying.len() + behind.len() == all.len() {
+                    let left = all.into_iter().filter_map(|one| staying.get(&one.mac).map(|&how| (one, how)));
+                    return Ending::Left(left.collect());
+                }
+            }
+            // 谁停在还在的哪几个上
+            let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
+            let awaits = |mac: u32| standings.get(&mac).is_some_and(|standing| standing.awaits.iter().any(here));
+            let awaited: HashSet<u32> = standings.values().flat_map(|standing| &standing.awaits).copied().collect();
+            for (&mac, at) in &mut asked {
+                if now >= *at && awaits(mac) && spared.insert(mac) {
+                    *at = over.unwrap_or(now) + SILENT_AFTER;
+                }
+            }
+            // 没说过的，和上回还在开门、现在露了面的
+            let new: Vec<_> = all
+                .iter()
+                .filter(|one| !behind.contains(&one.mac) && asked.get(&one.mac).is_none_or(|&at| now >= at))
+                .filter(|one| !told.contains_key(&one.mac) || !one.starting && starting.remove(&one.mac))
+                .collect();
+            came += new.iter().filter(|one| !first.contains(&one.mac) && !told.contains_key(&one.mac)).count();
+            if came > RESTLESS && until.is_none() {
+                let new: HashSet<u32> = new.iter().map(|one| one.mac).collect();
+                let left = all.into_iter().filter(|one| new.contains(&one.mac)).map(|one| (one, Leaving::Silent));
+                return Ending::Left(left.collect());
+            }
+            if !new.is_empty() {
+                glance = FIRST_GLANCE;
+            }
+            let answers = crate::peer::say_farewell(&new, until.is_some());
+            let now = Instant::now();
+            for (one, answer) in new.iter().zip(answers) {
+                let state = match answer {
+                    Some(false) => return Ending::AskAgain,
+                    Some(true) => {
+                        held.insert(one.mac, one.line());
+                        let enough = now + SILENT_AFTER;
+                        (Told::Yes, over.map_or(enough + AT_ONCE, |over| over.max(enough)))
+                    }
+                    None => (Told::NotYet, now + AT_ONCE),
+                };
+                asked.remove(&one.mac);
+                told.insert(one.mac, if came > RESTLESS { (Told::NotYet, now) } else { state });
+                if one.starting {
+                    starting.insert(one.mac);
+                }
+            }
+            // 说过的不在这里强行结束，除非是硬停、到了点。那时候还有谁停在一个没轮到说的上面，也收那一个：先收等着的，就没机会收尾了
+            let late: Vec<_> = all
+                .iter()
+                .filter(|one| match told.get(&one.mac) {
+                    Some(&(kind, at)) => now >= at && (until.is_some() || kind != Told::Yes),
+                    None => {
+                        behind.contains(&one.mac) && awaited.contains(&one.mac) && over.is_some_and(|over| now >= over)
+                    }
+                })
+                .collect();
+            let stuck = late.iter().filter(|one| matches!(told.get(&one.mac), Some((Told::Killed, _)))).count();
+            if stuck > 0 {
+                return Ending::Stuck(stuck);
+            }
+            for one in late {
+                if matches!(told.get(&one.mac), Some((Told::Yes, _))) && awaits(one.mac) && spared.insert(one.mac) {
+                    told.insert(one.mac, (Told::Yes, now + SILENT_AFTER));
+                    continue;
+                }
+                one.kill();
+                told.insert(one.mac, (Told::Killed, now + AT_ONCE));
+            }
+            if all.is_empty() {
+                return Ending::Over;
+            }
+            let one = all.iter().find(|one| !behind.contains(&one.mac)).unwrap_or(&all[0]);
+            (self.waiting)(one);
+            one.wait(Some(now + if families.watching() { WATCHING } else { glance }));
+            glance = GLANCE.min(glance * 2);
+        }
+    }
 }
 
-/// [`end`] 收得怎么样
+/// [`Asking::end`] 收得怎么样
 pub(crate) enum Ending {
     /// 一个也不剩
     Over,
@@ -151,99 +318,92 @@ pub(crate) enum Ending {
     Stuck(usize),
 }
 
-/// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
-/// 开它的那个还在的先不说：它多半在替那个做事，先没了会耽误人家存盘，有的（Chromium）还会马上再开一个，收不完。
+/// 一家子的先后。开它的那个还在的先不说：它多半在替那个做事，先没了会耽误人家存盘，有的（Chromium）还会马上再开一个，收不完。
 ///
-/// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
-/// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问，它们已经等到了点
-pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) -> Ending {
-    // 问不到的、强行结束了的，再等这么久
-    const AT_ONCE: Duration = Duration::from_secs(2);
-    /// 说过了没有，等到什么时候
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Told {
-        NotYet,
-        Yes,
-        Killed,
+/// 可是开它的那个也可能正等着它结束（启动画面关了、等主程序退了再收拾的起动器），两边互相等。所以说过以后停在它开的哪一个上的、过了 2 秒
+/// 还没走又没在写文件的，接着说它这时候开着的那几个，一层层往下。只说这一批：以后再开的不说，等它走了再说。
+/// 里面从来没有过窗口的，说一声就马上没了，多半是替它干活的（压缩、转码）：看满 1 秒都闲着才说，在忙的留着
+#[derive(Default)]
+struct Families {
+    /// 谁开的它
+    parents: HashMap<u32, u32>,
+    /// 开它的那个：什么时候说的
+    told: HashMap<u32, Instant>,
+    /// 接着说了的：说的是哪几个孩子
+    batches: HashMap<u32, HashSet<u32>>,
+    /// 没有过窗口的孩子，从什么时候起看着
+    watches: HashMap<u32, Watch>,
+    /// 孩子还没走完的，等到了什么时候
+    waited: HashMap<u32, Instant>,
+}
+
+/// 看着孩子闲不闲的时候，隔这么久看一眼
+const WATCHING: Duration = Duration::from_millis(50);
+
+impl Families {
+    /// 记下谁开的谁，答有孩子的、开它的还在的
+    fn kin(&mut self, all: &[Running]) -> HashSet<u32> {
+        let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
+        let parent = |one: &Running| Some((one.mac, crate::times::parent(one.mac).filter(here)?));
+        self.parents = all.iter().filter_map(parent).collect();
+        self.watches.retain(|mac, _| self.parents.contains_key(mac));
+        self.parents.iter().flat_map(|(&kid, &parent)| [kid, parent]).collect()
     }
-    let mut told: HashMap<u32, (Told, Instant)> = HashMap::new();
-    let mut starting: HashSet<u32> = HashSet::new();
-    // 说过的，连接留到收完：断了它就当没停过
-    let mut held = HashMap::new();
-    loop {
-        let all = others(folder, except);
-        let kind = |one: &Running| told.get(&one.mac).map(|&(kind, _)| kind);
-        let behind: HashSet<u32> = all
-            .iter()
-            .filter(|one| kind(one).is_none())
-            .filter(|one| crate::times::parent(one.mac).is_some_and(|by| all.iter().any(|other| other.mac == by)))
-            .map(|one| one.mac)
-            .collect();
-        if until.is_none() {
-            // 说过的怎么样了。这一圈才说的下一圈再问：它可能还没开始做，答的是上一回的
-            let doing: Vec<_> = all.iter().filter(|one| kind(one) == Some(Told::Yes)).collect();
-            let answers = crate::peer::how_they_leave(&doing);
-            let now = Instant::now();
-            let mut staying = HashMap::new();
-            for (one, how) in doing.iter().zip(answers) {
-                match how {
-                    Some(how @ (Leaving::Refused | Leaving::Silent)) => _ = staying.insert(one.mac, how),
-                    Some(Leaving::Asking | Leaving::Agreed) => {
-                        told.insert(one.mac, (Told::Yes, now + SILENT_AFTER + AT_ONCE));
-                    }
-                    // 刚走了的、半路停住了的都答不上来，停住了的久了才算
-                    Some(Leaving::NotAsked) | None if now >= told[&one.mac].1 => {
-                        staying.insert(one.mac, Leaving::Silent);
-                    }
-                    Some(Leaving::NotAsked) | None => {}
-                }
+
+    /// 还不能说的。`told` 答说过没有，`hurry` 是快到点了，不能再等
+    fn behind(
+        &mut self,
+        all: &[Running],
+        standings: &HashMap<u32, Standing>,
+        told: impl Fn(u32) -> bool,
+        hurry: bool,
+        now: Instant,
+    ) -> HashSet<u32> {
+        const PATIENCE: Duration = Duration::from_secs(2);
+        let kids = |parent: u32| self.parents.iter().filter(move |kin| *kin.1 == parent).map(|kin| *kin.0);
+        for parent in self.parents.values().copied().collect::<HashSet<u32>>() {
+            if !told(parent) || self.batches.contains_key(&parent) {
+                continue;
             }
-            // 等别的都有了着落再说。它们开的还没说过，跟着留下，不用报
-            if !staying.is_empty() && staying.len() + behind.len() == all.len() {
-                let left = all.into_iter().filter_map(|one| staying.get(&one.mac).map(|&how| (one, how)));
-                return Ending::Left(left.collect());
+            let since = *self.told.entry(parent).or_insert(now);
+            let standing = standings.get(&parent);
+            let stopped = standing.is_some_and(|standing| kids(parent).any(|kid| standing.awaits.contains(&kid)));
+            let writes = standing.is_some_and(|standing| standing.writes);
+            if stopped || hurry || now - since >= PATIENCE && !writes {
+                self.batches.insert(parent, kids(parent).collect());
             }
         }
-        // 没说过的，和上回还在开门、现在露了面的
-        let new: Vec<_> = all
-            .iter()
-            .filter(|one| !behind.contains(&one.mac))
-            .filter(|one| !told.contains_key(&one.mac) || !one.starting && starting.remove(&one.mac))
-            .collect();
-        let answers = crate::peer::say_farewell(&new, until.is_some());
-        let now = Instant::now();
-        for (one, answer) in new.iter().zip(answers) {
-            let state = match answer {
-                Some(false) => return Ending::AskAgain,
-                Some(true) => {
-                    held.insert(one.mac, one.line());
-                    let enough = now + SILENT_AFTER + AT_ONCE;
-                    (Told::Yes, until.map_or(enough, |until| until.max(enough)))
+        let mut behind = HashSet::new();
+        for one in all {
+            let Some(parent) = self.parents.get(&one.mac) else { continue };
+            let standing = standings.get(&one.mac);
+            let working = standing.is_some_and(|standing| standing.helper) && {
+                let watch = self.watches.entry(one.mac).or_insert_with(|| Watch::new(one.mac));
+                if !watch.idle() || standing.is_some_and(|standing| standing.writes) {
+                    *watch = Watch::new(one.mac);
                 }
-                None => (Told::NotYet, now + AT_ONCE),
+                watch.time() < Duration::from_secs(1)
             };
-            told.insert(one.mac, state);
-            if one.starting {
-                starting.insert(one.mac);
+            if working || !self.batches.get(parent).is_some_and(|batch| batch.contains(&one.mac)) {
+                behind.insert(one.mac);
             }
         }
-        // 说过的不在这里强行结束，除非是硬停、到了点
-        let over = |one: &&Running| {
-            told.get(&one.mac).is_some_and(|&(kind, at)| now >= at && (until.is_some() || kind != Told::Yes))
-        };
-        let late: Vec<_> = all.iter().filter(over).collect();
-        let stuck = late.iter().filter(|one| told[&one.mac].0 == Told::Killed).count();
-        if stuck > 0 {
-            return Ending::Stuck(stuck);
+        behind
+    }
+
+    /// 刚说了它的孩子的、孩子刚走的，从孩子走完再给它 5 秒，这时候不算不理人
+    fn spare(&mut self, staying: &mut HashMap<u32, Leaving>, behind: &HashSet<u32>, now: Instant) {
+        let going = |kid: &u32| self.parents.contains_key(kid) && !behind.contains(kid) && !staying.contains_key(kid);
+        for (&parent, batch) in &self.batches {
+            if batch.iter().any(going) {
+                self.waited.insert(parent, now);
+            }
         }
-        for one in late {
-            one.kill();
-            told.insert(one.mac, (Told::Killed, now + AT_ONCE));
-        }
-        if all.is_empty() {
-            return Ending::Over;
-        }
-        let one = all.iter().find(|one| !behind.contains(&one.mac)).unwrap_or(&all[0]);
-        one.wait(Some(now + GLANCE));
+        let spared = |mac: &u32| self.waited.get(mac).is_some_and(|&at| now - at < SILENT_AFTER);
+        staying.retain(|mac, how| *how == Leaving::Refused || !spared(mac));
+    }
+
+    fn watching(&self) -> bool {
+        !self.watches.is_empty()
     }
 }

@@ -2540,7 +2540,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
             let _going = SAVING.begin();
             let flushed = self.space.flush(base, size);
-            SAVING.wrote(counter());
+            SAVING.wrote(crate::clock::lately());
             let status = flushed.err().unwrap_or(Status::SUCCESS);
             let mut block = [0; 16];
             block[..4].copy_from_slice(&status.0.to_ne_bytes());
@@ -4601,6 +4601,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let start = std::time::Instant::now();
         let until = (timeout != INFINITE).then(|| start + std::time::Duration::from_millis(u64::from(timeout)));
         let look = base_nt::queue::Look::of_mask(mask).and(count);
+        let _awaiting = many.as_ref().and_then(wait::Many::awaiting);
         let mut first = true;
         let answer = loop {
             let seen = wait::generation();
@@ -4627,7 +4628,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(count);
             }
             if !expired {
-                queue.sleep_at(look, stack, many.as_ref().map_or(Some(Vec::new()), wait::Many::marks));
+                let same = |marks: &[_]| many.as_ref().map_or(marks.is_empty(), |many| many.is(marks));
+                queue.sleep_at(look, stack, now.at, same, || many.as_ref().map_or(Some(Vec::new()), wait::Many::marks));
             }
             let next_due = queue.next_due();
             drop(queues);
@@ -4744,7 +4746,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 环境要停了（ADR 0320）：照注销问一遍（在自己的线程上）。都答应了不马上走，等叫停的人说大家都答应了（[`Calls::go_ahead`]）。
     /// 答这个叫停的是几号，它的连接断开时交回来（[`Calls::call_off`]）：叫停的都走了就是作罢，照文档「WM_QUERYENDSESSION」给问过的发
-    /// WM_ENDSESSION(FALSE)，以后再停从头问。不走的记下为什么（[`Calls::leaving`]）。
+    /// WM_ENDSESSION(FALSE)，以后再停从头问。不走的记下为什么（[`Calls::standing`]）。
     /// `hard` 是叫停的人已经定了要停：没响应的、不答应的都照真 Windows 强制关机那样接着往下走（同一篇的表 2），不等别人。
     ///
     /// `last` 是停环境的最后一步，收没有看得见的窗口的，不用等谁：两条消息照发，答不走的不算，处理完就走。那篇文档的表 1 关机时最多
@@ -4815,8 +4817,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             };
-            if why == Leaving::Agreed {
-                self.wait_out(hard, gone, look);
+            if why == Leaving::Agreed && self.wait_out(hard, gone, look) {
+                self.tell_everyone(&threads, false, flags, HUNG_AFTER, || false, |_| {});
+                continue;
             }
             // 靠着带秒数的跳过去的，那个人没了就照原来的算
             let left_alone = |why| match skipped {
@@ -4824,18 +4827,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => why,
             };
             let agreed = counter();
+            self.end_said(agreed);
             why = left_alone(why);
             if why == Leaving::Agreed && !self.told_to_go(round) {
                 why = Leaving::NotAsked;
             }
             why = left_alone(why);
             // 答应以后等别的程序的时候，用户又在这里按过键、点过：可能又有没存的，重新问
-            let mut again = why == Leaving::Agreed && !hard() && self.touched.load(Ordering::Acquire) > agreed;
+            let mut again = why == Leaving::Agreed && !hard() && self.touched_since(agreed);
             if why == Leaving::Agreed && !again {
                 // 在存盘的不拦腰结束：久了还不取消息，告诉叫停的人它不理人，由他定
                 look(false);
                 self.tell_everyone(&threads, true, flags, u64::MAX, gone, look);
-                match self.finish_up(&self.kept(&hung, &first), &boxes, gone, look) {
+                match self.finish_up(&self.kept(&hung, &first, HashSet::new()), &boxes, gone, look) {
+                    // 它存着的时候用户又打的字，存下来的里面没有：从头问
+                    Finished::Done if !hard() && self.touched_since(agreed) => again = true,
                     Finished::Done => {
                         let parting = self.parting();
                         if parting.is(round) {
@@ -4889,12 +4895,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn call_off(&self, caller: u64) {
         self.parting().leave(caller);
         self.parting_changed.notify_all();
-    }
-
-    /// 请它走以后怎么样了
-    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(crate) fn leaving(&self) -> base_nt::session::Leaving {
-        self.parting().how()
     }
 
     /// Mac 窗口里的一次输入（ADR 0272，在输入线程上，[`crate::mac_input`]）：和程序的 SendInput 走同一条路。
@@ -4988,19 +4988,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 照样问完，不管答什么都结束。答结束不结束；已经在结束的答 None
     pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
         use base_nt::session::{Leaving, Reason, HUNG_AFTER, SAVING_WITHIN};
+        use std::collections::HashSet;
         let refused = || self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let quit = reason == Reason::Quit;
         let force = quit && refused().is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
-        // 停环境说过「结束」、还在存盘的：现在不行，等它存完
-        if !quit && self.in_end() {
+        // 停环境说过「结束」、还在存盘的：现在不行，等它存完。卡住了的不等
+        let stuck = if quit { HashSet::new() } else { self.stuck() };
+        if !quit && self.in_end_but(&stuck) {
             return Some(false);
         }
         let first = self.first();
-        let mut boxes = std::collections::HashSet::new();
+        let mut boxes = HashSet::new();
         let mut until = None;
         loop {
             let to_ask = if quit { self.windows.top_level_threads() } else { self.left_to_ask() };
             let asked = self.ask_everyone(to_ask, reason, || true, || force, || false, |_| {})?;
+            let said = counter();
+            self.end_said(said);
             let agreed = asked.how == Leaving::Agreed;
             // 窗口藏着的也给这么久，道理同 [`Calls::leave`]
             let patience = if agreed { SAVING_WITHIN } else { HUNG_AFTER };
@@ -5015,8 +5019,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Some(agreed);
             }
             // 窗口关了、藏了还在存盘的也给这么久。等的时候主窗口才开出来的，也问它
-            let kept = self.kept(&asked.hung, &first);
+            let kept = self.kept(&asked.hung, &first, stuck.clone());
             match self.finish_up(&kept, &boxes, || std::time::Instant::now() >= until, |_| {}) {
+                finishing::Finished::Done if self.touched_since(said) && std::time::Instant::now() < until => {}
                 finishing::Finished::Done => return Some(true),
                 finishing::Finished::Window(w) => self.end_forgets(w.thread),
                 finishing::Finished::Box(w) => _ = boxes.insert(w.hwnd),
@@ -5874,7 +5879,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => {
                     self.idle.reach();
                     let queue = Self::own_queue(&mut queues);
-                    queue.sleep_at(base_nt::queue::Look::of_filter(&filter), a.at(), Some(Vec::new()));
+                    let look = base_nt::queue::Look::of_filter(&filter);
+                    queue.sleep_at(look, a.at(), now.at, <[_]>::is_empty, || Some(Vec::new()));
                     // 有计时器的最多等到它到点（ADR 0273）
                     let due = queue.next_due();
                     let changed = &self.queue_changed;
@@ -9061,8 +9067,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut until = None;
         // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
-        let falling_asleep =
-            || (Self::with_apcs(alertable, wait::key(&self.handles, object)), wait::watch(&self.handles, object));
+        let mut awaiting = None;
+        let falling_asleep = |awaiting: &mut Option<wait::Awaiting>| {
+            *awaiting = wait::awaiting(&self.handles, object);
+            (Self::with_apcs(alertable, wait::key(&self.handles, object)), wait::watch(&self.handles, object))
+        };
         loop {
             let seen = wait::generation();
             // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）。
@@ -9091,12 +9100,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Status::TIMEOUT;
                     }
                     // 等的是计时器：到点时醒来看（ADR 0292）
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, wait::earlier(Some(until), wait::due(&self.handles, object)), keys);
                 }
                 // 计时器设了：到点会触发（ADR 0292）
                 Wait::Forever if let Some(due) = wait::due(&self.handles, object) => {
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
@@ -9109,7 +9118,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status::NOT_IMPLEMENTED;
                 }
                 Wait::Forever => {
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, None, keys);
                 }
             }
@@ -9128,7 +9137,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
         // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
-        let falling_asleep = || (Self::with_apcs(a.boolean(3), many.keys()), many.watch());
+        let mut awaiting = None;
+        let falling_asleep = |awaiting: &mut Option<wait::Awaiting>| {
+            *awaiting = many.awaiting();
+            (Self::with_apcs(a.boolean(3), many.keys()), many.watch())
+        };
         loop {
             let seen = wait::generation();
             if let Some(status) = Self::alerted(a.boolean(3)) {
@@ -9149,10 +9162,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Some(until)) => wait::wait_for_change_on(
                     seen,
                     wait::earlier(Some(until), due),
-                    &keys.get_or_insert_with(falling_asleep).0,
+                    &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0,
                 ),
                 None if due.is_some() => {
-                    wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(falling_asleep).0)
+                    wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0)
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) && !many.from_elsewhere() => {
@@ -9161,7 +9174,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                None => wait::wait_for_change_on(seen, None, &keys.get_or_insert_with(falling_asleep).0),
+                None => {
+                    wait::wait_for_change_on(seen, None, &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0)
+                }
             }
         }
     }
@@ -9973,7 +9988,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok((written, event)) => {
                 TRAFFIC.moved(Way::Write, written.into());
-                SAVING.wrote(counter());
+                // 往终端、别的程序的管道里写的不是在存盘
+                if matches!(&found, Ok(Opened { object: Object::File(file), .. }) if file.is_disk()) {
+                    SAVING.wrote(crate::clock::lately());
+                }
                 drop(going);
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.put_result(call.io_status_block, Status::SUCCESS, written);
@@ -10023,7 +10041,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn flush_file(&self, a: &Arguments) -> Status {
         let _going = SAVING.begin();
         let done = file::flush(&self.handles, &self.memory, a.handle(0), a.get(1));
-        SAVING.wrote(counter());
+        SAVING.wrote(crate::clock::lately());
         self.locked(a.get(1), done)
     }
 
