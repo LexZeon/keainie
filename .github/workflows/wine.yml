@@ -171,6 +171,7 @@ jobs:
       - name: 拼包
         run: |
           mkdir -p "$RUNNER_TEMP/out"
+          export KEAINIE_ICU_SRC=$RUNNER_TEMP/deps-src
           base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/k/components/keainie-dxmt-*)" "$RUNNER_TEMP/out"
 
       # 拼得出来不算数，两种位数各开一个程序

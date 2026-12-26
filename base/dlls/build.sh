@@ -24,8 +24,16 @@ for arch in x86_64 i386; do
             "$tool-w64-mingw32-windres" -I "$here" -O coff -o "$resource" "${source%.c}.rc"
             parts=("$resource")
         fi
+        # 自己写的 icuuc.dll 只有换编码那 20 个；真 Windows 上它还导出 ICU 别的 C 函数，都转给 icu.dll（base/icu/names.txt，2 是它有）。
+        # 换编码那一族不转：两边的转换器不是一样东西，混着用会崩
+        if [ "$(basename "$source")" = icuuc.c ]; then
+            def=$out/$arch-windows/icuuc.def # 链接器照扩展名认
+            { echo EXPORTS; awk 'int($2 / 2) % 2 && tolower($1) !~ /^ucnv/ { print $1 " = icu." $1 }' "$here/../icu/names.txt"; } > "$def"
+            parts+=("$def")
+        fi
         "$tool-w64-mingw32-gcc" "${flags[@]}" ${extra[@]+"${extra[@]}"} -o "$dll" -x c "$source" -x none ${parts[@]+"${parts[@]}"}
         if [ -n "${resource:-}" ]; then rm "$resource"; resource=; fi
+        if [ -n "${def:-}" ]; then rm "$def"; def=; fi
         python3 -I "$here/../d3d12/mark_builtin.py" "$dll"
         ls -l "$dll"
     done
