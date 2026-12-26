@@ -3,7 +3,7 @@
 # 拼一份底座的运行时，App 装上就能用：base/pack.sh <编好的 Wine> <依赖库来源> <DXMT> <放哪> [编好的底座]
 #   编好的 Wine：KEAINIE_BASE=1 scripts/build-wine.sh 的产物（带 patches/wine 和 base/wine-patches 的那一份），里面是 lib/ share/
 #   依赖库来源：base/deps.sh 从源码编出来的那个文件夹（lib/、licenses/、SOURCE.txt）
-#   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份）
+#   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份），或者 dxmt.yml 编出来还没发布的
 #   放哪：<放哪>/<id>/{keainie-runtime.json,bin,lib,share}，已经有了就停下
 #   编好的底座：keainie-base、libbase_host.dylib 和三个替身库在一起的文件夹；不给就在这里编
 # 从哪来的每一样写进 share/doc/keainie-base/SOURCE.txt。没有服务进程、没有 wine 这个程序：底座不用它们。

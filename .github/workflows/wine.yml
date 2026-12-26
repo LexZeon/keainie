@@ -15,6 +15,10 @@ on:
         description: 只重拼底座的运行时：编好的 Wine 从这个编号的运行里拿，不重编（配合上面那个）
         type: string
         default: ""
+      dxmt_run:
+        description: 底座的运行时里用这个编号的 dxmt 运行编出来的 DXMT（还没发布的）；不填用钉死的发布版
+        type: string
+        default: ""
   push:
     tags: ["wine-cx*"]
 
@@ -166,12 +170,30 @@ jobs:
         run: base/deps.sh "$RUNNER_TEMP/deps-src" "$RUNNER_TEMP/deps"
 
       - name: DXMT（钉死的版本和摘要在 crates/keainie-wine/src/components.rs）
-        run: KEAINIE_HOME="$RUNNER_TEMP/k" cargo run -q -p keainie -- component install dxmt
+        if: inputs.dxmt_run == ''
+        run: |
+          KEAINIE_HOME="$RUNNER_TEMP/k" cargo run -q -p keainie -- component install dxmt
+          mkdir -p "$RUNNER_TEMP/dxmt" && mv "$RUNNER_TEMP"/k/components/keainie-dxmt-* "$RUNNER_TEMP/dxmt/"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.dxmt_run != ''
+        with:
+          merge-multiple: true
+          path: ${{ runner.temp }}/dxmt-built
+          run-id: ${{ inputs.dxmt_run }}
+          github-token: ${{ github.token }}
+
+      - name: 编好还没发布的 DXMT
+        if: inputs.dxmt_run != ''
+        run: |
+          cd "$RUNNER_TEMP/dxmt-built"
+          shasum -a 256 -c ./*.sha256
+          mkdir -p "$RUNNER_TEMP/dxmt" && tar -xJf ./keainie-dxmt-*-dev.tar.xz -C "$RUNNER_TEMP/dxmt"
 
       - name: 拼包
         run: |
           mkdir -p "$RUNNER_TEMP/out"
-          base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/k/components/keainie-dxmt-*)" "$RUNNER_TEMP/out"
+          base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/dxmt/keainie-dxmt-*)" "$RUNNER_TEMP/out"
 
       # 拼得出来不算数，两种位数各开一个程序
       - name: 开得了程序
