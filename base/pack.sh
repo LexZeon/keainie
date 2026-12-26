@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # 拼一份底座的运行时，App 装上就能用：base/pack.sh <编好的 Wine> <依赖库来源> <DXMT> <放哪> [编好的底座]
 #   编好的 Wine：KEAINIE_BASE=1 scripts/build-wine.sh 的产物（带 patches/wine 和 base/wine-patches 的那一份），里面是 lib/ share/
-#   依赖库来源：钉死的 Gcenx 构建的 wine 目录，从它拿 lib/*.dylib、share/wine/{mono,gecko}（和 keainie runtime install 一样，我们不重新分发）
+#   依赖库来源：钉死的 Gcenx 构建的 wine 目录，从它拿 lib/ 里有人用的那几个 dylib、share/wine/{mono,gecko}（和 keainie runtime install 一样，我们不重新分发）
 #   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份）
 #   放哪：<放哪>/<id>/{keainie-runtime.json,bin,lib,share}，已经有了就停下
 #   编好的底座：keainie-base、libbase_host.dylib 和三个替身库在一起的文件夹；不给就在这里编
@@ -30,7 +30,6 @@ mkdir -p "$to/bin" "$to/lib" "$to/share/doc/keainie-base"
 cp -Rc "$wine/lib/wine" "$to/lib/" 2> /dev/null || cp -R "$wine/lib/wine" "$to/lib/"
 cp -Rc "$wine/share/wine" "$to/share/" 2> /dev/null || cp -R "$wine/share/wine" "$to/share/"
 chmod -R u+w "$to"
-cp -a "$deps"/lib/*.dylib "$to/lib/"
 for addon in mono gecko; do
     [ -d "$to/share/wine/$addon" ] || cp -R "$deps/share/wine/$addon" "$to/share/wine/"
 done
@@ -38,6 +37,21 @@ for folder in x86_64-windows i386-windows; do cp "$dxmt/$folder"/{d3d10core,d3d1
 cp "$dxmt/x86_64-unix/winemetal.so" "$to/lib/wine/x86_64-unix/"
 "$here/dlls/build.sh" "$to/lib/wine" > /dev/null
 "$here/media/build.sh" "$to/lib/wine" > /dev/null
+# 依赖库只带有人用的：借来的 .so 里写着名字的（连着的、用到才装的都算），加上它们一层层连着的。
+# 2026-12-25 数过：那边有 39 个、54 MB，有人用的 21 个、11 MB；剩下的（ICU、MoltenVK、libxml2……）没有一个 .so 提到
+names() { grep -vE '^[[:space:]]*/(usr/lib|System)/' | sed -nE 's#^[[:space:]]*(.*/)?([A-Za-z0-9_+.-]+\.dylib)( .*)?$#\2#p' | sort -u; }
+todo=$({ otool -L "$to"/lib/wine/x86_64-unix/*.so; strings -a "$to"/lib/wine/x86_64-unix/*.so; } | names)
+while [ -n "$todo" ]; do
+    next=
+    for name in $todo; do
+        if [ ! -e "$deps/lib/$name" ] || [ -e "$to/lib/$name" ]; then continue; fi
+        real=$(basename "$(readlink -f "$deps/lib/$name")")
+        [ -e "$to/lib/$real" ] || cp -p "$deps/lib/$real" "$to/lib/"
+        [ "$name" = "$real" ] || ln -s "$real" "$to/lib/$name"
+        next="$next $(otool -L "$to/lib/$real" | names)"
+    done
+    todo=${next# }
+done
 cp "$built/keainie-base" "$built/libbase_host.dylib" "$to/bin/"
 for library in ntdll win32u winemac; do
     cp "$stand/$library.so" "$to/bin/"
@@ -55,7 +69,7 @@ for f in COPYING.LIB LICENSE THIRD-PARTY.txt LICENSE-LLVM.txt SOURCE.txt; do [ !
 printf '{ "id": "%s", "kind": "base", "version": "%s", "source": "local", "sha256": "0", "entry": "bin/keainie-base" }\n' "$id" "${id#keainie-base-}" > "$to/keainie-runtime.json"
 # 少一样都开不起来，宁可在这里停下：两种位数各要的那几个、替身、数据
 for need in bin/{keainie-base,libbase_host.dylib,ntdll.so,win32u.so,winemac.so} lib/wine/x86_64-windows/{ntdll,kernelbase,user32,wow64,wow64cpu,wow64win,icuuc,kbdus,winscard,msmpeg2vdec}.dll \
-    lib/wine/i386-windows/{ntdll,kernelbase,user32,icuuc,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so share/wine/{wine.inf,nls/locale.nls,fonts}; do
+    lib/wine/i386-windows/{ntdll,kernelbase,user32,icuuc,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6}.dylib share/wine/{wine.inf,nls/locale.nls,fonts}; do
     [ -e "$to/$need" ] || { echo "拼出来的缺 $need"; exit 1; }
 done
 echo "$to"
