@@ -117,7 +117,8 @@ fn run(
             }
         };
         let others = !certain && (0..20).all(|_| busy());
-        if others && !installer {
+        // Wine 的环境里只会猜：等别的装完，多出来的程序就不知道是谁装的，不等也不猜
+        if others && (!installer || uninstalls.is_none()) {
             return Ok(Vec::new());
         }
         // 自己也是安装包的等它装完再建：它开的时候自己放的快捷方式要是已经在了，它走的时候不会建
@@ -492,6 +493,15 @@ pub(crate) mod tests {
         };
         run(&home, "demo", true, true, true, false, dst, two, WINE).unwrap();
         assert!(!folder.join("One.app").exists() && !folder.join("Two.app").exists());
+        // 看着像、又不肯定是安装包的，碰上别的正在装：不等，也不把别人装的当成自己的
+        let guess = || {
+            file("Main")?;
+            let made = run(&home, "demo", true, true, false, false, dst, || file("Helper"), WINE)?;
+            assert_eq!(made, Vec::<PathBuf>::new());
+            Ok(())
+        };
+        run(&home, "demo", true, true, true, false, dst, guess, WINE).unwrap();
+        assert!(!folder.join("Main.app").exists() && !folder.join("Helper.app").exists());
 
         // 底座的环境：认不出是安装包的，走了没放快捷方式就什么都不建；几个一起开着，不互相等
         const BASE: Option<fn() -> Vec<String>> = Some(Vec::new);
