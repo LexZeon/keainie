@@ -617,6 +617,8 @@ pub(super) fn hold_and_move(from: &Path, to: &Path) -> io::Result<()> {
         made => matches!(made, Some(Ok(()))),
     };
     let mine = |there: &Path| nolinks::read_link(there).is_ok_and(|now| Some(now.as_os_str()) == link.as_deref());
+    #[cfg(test)]
+    tests::step_in("占住以后");
     if let Some(link) = link.as_deref().filter(|_| held) {
         still_held(to, link)?;
     } else if Metadata::direct(to).is_ok() {
@@ -803,6 +805,27 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 认完名字、动手以前，要盖掉的已经换成了别的文件：什么都不动，从头认
+    #[test]
+    fn a_file_replaced_before_the_move_is_not_covered() {
+        let root = empty_folder("replaced");
+        let (tmp, doc, new) = (root.join("tmp"), root.join("doc"), root.join("new"));
+        std::fs::write(&tmp, "ours").unwrap();
+        std::fs::write(&doc, "old").unwrap();
+        let old = std::fs::File::open(&doc).unwrap();
+        std::fs::write(&new, "newest").unwrap();
+        std::fs::rename(&new, &doc).unwrap();
+        let file = std::fs::File::open(&tmp).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
+        let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || Some(true) };
+        let old = held_open(&old).unwrap().file();
+        assert_eq!(rename(who, &tmp, &doc, Onto::File(old)).unwrap(), None);
+        let left = [&tmp, &doc].map(|path| std::fs::read_to_string(path).unwrap());
+        assert_eq!((list(&root), left), (vec!["doc".into(), "tmp".into()], ["ours".into(), "newest".into()]));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 改完去看的那一眼，路正好给人挪开了、换成了链接，马上又回来：改成了就是改成了，不搬回去
     #[test]
     fn a_road_cut_right_after_a_move_does_not_undo_it() {
@@ -959,31 +982,15 @@ mod tests {
     fn a_newcomer_on_a_held_name_stays() {
         let root = empty_folder("held-newcomer");
         let (from, to, new) = (root.join("from"), root.join("to"), root.join("new"));
-        let mut over = 0;
-        for turn in 0..400u64 {
-            std::fs::write(&from, "MOVED").unwrap();
-            std::fs::write(&new, "NEW").unwrap();
-            let done = std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    // 看见占着了马上放上去
-                    let until = Instant::now() + Duration::from_millis(5);
-                    while turn % 2 == 0 && Instant::now() < until && to.symlink_metadata().is_err() {}
-                    std::fs::rename(&new, &to).unwrap();
-                });
-                hold_and_move(&from, &to)
-            });
-            let there = std::fs::read_to_string(&to).unwrap();
-            match done {
-                Err(error) => {
-                    assert_eq!(error.raw_os_error(), Some(libc::EEXIST));
-                    assert_eq!((there.as_str(), std::fs::read_to_string(&from).unwrap().as_str()), ("NEW", "MOVED"));
-                }
-                Ok(()) => over += usize::from(there == "MOVED"),
-            }
-            assert!(list(&root).iter().all(|name| name == "from" || name == "to"), "{:?}", list(&root));
-        }
-        // 看完到盖过去那几微秒里到的拦不住（Mac 上没有别的办法），差不多都要拦住
-        assert!(over < 40, "400 回里盖掉了 {over} 回");
+        std::fs::write(&from, "MOVED").unwrap();
+        std::fs::write(&new, "NEW").unwrap();
+        let on = to.clone();
+        STEP_IN.set(Some(Box::new(move |_| std::fs::rename(&new, &on).unwrap())));
+        let done = hold_and_move(&from, &to).unwrap_err();
+        STEP_IN.set(None);
+        let left = [&from, &to].map(|path| std::fs::read_to_string(path).unwrap());
+        assert_eq!((done.raw_os_error(), left), (Some(libc::EEXIST), ["MOVED".into(), "NEW".into()]));
+        assert_eq!(list(&root), ["from", "to"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
