@@ -24,17 +24,20 @@ pub(super) const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
-/// 排好的一串字要画的：照用哪个字体分好段的字形（每个离字格左边几个像素、多宽），和会画到哪（字格左上角是 (0, 0)）
+/// 接连用同一个字体的一段：第几个字体，每个字形的号、离字格左边几个像素、多宽
+type Run = (usize, Vec<(u16, i32, i32)>);
+
+/// 排好的一串字要画的：照用哪个字体分好段的字形，和会画到哪（字格左上角是 (0, 0)）
 struct Ink<'a> {
     chosen: &'a Chosen,
-    runs: Vec<(usize, Vec<(u16, i32, i32)>)>,
+    runs: Vec<Run>,
     reach: Rect,
 }
 
 impl<'a> Ink<'a> {
     /// `laid` 每个字多宽 `widths`，一共 `width`。一个字形也没有答 None
     fn new(chosen: &'a Chosen, laid: &[(usize, u16, i32)], widths: &[i32], width: i32) -> Option<Ink<'a>> {
-        let mut runs: Vec<(usize, Vec<(u16, i32, i32)>)> = Vec::new();
+        let mut runs: Vec<Run> = Vec::new();
         let mut at = 0i32;
         for (l, w) in laid.iter().zip(widths) {
             if l.1 != 0 || l.2 != 0 {
