@@ -101,7 +101,8 @@ jobs:
             refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
             *) asset="$name${KEAINIE_BASE:+-base}-dev" ;;
           esac
-          tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
+          # 级别 9 比缺省的 6 小 14%（底座那份 67.6 → 58.2 MB），多压十来秒，解开一样快
+          tar -c --xz --options xz:compression-level=9 -f "$RUNNER_TEMP/$asset.tar.xz" "$name"
           # 对应源码：构建时用的 CrossOver 源码包，和运行时放在一起上传
           ln -f "$work"/crossover-sources-*.tar.gz "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" | tee "$asset.tar.xz.sha256"
@@ -189,7 +190,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/out"
           name=$(ls)
-          tar -cJf "$name.tar.xz" "$name"
+          tar -c --xz --options xz:compression-level=9 -f "$name.tar.xz" "$name"
           shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256"
           stat -f '%z %N' "$name.tar.xz"
 
