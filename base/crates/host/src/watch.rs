@@ -1025,7 +1025,11 @@ mod tests {
         folder.write("t");
         folder.rename("t", &away("t"));
         folder.delete(&away("t"));
-        let got = until(&watch, &["1", "2"]);
+        // 中间有没有「改了」、分几批说，看 Mac 那一刻看见了什么
+        let (end, mut got) = (Instant::now() + Duration::from_secs(3), Vec::new());
+        while got.last().is_none_or(|last| last != "2:t") && Instant::now() < end {
+            got.extend(until(&watch, &["一批"]));
+        }
         assert_eq!((got.first(), got.last()), (Some(&"1:t".into()), Some(&"2:t".into())));
         // 改了名接着就删：先说改名（tools/nt-answers/two-files/watched.c）
         folder.write("m");
