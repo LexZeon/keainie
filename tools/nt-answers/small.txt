@@ -263,6 +263,8 @@ langtype.c	langtype/answers.tsv	156	lang=ko-KR -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-lusp10 -lgdi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-m32 -lusp10 -lgdi32
 # edit/：编辑框、下拉框、列表框，两版公共控件各问一遍；剩下不一样的是哪几类写在 edit/known
 edit/around.c	edit/around.windows-2025.txt	651	-lgdi32
 edit/around.c	edit/around.windows-2025-32.txt	650	-m32 -lgdi32

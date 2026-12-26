@@ -18,7 +18,7 @@
 | 0009-neutral-runtime-labels | 用户看得见的 CrossOver、CodeWeavers 字样换成中性说法（B62）：Mac 上的默认进程名（Keainie Hosted Application）、内置浏览器标题、卸载列表、崩溃对话框的链接，以及六条调试消息；保留文件关联的兼容键名和旧环境的 Windows 用户名，作者署名不动（Codex 的 T-026，ADR 0091、0096） |
 | 0010-server-token-kernel-objects | 补丁 0007 里 PsReferencePrimaryToken 的另一半，在 wineserver 里（上游提交 44ae0543）：记住令牌对应的内核对象。没有它时每次返回不同的指针，再按指针打开会失败（Wine 自带的测试发现的，ADR 0114） |
 | 0012-ntdll-paths-outside-every-drive | 程序所在的 Mac 文件夹不在任何盘上时：直接 `wine /路径/程序.exe` 不再崩溃（原来退出码 139），程序的路径和当前目录是 `\\?\unix\…`，找得到自己和旁边的文件；带盘符的老路不变（B111 前半，ADR 0174） |
-| 0023-gdi32-break-lines-where-windows-does | 折行的地方照真 Windows：两个字之间能不能断，查一张对子表（照 UAX #14 的类），括号后面隔着空格、数字、货币符号、斜杠旁边不再断错；控制符后面的空格有自己的宽；带重音的字母分宽不丢零头，光标停在字的两边（和 `base/wine-patches/0044` 是同一份） |
+| 0023-gdi32-break-lines-where-windows-does | 折行的地方照真 Windows：两个字之间能不能断，查一张对子表（照 UAX #14 的类），括号后面隔着空格、数字、货币符号、斜杠旁边不再断错；控制符后面的空格有自己的宽；带重音的字母分宽不丢零头，光标停在字的两边；泰文元音、声调打头，或者希伯来、阿拉伯、叙利亚、它拿、泰、老挝文的附标叠得多时不再写坏堆（和 `base/wine-patches/0044` 是同一份） |
 | 0024-user32-comctl32-edit-control-like-windows | 两版编辑框：多行折行照真 Windows，五万字一段放进去从 2.3 秒变 52 毫秒，在它开头打一个字从 17 毫秒变 3 毫秒；写字范围、左右边距、边框照真 Windows；放不下的字按真 Windows 的办法撤回，不丢字；撤回、滚动、断词函数同理；父窗口在通知、上色、断词函数里看句柄、改字、改选区、销毁窗口，回来以后不崩、不丢字（改动和 `base/wine-patches/0045` 一样，只有取控件自己的数据那几行照没动过的源码写） |
 | 0025-user32-comctl32-combo-and-list-box-sizes | 下拉框、列表框的大小：自己当顶层窗口的下拉框建得出来，列表框的高凑整行时算上标题栏，`GetComboBoxInfo` 答的框去掉边（和 `base/wine-patches/0046` 是同一份） |
 | 0026-comdlg32-the-find-dialog-is-unicode | 系统的「查找」对话框里打得进系统代码页以外的字（和 `base/wine-patches/0048` 是同一份） |
