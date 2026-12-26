@@ -706,7 +706,7 @@ fn made(live: Live, told: bool) -> Option<Kept> {
     mine.then(|| Kept::Named(Live::stamp(path, &seen, told, None)))
 }
 
-fn stat(fd: RawFd) -> Option<libc::stat> {
+pub(super) fn stat(fd: RawFd) -> Option<libc::stat> {
     // 安全：fd 是打开的，stat 是自己的内存
     unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
@@ -1370,11 +1370,6 @@ fn persistent(fd: RawFd) -> bool {
     let bit = libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS;
     let format = 1 + libc::VOL_CAPABILITIES_FORMAT;
     done == 0 && out[format] & bit != 0 && out[format + 4] & bit != 0
-}
-
-/// `fd` 是哪个文件：设备号、inode
-pub(super) fn file_of(fd: RawFd) -> Option<(u64, u64)> {
-    stat(fd).map(|stat| (stat.st_dev as u64, stat.st_ino))
 }
 
 /// `path` 在哪个文件夹里（inode）

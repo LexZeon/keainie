@@ -363,9 +363,16 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
         Onto::File(_) if blind => nolinks::rename(from, to, 0),
         Onto::File(old) => {
             under = if who.live.is_steady() { nolinks::open_itself(to).ok() } else { None };
-            let there = under.as_ref().and_then(|under| super::names::file_of(under.as_raw_fd()));
             // 开不了的（没有读的权限）、不会克隆的盘放不回去：动手前紧接着再看一眼
-            if there.is_some_and(|there| there != old) || !who.live.same(from, who.seen) {
+            if !who.live.same(from, who.seen) {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            tests::step_in("动手以前");
+            // 紧贴着动手再问盖掉的是哪个：一个名字都没有了的，`to` 刚给 Mac 上别的程序换成了新的，盖错了放回去的就是旧内容。
+            // 有别的硬链接名的看不出来
+            let there = under.as_ref().and_then(held_open);
+            if there.is_some_and(|there| there.file() != old || there.nlink() == 0) {
                 return Ok(None);
             }
             nolinks::rename(from, to, 0)
@@ -382,21 +389,33 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
         let empty = error.raw_os_error() == Some(libc::EEXIST) && (gone(to) || held());
         return if again || empty { Ok(None) } else { Err(error) };
     }
-    let back = || {
-        // 改不回去的留在 `to` 上，看得见、内容都在
-        let _ = match onto {
-            Onto::Itself => nolinks::rename(to, from, libc::RENAME_EXCL).or_else(|_| nolinks::rename(to, from, 0)),
-            _ => move_to_new(to, from),
-        };
-        if let Some(under) = &under {
-            restore(under, to);
-        }
-    };
+    #[cfg(test)]
+    tests::step_in("动完手");
     if !blind && !who.live.same(to, who.seen) {
+        let number = |path: &Path| Metadata::direct(path).ok().map(|there| there.file());
+        let found = number(to);
         // 改过去的是换上来的别的，还是自己的改过去以后又给人换了、挪走了：自己的动过没有，Mac 说得出来。
         // 上面还是这个文件、只是换成了另一个硬链接名的，改过去的就是那个
         if who.live.holds(to) || (who.moved)() == Some(false) {
-            back();
+            // 前后又给别的程序换过的，上面的不一定是刚才改过去的那个：搬走它、把旧的放回来，就丢了新内容。上面的不动，旧的放在旁边
+            if under.as_ref().is_none_or(|under| in_one_step(under, to)) {
+                #[cfg(test)]
+                tests::step_in("搬回去以前");
+                // 改不回去的留在 `to` 上，看得见、内容都在
+                let back = match onto {
+                    Onto::Itself => {
+                        nolinks::rename(to, from, libc::RENAME_EXCL).or_else(|_| nolinks::rename(to, from, 0))
+                    }
+                    _ => move_to_new(to, from),
+                };
+                // 搬的那一刻又换了人：搬走的是后来的那个，放回去
+                if back.is_ok() && number(from) != found {
+                    let _ = move_to_new(from, to);
+                }
+            }
+            if let Some(under) = &under {
+                restore(under, to);
+            }
             return Ok(None);
         }
     }
@@ -404,6 +423,20 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
         spell(to);
     }
     Ok(Some(()))
+}
+
+/// 开着的 `under` 给盖掉，和 `to` 上换成现在这个，是不是同一次改名：改名把两个的状态时间都换了（`man 2 stat` 的 st_ctime），
+/// 同一次里只差几微秒，抢着换的两次至少隔 59 微秒（本机 APFS 上各量过几千回）。
+/// HFS+ 只换盖掉的那个的，多半答不是：那种盘不会克隆，旧的本来就放不回去
+fn in_one_step(under: &std::fs::File, to: &Path) -> bool {
+    let changed = |there: Metadata| i128::from(there.0.st_ctime) * 1_000_000_000 + i128::from(there.0.st_ctime_nsec);
+    let both = held_open(under).map(changed).zip(Metadata::direct(to).ok().map(changed));
+    both.is_some_and(|(under, now)| under.abs_diff(now) < 30_000)
+}
+
+/// 开着的 `file` 现在的样子
+fn held_open(file: &std::fs::File) -> Option<Metadata> {
+    super::names::stat(file.as_raw_fd()).map(Metadata)
 }
 
 /// 盖错了：把盖掉的 `under`（还开着）放回 `to`，`to` 上又有了别的就叫「名字 (2)」。已经没有名字的文件照样克隆得了
@@ -694,6 +727,65 @@ mod tests {
         std::os::unix::fs::symlink(held_link("taken"), root.join(&held)).unwrap();
         assert_eq!(put_back(&root, &held), Leftover::Back);
         assert!([Path::new(&held), Path::new("held")].iter().all(|name| root.join(name).symlink_metadata().is_err()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    type Step = Box<dyn Fn(&str)>;
+
+    thread_local! {
+        /// [`rename`] 走到半路插一脚：到了哪一步叫它
+        static STEP_IN: std::cell::RefCell<Option<Step>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn step_in(at: &str) {
+        STEP_IN.with_borrow(|step_in| step_in.iter().for_each(|step_in| step_in(at)));
+    }
+
+    /// Mac 上别的程序正好也在换这两个名字：`to` 上换来了新的，不会给退回旧的，不管换在动手以前、刚动完手，还是看出盖错了以后。
+    /// 只换了 `from` 的，两个都放回原处
+    #[test]
+    fn a_newer_file_is_never_put_back_to_the_old_one() {
+        use std::os::unix::fs::MetadataExt;
+        fn put(what: &str, to: &Path) {
+            let aside = to.with_file_name("aside");
+            std::fs::write(&aside, what).unwrap();
+            std::fs::rename(&aside, to).unwrap();
+        }
+        let root = empty_folder("newer");
+        let (tmp, doc, beside) = (root.join("tmp"), root.join("doc"), root.join("doc (2)"));
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+        for (newest, want) in [
+            ("动手以前", ["newest", "stranger", ""]),
+            ("动完手", ["newest", "", "old"]),
+            ("看出来以后", ["newest", "", "old"]),
+            ("搬回去以前", ["newest", "", "old"]),
+            ("", ["old", "stranger", ""]),
+        ] {
+            put("ours", &tmp);
+            put("old", &doc);
+            let file = std::fs::File::open(&tmp).unwrap();
+            let live = Live::of(file.as_raw_fd(), true).unwrap();
+            let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
+            let old = doc.metadata().unwrap();
+            let (on_tmp, on_doc) = (tmp.clone(), doc.clone());
+            STEP_IN.set(Some(Box::new(move |at| {
+                if at == "动手以前" {
+                    put("stranger", &on_tmp);
+                }
+                if at == newest {
+                    put("newest", &on_doc);
+                }
+            })));
+            let mut moved = || {
+                step_in("看出来以后");
+                Some(false)
+            };
+            let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut moved };
+            assert_eq!(rename(who, &tmp, &doc, Onto::File((old.dev(), old.ino()))).unwrap(), None);
+            STEP_IN.set(None);
+            assert_eq!([&doc, &tmp, &beside].map(|path| read(path)), want, "{newest}");
+            let _ = [&tmp, &beside].map(std::fs::remove_file);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
