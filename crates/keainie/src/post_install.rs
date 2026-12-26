@@ -109,20 +109,26 @@ fn run(
     }
     let create = || -> Result<Vec<PathBuf>> {
         let (lock, links, before) = before?;
-        // 有安装包正在装：多出来的快捷方式它走的时候一起建。刚放开的锁，这一刻别的线程正在开的子进程还捎带着，多看几眼
+        // 有安装包正在装。刚放开的锁，这一刻别的线程正在开的子进程还捎带着，多看几眼
         let busy = || {
             lock.try_lock().is_err() && {
                 std::thread::sleep(std::time::Duration::from_millis(5));
                 true
             }
         };
-        if !certain && (0..20).all(|_| busy()) {
+        let others = !certain && (0..20).all(|_| busy());
+        if others && !installer {
             return Ok(Vec::new());
+        }
+        // 自己也是安装包的等它装完再建：它开的时候自己放的快捷方式要是已经在了，它走的时候不会建
+        if others {
+            lock.lock().with_context(|| tr!("install.lock_failed"))?;
         }
         let (folder, keainie) = (folder()?, std::env::current_exe()?);
         if let Some(uninstalls) = uninstalls {
             let made = shortcuts::publish(home, env, &prefix, &folder, &links, uninstalls, &keainie)?;
-            if !made.is_empty() || !installer || failed {
+            // 等过别的安装包的不猜：多出来的程序不知道是谁装的
+            if !made.is_empty() || !installer || failed || others {
                 return Ok(made);
             }
         }
@@ -363,20 +369,20 @@ pub(crate) mod tests {
         let mut plain = open::plan(&home, &exe, true, None)?;
         assert!(!plain.is_installer());
         plain.env = plan.env.clone();
-        let puts = |name: &'static str| {
+        let puts = |name: &'static str, args: &'static str| {
             let (menu, target) =
                 (prefix.join("drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"), programs.join("New.exe"));
             move |_: open::Launch| -> Result<()> {
                 fs::create_dir_all(&menu)?;
                 fs::write(&target, gui_pe())?;
-                let link = shortcuts::tests::link(r"C:\Program Files\Example\New.exe", "", "", "", 0);
+                let link = shortcuts::tests::link(r"C:\Program Files\Example\New.exe", args, "", "", 0);
                 Ok(fs::write(menu.join(format!("{name}.lnk")), link)?)
             }
         };
-        launch(&home, &plain, true, false, puts("Wine 的"), WINE)?;
-        launch(&home, &plain, false, false, puts("没让建"), Some(Vec::new))?;
+        launch(&home, &plain, true, false, puts("Wine 的", ""), WINE)?;
+        launch(&home, &plain, false, false, puts("没让建", ""), Some(Vec::new))?;
         assert_eq!(launcher::list(&folder).len(), 1);
-        launch(&home, &plain, true, false, puts("新的"), Some(Vec::new))?;
+        launch(&home, &plain, true, false, puts("新的", ""), Some(Vec::new))?;
         let names: Vec<String> = launcher::list(&folder).into_iter().map(|l| l.name).collect();
         assert!(names.contains(&"新的".to_string()) && names.len() == 2, "{names:?}");
 
@@ -398,6 +404,27 @@ pub(crate) mod tests {
         assert!(started("Studio.exe", &described_pe("Foo Setup Studio"))?);
         assert!(!started("Foo Setup.exe", &gui_pe())?);
         assert!(!started("Other.msi", &keainie_core::msi::smallest())?);
+
+        // 它装完了、别的还在装：等别的装完再建，不能一声不吭地没有图标。认不出是安装包的不等
+        let wait = |name: &str, content: &[u8], puts_name: &'static str| -> Result<bool> {
+            let exe = root.join(name);
+            fs::write(&exe, content)?;
+            let mut plan = open::plan(&home, &exe, true, None)?;
+            plan.env = plain.env.clone();
+            let (tell, told) = std::sync::mpsc::channel();
+            let (home, puts) = (Home::at(home.root()), puts(puts_name, puts_name));
+            std::thread::spawn(move || tell.send(launch(&home, &plan, true, false, puts, Some(Vec::new)).unwrap()));
+            Ok(told.recv_timeout(std::time::Duration::from_secs(1)).is_ok())
+        };
+        let made = |name: &str| launcher::list(&folder).iter().any(|l| l.name == name);
+        assert!(wait("tool.exe", &gui_pe(), "认不出的")? && !made("认不出的"));
+        assert!(!wait("alpha.exe", &described_pe("Alpha Installer"), "认得出的")? && !made("认得出的"));
+        drop(lock);
+        let since = std::time::Instant::now();
+        while !made("认得出的") && since.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(made("认得出的"));
         Ok(())
     }
 
