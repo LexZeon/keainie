@@ -314,6 +314,8 @@ pub struct Words {
     pub winedebug: String,
     /// 设置那一行的内容：运行时、环境、图形、同步、AVX、Retina、DPI、外壳、手柄，九个值（运行时那边填）
     pub settings_line: String,
+    /// 环境用底座时的设置那一行（ADR 0320）：%1$@ 运行时，%2$@ 环境
+    pub settings_base: String,
     /// 实际用的图形和设置的不一样时：「%1$@（设置是 %2$@）」
     pub graphics_chosen: String,
     pub on: String,
@@ -345,6 +347,7 @@ impl Default for Words {
             settings_line: owned(
                 "运行时 %1$@，环境 %2$@，图形 %3$@，同步 %4$@，AVX %5$@，Retina %6$@，DPI %7$@，外壳 %8$@，手柄 %9$@",
             ),
+            settings_base: owned("运行时 %1$@，环境 %2$@"),
             graphics_chosen: owned("%1$@（设置是 %2$@）"),
             on: owned("开"),
             off: owned("关"),
@@ -397,7 +400,8 @@ pub struct Header<'a> {
     /// 运行时、图形、同步等设置，一行。
     pub settings: &'a str,
     pub vars: &'a BTreeMap<String, String>,
-    pub winedebug: &'a str,
+    /// 不是 Wine 的运行时没有这一行
+    pub winedebug: Option<&'a str>,
     pub words: &'a Words,
 }
 
@@ -420,7 +424,9 @@ pub fn header(h: &Header) -> String {
     if !h.vars.is_empty() {
         line(&w.vars, &vars_text(h.vars));
     }
-    line(&w.winedebug, &hide_text(h.winedebug));
+    if let Some(winedebug) = h.winedebug {
+        line(&w.winedebug, &hide_text(winedebug));
+    }
     s.push_str(HEADER_END);
     s.push('\n');
     user_dirs(&emails(&s))
@@ -603,7 +609,7 @@ mod tests {
             cwd: Some(r"Z:\Users\SamplePerson\Games"),
             settings: "dxmt",
             vars: &vars,
-            winedebug: "-all",
+            winedebug: Some("-all"),
             words: &Words::default(),
         });
         assert!(!text.contains("SamplePerson") && !text.contains("demo@example.test"));
@@ -622,7 +628,7 @@ mod tests {
             cwd: Some(r"C:\Games"),
             settings: "运行时 k4，图形 dxmt",
             vars: &vars,
-            winedebug: "-all",
+            winedebug: Some("-all"),
             words: &Words::default(),
         });
         let want = format!(
@@ -658,7 +664,7 @@ mod tests {
             cwd: Some(r"C:\Games"),
             settings: "运行时 k4，图形 dxmt",
             vars: &vars,
-            winedebug: "-all,err+all",
+            winedebug: Some("-all,err+all"),
             words: &Words::default(),
         });
         assert!(text.starts_with(HEADER_START) && text.ends_with(&format!("{HEADER_END}\n")));

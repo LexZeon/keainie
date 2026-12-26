@@ -39,6 +39,24 @@ pub(super) fn fresh() -> Loan {
     (u64::from(std::process::id()) << 32 | since, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// 起一个没用过的，压成一个数：没有固定文件号的盘上当文件的号（[`super::names`] 的规矩 7），两个进程起的也不能一样，
+/// 一样的话那边删它的文件，这边的跟着没了。进程号、起头的时候、第几个要一层层打散，直接异或不行：同一秒起头、
+/// 进程号挨着的两个进程（一个开另一个就是这样），这边第几个和那边第几个几乎个个都撞
+pub(super) fn fresh_number() -> u64 {
+    number_for(fresh())
+}
+
+fn number_for((process, nth): Loan) -> u64 {
+    // splitmix64（公开的算法）：一对一，同一个进程起的一定不同
+    let spread = |x: u64| {
+        let x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let x = (x ^ x >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let x = (x ^ x >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^ x >> 31
+    };
+    spread(spread(process) ^ nth)
+}
+
 /// 这个进程拿着的，各有几个打开
 static LENT: Mutex<BTreeMap<Loan, usize>> = Mutex::new(BTreeMap::new());
 
@@ -91,9 +109,9 @@ pub(super) fn elsewhere(loan: Loan) -> bool {
     shared().is_some_and(|shared| shared.others_have(loan, Kind::Lent))
 }
 
-/// Mac 进程 `pid` 刚没了，等它结束的人还没叫醒：它最后一个拿着的、关掉时要删的，这边替它删（[`Table::remove_left`]）
-pub(super) fn look_again(table: &mut Table, pid: u32) {
-    for going in shared().map(|shared| shared.orphans_of(pid)).unwrap_or_default() {
+/// Mac 进程 `pid`（`started` 那时起的）刚没了，等它结束的人还没叫醒：它最后一个拿着的、关掉时要删的，这边替它删（[`Table::remove_left`]）
+pub(super) fn look_again(table: &mut Table, pid: u32, started: u64) {
+    for going in shared().map(|shared| shared.orphans_of(pid, started)).unwrap_or_default() {
         table.remove_left(&going);
     }
 }
@@ -103,6 +121,18 @@ mod tests {
     use super::super::tests::opened_to_go;
     use super::super::*;
     use std::path::{Path, PathBuf};
+
+    /// 同一秒起头、进程号挨着的几个进程，各起几千个号，没有一个一样的
+    #[test]
+    fn processes_never_make_the_same_number() {
+        let mut all = std::collections::BTreeSet::new();
+        for process in [28104, 28105, 28106, 28112, 28360, 90001] {
+            for since in [1_798_256_000, 1_798_256_001] {
+                assert!((1..4000).all(|nth| all.insert(super::number_for((process << 32 | since, nth)))), "{process}");
+            }
+        }
+        assert_ne!(super::fresh_number(), super::fresh_number());
+    }
 
     /// 自己的文件夹里一个带 FILE_DELETE_ON_CLOSE 开着的文件
     fn leaving(test: &str) -> (PathBuf, File<MacFile>) {
@@ -120,6 +150,10 @@ mod tests {
     fn hand(file: &File<MacFile>, access: u32) -> File<MacFile> {
         let (fd, passed) = to_inherit(file);
         wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, access).unwrap()
+    }
+    /// 装作这个进程没了，等它结束的来看
+    fn i_am_gone() {
+        process_gone(std::process::id(), crate::times::process_started());
     }
     /// 名字在、按名字也开得了（不是正在删）
     fn there(path: &Path) -> bool {
@@ -232,7 +266,7 @@ mod tests {
         let loan = to_inherit(&mine).1.leaves.unwrap();
         other.record_add(loan, crate::shared::Kind::Lent);
         drop(mine);
-        process_gone(std::process::id());
+        i_am_gone();
         assert!(there(&path), "别的进程还拿着");
         drop(other);
         gone_soon(&path);
@@ -283,7 +317,7 @@ mod tests {
         });
         gone_soon(&y(&renamed));
         for _ in 0..3 {
-            process_gone(std::process::id());
+            i_am_gone();
         }
         assert_eq!(std::fs::read(&replaced).unwrap(), b"new", "名字上换了新文件");
         assert_eq!(std::fs::read(y(&linked)).unwrap(), b"abc", "剩下的是另一个名字");
@@ -295,7 +329,7 @@ mod tests {
     /// 别的测试线程正好在开子进程的话，那一下它也拿着这张表的锁，等它放
     fn gone_soon(path: &Path) {
         for _ in 0..200 {
-            process_gone(std::process::id());
+            i_am_gone();
             if !path.exists() {
                 return;
             }

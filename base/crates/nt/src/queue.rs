@@ -149,25 +149,33 @@ pub struct Look {
     some: bool,
     /// 不挑窗口，键盘、鼠标都看：IsHungAppWindow 只认这个
     all: bool,
+    /// 还等着别的东西（MsgWaitForMultipleObjects 给了句柄）
+    more: bool,
 }
 
 impl Look {
     /// 什么都看
-    pub const ALL: Look = Look { some: true, all: true };
+    pub const ALL: Look = Look { some: true, all: true, more: false };
 
     /// MsgWaitForMultipleObjectsEx 等的种类
     pub fn of_mask(mask: u32) -> Look {
         const KEY_AND_MOUSE: u32 = QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON;
         /// 文档「GetQueueStatus」
         const QS_RAWINPUT: u32 = 0x0400;
-        Look { some: mask & (KEY_AND_MOUSE | QS_RAWINPUT) != 0, all: mask & KEY_AND_MOUSE == KEY_AND_MOUSE }
+        let (some, all) = (mask & (KEY_AND_MOUSE | QS_RAWINPUT) != 0, mask & KEY_AND_MOUSE == KEY_AND_MOUSE);
+        Look { some, all, more: false }
+    }
+
+    /// 除了消息还等 `count` 个句柄
+    pub fn and(self, count: u32) -> Look {
+        Look { more: count > 0, ..self }
     }
 
     /// GetMessage、PeekMessage 的过滤条件：消息号范围碰得到按键的看得到键盘，碰得到鼠标消息的看得到鼠标
     pub fn of_filter(filter: &Filter) -> Look {
         // 消息循环平常就是这样取的，快一点
         if (filter.first, filter.last, filter.kinds) == (0, 0, 0) {
-            return Look { some: true, all: filter.window == Window::Any };
+            return Look { all: filter.window == Window::Any, ..Look::ALL };
         }
         let reaches = |first: u32, last: u32| {
             (filter.first == 0 && filter.last == 0) || (filter.first <= last && first <= filter.last)
@@ -583,8 +591,17 @@ impl Queue {
     /// 在问用户：结束会话的事（[`Event::EndSession`]）拿走了、又睡着等输入，是窗口过程开了对话框（文档「WM_QUERYENDSESSION」），等多久都不算
     /// 没响应。还没拿走的不算在问：只睡在 MsgWait 里、不取消息的线程永远不来拿
     pub fn asks_user(&self) -> bool {
-        let pending = self.events.iter().any(|event| matches!(event, Event::EndSession { .. }));
-        !pending && self.asleep.is_some_and(|look| look.some)
+        !self.left_unasked() && self.asleep.is_some_and(|look| look.some)
+    }
+
+    /// 结束会话的事放着，还没来拿：一直没取消息
+    pub fn left_unasked(&self) -> bool {
+        self.events.iter().any(|event| matches!(event, Event::EndSession { .. }))
+    }
+
+    /// 睡着等消息，别的什么也不等：没有事在做。连着句柄一起等的不算（等另一条线程存完盘、一边等一边取消息，常这样写）
+    pub fn only_waits(&self) -> bool {
+        self.asleep.is_some_and(|look| look.some && !look.more)
     }
 
     /// 到 `now` 多久没取消息了，SendMessageTimeout 照这个看它有没有响应：正睡着等输入的是 0（`Window/thr_hung_idle`），
@@ -1044,6 +1061,31 @@ mod tests {
         assert!(q.asks_user());
         q.looked(1, Look::ALL);
         assert!(!q.asks_user());
+    }
+
+    /// 停环境时看它有没有事在做（ADR 0320）：睡着只等消息的没有；醒着的、连着句柄一起等的、只等投递来的都可能在存盘、在等存盘的
+    #[test]
+    fn waiting_for_messages_only_is_doing_nothing() {
+        let mut q = Queue::new(0);
+        assert!(!q.only_waits());
+        for (look, only) in [
+            (Look::ALL, true),
+            (Look::of_mask(0x04FF), true),
+            (Look::of_mask(0x04FF).and(0), true),
+            (Look::of_mask(0x04FF).and(1), false),
+            (Look::of_mask(QS_POSTMESSAGE), false),
+        ] {
+            q.sleep(look);
+            assert_eq!(q.only_waits(), only, "{look:?}");
+            q.wake(1);
+            assert!(!q.only_waits());
+        }
+        // 结束会话的事放着没来拿
+        assert!(!q.left_unasked());
+        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        assert!(q.left_unasked());
+        assert!(q.pop_event(Some(&Filter { window: Window::Any, first: 0, last: 0, kinds: 0 })).is_some());
+        assert!(!q.left_unasked());
     }
 
     /// 窗口没了、线程没了：没做的、做到一半的都没人答了，发的人不能一直等

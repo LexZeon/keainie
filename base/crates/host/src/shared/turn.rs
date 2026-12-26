@@ -38,7 +38,10 @@ impl Drop for Turn<'_> {
 }
 
 impl Shared {
-    /// 拿第 `which` 把。等过 `most` 还拿不到的 None。叫的人拿着这把锁在进程里的那一半（Mutex）
+    /// 拿第 `which` 把。等过 `most` 还拿不到的 None。叫的人拿着这把锁在进程里的那一半（Mutex）。
+    ///
+    /// 从头等到尾都是同一次拿着的，就是拿着的人给停住了：记下来，下回还是那一次就不等了，不然它停多久，别的程序每动一次名字都要等满
+    /// `most`。只有动名字的这样，没有锁也做得了；[`GOINGS_TURN`] 那一把不拿就改坏了表，一直等
     pub(super) fn turn(&self, which: u64, most: Duration) -> Option<Turn<'_>> {
         // 没有槽的人用的那个字节
         let byte = NAMES_BYTE + which as i64;
@@ -52,7 +55,8 @@ impl Shared {
         // 半路不等了的，字节也要放：先装作拿着，字没写上，丢掉时换不动它
         let mut turn = Turn { word, mine: OWNER, byte: held };
         let mut seen = word.load(Ordering::Relaxed);
-        let mut started = None;
+        let (mut started, first) = (None, seen);
+        let waited = self.waited.get(which as usize);
         for look in 0u32.. {
             // 拿着的人平常几微秒就放：先转一转、让一让，还没放的才问它在不在，隔一会儿问一次
             let gone =
@@ -70,8 +74,12 @@ impl Shared {
                 0..60 => std::hint::spin_loop(),
                 60..100 => std::thread::yield_now(),
                 _ => {
+                    if waited.is_some_and(|waited| waited.load(Ordering::Relaxed) == seen) {
+                        return None;
+                    }
                     let started = started.get_or_insert_with(Instant::now);
                     if started.elapsed() > most {
+                        waited.filter(|_| seen == first).inspect(|waited| waited.store(seen, Ordering::Relaxed));
                         return None;
                     }
                     std::thread::sleep(Duration::from_micros(20));
@@ -172,6 +180,36 @@ mod tests {
         // 同一个人放了再拿，字也不一样：照以前看到的接不成
         let once = names(&b, SOON).unwrap().mine;
         assert_ne!(names(&b, SOON).unwrap().mine, once);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 拿着的给停住了：同一次只等一回，没了照样接得过来；它放了、又拿了一次的照旧等。各把各记各的，表的那一把每回都等
+    #[test]
+    fn a_stopped_holder_is_waited_for_once() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("stopped-turn");
+        let b = Shared::open(&path).unwrap();
+        assert!(a.slot().is_some() && b.slot().is_some());
+        let long = Duration::from_millis(300);
+        let waits = |which| {
+            let started = Instant::now();
+            assert!(b.turn(which, long).is_none());
+            started.elapsed() >= long
+        };
+        for again in 0..2 {
+            let held = [0, 1, GOINGS_TURN].map(|which| a.turn(which, SOON).unwrap());
+            assert!(waits(0), "第 {again} 次");
+            assert!(!waits(0) && !waits(0));
+            assert!(waits(1) && !waits(1) && !waits(0));
+            assert!(waits(GOINGS_TURN) && waits(GOINGS_TURN));
+            drop(held);
+            assert!(b.turn(0, long).is_some());
+        }
+        let held = std::mem::ManuallyDrop::new(a.turn(0, SOON).unwrap());
+        assert!(waits(0) && !waits(0));
+        a.die();
+        assert!(b.turn(0, long).is_some(), "停住以后没了的");
+        assert_ne!(held.mine, 0);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

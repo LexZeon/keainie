@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 停一个环境时，程序可能是什么样子、怎么停，一格格都试（ADR 0320 第 4 条的表，哪一格为什么这么答写在那边）。leave.sh 最后跑它，
+# 也可以单跑。不开窗口，三分钟：一格一个环境，十二格一起跑，多半在睡。
+# 用法：tools/nt-answers/leave-states.sh <keainie-base> <运行时的 ntdll.dll> <工作文件夹> [只跑名字里有这几个字的]
+set -uo pipefail
+[ $# -ge 3 ] || { echo "用法：$0 <keainie-base> <ntdll.dll> <工作文件夹> [几个字]" >&2; exit 2; }
+base=$1 ntdll=$2 only=${4:-}
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$3" && work=$(cd "$3" && pwd -P)/states || exit 2
+export KEAINIE_BASE_HEADLESS=1 LC_ALL=en_US.UTF-8
+rm -rf "${work:?}"; mkdir -p "$work/warm/drive_c" "$work/warm/dosdevices" "$work/said"
+ln -s ../drive_c "$work/warm/dosdevices/c:"
+x86_64-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -static -o "$work/warm/drive_c/state.exe" "$here/leave-state.c" -lole32 || exit 2
+of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}"; }
+run() { (cd "$1/drive_c" && KEAINIE_BASE_HOME=$1 exec "$base" --ntdll-start "$ntdll" state.exe 'C:\saved.txt' "${@:2}" < /dev/null); }
+# 头一回开要从头登记：开好一个，别的都从它拷
+run "$work/warm" nap > /dev/null 2>&1
+
+cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
+    local first home="$work/$1" stage="$work/$1/stage" how=- left='' said code began took asked file now
+    cp -cR "$work/warm" "$home" && mkdir "$stage"
+    # shellcheck disable=SC2086
+    KEAINIE_BASE_STAGE=$stage run "$home" $4 > "$home/out" 2> "$home/err" &
+    for _ in $(seq 600); do grep -q ready "$home/out" && break; sleep 0.1; done
+    if [ -n "$3" ]; then
+        echo windows > "$stage/in"; for _ in $(seq 100); do grep -q " $3\$" "$stage/out" 2> /dev/null && break; sleep 0.1; done
+        echo "close $(awk -v want="$3" '$NF == want { print $2; exit }' "$stage/out")" >> "$stage/in"; sleep 1.5
+    fi
+    if [ "$5" = both ]; then
+        (KEAINIE_BASE_HOME=$home exec "$base" --stop > /dev/null) & first=$!; disown; sleep 1
+        # 它早就答完走了的，进程号可能给了别人：还是它才停
+        (sleep 0.3; [ "$(ps -o comm= -p $first)" != "$base" ] || kill -9 $first) &
+    fi
+    began=$(date +%s%N)
+    case $5 in
+    stop) left=$(of "$home" --stop); code=$? ;;
+    hard | both) left=$(of "$home" --stop 30); code=$? ;;
+    *) echo "$5" >> "$stage/in"; of "$home" --wait 45; code=$? ;;
+    esac
+    took=$((($(date +%s%N) - began) / 1000000))
+    [ -z "$left" ] || how=$(cut -f1 <<< "$left")
+    of "$home" --wait 12 && now=走了 || now=还在
+    asked=没说; [ ! -e "$home/drive_c/saved.txt.kept" ] || asked=作罢; [ ! -e "$home/drive_c/saved.txt.told" ] || asked=说过
+    of "$home" --stop 0 > /dev/null
+    file=$(tail -1 "$home/drive_c/saved.txt" 2> /dev/null | tr -d '\r'); case $file in DONE) file=存完 ;; '') file=没存 ;; *) file=断了 ;; esac
+    said="$code $how $([ $took -lt 4000 ] && echo 马上 || echo 等了) $asked $file $now"
+    if [ "$said" = "$6" ]; then echo "对：$2，$5：$said"; else echo "不对：$2，$5：该是 $6，是 ${said}（$took 毫秒）"; fi > "$work/said/$1"
+    rm -rf "${home:?}"
+}
+
+# 一行：样子|先点掉哪扇窗口|词|--stop|--stop 30|先 --stop，一秒后 --stop 30（头一个随后就没了）|Cmd-Q|Mac 注销；- 是没有这一格。
+# 一格：退出码、说它怎么了（没说是 -）、4 秒以内还是等了、跟它说过要结束（WM_ENDSESSION(TRUE)）、说了不结束（作罢）还是都没说、盘存完没有、后来走了没有
+number=100
+# shellcheck disable=SC2034  # 后五个照列名取
+while IFS='|' read -r name click words stop hard both quit logout; do
+    case $name in '' | '#'*) continue ;; *"$only"*) ;; *) continue ;; esac
+    for how in stop hard both quit logout; do
+        [ "${!how}" != - ] || continue
+        number=$((number + 1))
+        while [ "$(jobs -rp | wc -l)" -ge 12 ]; do sleep 0.1; done
+        cell $number "$name" "$click" "$words" $how "${!how}" &
+    done
+done < "$here/leave-states.txt"
+wait
+cat "$work"/said/*
+! grep -q '^不对' "$work"/said/*; bad=$?
+rm -rf "${work:?}"
+exit $bad

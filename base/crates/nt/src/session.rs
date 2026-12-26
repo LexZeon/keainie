@@ -17,6 +17,9 @@ pub const ENDSESSION_CRITICAL: u32 = 0x4000_0000;
 pub const ENDSESSION_LOGOFF: u32 = 0x8000_0000;
 /// 文档「IsHungAppWindow」：5 秒没取消息算没响应（100 纳秒为单位）
 pub const HUNG_AFTER: u64 = 5 * 10_000_000;
+/// 说了结束以后（WM_ENDSESSION），一直不取消息的程序等多久（100 纳秒为单位）：它多半在存盘，文档叫程序把费时的收尾放在这里做。
+/// 文档「Application Shutdown Changes in Windows Vista」表 2：有看得见的窗口的 30 秒，没有的 5 秒
+pub const SAVING_WITHIN: u64 = 30 * 10_000_000;
 
 /// 为什么要结束（Mac 的退出请求带的原因，`AERegistry.h` 的 `kAEQuitReason`）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +49,29 @@ impl Reason {
             b"rrst" | b"rsdn" | b"rest" | b"shut" => Reason::ShutDown,
             _ => Reason::Quit,
         }
+    }
+}
+
+/// 环境要停、请一个程序走（底座的 leaving.rs），它现在怎么样
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Leaving {
+    /// 没请过，或者没有窗口、没有什么可问的
+    NotAsked,
+    /// 正在问：程序还没答，可能正弹着「存不存」等用户。或者已经说了走，它在收尾
+    Asking,
+    /// 都答应了，等别的程序也答完（[`crate::session`] 的头一段：都答应了才结束）
+    Agreed,
+    /// 说了不走（用户点了「取消」）
+    Refused,
+    /// 不理人：窗口的线程一直不取消息，或者整个进程停住了
+    Silent,
+}
+
+impl Leaving {
+    pub fn from_byte(byte: u8) -> Option<Leaving> {
+        use Leaving::{Agreed, Asking, NotAsked, Refused, Silent};
+        [NotAsked, Asking, Agreed, Refused, Silent].into_iter().find(|&l| l as u8 == byte)
     }
 }
 
@@ -87,10 +113,10 @@ impl Round {
         self.waiting.contains(&thread)
     }
 
-    /// 定了没有：都答了，或者没答的都没响应（`quiet_for` 是那条线程多久没取消息了，100 纳秒）。还要等答 None。
-    /// 有一个不答应就是不答应（不答应的线程等它答完：它在取消息，不会一直等）
-    pub fn outcome(&self, quiet_for: impl Fn(u64) -> u64) -> Option<Outcome> {
-        let hung: Vec<u64> = self.waiting.iter().copied().filter(|&t| quiet_for(t) >= HUNG_AFTER).collect();
+    /// 定了没有：都答了，或者没答的都没响应（`quiet_for` 是那条线程多久没取消息了，`patience` 是多久算没响应，100 纳秒）。
+    /// 还要等答 None。有一个不答应就是不答应（不答应的线程等它答完：它在取消息，不会一直等）
+    pub fn outcome(&self, quiet_for: impl Fn(u64) -> u64, patience: u64) -> Option<Outcome> {
+        let hung: Vec<u64> = self.waiting.iter().copied().filter(|&t| quiet_for(t) >= patience).collect();
         if hung.len() < self.waiting.len() {
             return None;
         }
@@ -119,31 +145,36 @@ mod tests {
     fn everyone_has_to_answer_unless_they_hang() {
         let mut round = Round::new([7, 9]);
         let busy = |_| 0;
-        assert_eq!(round.outcome(busy), None);
+        assert_eq!(round.outcome(busy, HUNG_AFTER), None);
         round.answer(7, true);
-        assert_eq!(round.outcome(busy), None);
+        assert_eq!(round.outcome(busy, HUNG_AFTER), None);
         assert_eq!(round.waiting().collect::<Vec<_>>(), [9]);
         assert!(round.waits_for(9) && !round.waits_for(7));
         // 9 一直在取消息（比如对话框在等用户）：一直等
-        assert_eq!(round.outcome(|_| HUNG_AFTER - 1), None);
+        assert_eq!(round.outcome(|_| HUNG_AFTER - 1, HUNG_AFTER), None);
         // 9 五秒没取消息：没响应，当它答应
-        assert_eq!(round.outcome(|t| if t == 9 { HUNG_AFTER } else { 0 }), Some(Outcome::Agreed { hung: vec![9] }));
+        assert_eq!(
+            round.outcome(|t| if t == 9 { HUNG_AFTER } else { 0 }, HUNG_AFTER),
+            Some(Outcome::Agreed { hung: vec![9] })
+        );
+        // 说好了等得更久的（在存盘）接着等
+        assert_eq!(round.outcome(|_| HUNG_AFTER, SAVING_WITHIN), None);
         round.answer(9, true);
-        assert_eq!(round.outcome(busy), Some(Outcome::Agreed { hung: vec![] }));
+        assert_eq!(round.outcome(busy, HUNG_AFTER), Some(Outcome::Agreed { hung: vec![] }));
         // 不在这一轮的线程答了不算
         round.answer(11, false);
-        assert_eq!(round.outcome(busy), Some(Outcome::Agreed { hung: vec![] }));
+        assert_eq!(round.outcome(busy, HUNG_AFTER), Some(Outcome::Agreed { hung: vec![] }));
     }
 
     #[test]
     fn one_refusal_is_enough() {
         let mut round = Round::new([7, 9]);
         round.answer(9, false);
-        assert_eq!(round.outcome(|_| 0), None, "7 还在答");
-        assert_eq!(round.outcome(|_| HUNG_AFTER), Some(Outcome::Refused));
+        assert_eq!(round.outcome(|_| 0, HUNG_AFTER), None, "7 还在答");
+        assert_eq!(round.outcome(|_| HUNG_AFTER, HUNG_AFTER), Some(Outcome::Refused));
         round.answer(7, true);
-        assert_eq!(round.outcome(|_| 0), Some(Outcome::Refused));
+        assert_eq!(round.outcome(|_| 0, HUNG_AFTER), Some(Outcome::Refused));
         // 没有线程要问：直接答应
-        assert_eq!(Round::new([]).outcome(|_| 0), Some(Outcome::Agreed { hung: vec![] }));
+        assert_eq!(Round::new([]).outcome(|_| 0, HUNG_AFTER), Some(Outcome::Agreed { hung: vec![] }));
     }
 }

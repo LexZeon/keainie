@@ -39,6 +39,21 @@ pub enum MacInput {
     Quit { reason: base_nt::session::Reason },
 }
 
+impl MacInput {
+    /// 用户新按了一下：一个原来没按着的键（`keys` 是来这一次以前的）、一个字、一个鼠标键。松开的、按住不放重复来的不算，
+    /// 它们是上一下的后一半：用键盘答「存不存」，框在按下时就关了。修饰键也不算：Cmd-Tab 切走也有（Command 本来就不给程序）
+    pub fn is_a_new_press(&self, keys: &base_nt::input::Keys) -> bool {
+        use base_nt::input::{VK_LSHIFT, VK_RMENU};
+        const VK_CAPITAL: u8 = 0x14;
+        let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || vk == VK_CAPITAL;
+        match *self {
+            MacInput::Key { code, up: false } => key(code).is_some_and(|(vk, ..)| !modifier(vk) && !keys.down(vk)),
+            MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
+            _ => false,
+        }
+    }
+}
+
 /// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None
 pub fn key(code: u16) -> Option<(u8, u16, bool)> {
     // 键码按 kVK_ 的值排，一个位置一个虚拟键（美式键盘）；0 是没有
@@ -223,6 +238,29 @@ mod tests {
                 assert_ne!(scan, 0, "{code:#x} → {vk:#x}");
             }
         }
+    }
+
+    /// 停环境时程序答应以后，用户又动过它才重新问（ADR 0320）
+    #[test]
+    fn only_a_new_press_counts_as_using_the_program() {
+        const N: u16 = 0x2D;
+        let mut keys = base_nt::input::Keys::default();
+        let press = |code, up| MacInput::Key { code, up };
+        assert!(press(N, false).is_a_new_press(&keys));
+        keys.set(b'N', true);
+        assert!(!press(N, false).is_a_new_press(&keys), "按住不放重复来的");
+        assert!(!press(N, true).is_a_new_press(&keys));
+        assert!(!press(0x00, true).is_a_new_press(&keys), "在别的程序里按下、到这里才松开的");
+        assert!(press(0x00, false).is_a_new_press(&keys), "按着 N 又按 A");
+        // 左右 Shift、Control、Option、Command，Caps Lock
+        for code in [0x38, 0x3C, 0x3B, 0x3E, 0x3A, 0x3D, 0x37, 0x36, CAPS_LOCK] {
+            assert!(!press(code, false).is_a_new_press(&keys), "{code:#x}");
+        }
+        let click = |up| MacInput::Button { button: Button::Left, up, x: 0, y: 0 };
+        assert!(click(false).is_a_new_press(&keys) && !click(true).is_a_new_press(&keys));
+        let unit = |up| MacInput::Unit { unit: 0x4E2D, up };
+        assert!(unit(false).is_a_new_press(&keys) && !unit(true).is_a_new_press(&keys));
+        assert!(!MacInput::Move { x: 1, y: 1 }.is_a_new_press(&keys) && !MacInput::Inactive.is_a_new_press(&keys));
     }
 
     #[test]

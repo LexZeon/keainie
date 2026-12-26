@@ -1,0 +1,56 @@
+Drives/missing_type	1 bare=1 mask=0
+Drives/missing_dos	n=0 err=2 to=
+Drives/missing_volume	ok=0 err=3 label=0 most=0 fs= same_as_c=0
+Drives/missing_space	ok=0 err=3
+Drives/missing_cd	ok=0 err=3
+Drives/win_missing_root	open=0 err=3 attributes=none err=3
+Drives/win_missing_file	open=0 err=3 attributes=none err=3
+Drives/win_missing_long	open=0 err=3 attributes=none err=3
+Drives/win_missing_dot	open=0 err=3 attributes=none err=3
+Drives/nt_missing_root	open=C000003A attributes=C000003A
+Drives/nt_missing_file	open=C000003A attributes=C000003A
+Drives/nt_missing_bare	open=C0000034 attributes=C0000034
+Drives/nt_no_such_name	open=C000003A attributes=C000003A
+Drives/nt_no_such_name_root	open=C000003A attributes=C000003A
+Drives/nt_no_such_name_bare	open=C0000034 attributes=C0000034
+Drives/nt_slash	open=C0000034 attributes=C0000034
+Drives/nt_slash_unix	open=C0000034 attributes=C0000034
+Drives/nt_no_such_dos	open=C000003A attributes=C000003A
+Drives/nt_no_such_volume	open=C000003A attributes=C000003A
+Drives/win_unix_long	open=0 err=3 attributes=none err=3
+Drives/win_unix_dot	open=0 err=3 attributes=none err=3
+Drives/win_unix_question	open=0 err=3 attributes=none err=3
+Drives/win_unix_long_slash	open=0 err=2 attributes=none err=2
+Drives/win_no_such_volume	open=0 err=3 attributes=none err=3
+Drives/win_no_such_global	open=0 err=3 attributes=none err=3
+Drives/climb_full	n=8 C:\Users
+Drives/win_climb	open=1 err=0 attributes=folder err=0
+Drives/win_climb_long	open=0 err=123 attributes=none err=123
+Drives/nt_climb	open=C0000033 attributes=C0000033
+Drives/win_climb_relative	open=1 err=0 attributes=folder err=0
+Drives/link0_made	1 err=0
+Drives/win_link0	open=0 err=3 attributes=file err=0
+Drives/win_link0_inside	open=0 err=3 attributes=none err=3
+Drives/link0_always	open=0 err=3
+Drives/link1_made	1 err=0
+Drives/win_link1	open=0 err=3 attributes=folder err=0
+Drives/win_link1_inside	open=0 err=3 attributes=none err=3
+Drives/link1_always	open=0 err=3
+Drives/added_code	0
+Drives/added_type	3 bare=3 mask=1
+Drives/added_dos	n=1 err=0 to=\Device\HarddiskVolume17
+Drives/added_volume	ok=1 err=0 label=0 most=255 fs=NTFS same_as_c=1
+Drives/added_space	ok=1 err=0
+Drives/added_cd	ok=1 err=0
+Drives/added_cwd	Q:\
+Drives/win_added_inside	open=1 err=0 attributes=folder err=0
+Drives/win_added_climb	open=1 err=0 attributes=folder err=0
+Drives/added_final	n=1 \\?\Q:\a
+Drives/removed_code	0
+Drives/removed_type	1 bare=1 mask=0
+Drives/removed_dos	n=0 err=2 to=
+Drives/removed_volume	ok=0 err=3 label=0 most=0 fs= same_as_c=0
+Drives/removed_space	ok=0 err=3
+Drives/removed_cd	ok=0 err=3
+Drives/win_removed_inside	open=0 err=3 attributes=none err=3
+Drives/win_removed_climb	open=0 err=3 attributes=none err=3

@@ -862,6 +862,7 @@ impl Window {
                 LAUNCHED.get_or_init(|| {
                     with_integer(runtime, application, c"setActivationPolicy:", 0);
                     object(runtime, application, c"finishLaunching");
+                    crate::shells::shown();
                     // 从此主线程转 AppKit 的事件循环，键盘鼠标才进得来（ADR 0272）
                     crate::main_thread::use_event_pump(pump, wake);
                     if let Some(script) = std::env::var_os("KEAINIE_BASE_FAKE_INPUT") {

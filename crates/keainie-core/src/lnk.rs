@@ -1,7 +1,7 @@
 //! Windows 快捷方式（.lnk）：读出目标路径、参数和工作目录（B50c，ADR 0053）。
 //!
 //! 按微软公开的 [MS-SHLLINK] 规范净室实现，只读这几项：文件头（ShellLinkHeader）、LinkInfo 里的本地路径
-//! （LocalBasePath + CommonPathSuffix，有 Unicode 版时用 Unicode 版）、StringData 里的相对路径、工作目录和参数。
+//! （LocalBasePath + CommonPathSuffix，有 Unicode 版时用 Unicode 版）、StringData 里的相对路径、工作目录、参数和图标。
 //! 不解析 IDList（壳层的项目标识）和 ExtraData；MSI 的「通告式快捷方式」没有 LinkInfo，读不出目标。
 //! 文件来自用户下载的东西，属于不可信的数据：每次读都检查边界，读不懂就报错，不会越界或者 panic。
 
@@ -105,6 +105,16 @@ pub struct Shortcut {
     /// 参数，是一整个命令行字符串（Windows 的写法），用 [`split_args`] 拆开。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arguments: Option<String>,
+    /// 图标在哪个文件里（`.ico`、exe、dll，可能带 `%ProgramFiles%` 这样的变量）。没写的用目标自己的。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// 那个文件里的第几个图标（从 0 起）；负的是资源编号。
+    #[serde(skip_serializing_if = "is_zero")]
+    pub icon_index: i32,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
 }
 
 pub fn read(path: &Path) -> Result<Shortcut> {
@@ -135,7 +145,8 @@ pub fn parse(data: &[u8]) -> Result<Shortcut> {
         let size = u16_at(data, pos).ok_or_else(bad)? as usize;
         pos = pos.checked_add(2 + size).filter(|p| *p <= data.len()).ok_or_else(bad)?;
     }
-    let mut s = Shortcut::default();
+    let icon_index = u32_at(data, 0x38).ok_or_else(bad)? as i32;
+    let mut s = Shortcut { icon_index, ..Shortcut::default() };
     if flags & HAS_LINK_INFO != 0 {
         let size = u32_at(data, pos).ok_or_else(bad)? as usize;
         let end = pos.checked_add(size).filter(|e| *e <= data.len()).ok_or_else(bad)?;
@@ -158,6 +169,7 @@ pub fn parse(data: &[u8]) -> Result<Shortcut> {
             HAS_RELATIVE_PATH => &mut s.relative_path,
             HAS_WORKING_DIR => &mut s.working_dir,
             HAS_ARGUMENTS => &mut s.arguments,
+            HAS_ICON_LOCATION => &mut s.icon,
             _ => &mut None,
         };
         if !text.is_empty() {
@@ -347,6 +359,18 @@ mod tests {
         }
         d.extend_from_slice(&0u32.to_le_bytes());
         d
+    }
+
+    #[test]
+    fn reads_which_icon() {
+        let strings = [(HAS_ARGUMENTS, "-a"), (HAS_ICON_LOCATION, r"%ProgramFiles%\App\图标.ico")];
+        let mut d = build(Some(r"C:\a.exe"), true, &strings, true);
+        d[0x38..0x3c].copy_from_slice(&(-101i32).to_le_bytes());
+        let s = parse(&d).unwrap();
+        assert_eq!((s.icon.as_deref(), s.icon_index), (Some(r"%ProgramFiles%\App\图标.ico"), -101));
+        assert_eq!(s.arguments.as_deref(), Some("-a"));
+        let s = parse(&build(Some(r"C:\a.exe"), false, &[], false)).unwrap();
+        assert_eq!((s.icon, s.icon_index), (None, 0));
     }
 
     #[test]

@@ -31,11 +31,13 @@ pub(crate) fn narrow_folder(system: &Path) -> std::path::PathBuf {
 }
 
 /// 跑完的数：几个文件带脚本、几段脚本、几段没跑成（写法不认得、写注册表出错）
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Count {
     pub files: usize,
     pub scripts: usize,
     pub failed: usize,
+    /// 没跑，拿的是运行时带着的（[`ready`]）：真登记时 dll 顺手在 C: 盘里建的文件夹，要照着建（反斜杠分段的）
+    pub folders: Vec<String>,
 }
 
 /// 只读地映射一个文件，用完解除
@@ -80,6 +82,9 @@ pub struct Own<'a> {
     /// 登记项是照什么摆的：缓存按它认，一样的不用再摆一遍
     pub print: String,
     pub keys: &'a dyn Fn() -> Vec<registrar::Step>,
+    /// 几个环境共用的那一份认的（[`base_nt::system_keys::shared_print`]），和拿它来要换掉的几步
+    pub shared: String,
+    pub different: &'a dyn Fn() -> Vec<registrar::Step>,
 }
 
 /// 盘上那份种子映射着的样子：开门时不读进来，用到哪页读到哪页，几个进程共用同一份内存
@@ -99,6 +104,125 @@ impl Own<'_> {
     fn print(&self) -> String {
         format!("{} {}", self.user, self.print)
     }
+
+    /// 缓存是谁的：运行时的指纹 `print`、登记项照什么摆的 `own`；底座自己写的那一份（图像组件）换了也要重跑
+    fn identity(print: &str, own: &str) -> String {
+        format!("{print}\n{own}\n{:016x}", base_nt::wic::FINGERPRINT)
+    }
+
+    /// 运行时带着的那一份是谁的
+    fn shared_identity(&self, print: &str) -> String {
+        Own::identity(print, &format!("{} {}", self.user, self.shared))
+    }
+}
+
+/// 运行时带着的、备好了的种子放在哪：它自己的 `share/keainie/registry.seed`（[`prepare`] 写的）
+fn ready_file(system: &Path) -> Option<std::path::PathBuf> {
+    Some(system.ancestors().nth(3)?.join("share").join("keainie").join("registry.seed"))
+}
+
+/// 运行时带着备好的一份，就是这个运行时、这台机器、这个用户的：换掉电脑名、机器号，就是这个环境的。
+/// 从头登记一遍要一两秒（开两个底座进程、叫几十个 dll），这样十几毫秒
+fn ready(system: &Path, print: &str, own: &Own) -> Option<(Vec<u8>, Vec<String>)> {
+    let file = ready_file(system)?;
+    let kept = Kept::read(&file, &own.shared_identity(print)).filter(|kept| kept.tries == 0)?;
+    let mut tree = registrar::Tree::from_seed(own.user, (*kept.seed).as_ref())?;
+    tree.register(&(own.different)());
+    let folders = std::fs::read_to_string(file.with_extension(FOLDERS)).ok()?.lines().map(str::to_string).collect();
+    Some((tree.to_bytes(), folders))
+}
+
+/// 和运行时带着的种子放在一起：备的时候 C: 盘里有哪些文件夹，一行一个
+const FOLDERS: &str = "folders";
+
+/// `folder` 里的文件夹（不跟符号链接），从它算起、反斜杠分段的，上层在前
+fn folders_in(folder: &Path) -> std::io::Result<Vec<String>> {
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        // Windows 的名字都是 Unicode 的，这里的又都是底座自己建的
+        let (true, Ok(name)) = (entry.file_type()?.is_dir(), entry.file_name().into_string()) else { continue };
+        let inside = folders_in(&entry.path())?;
+        all.push(name.clone());
+        all.extend(inside.into_iter().map(|inside| format!("{name}\\{inside}")));
+    }
+    Ok(all)
+}
+
+/// 设了它的底座进程是 [`prepare`] 开的：登记全了，另存一份几个环境共用的到它写的那个文件；没存成的在标准错误里说为什么
+const READY: &str = "KEAINIE_BASE_SEED_FOR_ALL";
+
+/// 备的时候用的家：这个加进程号
+const PREPARING: &str = "keainie-base-prepare-";
+
+/// 备到一半被停掉的留下的（`folder` 里叫 `<before><进程号><after>` 的）收掉；那个进程还在的不动
+fn sweep(folder: &Path, before: &str, after: &str) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let number = || name.to_str()?.strip_prefix(before)?.strip_suffix(after)?.parse::<libc::pid_t>().ok();
+        // 安全：信号 0 只问在不在。别的用户的答 EPERM，也是在
+        let gone = |pid: &libc::pid_t| *pid > 0 && unsafe { libc::kill(*pid, 0) } != 0 && errno() == Some(libc::ESRCH);
+        if number().filter(gone).is_some() {
+            let _ = std::fs::remove_dir_all(entry.path()).or_else(|_| std::fs::remove_file(entry.path()));
+        }
+    }
+}
+
+fn errno() -> Option<i32> {
+    std::io::Error::last_os_error().raw_os_error()
+}
+
+/// `from` 放到 `to`：先抄到旁边、写到盘上再换名字，读的人只看得到原来的或者整份的，断电也是。写不下的什么都不留
+fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    let beside = to.with_extension(format!("{}.tmp", std::process::id()));
+    let whole = std::fs::copy(from, &beside).and_then(|_| std::fs::File::open(&beside)?.sync_all());
+    let moved = whole.and_then(|()| std::fs::rename(&beside, to));
+    moved.inspect_err(|_| drop(std::fs::remove_file(&beside)))
+}
+
+/// 装好运行时、选用它的时候叫一次（`keainie-base --prepare`）：在用完就删的家里开一次最小的程序。登记项备一份随运行时放着；
+/// 底座自己的库这一趟也由 Rosetta 翻好、留在系统的缓存里。不做也开得了，只是头一回打开软件、每次建环境要多等这一趟。
+/// 半路被停掉、盘满了都一样当没备过，不留半份。没备成的答为什么（给人看的一句，开的那个进程说的也带上）
+pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let to = ntdll.parent().and_then(ready_file).ok_or("ntdll.dll 不在运行时的文件夹里")?;
+    let beside = to.file_stem().map(|name| format!("{}.", name.to_string_lossy())).unwrap_or_default();
+    to.parent().into_iter().for_each(|folder| sweep(folder, &beside, ".tmp"));
+    sweep(&std::env::temp_dir(), PREPARING, "");
+    let home = std::env::temp_dir().join(format!("{PREPARING}{}", std::process::id()));
+    let made = home.join("seed");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home)?;
+    let ran = std::process::Command::new(crate::shells::original()?)
+        .arg("--ntdll-start")
+        .arg(ntdll)
+        .args(["cmd", "/c", "exit"])
+        .env("KEAINIE_BASE_HOME", &home)
+        .env("KEAINIE_BASE_HEADLESS", "1")
+        .env_remove("KEAINIE_BASE_STAGE")
+        .env_remove("KEAINIE_BASE_FAKE_INPUT")
+        .env(READY, &made)
+        .current_dir(&home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .output();
+    let placed = ran.map_err(Into::into).and_then(|ran| {
+        let said = String::from_utf8_lossy(&ran.stderr);
+        if !ran.status.success() {
+            return Err(format!("试着开一次最小的程序没成（{}）：{}", ran.status, said.trim()).into());
+        }
+        if !made.is_file() {
+            return Err(format!("登记项没备下来：{}", said.trim()).into());
+        }
+        to.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+        let folders = home.join(FOLDERS);
+        std::fs::write(&folders, folders_in(&home.join("drive_c"))?.join("\n"))?;
+        // 种子最后放：有它就都有了
+        put(&folders, &to.with_extension(FOLDERS))?;
+        put(&made, &to)?;
+        Ok(())
+    });
+    let _ = std::fs::remove_dir_all(&home);
+    placed
 }
 
 /// `system` 文件夹（挂成 `C:\windows\system32` 的那个）里每个文件的注册脚本照「登记」跑成种子，
@@ -304,6 +428,7 @@ fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, 
     }
     let paths: Vec<String> = names.iter().map(|dll| windows_path(&dll.name, low)).collect();
     let seed = register_apart(&system.join("ntdll.dll"), &regsvr32, &paths, &start, scratch, &log);
+    let seed = seed.inspect_err(|why| eprintln!("底座：登记运行时的 dll 没成：{why}")).ok();
     let said = std::fs::read(&log).unwrap_or_default();
     for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
@@ -315,7 +440,7 @@ fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, 
     Registered { seed, missing, refused }
 }
 
-/// [`registered_for_real`] 的子进程：种子从 `scratch` 交回来，说的话写进 `log`。没有自己正常结束的答 None
+/// [`registered_for_real`] 的子进程：种子从 `scratch` 交回来，说的话写进 `log`。没有自己正常结束的答为什么
 fn register_apart(
     ntdll: &Path,
     regsvr32: &Path,
@@ -323,9 +448,10 @@ fn register_apart(
     from: &Path,
     scratch: &Path,
     log: &Path,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, String> {
     let nothing = std::process::Stdio::null;
-    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+    let said = |error: std::io::Error| error.to_string();
+    let mut child = std::process::Command::new(crate::shells::original().map_err(said)?)
         .arg("--ntdll-start")
         .args([ntdll, regsvr32])
         .arg("/s")
@@ -337,23 +463,27 @@ fn register_apart(
         .env_remove("KEAINIE_BASE_VERBOSE")
         .stdin(nothing())
         .stdout(nothing())
-        .stderr(std::fs::File::create(log).ok()?)
+        .stderr(std::fs::File::create(log).map_err(said)?)
         .spawn()
-        .ok()?;
+        .map_err(said)?;
     let start = std::time::Instant::now();
     let ended = loop {
         match child.try_wait() {
             Ok(None) if start.elapsed() <= LONGEST => std::thread::sleep(std::time::Duration::from_millis(5)),
-            Ok(Some(status)) => break status.code().is_some(),
+            Ok(Some(status)) => break status,
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break false;
+                return Err(format!("{} 秒还没完，停掉了", LONGEST.as_secs()));
             }
         }
     };
-    let bytes = std::fs::read(scratch).ok().filter(|_| ended)?;
-    base_nt::seed::read(&bytes, 0).is_some_and(|root| !root.children.is_empty()).then_some(bytes)
+    if ended.code().is_none() {
+        return Err(ended.to_string());
+    }
+    let bytes = std::fs::read(scratch).map_err(|error| format!("{ended}，没有交回登记项（{error}）"))?;
+    let whole = base_nt::seed::read(&bytes, 0).is_some_and(|root| !root.children.is_empty());
+    whole.then_some(bytes).ok_or_else(|| format!("{ended}，交回来的登记项是空的"))
 }
 
 /// 种子文件开头：认得的格式。后面跟试过几次还没登记全（全了是 0，[`worth_another`]）、
@@ -562,8 +692,12 @@ fn seed_with(
         let (bytes, count) = build(system, own, verbose);
         return (Arc::new(bytes), Some(count));
     }
-    // 底座自己写的那一份（图像组件）换了也要重跑
-    let identity = print.map(|print| format!("{print}\n{}\n{:016x}", own.print(), base_nt::wic::FINGERPRINT));
+    let for_all = std::env::var_os(READY);
+    let verbose = verbose || for_all.is_some();
+    if verbose && print.is_none() {
+        eprintln!("底座：运行时的 dll 文件夹读不全，登记项存不下来：{}", system.display());
+    }
+    let identity = print.map(|print| Own::identity(print, &own.print()));
     let kept = identity.as_deref().and_then(|identity| Kept::read(cache, identity));
     let age = || std::fs::metadata(cache).and_then(|m| m.modified()).ok()?.elapsed().ok();
     let kept = match kept {
@@ -575,6 +709,18 @@ fn seed_with(
         }
         kept => kept,
     };
+    if let (None, Some(print), Some(identity)) = (&kept, print, &identity) {
+        if let Some((bytes, folders)) = ready(system, print, own) {
+            // 早就备过了：备的还是那一份
+            if let (Some(to), Some(from)) = (&for_all, ready_file(system)) {
+                if let Err(error) = put(&from, Path::new(to)) {
+                    eprintln!("底座：备好的登记项抄不出来（{}）：{error}", from.display());
+                }
+            }
+            keep_at(cache, &Kept::file(0, identity, &[], &bytes), verbose);
+            return (Arc::new(bytes), Some(Count { folders, ..Count::default() }));
+        }
+    }
     // 上回没登记全的接着它补：重来一遍的话，这回哪个没登记上，上回登记上了的也没了
     let (before, tried, only, count): (Held, _, _, _) = match kept {
         Some(kept) => (kept.seed, kept.tries, Some(kept.missing), Count::default()),
@@ -604,18 +750,24 @@ fn seed_with(
     }
     let bytes: Held = done.seed.map_or(before, |registered| Arc::new(registered));
     if let Some(identity) = identity {
-        let file = Kept::file(tries, &identity, &done.missing, (*bytes).as_ref());
-        // 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
-        let temporary = cache.with_extension(format!("{}.tmp", std::process::id()));
-        let saved = std::fs::write(&temporary, &file).and_then(|()| std::fs::rename(&temporary, cache));
-        if let Err(e) = saved {
-            let _ = std::fs::remove_file(&temporary);
-            if verbose {
-                eprintln!("底座：注册表的种子没存下（{}）：{e}", cache.display());
-            }
-        }
+        keep_at(cache, &Kept::file(tries, &identity, &done.missing, (*bytes).as_ref()), verbose);
+    }
+    if let (0, Some(print), Some(to)) = (tries, print, for_all) {
+        keep_at(Path::new(&to), &Kept::file(0, &own.shared_identity(print), &[], (*bytes).as_ref()), verbose);
     }
     (bytes, Some(count))
+}
+
+/// 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
+fn keep_at(at: &Path, file: &[u8], verbose: bool) {
+    let temporary = at.with_extension(format!("{}.tmp", std::process::id()));
+    let saved = std::fs::write(&temporary, file).and_then(|()| std::fs::rename(&temporary, at));
+    if let Err(e) = saved {
+        let _ = std::fs::remove_file(&temporary);
+        if verbose {
+            eprintln!("底座：注册表的种子没存下（{}）：{e}", at.display());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -681,7 +833,7 @@ mod tests {
     }
 
     fn of(user: &str) -> Own<'_> {
-        Own { user, print: String::new(), keys: &Vec::new }
+        Own { user, print: String::new(), keys: &Vec::new, shared: String::new(), different: &Vec::new }
     }
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -725,6 +877,124 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 运行时带着备好的一份：不登记，换掉这个环境自己的就用；不是这个用户、这台机器的，没登记全的，不用
+    #[test]
+    fn a_new_environment_takes_what_the_runtime_brings() {
+        let root = folder("ready");
+        let system = root.join("lib").join("wine").join("x86_64-windows");
+        std::fs::create_dir_all(&system).unwrap();
+        let named = |name: &str| registrar::Step::Value {
+            root: registrar::Root::LocalMachine,
+            path: vec!["SYSTEM".into()],
+            name: "ComputerName".into(),
+            data: registrar::Data::Text(name.into()),
+        };
+        let theirs = {
+            let mut tree = registrar::Tree::new("S-1-5-21-1");
+            tree.register(&[named("THEIRS")]);
+            tree.to_bytes()
+        };
+        let one = || vec![named("OURS")];
+        let own = |user, shared: &str| Own { shared: shared.into(), different: &one, ..of(user) };
+        let file = ready_file(&system).unwrap();
+        assert_eq!(file, root.join("share/keainie/registry.seed"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let put = |tries, missing: &[Dll]| {
+            let identity = own("S-1-5-21-1", "这台").shared_identity("运行时");
+            std::fs::write(&file, Kept::file(tries, &identity, missing, &theirs)).unwrap();
+        };
+        let took = |own: &Own, name: &str| {
+            let asked = std::cell::Cell::new(false);
+            let cache = root.join(name);
+            let register = |_: &[u8], _: Option<&[Dll]>| {
+                asked.set(true);
+                Registered::default()
+            };
+            let (bytes, built) = seed_with(&system, Some("运行时"), own, &cache, false, register);
+            let folders = built.expect("头一回都要说建好了，文件夹才跟着建").folders;
+            assert_eq!(folders.is_empty(), asked.get(), "带着的那份连着文件夹");
+            let registry = Registry::new(own.user);
+            assert!(registry.attach_seed(bytes, 0));
+            let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+            let key = registry.open(None, &wide(r"\Registry\Machine\System"), 0).ok();
+            // 存下来了：第二回直接读
+            assert!(seed_with(&system, Some("运行时"), own, &cache, false, register).1.is_none());
+            (asked.get(), key.and_then(|key| key.text(&wide("ComputerName"))))
+        };
+        put(0, &[]);
+        assert_eq!(took(&own("S-1-5-21-1", "这台"), "z"), (true, None), "没有文件夹的单子：没备完");
+        for made in ["drive/Users/我/Links", "drive/Windows"] {
+            std::fs::create_dir_all(root.join(made)).unwrap();
+        }
+        std::fs::write(root.join("drive/a.txt"), b"").unwrap();
+        let mut folders = folders_in(&root.join("drive")).unwrap();
+        std::fs::write(file.with_extension(FOLDERS), folders.join("\n")).unwrap();
+        folders.sort();
+        assert_eq!(folders, ["Users", r"Users\我", r"Users\我\Links", "Windows"]);
+        assert_eq!(took(&own("S-1-5-21-1", "这台"), "a"), (false, Some("OURS".into())));
+        assert_eq!(took(&own("S-1-5-21-2", "这台"), "b"), (true, None), "别的用户的");
+        assert_eq!(took(&own("S-1-5-21-1", "那台"), "c"), (true, None), "别的机器的");
+        put(1, &[high("a.dll")]);
+        assert_eq!(took(&own("S-1-5-21-1", "这台"), "d"), (true, None), "没登记全的");
+        // 半份的：断在哪儿都认得出，不会拿少了一截的登记项去建环境
+        put(0, &[]);
+        let whole = std::fs::read(&file).unwrap();
+        let ours = own("S-1-5-21-1", "这台");
+        assert!(ready(&system, "运行时", &ours).is_some());
+        for end in 0..whole.len() {
+            std::fs::write(&file, &whole[..end]).unwrap();
+            assert!(ready(&system, "运行时", &ours).is_none(), "只有前 {end} 字节");
+        }
+        std::fs::write(&file, b"KNSEED07broken").unwrap();
+        assert_eq!(took(&own("S-1-5-21-1", "这台"), "e"), (true, None), "坏的");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 备到一半被停掉的留下的，下回收掉；正在备的、不是自己的不动
+    #[test]
+    fn what_a_stopped_preparation_left_is_removed() {
+        let root = folder("sweep");
+        let mut other = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        gone.wait().unwrap();
+        let [busy, gone] = [other.id(), gone.id()];
+        std::fs::create_dir_all(root.join(format!("{PREPARING}{gone}/drive_c"))).unwrap();
+        std::fs::create_dir_all(root.join(format!("{PREPARING}{busy}"))).unwrap();
+        let files = [
+            format!("registry.{gone}.tmp"),
+            format!("registry.{busy}.tmp"),
+            "registry.seed".into(),
+            "registry.a.tmp".into(),
+        ];
+        files.iter().for_each(|name| std::fs::write(root.join(name), b"").unwrap());
+        sweep(&root, PREPARING, "");
+        sweep(&root, "registry.", ".tmp");
+        let mut left: Vec<_> =
+            std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let mut kept = [format!("{PREPARING}{busy}"), files[1].clone(), files[2].clone(), files[3].clone()];
+        kept.sort();
+        assert_eq!(left, kept);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 放不下的：原来的那份不动，旁边也不留
+    #[test]
+    fn a_seed_that_cannot_be_placed_leaves_the_old_one() {
+        let root = folder("put");
+        let (from, to) = (root.join("made"), root.join("registry.seed"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        assert!(put(&root.join("none"), &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        put(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 第一次跑、存下；第二次直接读；用户换了、文件坏了重跑
     #[test]
     fn the_seed_is_kept_per_runtime_and_user() {
@@ -748,7 +1018,7 @@ mod tests {
             name: "ComputerName".into(),
             data: registrar::Data::Text("DESKTOP-1".into()),
         };
-        let own = Own { user: "S-1-5-21-2", print: "DESKTOP-1".into(), keys: &|| vec![key.clone()] };
+        let own = Own { print: "DESKTOP-1".into(), keys: &|| vec![key.clone()], ..of("S-1-5-21-2") };
         let (with, built) = seed(&system, &own, &cache, false);
         assert!(built.is_some() && seed(&system, &own, &cache, false).1.is_none());
         let registry = Registry::new("S-1-5-21-2");

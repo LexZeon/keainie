@@ -379,7 +379,8 @@ impl Shared {
             state.cut = Some(0);
             state.sort_out();
         }
-        state.watcher.tidy();
+        let State { watcher, root, place, .. } = &mut *state;
+        watcher.tidy(|name| there(root, place, name));
         let mut again = state.cut.is_none() || state.watcher.has_doubts();
         let late = |before: &Before| before.since.elapsed() >= before.mark.map_or(MOVE_LATE, |_| streams::LATE);
         again |= state.before.iter().any(|before| !late(before));
@@ -472,6 +473,16 @@ fn first_names(root: &Path) -> Option<Vec<Listed>> {
 fn windows_name(rest: &Path) -> Vec<u16> {
     let parts: Vec<_> = rest.components().map(|part| part.as_os_str().to_string_lossy()).collect();
     parts.join("\\").encode_utf16().collect()
+}
+
+/// 从盯着的文件夹算起的 `name`（[`windows_name`]）现在在不在、什么样，只差大小写的不是它。文件夹刚搬走、还没跟过去的，照新地方看
+fn there(root: &Path, place: &[Arc<Anchor>], name: &[u16]) -> Option<Now> {
+    let rest = String::from_utf16_lossy(name).replace('\\', "/");
+    let see = |root: &Path| {
+        let path = root.join(&rest);
+        look(&path, Vec::new(), 0).now.filter(|_| !is_recased(&path))
+    };
+    see(root).or_else(|| see(&place.first()?.path().filter(|now| now != root)?))
 }
 
 /// 盘上的这个名字和 `path` 写的只差大小写：不分大小写的盘上，改过大小写的旧名字照样找得到

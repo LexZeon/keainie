@@ -38,6 +38,7 @@ pub mod hint;
 pub mod hook;
 pub mod hotkey;
 pub mod hover;
+pub mod icns;
 pub mod idle;
 pub mod image;
 pub mod imc;

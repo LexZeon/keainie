@@ -365,17 +365,32 @@ fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static 
     [("KEAINIE_BASE_FAKE_INPUT", child_script), ("KEAINIE_BASE_FAKE_INPUT_CHILD", None)]
 }
 
-/// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
-/// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
-/// `inherited` 是 `launch.handles` 里带 fd 的那些的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
-pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd]) -> Result<Created, Status> {
-    if inherited.len() != with_fds(launch) {
-        return Err(Status::INVALID_PARAMETER);
-    }
-    let me = std::env::current_exe().map_err(|_| Status::UNSUCCESSFUL)?;
-    let (mut parent, child_end) = UnixStream::pair().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
-    let mut command = std::process::Command::new(me);
-    command.arg("--child").arg(ntdll).arg(exe);
+/// 跑起来、装好了的子进程，和它交过来的
+struct Started {
+    process: std::process::Child,
+    channel: UnixStream,
+    id: u32,
+    thread_id: u32,
+    peb: u64,
+}
+
+struct NotStarted {
+    status: Status,
+    /// 可执行文件自己没跑起来，和要开的程序没关系：换一个可执行文件可能就行
+    never_ran: bool,
+}
+
+/// 拿 `executable` 开一个底座跑 `programs`（ntdll.dll、程序），等它装好
+fn begin(
+    executable: &Path,
+    programs: [&Path; 2],
+    launch: &Launch,
+    inherited: &[BorrowedFd],
+) -> Result<Started, NotStarted> {
+    let failed = |status| NotStarted { status, never_ran: false };
+    let (mut parent, child_end) = UnixStream::pair().map_err(|_| failed(Status::INSUFFICIENT_RESOURCES))?;
+    let mut command = std::process::Command::new(executable);
+    command.arg("--child").args(programs);
     for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
         match value {
             Some(value) => command.env(name, value),
@@ -410,29 +425,49 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
             Ok(())
         });
     }
-    let mut process = command.spawn().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+    let mut process =
+        command.spawn().map_err(|_| NotStarted { status: Status::INSUFFICIENT_RESOURCES, never_ran: true })?;
     drop(child_end);
-    let fail = |process: &mut std::process::Child, status: Status| {
+    let mut fail = |why: NotStarted| {
         let _ = process.kill();
         let _ = process.wait();
-        Err(status)
+        Err(why)
     };
+    let gone = NotStarted { status: Status::UNSUCCESSFUL, never_ran: true };
     if send(&mut parent, START, &launch.encode()).is_err() {
-        return fail(&mut process, Status::UNSUCCESSFUL);
+        return fail(gone);
     }
     let _ = parent.set_read_timeout(Some(READY_WITHIN));
     let (id, thread_id, peb) = match receive(&mut parent) {
         Ok(Some((READY, body))) => match (u32_at(&body, 0), u32_at(&body, 4), u32_at(&body, 8), u32_at(&body, 12)) {
             (Some(id), Some(thread), Some(low), Some(high)) => (id, thread, u64::from(high) << 32 | u64::from(low)),
-            _ => return fail(&mut process, Status::UNSUCCESSFUL),
+            _ => return fail(failed(Status::UNSUCCESSFUL)),
         },
-        Ok(Some((FAIL, body))) => {
-            return fail(&mut process, Status(u32_at(&body, 0).unwrap_or(Status::UNSUCCESSFUL.0)))
-        }
+        Ok(Some((FAIL, body))) => return fail(failed(Status(u32_at(&body, 0).unwrap_or(Status::UNSUCCESSFUL.0)))),
+        // 一个字没说就断了：系统没让它跑（开不成的会说为什么，见 [`report_failure`]）
+        Ok(None) => return fail(gone),
         // 没装好就断了、超时、乱了：算没开成
-        _ => return fail(&mut process, Status::UNSUCCESSFUL),
+        _ => return fail(failed(Status::UNSUCCESSFUL)),
     };
     let _ = parent.set_read_timeout(None);
+    Ok(Started { process, channel: parent, id, thread_id, peb })
+}
+
+/// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
+/// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
+/// `inherited` 是 `launch.handles` 里带 fd 的那些的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
+pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd]) -> Result<Created, Status> {
+    if inherited.len() != with_fds(launch) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let base = crate::shells::original().map_err(|_| Status::UNSUCCESSFUL)?;
+    let shell = crate::shells::executable_for(exe).map_err(|_| Status::UNSUCCESSFUL)?;
+    let started = match begin(&shell, [ntdll, exe], launch, inherited) {
+        // 壳刚好被挪走、系统不让它跑：程序坞里没有名字也比开不了好
+        Err(NotStarted { never_ran: true, .. }) if shell != base => begin(&base, [ntdll, exe], launch, inherited),
+        started => started,
+    };
+    let Started { mut process, channel: parent, id, thread_id, peb } = started.map_err(|why| why.status)?;
     let created =
         crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
     let state = Mutex::new(State { look: launch.look, ..State::default() });
@@ -450,7 +485,11 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
         Ok(gate) => gate,
-        Err(status) => return fail(&mut process, status),
+        Err(status) => {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(status);
+        }
     };
     let thread = Arc::new(base_nt::thread::Thread::elsewhere(
         id,
@@ -507,7 +546,7 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     #[cfg(target_arch = "x86_64")]
     child.line.hang_up();
     // 它没来得及删的先删掉，再叫醒等它的（真 Windows 的 xgone.c 的 killed）
-    crate::files::process_gone(process.id());
+    crate::files::process_gone(process.id(), child.created);
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     // 作业先数清楚，再叫醒等这个进程的

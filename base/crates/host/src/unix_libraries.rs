@@ -368,7 +368,7 @@ fn stand_ins() -> Result<&'static [(&'static str, usize)], &'static String> {
     static DONE: OnceLock<Result<Vec<(&'static str, usize)>, String>> = OnceLock::new();
     DONE.get_or_init(|| {
         let mut opened = Vec::new();
-        let beside = std::env::current_exe().ok().and_then(|me| me.parent().map(Path::to_path_buf));
+        let beside = crate::shells::original().ok().and_then(|me| me.parent().map(Path::to_path_buf));
         for (file, id) in STAND_INS {
             let path = stand_in_path(file, beside.as_deref());
             let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;

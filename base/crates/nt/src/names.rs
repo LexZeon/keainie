@@ -800,6 +800,24 @@ impl<H: Host> Names<H> {
         Ok(Some(Ok(found)))
     }
 
+    /// 现在有的盘就是 `letters`（大写）这些：新的放上，不在里面的撤掉
+    pub fn set_drives(&self, letters: &[u8]) {
+        let place = self.locate(&Handles::default(), &Name::absolute("\\GLOBAL??\\NUL", 0), Goal::KEEP);
+        let Ok(Place { directory, .. }) = place else { return };
+        let gone = |name: &[u16]| match name {
+            [letter, colon] if *colon == u16::from(b':') => u8::try_from(*letter).is_ok_and(|l| !letters.contains(&l)),
+            _ => false,
+        };
+        // 撤掉的放开锁以后才丢（见 [`lock`]）
+        let removed: Vec<_> = {
+            let mut entries = lock(&directory.entries);
+            let names: Vec<_> = entries.keys().filter(|name| gone(name)).cloned().collect();
+            names.iter().filter_map(|name| entries.remove(name)).collect()
+        };
+        drop(removed);
+        letters.iter().for_each(|&letter| self.add_drive(letter));
+    }
+
     /// 有了一个盘（[`DEVICE_NUMBER_OF_A`]）：`\GLOBAL??` 里放上它的盘符，指着设备的名字
     pub fn add_drive(&self, letter: u8) {
         let letter = letter.to_ascii_uppercase();

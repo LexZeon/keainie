@@ -1,6 +1,6 @@
 //! `keainie doctor`：这台 Mac 能不能用、还差什么、该谁去补。
 
-use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime, RuntimeInfo};
+use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime, RuntimeInfo, RuntimeKind};
 
 /// 最低系统版本。默认运行时 Keainie Wine 和 DXMT（官方版和 Keainie 版）的二进制都要求 macOS 15.0（otool 看 minos），
 /// 更旧的系统上 Wine 根本启动不了（ADR 0022）。15 也是苹果现在还在出安全更新的最旧版本。
@@ -71,11 +71,11 @@ fn report<'a>(
         )
     });
 
-    let mut runtimes = runtimes.peekable();
-    let first = runtimes.peek().copied();
-    let mut usable: Vec<_> = runtimes.filter(|r| !r.needs_rosetta || host.rosetta).collect();
-    // 默认运行时排在最前面：报告和下面的检查都以它为准（新环境也默认用它）。
-    usable.sort_by_key(|r| r.id != keainie_wine::pins::DEFAULT);
+    let runtimes: Vec<_> = runtimes.collect();
+    let first = runtimes.first().copied();
+    let mut usable: Vec<_> = runtimes.iter().copied().filter(|r| !r.needs_rosetta || host.rosetta).collect();
+    // 默认运行时排在最前面：报告和下面的检查都以它为准（新环境也默认用它）。没装它时先用 Wine 的（和 keainie_wine::find 一样）
+    usable.sort_by_key(|r| (r.id != keainie_wine::pins::DEFAULT, r.kind != RuntimeKind::Wine));
     checks.push(match (usable.first(), first) {
         (Some(i), _) => Check::pass("wine-runtime", Level::Required, tr!("doctor.runtime", i.id, i.version)),
         (None, Some(rt)) => Check::fail(
@@ -122,6 +122,12 @@ fn report<'a>(
         )
     });
     checks.push(logs_check(home));
+    // 下面查的显示设置、补丁、DXMT、音视频组件都是 Wine 的：底座的运行时和它的环境不算（ADR 0320）。只装了底座的不查这几样
+    let only_base = !usable.is_empty() && usable.iter().all(|r| r.kind == RuntimeKind::Base);
+    usable.retain(|r| r.kind == RuntimeKind::Wine);
+    let on_base =
+        |e: &keainie_core::EnvConfig| runtimes.iter().any(|r| r.id == e.runtime && r.kind == RuntimeKind::Base);
+    let envs: Vec<_> = envs.into_iter().filter(|e| !on_base(e)).collect();
     if !envs.is_empty() {
         checks.push(Check::pass("display-dpi", Level::Info, dpi_summary(&envs, scale())));
     }
@@ -135,40 +141,9 @@ fn report<'a>(
         checks.push(c);
     }
 
-    // D3D10/11 游戏要靠 DXMT；上游 Wine 的构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
-    let dxmt = keainie_wine::components::installed_dxmt(home);
-    let dxmt_default = keainie_wine::components::find("dxmt");
-    let dxmt_rt = usable.iter().find(|r| r.features.dxmt());
-    let dxmt_fix =
-        |note: String| Fix { by: FixBy::Agent, command: Some("keainie component install dxmt".into()), note };
-    let dxmt_size = dxmt_default.map(|p| p.size_bytes >> 20).unwrap_or(0);
-    checks.push(match (dxmt_rt, &dxmt) {
-        (Some(rt), Some((pin, _))) if Some(pin.id) == dxmt_default.map(|p| p.id) => {
-            Check::pass("graphics-dxmt", Level::Recommended, tr!("doctor.dxmt", rt.id, pin.id))
-        }
-        (Some(_), Some((pin, _))) => Check::fail(
-            "graphics-dxmt",
-            Level::Recommended,
-            tr!("doctor.dxmt_old", pin.id),
-            dxmt_fix(tr!("doctor.dxmt_old_fix", dxmt_size)),
-        ),
-        (Some(rt), None) => Check::fail(
-            "graphics-dxmt",
-            Level::Recommended,
-            tr!("doctor.dxmt_missing", rt.id),
-            dxmt_fix(tr!("doctor.dxmt_missing_fix", dxmt_size)),
-        ),
-        (None, _) => Check::fail("graphics-dxmt", Level::Recommended, tr!("doctor.dxmt_none"), {
-            let k = keainie_wine::pins::PINS.iter().find(|p| p.deps_from.is_some());
-            Fix {
-                by: FixBy::Agent,
-                command: k.map(|p| format!("keainie runtime install {}", p.id)),
-                note: tr!("doctor.dxmt_none_fix", k.map(|p| keainie_wine::pins::download_bytes(p) >> 20).unwrap_or(0)),
-            }
-        }),
-    });
-
-    checks.push(media_check(home, usable.first().copied()));
+    if !only_base {
+        checks.extend(wine_parts(home, &usable));
+    }
 
     let gib = 1024 * 1024 * 1024;
     checks.push(match host.free_disk_bytes {
@@ -196,6 +171,44 @@ fn report<'a>(
     });
 
     Report::new(host, checks)
+}
+
+/// Wine 要另装的两个组件：DXMT（D3D10/11）和 GStreamer（音视频）
+fn wine_parts(home: &Home, usable: &[&RuntimeInfo]) -> [Check; 2] {
+    // D3D10/11 游戏要靠 DXMT；上游 Wine 的构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
+    let dxmt = keainie_wine::components::installed_dxmt(home);
+    let dxmt_default = keainie_wine::components::find("dxmt");
+    let dxmt_rt = usable.iter().find(|r| r.features.dxmt());
+    let dxmt_fix =
+        |note: String| Fix { by: FixBy::Agent, command: Some("keainie component install dxmt".into()), note };
+    let dxmt_size = dxmt_default.map(|p| p.size_bytes >> 20).unwrap_or(0);
+    let graphics = match (dxmt_rt, &dxmt) {
+        (Some(rt), Some((pin, _))) if Some(pin.id) == dxmt_default.map(|p| p.id) => {
+            Check::pass("graphics-dxmt", Level::Recommended, tr!("doctor.dxmt", rt.id, pin.id))
+        }
+        (Some(_), Some((pin, _))) => Check::fail(
+            "graphics-dxmt",
+            Level::Recommended,
+            tr!("doctor.dxmt_old", pin.id),
+            dxmt_fix(tr!("doctor.dxmt_old_fix", dxmt_size)),
+        ),
+        (Some(rt), None) => Check::fail(
+            "graphics-dxmt",
+            Level::Recommended,
+            tr!("doctor.dxmt_missing", rt.id),
+            dxmt_fix(tr!("doctor.dxmt_missing_fix", dxmt_size)),
+        ),
+        (None, _) => Check::fail("graphics-dxmt", Level::Recommended, tr!("doctor.dxmt_none"), {
+            let k = keainie_wine::pins::PINS.iter().find(|p| p.deps_from.is_some());
+            Fix {
+                by: FixBy::Agent,
+                command: k.map(|p| format!("keainie runtime install {}", p.id)),
+                note: tr!("doctor.dxmt_none_fix", k.map(|p| keainie_wine::pins::download_bytes(p) >> 20).unwrap_or(0)),
+            }
+        }),
+    };
+
+    [graphics, media_check(home, usable.first().copied())]
 }
 
 /// 以前的版本装的 Gcenx 构建还是 Mac 应用包（`Wine Stable.app`）：系统会把它登记成 exe 的打开程序，
@@ -437,7 +450,7 @@ fn media_check(home: &Home, default_rt: Option<&RuntimeInfo>) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keainie_core::{EnvConfig, Features, RuntimeKind};
+    use keainie_core::{EnvConfig, Features};
     use keainie_wine::{components, pins::DEFAULT};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -557,6 +570,28 @@ mod tests {
         let r = inspect(home, &[old, runtime(home, DEFAULT)]);
         assert!(check(&r, "wine-runtime", true).summary.contains(DEFAULT));
         assert!(check(&r, "runtime-current", true).summary.contains("game"));
+    }
+
+    /// 装了底座：它的环境不用管 Wine 的显示设置、补丁；只有底座时不催着装 Wine 的组件。默认的还是 Wine
+    #[test]
+    fn a_base_runtime_is_not_asked_for_wine_parts() {
+        let dir = root("base");
+        let home = &dir.0;
+        let own = RuntimeInfo { kind: RuntimeKind::Base, features: Features::default(), ..runtime(home, "a-own") };
+        let mut cfg = EnvConfig::new("game", &own.id).unwrap();
+        (cfg.retina, cfg.dpi) = (true, keainie_core::env::DEFAULT_DPI);
+        cfg.save(&home.env_dir("game").unwrap()).unwrap();
+        let r = inspect(home, std::slice::from_ref(&own));
+        assert!(r.available && check(&r, "wine-runtime", true).summary.contains("a-own"));
+        for id in ["display-dpi", "runtime-current", "runtime-data-readonly", "graphics-dxmt", "media"] {
+            assert!(r.checks.iter().all(|c| c.id != id), "{id}");
+        }
+        let r = inspect(home, &[own.clone(), runtime(home, "wine")]);
+        assert!(check(&r, "wine-runtime", true).summary.contains("wine"));
+        let r = inspect(home, &[own, runtime(home, DEFAULT)]);
+        assert!(check(&r, "wine-runtime", true).summary.contains(DEFAULT));
+        assert!(!check(&r, "runtime-current", true).summary.contains("game"));
+        check(&r, "graphics-dxmt", false);
     }
 
     #[test]

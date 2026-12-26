@@ -532,6 +532,16 @@ pub fn affinity_ok(value: u32) -> bool {
 }
 
 impl Window {
+    /// 是顶层窗口，只收消息的不算
+    pub fn is_top(&self) -> bool {
+        self.parent == 0 && !self.message
+    }
+
+    /// 是看得见的顶层窗口
+    pub fn seen(&self) -> bool {
+        self.is_top() && self.style & WS_VISIBLE != 0
+    }
+
     /// 自带控件记自己东西（字体、图标的句柄）的字节。说过要几个的（[`Window::fnid`]）另放一处，不和窗口多出来的字节合用：
     /// 类上写着的只有 8 个，64 位的 Static 要 16 个；程序照它再做一个类、多要几个字节的，自己放的不能被盖掉
     /// （真 Windows 2025 的 `StaticImage/icon`、`superclass`）。没说过的还是窗口多出来的字节
@@ -753,6 +763,8 @@ pub struct Windows {
     slots: Mutex<Vec<Slot>>,
     /// 激活过几回
     activations: AtomicU64,
+    /// 最近一扇看得见的顶层窗口没了、藏起来了，是哪条线程的（[`Windows::out_of_sight`]），0 是还没有过
+    last_out: AtomicU64,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
     claim: std::sync::OnceLock<Claim>,
 }
@@ -960,10 +972,39 @@ impl Windows {
         })
     }
 
-    /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）
+    /// 有没有看得见的顶层窗口（消息窗口不算；缩到程序坞里的算）
+    pub fn any_seen(&self) -> bool {
+        !self.seen().is_empty()
+    }
+
+    /// 程序有过看得见的顶层窗口，现在一扇也没有了：最后那扇是哪条线程的，那条线程还有没有藏着的
+    pub fn out_of_sight(&self) -> Option<(u64, bool)> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let thread = self.last_out.load(Ordering::Relaxed);
+        let mut windows = slots.iter().filter_map(|slot| slot.window.as_ref());
+        if thread == 0 || windows.clone().any(Window::seen) {
+            return None;
+        }
+        Some((thread, windows.any(|w| w.thread == thread && w.is_top())))
+    }
+
+    /// 线程 `gone` 没了。最后那扇看得见的窗口是它的，换看 `heir`：收尾的多半是等着它的那条（主线程）
+    pub fn thread_gone(&self, gone: u64, heir: Option<u64>) {
+        let _ = self.last_out.compare_exchange(gone, heir.unwrap_or(0), Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// 看得见的顶层窗口：是哪条线程的，是不是对话框（MessageBox 也是）
+    pub fn seen(&self) -> Vec<(u64, bool)> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let windows = slots.iter().filter_map(|slot| slot.window.as_ref());
+        windows.filter(|w| w.seen()).map(|w| (w.thread, w.dialog != 0)).collect()
+    }
+
+    /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）。只有消息窗口的不算，和
+    /// [`Windows::top_levels`] 一样：叫过 CoInitialize 的线程都有一扇，问它也没有窗口可问，它不取消息就白等到没响应
     pub fn top_level_threads(&self) -> Vec<u64> {
         let mut threads: Vec<u64> = Vec::new();
-        for hwnd in self.listed(|w| w.parent == 0) {
+        for hwnd in self.listed(Window::is_top) {
             if let Some(thread) = self.with(u64::from(hwnd), |w| w.thread) {
                 if !threads.contains(&thread) {
                     threads.push(thread);
@@ -1181,7 +1222,14 @@ impl Windows {
     pub fn with<R>(&self, handle: u64, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
-        slots[index].window.as_mut().map(f)
+        let window = slots[index].window.as_mut()?;
+        let (seen, thread) = (window.seen(), window.thread);
+        let answer = f(window);
+        // 看得见的变成看不见的有好几处（SetWindowPos、WM_SETREDRAW、改样式），都要过这里
+        if seen && !window.seen() {
+            self.last_out.store(thread, Ordering::Relaxed);
+        }
+        Some(answer)
     }
 
     /// 主人、父窗口建好了、换了：答它以前为哪条线程连着输入、现在该连哪条（0 是没有），记下现在的。子窗口（WS_CHILD）看父窗口，
@@ -1295,6 +1343,9 @@ impl Windows {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         let gone = slots[index].window.take()?;
+        if gone.seen() {
+            self.last_out.store(gone.thread, Ordering::Relaxed);
+        }
         Windows::unlink(&mut slots, gone.parent, index);
         Some(gone)
     }
@@ -2218,6 +2269,54 @@ mod tests {
         windows.with(u64::from(mine), |w| w.parent = same);
         assert_eq!(windows.rejoin(mine), (2, 0), "自己线程的不用连");
         assert_eq!(windows.rejoin(0x1234), (0, 0), "窗口不在");
+    }
+
+    /// 停环境要的（ADR 0320 第 4 条）：问哪几条线程；最后一扇看得见的窗口没了、藏了以后，是哪条线程的
+    #[test]
+    fn whose_window_was_seen_last() {
+        let windows = Windows::new();
+        let of = |thread: u64| Window { thread, ..plain() };
+        let show = |hwnd: u32, on: bool| {
+            windows.with(u64::from(hwnd), |w| w.style = if on { w.style | WS_VISIBLE } else { w.style & !WS_VISIBLE })
+        };
+        let remove = |hwnd: u32| windows.remove(u64::from(hwnd));
+        // 只有消息窗口的线程没有可问的，显示、藏起来也不算有过窗口；子窗口也不算
+        let com = windows.add(Window { message: true, ..of(4) }).unwrap();
+        let hidden = windows.add(of(8)).unwrap();
+        let child = windows.add(Window { parent: hidden, style: WS_CHILD, ..of(12) }).unwrap();
+        for hwnd in [com, child] {
+            show(hwnd, true);
+            show(hwnd, false);
+        }
+        assert_eq!((windows.top_level_threads(), windows.out_of_sight(), windows.any_seen()), (vec![8], None, false));
+        // 藏起来、又出来、关掉
+        let (main, helper) = (windows.add(of(16)).unwrap(), windows.add(of(16)).unwrap());
+        show(main, true);
+        assert_eq!((windows.out_of_sight(), windows.any_seen()), (None, true));
+        show(main, false);
+        assert_eq!(windows.out_of_sight(), Some((16, true)));
+        show(main, true);
+        assert_eq!(windows.out_of_sight(), None);
+        remove(main);
+        assert_eq!(windows.out_of_sight(), Some((16, true)), "还有一扇藏着的");
+        remove(helper);
+        assert_eq!(windows.out_of_sight(), Some((16, false)));
+        // 两条线程都有：还剩一扇看得见的就不算；看最后那扇是谁的
+        let (first, second) = (windows.add(of(20)).unwrap(), windows.add(Window { dialog: 1, ..of(24) }).unwrap());
+        show(first, true);
+        show(second, true);
+        assert_eq!(windows.seen(), [(20, false), (24, true)]);
+        remove(second);
+        assert_eq!(windows.out_of_sight(), None);
+        remove(first);
+        assert_eq!(windows.out_of_sight(), Some((20, false)));
+        // 线程没了，换看主线程；别的线程没了不相干
+        windows.thread_gone(24, Some(2));
+        assert_eq!(windows.out_of_sight(), Some((20, false)));
+        windows.thread_gone(20, Some(2));
+        assert_eq!(windows.out_of_sight(), Some((2, false)));
+        windows.thread_gone(2, None);
+        assert_eq!(windows.out_of_sight(), None);
     }
 
     /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，
