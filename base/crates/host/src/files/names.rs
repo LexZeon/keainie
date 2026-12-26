@@ -910,7 +910,7 @@ impl Table {
             } else if goes && self.find_by(id, at, fd).is_some() {
                 // 这个进程还有别的打开：从这一刻起正在删，别的进程马上看得到，不会写进去再丢（真 Windows Server 2025）。
                 // 名字已经没了的不说：说了会认到文件别的名字头上
-                self.tell(id, at);
+                self.tell_early(id, at);
             }
             if last || posix {
                 self.go(id, at, fd, posix, untold);
@@ -1800,6 +1800,50 @@ mod tests {
             }
             shared.going_drop(&going);
             close(&mut table, (id, at), &file, false);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 一个进程开得太多、共用的表里放不下的：别的进程看不到它开着。它设的删除别的进程不替它删，取消得了；
+    /// 别的进程来看过，也照样删得掉（真 Windows Server 2025：开着一千一百个文件，再设一个删除，两样都这样）
+    #[test]
+    fn a_delete_nobody_else_can_see_stays_with_its_owner() {
+        let Some(shared) = crate::shared::shared() else { return };
+        let (root, there) = (folder("crowded"), shared.another());
+        let x = root.join("x");
+        for (cancelled, still_there) in [(true, false), (false, false), (false, true)] {
+            std::fs::write(&x, "precious").unwrap();
+            let mut table = table();
+            crate::shared::FULL.set(true);
+            let (file, id, at) = add(&mut table, &x, true);
+            crate::shared::FULL.set(false);
+            let open = there.opens_put(id, proof_at(&x)).unwrap();
+            crate::shared::FULL.set(true);
+            table.doom(id, at, true);
+            assert_eq!(table.dooms(id, at), (true, 1), "自己看得到");
+            assert!(there.going_of(id).is_empty());
+            // 又开了一个带关时删的，先关
+            let (again, _, same) = add(&mut table, &x, true);
+            assert_eq!(same, at);
+            close(&mut table, (id, at), &again, true);
+            assert!(x.exists() && there.going_of(id).is_empty());
+            if !still_there {
+                there.opens_take(open);
+            }
+            assert!(there.going_claim(id).is_empty(), "那边关了，不替这边删");
+            if cancelled {
+                table.doom(id, at, false);
+            }
+            close(&mut table, (id, at), &file, false);
+            assert_eq!(x.exists(), cancelled || still_there);
+            // 那边还开着的，这边关的时候才说，归那边删
+            assert_eq!(shared.going_of(id).len(), usize::from(still_there));
+            if still_there {
+                there.opens_take(open);
+                assert_eq!(there.going_claim(id).len(), 1);
+                there.going_drop(&there.going_of(id)[0]);
+            }
+            crate::shared::FULL.set(false);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

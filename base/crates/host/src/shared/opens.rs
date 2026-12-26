@@ -7,7 +7,7 @@
 //!
 //! - **开着的**（[`Shared::opens_put`]）：每个槽一段，经一个名字开着的一项，同一个进程经它开几次只有一项。只有槽的主人写，不拿锁：
 //!   每开、每关一个文件都走这里，只是几次原子写。要问的（换掉一个文件、关一个等着删的）很少，问的时候才一段一段看。
-//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的（[`MOST`]）别的进程看不到，和以前一样。
+//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的（[`MOST`]）别的进程看不到，它设的删除也就不记，只自己知道。
 //! - **等着删的名字**（[`Going`]）：设了删除的，和带 FILE_DELETE_ON_CLOSE 开的、交给了别的进程、这边先关了的（带着那个文件对象的号）。
 //!   拿着锁改（[`Shared::opens_locked`]）。每次按名字找文件、每次关都要问有没有：按文件散到 [`HINTS`] 个计数上，是 0 的只看两个字，不拿锁。
 //!   记着认名字的凭据（[`crate::files`] 的 names.rs 的规矩 2），路径只用来找，不当凭据。
@@ -185,6 +185,12 @@ impl Drop for Moving<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// 测试里装作这条线程上放不下了（[`Shared::opens_put`]）
+    pub(crate) static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// 有固定文件号的盘按文件算，没有的按盘算：那种盘上同一个文件的号会变
 fn hint_for(going: &Going) -> usize {
     hint_of(if going.steady { going.id } else { (going.id.0, 0) })
@@ -221,6 +227,10 @@ impl Shared {
 
     /// 经一个名字开了 `id`（头一个打开）：答第几项，关的时候要；没有槽的、放不下的 None，别的进程看不到
     pub(crate) fn opens_put(&self, id: (u64, u64), name: Proof) -> Option<usize> {
+        #[cfg(test)]
+        if FULL.get() {
+            return None;
+        }
         let slot = self.slot()?;
         let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
         let at = free.pop().or_else(|| {

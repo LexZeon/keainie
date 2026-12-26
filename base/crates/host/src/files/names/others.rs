@@ -262,6 +262,14 @@ impl Table {
         self.mark(id, at);
     }
 
+    /// 第 `at` 条还开着就设了删除：告诉别的进程。开着的那一项共用的表里放不下的（开得太多了）不说：别的进程看不到这边开着，
+    /// 会当成拿着的没了，替它删掉，取消不了（真 Windows Server 2025 取消得了、内容还在）
+    pub(super) fn tell_early(&mut self, id: Id, at: usize) {
+        if self.link_mut(id, at).is_some_and(|(_, link)| link.told.open.is_some()) {
+            self.tell(id, at);
+        }
+    }
+
     /// 设第 `at` 条关掉时删除、或者取消，别的进程马上看得到
     pub(in super::super) fn doom(&mut self, id: Id, at: usize, doomed: bool) {
         self.hear(id);
@@ -272,7 +280,7 @@ impl Table {
             set_doomed(link, doomed);
         }
         if doomed {
-            self.tell(id, at);
+            self.tell_early(id, at);
         }
     }
 
