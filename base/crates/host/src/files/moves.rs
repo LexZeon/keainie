@@ -245,6 +245,14 @@ fn remove_file(path: &Path, mine: &dyn Fn(&Path) -> bool) -> io::Result<Option<(
     }
 }
 
+/// [`remove_file`]，删的是文件夹。就地删：搬开一下，里面的文件那一刻都找不到了；核对完才换上来的是别人的空文件夹，也没有内容可丢
+fn remove_folder(path: &Path, mine: &dyn Fn(&Path) -> bool) -> io::Result<Option<()>> {
+    if !mine(path) {
+        return Ok(None);
+    }
+    nolinks::remove_folder(path).map(Some)
+}
+
 /// 删掉账上 `(id, at)` 那个名字，`fd` 是它开着的一个，`untold` 是这个打开的（规矩 5；用不上的 None）。名字没了的、认不准的、文件夹里有东西的什么都不删
 pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<&Untold>) {
     // 正要动手时给别人改了名的，从头认
@@ -254,12 +262,7 @@ pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<
         let Some(live) = table.live(who.0, who.2) else { return };
         let mine = |there: &Path| live.same_age(there, &seen);
         let done = if live.is_folder() {
-            // 搬开一下，里面的文件那一刻都找不到了；就地删，换上来的是别人的空文件夹也没有内容可丢
-            if mine(&path) {
-                nolinks::remove_folder(&path).map(Some)
-            } else {
-                Ok(None)
-            }
+            remove_folder(&path, &mine)
         } else if untold.is_some_and(Untold::still) {
             nolinks::remove_file(&path).map(Some)
         } else {
@@ -521,12 +524,17 @@ pub(super) fn link(live: &Live, from: &Path, to: &Path, replaces: bool) -> io::R
         }
         return done;
     }
-    // 建成了别人的：只收自己多建的那个，它只剩这一个名字的、又换了人的都留着
-    let Ok(wrong) = Metadata::direct(&made) else { return Ok(None) };
-    let extra =
-        |there: &Path| Metadata::direct(there).is_ok_and(|there| there.file() == wrong.file() && there.nlink() > 1);
-    let _ = remove_file(&made, &extra);
+    // 建成了别人的
+    if let Ok(wrong) = Metadata::direct(&made) {
+        remove_extra(&made, wrong.file());
+    }
     Ok(None)
+}
+
+/// 收掉给 `wrong` 多建的名字 `made`；它只剩这一个名字的、又换了人的都留着
+fn remove_extra(made: &Path, wrong: (u64, u64)) {
+    let extra = |there: &Path| Metadata::direct(there).is_ok_and(|there| there.file() == wrong && there.nlink() > 1);
+    let _ = remove_file(made, &extra);
 }
 
 /// `path` 是正在改过去的新名字、底座先占住的（[`move_to_new`]）：马上就换成真的；改的那个断在了半路上的见 [`settle_holding`]。
@@ -788,6 +796,37 @@ mod tests {
             assert_eq!([&doc, &tmp, &beside].map(|path| read(path)), want, "{newest}");
             let _ = [&tmp, &beside].map(std::fs::remove_file);
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 名字上已经换成别人的，文件、文件夹都不删；路上换成了链接的不跟过去删
+    #[test]
+    fn only_our_own_is_removed() {
+        let root = empty_folder("ours");
+        let (folder, file) = (root.join("folder"), root.join("file"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let (ours, theirs) = (|_: &Path| true, |_: &Path| false);
+        assert_eq!((remove_folder(&folder, &theirs).unwrap(), remove_file(&file, &theirs).unwrap()), (None, None));
+        assert_eq!(list(&root), ["file", "folder"]);
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let gone = |done: io::Result<Option<()>>| done.unwrap_err().raw_os_error();
+        let through = [remove_folder(&link.join("folder"), &ours), remove_file(&link.join("file"), &ours)];
+        assert_eq!(through.map(gone), [Some(libc::ELOOP); 2]);
+        std::fs::remove_file(&link).unwrap();
+        assert_eq!((remove_folder(&folder, &ours).unwrap(), remove_file(&file, &ours).unwrap()), (Some(()), Some(())));
+        assert!(list(&root).is_empty());
+        // 建错了的硬链接名：别人又换过的、文件只剩这一个名字的不收
+        std::fs::write(&file, "x").unwrap();
+        std::fs::hard_link(&file, &link).unwrap();
+        let wrong = Metadata::direct(&file).unwrap().file();
+        remove_extra(&link, (wrong.0, wrong.1 + 1));
+        assert_eq!(list(&root), ["file", "link"]);
+        remove_extra(&link, wrong);
+        assert_eq!(list(&root), ["file"]);
+        remove_extra(&file, wrong);
+        assert_eq!(list(&root), ["file"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
