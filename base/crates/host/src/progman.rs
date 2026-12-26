@@ -6,10 +6,12 @@
 //! （[`crate::peer::process`]）。给它发的消息没有人做，答 0。样子照 tools/nt-answers/progman.c（真 Windows Server 2025）。
 
 use base_nt::desk::Card;
+use base_nt::metrics::Rect;
 use base_nt::process::{id_from_mac, Listed, Times};
 use base_nt::token::Token;
 use base_nt::Status;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// 当它的 Mac 进程号用：开机时系统自己用掉的，进程号数到头以后从 100 再来，不会轮到底座的进程
 pub(crate) const MAC: u32 = 22;
@@ -32,8 +34,19 @@ pub(crate) fn process() -> u32 {
     id_from_mac(MAC)
 }
 
+/// 它盖着的地方：整个虚拟屏幕。问一遍 Mac 有哪些显示器要一百多微秒，而每次顺着次序走到最下面都要这张牌，所以记一会儿
+/// （真 Windows 上也是 explorer 收到 WM_DISPLAYCHANGE 才去改它的大小，比显示器晚一点）
+fn area() -> Rect {
+    static LAST: Mutex<Option<(Instant, Rect)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    match *last {
+        Some((at, all)) if at.elapsed() < Duration::from_millis(100) => all,
+        _ => last.insert((Instant::now(), crate::display::screen().all)).1,
+    }
+}
+
 pub(crate) fn card() -> Card {
-    let all = crate::display::screen().all;
+    let all = area();
     Card {
         hwnd: base_nt::window::SHELL,
         thread: THREAD,
