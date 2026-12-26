@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+//! 外壳：真 Windows 登录以后总有一个 explorer.exe，它开一扇铺满屏幕、在所有窗口下面的 Progman（文档「GetShellWindow」）。
+//! 谁都不在前台时，GetForegroundWindow 答的是它；截屏、摆窗口的程序不看答没答就去问它的进程叫什么。
+//!
+//! 底座上桌面归 Mac，用不着真的跑一个 explorer.exe：窗口是一张算出来的牌（[`card`]），进程是进程单子里的一条、一个打得开的对象
+//! （[`crate::peer::process`]）。给它发的消息没有人做，答 0。样子照 tools/nt-answers/progman.c（真 Windows Server 2025）。
+
+use base_nt::desk::Card;
+use base_nt::process::{id_from_mac, Listed, Times};
+use base_nt::token::Token;
+use base_nt::Status;
+use std::sync::{Arc, OnceLock};
+
+/// 当它的 Mac 进程号用：开机时系统自己用掉的，进程号数到头以后从 100 再来，不会轮到底座的进程
+pub(crate) const MAC: u32 = 22;
+/// 它的线程号，在发给线程的（从 0x80000 起）以外
+pub(crate) const THREAD: u32 = 0x5c;
+/// 开它的（userinit.exe）早走了：有这个号、没有这个进程
+pub(crate) const PARENT: u32 = 0x54;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) const IMAGE: &str = r"C:\Windows\explorer.exe";
+pub(crate) const CLASS: &str = "Progman";
+pub(crate) const TITLE: &str = "Program Manager";
+
+/// WS_POPUP、WS_VISIBLE、WS_CLIPSIBLINGS、WS_CLIPCHILDREN
+const STYLE: u32 = 0x9600_0000;
+/// WS_EX_TOOLWINDOW、WS_EX_NOREDIRECTIONBITMAP
+const EX_STYLE: u32 = 0x20_0080;
+
+/// 程序看到的进程号
+pub(crate) fn process() -> u32 {
+    id_from_mac(MAC)
+}
+
+pub(crate) fn card() -> Card {
+    let all = crate::display::screen().all;
+    Card {
+        hwnd: base_nt::window::SHELL,
+        thread: THREAD,
+        style: STYLE,
+        ex_style: EX_STYLE,
+        window: all,
+        client: all,
+        desktop: base_nt::winstation::INPUT_DESKTOP,
+        last_popup: base_nt::window::SHELL,
+        ..Card::default()
+    }
+}
+
+/// 进程单子里它那一条
+pub(crate) fn listed() -> Listed {
+    let name = "explorer.exe".encode_utf16().collect();
+    Listed { id: process(), parent: PARENT, name, threads: vec![THREAD.into()] }
+}
+
+/// 用户登录时的令牌：谁也没换过的那一个
+static TOKEN: OnceLock<Arc<Token>> = OnceLock::new();
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn keep_token(token: &Arc<Token>) {
+    let _ = TOKEN.set(Arc::clone(token));
+}
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn token() -> Result<Token, Status> {
+    TOKEN.get().and_then(|token| Token::decode(&token.encode())).ok_or(Status::UNSUCCESSFUL)
+}
+
+/// 开机时开始的
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn times() -> Times {
+    static STARTED: OnceLock<u64> = OnceLock::new();
+    let created = *STARTED.get_or_init(|| crate::times::started(1).unwrap_or(1));
+    Times { created, ..Times::default() }
+}

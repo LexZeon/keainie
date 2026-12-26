@@ -3,7 +3,7 @@
 //! GetDlgItem 都靠它）、`NtUserFindWindowEx`（FindWindow、FindWindowEx）、`NtUserCallNoParam`（GetDesktopWindow、GetDialogBaseUnits）。
 //! 次序、找不到时答什么照真 Windows 的 `Window/find_*`、`enum_*`（规矩在 [`base_nt::window::Windows`]）；参数的摆法照借来的 user32（Wine）。
 
-use base_nt::window::DESKTOP;
+use base_nt::window::{DESKTOP, SHELL};
 
 use super::*;
 
@@ -37,10 +37,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 // 整个桌面的：几个进程的一起，按 Z 序（xwin.c 的 `enum`、`enum_thread`，two/fore.c 的 `first`）
                 let Some(desktop) = self.desktop_of(a.handle(0)) else { return Status::INVALID_HANDLE };
-                self.windows.everywhere(|w| {
+                let mut all = self.windows.everywhere(|w| {
                     let wanted = thread.map_or(w.desktop == desktop, |thread| u64::from(w.thread) == thread);
                     w.parent == 0 && !w.message && wanted
-                })
+                });
+                all.extend(self.shell_listed(desktop, thread));
+                all
             }
         } else if hwnd as u32 == DESKTOP {
             if children {
@@ -52,6 +54,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     all.extend(self.windows.descendants(top, thread));
                 }
+                all.extend(self.shell_listed(self.desktop_id(), thread));
                 all
             } else {
                 vec![DESKTOP]
@@ -74,6 +77,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         };
         self.give_list(a, &list)
+    }
+
+    /// 列 `desktop` 上的（给了线程的只要它的）窗口时，最后要不要加上外壳的（progman.c 的 `listed`、`listed by thread`）
+    fn shell_listed(&self, desktop: u64, thread: Option<u64>) -> Option<u32> {
+        let card = self.windows.card(SHELL.into())?;
+        (card.desktop == desktop && thread.is_none_or(|thread| thread == card.thread.into())).then_some(SHELL)
     }
 
     /// 把列出来的写到 `NtUserBuildHwndList` 的参数说的地方
@@ -158,7 +167,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         });
         // 这边没有的，别的进程里找（`find`、`find_message`）
         let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
-        Status(found.unwrap_or_else(|| if everywhere { self.find_abroad(a, desktop) } else { 0 }))
+        let title = title.as_deref();
+        let shell = || {
+            // 它在所有窗口下面，最后才轮到
+            let here = everywhere && parent != HWND_MESSAGE && !abroad::is_for_another();
+            let named =
+                |at: u64| self.unicode_string(at).is_ok_and(|name| fold(&name) == fold(&units(crate::progman::CLASS)));
+            let right = (a.get(2) == 0 || a.get(2) >= 0x10000 && named(a.get(2)))
+                && title.is_none_or(|title| title == fold(&units(crate::progman::TITLE)));
+            if here && right {
+                self.shell_listed(desktop, None).unwrap_or(0)
+            } else {
+                0
+            }
+        };
+        Status(found.unwrap_or_else(|| {
+            let other = if everywhere { self.find_abroad(a, desktop) } else { 0 };
+            if other != 0 {
+                other
+            } else {
+                shell()
+            }
+        }))
     }
 
     /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」
@@ -178,7 +208,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(0)
             }
             NO_PARAM_GET_PROGMAN_WINDOW | NO_PARAM_GET_SHELL_WINDOW | NO_PARAM_GET_TASKMAN_WINDOW => {
-                self.no_shell_window(a)
+                self.shell_window(a.get(0) as u32 != NO_PARAM_GET_TASKMAN_WINDOW)
             }
             code => {
                 self.not_done("NtUserCallNoParam", code, None);
@@ -238,6 +268,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口的类名：整数原子的是「#号」（自带的对话框类是 #32770，真 Windows 的 `Window/builtin_n32770`）
     fn class_name_of(&self, hwnd: u64) -> Option<Vec<u16>> {
+        if hwnd as u32 == SHELL {
+            return self.windows.card(hwnd).map(|_| units(crate::progman::CLASS));
+        }
         let atom =
             if hwnd as u32 == DESKTOP { 32769 } else { self.classes.base(self.windows.with(hwnd, |w| w.class)?) };
         if atom < 0xC000 {
@@ -281,6 +314,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let text = if hwnd as u32 == DESKTOP {
             Vec::new()
+        } else if hwnd as u32 == SHELL && self.windows.card(hwnd).is_some() {
+            units(crate::progman::TITLE)
         } else {
             match self.windows.with(hwnd, |w| w.text.clone()) {
                 Some(text) => text,
@@ -522,7 +557,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             },
             id => u64::from(id),
         };
-        let has_queue = || self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&thread);
+        // 外壳的线程：什么也没有（progman.c 的 `gui`）
+        let of_shell = thread == u64::from(crate::progman::THREAD);
+        let has_queue =
+            || of_shell || self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&thread);
         if a.get(0) as u32 != 0 && thread != Self::thread_id() && !has_queue() {
             return self.gui_thread_abroad(a).unwrap_or_else(|| {
                 self.set_last_error(87);
@@ -650,6 +688,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let id = a.get(1) as u32;
         Status(u32::from(self.windows.with(a.get(0), |w| w.help_id = id).is_some()))
     }
+}
+
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
 }
 
 /// 不分大小写比的样子（文档「FindWindowW」没说，真 Windows 的 `find_top` 的 case）

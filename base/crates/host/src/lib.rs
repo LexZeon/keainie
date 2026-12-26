@@ -52,6 +52,7 @@ pub mod power;
 mod prepared;
 #[cfg(feature = "count")]
 pub mod profile;
+mod progman;
 pub mod request;
 pub mod resume;
 pub mod runtime_registry;
