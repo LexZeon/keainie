@@ -241,7 +241,10 @@ ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
 ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4796	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4798	-m32 -lgdi32
+# procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
+procinner.c	procinner/windows-2025.tsv	356	-lgdi32 -lcomdlg32
+procinner.c	small32/procinner.windows-2025.txt	348	-m32 -lgdi32 -lcomdlg32
 # langtype 的答案哪些是问来的、哪些是照文档填的，写在题头；中、日、韩少的七行是一条消息里放两个字节还是分两条，也写在那里
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=el-GR -lgdi32 -ladvapi32

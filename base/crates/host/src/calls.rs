@@ -3536,7 +3536,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some(answer) = self.windows.with(hwnd, |w| {
             Ok(match field(offset, size, w.extra.len())? {
-                Field::Procedure => self.procedures.of_window(w, ansi),
+                Field::Procedure => self.procedures.asked(w, ansi, base_nt::wow::is_on()),
                 Field::Instance => w.instance,
                 Field::Parent => u64::from(if w.parent != 0 { w.parent } else { w.owner }),
                 Field::Id => w.menu,
@@ -4060,6 +4060,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_TLW_WITH_WSCHILD: u32 = 1406;
         const ERROR_CANNOT_FIND_WND_CLASS: u32 = 1407;
         const HWND_MESSAGE: u64 = -3i64 as u64;
+        /// 借来的下拉框（Wine 的 dlls/user32/combo.c，LGPL，只看了接口）建里头的编辑框时带的样式和控件号；
+        /// 程序自己往下拉框里放的编辑框照它用的函数，带不带这一位都一样（procinner.c 的 `自己放在ComboBox里*`）
+        const ES_COMBO: u32 = 0x200;
+        const ID_CB_EDIT: u64 = 1001;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
@@ -4171,9 +4175,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             address: 0,
             shown_ansi: false,
             both_versions: false,
-            // 多文档的子窗口跟着它的客户窗口：WM_MDICREATE 一律由借来的 user32 用 W 版函数建（真 Windows 的 `Mdi/`，tools/nt-answers/ansiold.c）
+            scroll_ansi: false,
+            // 两种跟着父窗口，借来的 user32 一律用 W 版函数建：多文档的子窗口跟着客户窗口（真 Windows 的 `Mdi/`，tools/nt-answers/ansiold.c）；
+            // 下拉框里头的编辑框跟着下拉框，不看下拉框是哪个类、哪一版登记的（procinner.c 的 `5:Combo*`）
             made_ansi: a.get(16) as u32 != 0
-                || ex_style & base_nt::window::WS_EX_MDICHILD != 0
+                || (ex_style & base_nt::window::WS_EX_MDICHILD != 0
+                    || class.system && style & ES_COMBO != 0 && a.get(10) == ID_CB_EDIT)
                     && self.windows.with(given_parent, |p| p.made_ansi).unwrap_or(false),
             style: kept_style & !WS_VISIBLE,
             ex_style: kept_ex_style,

@@ -438,6 +438,8 @@ pub struct Window {
     pub address: u64,
     pub shown_ansi: bool,
     pub both_versions: bool,
+    /// 系统的滚动条，用 A 版的函数建的
+    pub scroll_ansi: bool,
     /// 用 A 版的 CreateWindowEx 建的，或者是 A 版的多文档客户窗口里的子窗口
     pub made_ansi: bool,
     pub style: u32,
@@ -1609,6 +1611,7 @@ mod tests {
             address: 0x1000,
             shown_ansi: false,
             both_versions: false,
+            scroll_ansi: false,
             made_ansi: false,
             style: 0,
             ex_style: 0,

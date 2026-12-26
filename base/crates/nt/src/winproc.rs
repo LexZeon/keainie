@@ -127,7 +127,17 @@ impl Procedures {
         }
     }
 
-    /// 用 A 版还是 W 版的函数问一扇窗口的过程，答什么
+    /// GetWindowLong 问一扇窗口的过程，答什么。`narrow`：32 位的程序
+    pub fn asked(&self, w: &Window, ansi: bool, narrow: bool) -> u64 {
+        // 32 位的程序里，A 版建的滚动条没换过过程时两版来问都给地址，换过程（[`Procedures::install`]）答的还是句柄；
+        // 程序拿它的过程自己登记的类不算（真 Windows 的 32 位 procways.c `ScrollBar/A_GetA`、`ScrollBar/A_SetA`、`ScrollBar.L_WW/A_GetA`）
+        match self.pair(w.procedure).filter(|_| narrow && w.scroll_ansi && w.procedure == w.first.0) {
+            Some(pair) if ansi => pair.ansi,
+            _ => self.of_window(w, ansi),
+        }
+    }
+
+    /// 用 A 版还是 W 版的函数给窗口换过程时，答原来的是什么
     pub fn of_window(&self, w: &Window, ansi: bool) -> u64 {
         match self.pair(w.procedure).filter(|_| w.both_versions && w.procedure == w.first.0) {
             None => self.shown((w.address, w.shown_ansi), ansi),
@@ -163,7 +173,8 @@ impl Procedures {
         w.both_versions = false;
         if let Some(pair) = self.pair(registered.0).filter(|_| system) {
             // 系统的类照建窗口的函数
-            w.both_versions = !pair.edit && !(pair.scroll && w.made_ansi);
+            w.scroll_ansi = pair.scroll && w.made_ansi;
+            w.both_versions = !pair.edit && !w.scroll_ansi;
             w.shown_ansi = !pair.scroll && (class.1 || w.made_ansi);
             w.address = if w.shown_ansi { pair.ansi } else { pair.wide };
         }
@@ -270,9 +281,20 @@ mod tests {
         ] {
             let w = system(&p, slot, made);
             assert!(is(p.of_window(&w, true), ansi) && is(p.of_window(&w, false), wide), "{slot} {made}");
+            // 32 位的程序只有刚建的滚动条不一样：两版来问都给地址，换过程答的还是句柄
+            let asked = |ansi, narrow| p.asked(&w, ansi, narrow);
+            let narrow_ansi = if slot == SCROLL { Some(0x100 + SCROLL) } else { ansi };
+            assert!(is(asked(true, true), narrow_ansi) && is(asked(false, true), wide), "{slot} {made}");
+            assert_eq!([true, false].map(|a| asked(a, false)), [true, false].map(|a| p.of_window(&w, a)));
+            let mut used = w.clone();
+            assert!(is(p.install(&mut used, MINE, true), ansi));
+            assert_eq!(p.asked(&used, true, true), MINE);
             let class = (0x200 + slot, false);
             assert_eq!((p.of_class(class, true, true), p.of_class(class, true, false)), (0x100 + slot, 0x200 + slot));
         }
+        // 自己登记的类，32 位的也只有登记的那一版
+        let w = window(&p, (0x200 + SCROLL, false), true);
+        assert!(handle(p.asked(&w, true, true)) && p.asked(&w, false, true) == 0x200 + SCROLL);
         for slot in [BUTTON, EDIT, DIALOG] {
             for address in [0x100 + slot, 0x200 + slot] {
                 for version in [true, false] {
