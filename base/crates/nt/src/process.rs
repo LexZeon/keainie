@@ -329,9 +329,16 @@ pub fn process_list(at: u64, processes: &[Listed]) -> Vec<u8> {
     out
 }
 
+/// 停环境、注销时由系统结束的程序，退出码是这个（DBG_TERMINATE_PROCESS）。来源是几份第三方报告，不是微软文档，注销在 CI 上问不到：
+/// <https://github.com/herdrdev/herdr/issues/5013>、MATLAB Answers 234870。
+/// 不能是 0：开它的程序见 0 就当它做成了，去删原件
+pub const ENDED_WITH_SESSION: u32 = 0x4001_0004;
+
 /// Windows 的退出码有 32 位，Mac 的只有 8 位。截短以后不能把失败变成成功：低 8 位正好是 0 的（比如 0xC0001200）算 1。
+/// [`ENDED_WITH_SESSION`] 除外：是人要它停，从 Mac 上开它的（`keainie run`）不当它失败；`start /wait` 把孩子的退出码带出来的也一样
 pub fn mac_exit_code(code: u32) -> u8 {
     match code as u8 {
+        _ if code == ENDED_WITH_SESSION => 0,
         0 if code != 0 => 1,
         low => low,
     }
@@ -414,7 +421,9 @@ mod tests {
 
     #[test]
     fn a_failure_never_looks_like_success_on_the_mac() {
-        for (windows, mac) in [(0, 0), (3, 3), (0x1234, 0x34), (0xC000_0005, 5), (0x100, 1), (0xC000_1200, 1)] {
+        for (windows, mac) in
+            [(0, 0), (3, 3), (0x1234, 0x34), (0xC000_0005, 5), (0x100, 1), (0xC000_1200, 1), (0x4001_0004, 0)]
+        {
             assert_eq!(super::mac_exit_code(windows), mac, "{windows:#x}");
         }
     }

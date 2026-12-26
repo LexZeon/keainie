@@ -16,7 +16,7 @@ mod post_install;
 mod shortcuts;
 mod steam;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use anyhow::{bail, Context, Result};
@@ -33,6 +33,7 @@ fn help() -> String {
         tr!("cli.help.runtime.list"),
         tr!("cli.help.runtime.available"),
         tr!("cli.help.runtime.install"),
+        tr!("cli.help.runtime.addons"),
         tr!("cli.help.runtime.use"),
         tr!("cli.help.runtime.remove"),
         tr!("cli.help.component.available"),
@@ -245,8 +246,25 @@ fn real_main() -> Result<ExitCode> {
             if !json && !present {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::install::install_with(&home, pin, json, &texts::wine_words())?;
+            let outcome = keainie_wine::install::install_with(&home, pin, json, &waits(json), &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
+            addons_later(&home, pin.id);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["runtime", "addons", id, rest @ ..] => {
+            Options::parse(rest, &[], &[])?;
+            let w = texts::wine_words();
+            if !json {
+                for addon in keainie_wine::addons::missing(&home, id, None, &w)? {
+                    println!("{}", tr!("cli.cmd.addon_download", id, addon.name, addon.pin.size_bytes >> 20));
+                }
+            }
+            let added = keainie_wine::addons::add(&home, id, None, json, &waits(json), &w)?;
+            if json {
+                println!("{}", serde_json::json!({ "id": id, "added": added }));
+            } else {
+                println!("{}", tr!("cli.cmd.addons_complete", id));
+            }
             Ok(ExitCode::SUCCESS)
         }
         ["runtime", "use", rest @ ..] => {
@@ -316,7 +334,7 @@ fn real_main() -> Result<ExitCode> {
             if !json && keainie_wine::components::installed(&home, pin).is_none() {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::components::install_with(&home, pin, json, &texts::wine_words())?;
+            let outcome = keainie_wine::components::install_with(&home, pin, json, &waits(json), &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
@@ -479,13 +497,21 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["cache", "clean"] => {
-            let (removed, freed) = keainie_wine::install::clean_cache_with(&home, &texts::wine_words())?;
+            let done = keainie_wine::download::clean_cache_with(&home, &texts::wine_words())?;
             if json {
-                println!("{}", serde_json::json!({ "removed": removed, "freed_bytes": freed }));
-            } else if removed.is_empty() {
+                let rows = serde_json::json!({
+                    "removed": done.removed, "freed_bytes": done.freed, "in_use": done.in_use,
+                });
+                println!("{rows}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            if !done.removed.is_empty() {
+                println!("{}", tr!("cli.cmd.cache_removed", done.removed.len(), done.freed >> 20));
+            } else if done.in_use.is_empty() {
                 println!("{}", tr!("cli.cmd.cache_empty"));
-            } else {
-                println!("{}", tr!("cli.cmd.cache_removed", removed.len(), freed >> 20));
+            }
+            if !done.in_use.is_empty() {
+                println!("{}", tr!("cli.cmd.cache_in_use", done.in_use.join(" ")));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -731,6 +757,15 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         _ => bail!(tr!("cli.cmd.unknown_command", pos.join(" "))),
+    }
+}
+
+/// 别的 Keainie 正在下、正在装，要等它的时候说一声。`quiet` 时不说（给 --json 用）
+pub(crate) fn waits(quiet: bool) -> impl Fn() {
+    move || {
+        if !quiet {
+            println!("{}", tr!("cli.cmd.addon_waits"));
+        }
     }
 }
 
@@ -1159,10 +1194,54 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     Ok("trashed")
 }
 
+/// 底座的主包不带 .NET 那份（见 [`keainie_wine::addons`]），平常装好就在后台补。还没补到就开 .NET 程序的，先补齐这一样再开：
+/// 少了它，程序一定开不起来。环境、程序有不对的，这里不说，留给后面开的时候照平常那样说
+fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<()> {
+    let w = texts::wine_words();
+    let Ok(cfg) = EnvConfig::load_with(env, &texts::env_words()) else { return Ok(()) };
+    // 主包装坏了、清单读不了的，也留给后面说
+    let lacking = keainie_wine::addons::missing(home, &cfg.runtime, Some("mono"), &w).unwrap_or_default();
+    let Some(addon) = lacking.first() else { return Ok(()) };
+    let mac = if program.starts_with('/') {
+        Some(PathBuf::from(program))
+    } else {
+        keainie_core::winpath::to_mac(&EnvConfig::prefix_dir(env), program)
+    };
+    if !mac.is_some_and(|p| matches!(keainie_core::pe::read(&p), Ok(keainie_core::pe::Exe::Pe(pe)) if pe.dotnet)) {
+        return Ok(());
+    }
+    println!("{}", tr!("cli.cmd.addon_download", cfg.runtime, addon.name, addon.pin.size_bytes >> 20));
+    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, &waits(false), &w)
+        .with_context(|| tr!("cli.action.run.dotnet_missing"))?;
+    Ok(())
+}
+
+/// 刚装好的运行时还缺附件的，另开一个自己在后台补：装的人不用等，自己先结束了也照样补完。没补成不要紧：.NET 那份用到时会再补（`dotnet_first`），
+/// 网页控件那份要等下回装运行时，或者自己跑 `runtime addons`
+pub(crate) fn addons_later(home: &Home, id: &str) {
+    if !keainie_wine::addons::missing(home, id, None, &texts::wine_words()).is_ok_and(|m| !m.is_empty()) {
+        return;
+    }
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    if let Ok(keainie) = std::env::current_exe() {
+        let _ = Command::new(keainie)
+            .args(["runtime", "addons", id, "--json"])
+            .env("KEAINIE_HOME", home.root())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+    }
+}
+
 /// 在环境 `name` 里开 `req`，等它结束。没写从哪个文件夹开始的，从程序所在的文件夹开始；日志由这里定
 fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Result<()> {
     let program = &*req.program.clone();
     let dir = home.env_dir(name)?;
+    // 拿锁以前：下载要一阵子，别让这个环境里的别的事等着
+    dotnet_first(home, &dir, program, events)?;
     let lock = lock_env(home, name)?;
     let mut cfg =
         EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", name))?;
@@ -1207,7 +1286,8 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
         end_log(&log, &tr!("cli.action.log.server_exit"), started);
         bail!(tr!("cli.action.run.server_exit", name, log.display()));
     }
-    if !status.success() {
+    let stopped = was_stopped(rt.info().kind, status);
+    if !status.success() && !stopped {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("cli.action.run.no_code"));
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
         // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
@@ -1236,13 +1316,21 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
         println!("{}", tr!("cli.action.run.replacement_finished"));
         end_log(&log, &tr!("cli.action.log.replacement_finished", code), started);
     } else {
-        end_log(&log, &tr!("cli.action.log.success"), started);
+        let how = if stopped { tr!("cli.action.log.stopped") } else { tr!("cli.action.log.success") };
+        end_log(&log, &how, started);
     }
     // Steam 退出了：最后再同步一次（期间装好、卸载的都算上）
     if let Some(sync) = steam_sync {
         sync();
     }
     Ok(())
+}
+
+/// 底座上给强行结束的（SIGKILL）：停环境收的、用户在 Mac 上强制退出的，是人要它停，不当它失败（ADR 0320）。
+/// 底座答应了走的不在这里，它的 Mac 退出码是 0
+fn was_stopped(kind: RuntimeKind, status: std::process::ExitStatus) -> bool {
+    const SIGKILL: i32 = 9;
+    kind == RuntimeKind::Base && std::os::unix::process::ExitStatusExt::signal(&status) == Some(SIGKILL)
 }
 
 fn complete_wait(
@@ -1475,6 +1563,16 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_someone_stopped_did_not_fail() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = |raw| std::process::ExitStatus::from_raw(raw);
+        assert!(was_stopped(RuntimeKind::Base, ended(9)));
+        // 自己退的、崩了的照旧；Wine 的有看守在认
+        assert!(!was_stopped(RuntimeKind::Base, ended(3 << 8)) && !was_stopped(RuntimeKind::Base, ended(11)));
+        assert!(!was_stopped(RuntimeKind::Wine, ended(9)));
+    }
 
     #[test]
     fn diagnose_switch_defaults_off_and_combines_with_output() {

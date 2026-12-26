@@ -5,13 +5,13 @@
 //! 版本要和借来的 Wine 要的一致（写在它的 appwiz.cpl 里，见 [`crate::features`]），换 Wine 时一起换。
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use keainie_core::runlog::fill;
 use keainie_core::{Home, RuntimeKind, RuntimeManifest};
 
-use crate::install::{fetch, install_lock, share_dir, Staging};
+use crate::download::{download, once, turn, Package, Turn};
+use crate::install::{install_lock, share_dir, Staging};
 use crate::pins::Pin;
 use crate::Words;
 
@@ -78,57 +78,63 @@ fn share_of(home: &Home, id: &str, w: &Words) -> Result<Option<PathBuf>> {
 
 /// 还缺哪几样。`sub` 给了就只看那一类（"mono"、"gecko"）
 pub fn missing(home: &Home, id: &str, sub: Option<&str>, w: &Words) -> Result<Vec<&'static Addon>> {
+    missing_of(ADDONS, home, id, sub, w)
+}
+
+fn missing_of<'a>(all: &'a [Addon], home: &Home, id: &str, sub: Option<&str>, w: &Words) -> Result<Vec<&'a Addon>> {
     let Some(share) = share_of(home, id, w)? else { return Ok(Vec::new()) };
-    Ok(ADDONS.iter().filter(|a| sub.is_none_or(|s| s == a.sub) && !share.join(a.sub).join(a.name).is_dir()).collect())
+    Ok(all.iter().filter(|a| sub.is_none_or(|s| s == a.sub) && !share.join(a.sub).join(a.name).is_dir()).collect())
 }
 
-/// 把缺的补上，答补了哪几样。后台补着的时候又来一个要同一样的（正好开了 .NET 程序），后来的等前头的下完、不再下一遍。
-/// 下载时不拿装运行时的那把锁：别的安装、开程序都不用等它；只在解开、挪进去那几秒拿。
-pub fn add(home: &Home, id: &str, sub: Option<&str>, quiet: bool, w: &Words) -> Result<Vec<&'static str>> {
-    add_with(home, id, sub, w, |a| fetch(home, &a.pin, quiet, w))
-}
-
-fn add_with(
+/// 把缺的补上，答补了哪几样。后台补着的时候又来一个要同一样的（正好开了 .NET 程序），后来的等前头的下完、不再下一遍；
+/// 要的是另一样的，各下各的。前头有人在下、在装，要等它的先叫一声 `waits`
+pub fn add(
     home: &Home,
     id: &str,
     sub: Option<&str>,
+    quiet: bool,
+    waits: &dyn Fn(),
     w: &Words,
-    get: impl Fn(&Addon) -> Result<PathBuf>,
 ) -> Result<Vec<&'static str>> {
+    add_from(ADDONS, home, id, sub, &|part, pin| download(part, pin, quiet, w), waits, w)
+}
+
+pub(crate) fn add_from(
+    all: &[Addon],
+    home: &Home,
+    id: &str,
+    sub: Option<&str>,
+    get: &dyn Fn(&Path, &Pin) -> Result<()>,
+    waits: &dyn Fn(),
+    w: &Words,
+) -> Result<Vec<&'static str>> {
+    let waits = &once(waits);
     let mut added = Vec::new();
-    for addon in missing(home, id, sub, w)? {
-        // 一样一样地排：前头那个补完一样就放手，等着要 mono 的不用陪着等 gecko
-        let turn = std::fs::File::open(home.cache())?;
-        turn.lock().with_context(|| fill(&w.lock_failed, &[]))?;
-        if missing(home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name) {
-            continue;
-        }
-        let archive = get(addon)?;
-        place(home, id, addon, &archive, w)?;
-        let _ = std::fs::remove_file(&archive);
+    for addon in missing_of(all, home, id, sub, w)? {
+        let there =
+            || Ok(missing_of(all, home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name).then_some(()));
+        let Turn::Ours(mut package) = turn(home, &addon.pin, there, waits, w)? else { continue };
+        package.fetch(&addon.pin, get, w)?;
+        place(home, id, addon, &package, waits, w)?;
+        package.done();
         added.push(addon.name);
     }
     Ok(added)
 }
 
 /// 解到旁边、再一步改名进去：程序看见的要么没有、要么是全的
-fn place(home: &Home, id: &str, addon: &Addon, archive: &Path, w: &Words) -> Result<()> {
-    let _lock = install_lock(home, w)?;
+fn place(home: &Home, id: &str, addon: &Addon, package: &Package, waits: &dyn Fn(), w: &Words) -> Result<()> {
+    let _lock = install_lock(home, waits, w)?;
     // 下载的时候运行时可能给删了、换了
     let Some(share) = share_of(home, id, w)? else { return Ok(()) };
     let staging = home.runtimes().join(format!(".{}.staging", addon.name));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
     keainie_core::paths::check_managed_path(home.root(), &share.join(addon.sub))?;
     let _cleanup = Staging::create(&staging, w)?;
-    let status = Command::new("/usr/bin/tar")
-        .arg("-xJf")
-        .arg(archive)
-        .arg("-C")
-        .arg(&staging)
-        .status()
-        .with_context(|| fill(&w.run_failed, &["tar"]))?;
-    if !status.success() || !staging.join(addon.name).is_dir() {
-        bail!(fill(&w.untar_failed, &[&archive.display().to_string(), &crate::install::code(&status)]));
+    package.untar(&staging, w)?;
+    let from = staging.join(addon.name);
+    if !from.is_dir() {
+        bail!(fill(&w.copy_failed, &[&from.display().to_string()]));
     }
     // 锁过的 share/wine（ADR 0075 补充）先解锁，写完锁回去
     let locked = share.is_dir() && !crate::data_writable(&share);
@@ -137,7 +143,7 @@ fn place(home: &Home, id: &str, addon: &Addon, archive: &Path, w: &Words) -> Res
     }
     let to = share.join(addon.sub);
     let moved = std::fs::create_dir_all(&to)
-        .and_then(|()| std::fs::rename(staging.join(addon.name), to.join(addon.name)))
+        .and_then(|()| std::fs::rename(&from, to.join(addon.name)))
         .with_context(|| fill(&w.copy_failed, &[&to.display().to_string()]));
     if locked {
         crate::lock_data(&share)?;
@@ -148,6 +154,7 @@ fn place(home: &Home, id: &str, addon: &Addon, archive: &Path, w: &Words) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     /// 用完就删的家
     struct Temporary(Home);
@@ -185,16 +192,32 @@ mod tests {
         dir
     }
 
-    /// 假的包：里头就一个文件夹、一个文件
-    fn pack(home: &Home, name: &str) -> Result<PathBuf> {
+    /// 假的包：里头就一个文件夹、一个文件。`change` 改打好的包
+    fn made(home: &Home, addon: &Addon, change: impl Fn(&Path)) -> Addon {
         let from = home.root().join("made");
-        std::fs::create_dir_all(from.join(name))?;
-        std::fs::write(from.join(name).join("inside"), name)?;
-        let archive = home.cache().join(format!("{name}.tar.xz"));
-        let ok =
-            Command::new("/usr/bin/tar").arg("-cJf").arg(&archive).arg("-C").arg(&from).arg(name).status()?.success();
-        assert!(ok);
-        Ok(archive)
+        std::fs::create_dir_all(from.join(addon.name)).unwrap();
+        std::fs::write(from.join(addon.name).join("inside"), addon.name).unwrap();
+        // 压不小的，断在半路才有解得开的头几个文件
+        let mut x = 1u32;
+        let noise = std::iter::repeat_with(|| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        });
+        std::fs::write(from.join(addon.name).join("noise"), noise.take(300_000).collect::<Vec<_>>()).unwrap();
+        let archive = made_of(home, addon.name);
+        let tar = Command::new("/usr/bin/tar").arg("-cJf").arg(&archive).arg("-C").arg(&from).arg(addon.name).status();
+        assert!(tar.unwrap().success());
+        change(&archive);
+        let sha256 = crate::install::sha256_file(&archive).unwrap().leak();
+        let size_bytes = archive.metadata().unwrap().len();
+        Addon { sub: addon.sub, name: addon.name, pin: Pin { sha256, size_bytes, ..addon.pin } }
+    }
+    fn made_of(home: &Home, name: &str) -> PathBuf {
+        home.root().join("made").join(format!("{name}.tar.xz"))
+    }
+    /// 假的下载：把做好的包抄过来
+    fn copy(home: &Home, part: &Path, pin: &Pin) -> Result<()> {
+        Ok(std::fs::write(part, std::fs::read(made_of(home, pin.id))?)?)
     }
 
     #[test]
@@ -207,13 +230,15 @@ mod tests {
         crate::lock_data(&base.join("share/wine")).unwrap();
         assert_eq!(missing(&home, "base", None, &w).unwrap().len(), 3);
 
+        let all: Vec<_> = ADDONS.iter().map(|a| made(&home, a, |_| ())).collect();
         let asked = std::cell::RefCell::new(Vec::new());
-        let get = |a: &Addon| {
-            asked.borrow_mut().push(a.name);
-            pack(&home, a.name)
+        let get = |part: &Path, pin: &Pin| {
+            asked.borrow_mut().push(pin.id);
+            copy(&home, part, pin)
         };
+        let add = |sub| add_from(&all, &home, "base", sub, &get, &|| (), &w).unwrap();
         // 开 .NET 程序时只等它要的那一样
-        assert_eq!(add_with(&home, "base", Some("mono"), &w, get).unwrap(), ["wine-mono-10.4.1"]);
+        assert_eq!(add(Some("mono")), ["wine-mono-10.4.1"]);
         let share = base.join("share/wine");
         assert_eq!(std::fs::read_to_string(share.join("mono/wine-mono-10.4.1/inside")).unwrap(), "wine-mono-10.4.1");
         assert!(!share.join("gecko").exists());
@@ -221,9 +246,9 @@ mod tests {
         assert!(!crate::data_writable(&share));
         assert_eq!(std::fs::read_dir(home.cache()).unwrap().count(), 0);
 
-        assert_eq!(add_with(&home, "base", None, &w, get).unwrap().len(), 2);
+        assert_eq!(add(None).len(), 2);
         assert!(missing(&home, "base", None, &w).unwrap().is_empty());
-        assert!(add_with(&home, "base", None, &w, get).unwrap().is_empty());
+        assert!(add(None).is_empty());
         assert_eq!(asked.borrow().len(), 3);
     }
 
@@ -233,21 +258,67 @@ mod tests {
         let home = home();
         let w = Words::default();
         let base = runtime(&home, "base", "base");
+        let all = [made(&home, &ADDONS[0], |_| ())];
         let times = std::sync::atomic::AtomicUsize::new(0);
+        let waited = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
-                    let got = add_with(&home, "base", Some("mono"), &w, |a| {
+                    let waits = || _ = waited.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let get = |part: &Path, pin: &Pin| {
                         times.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         std::thread::sleep(std::time::Duration::from_millis(100));
-                        pack(&home, a.name)
-                    });
-                    got.unwrap();
+                        copy(&home, part, pin)
+                    };
+                    add_from(&all, &home, "base", Some("mono"), &get, &waits, &w).unwrap();
                     assert!(base.join("share/wine/mono/wine-mono-10.4.1/inside").is_file());
                 });
             }
         });
         assert_eq!(times.into_inner(), 1);
+        assert!(waited.into_inner() > 0, "等着别人下的要说一声");
+    }
+
+    /// 要的已经摆进去了，前头那个还拿着包没放手：看见它到了就走
+    #[test]
+    fn who_waits_for_an_addon_leaves_as_soon_as_it_is_there() {
+        let home = home();
+        let w = Words::default();
+        let base = runtime(&home, "base", "base");
+        let mono = &ADDONS[0];
+        let Turn::Ours(held) = turn::<()>(&home, &mono.pin, || Ok(None), &|| (), &w).unwrap() else { panic!() };
+        let get = |_: &Path, pin: &Pin| panic!("不该自己下 {}", pin.id);
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| add_from(&ADDONS[..1], &home, "base", Some("mono"), &get, &|| (), &w));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!waits.is_finished());
+            std::fs::create_dir_all(base.join("share/wine/mono").join(mono.name)).unwrap();
+            assert!(waits.join().unwrap().unwrap().is_empty());
+        });
+        drop(held);
+    }
+
+    /// 附件下好了，别的运行时正在装：先说一声在等，那边放手就接着
+    #[test]
+    fn waiting_for_another_install_is_said() {
+        let home = home();
+        let w = Words::default();
+        runtime(&home, "base", "base");
+        let other = install_lock(&home, &|| (), &w).unwrap();
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        let waits = || {
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
+        std::thread::scope(|s| {
+            let adds = s.spawn(|| install_lock(&home, &waits, &w).is_ok());
+            while said.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!adds.is_finished());
+            drop(other);
+            assert!(adds.join().unwrap());
+        });
+        assert!(install_lock(&home, &|| panic!("没人拿着，不该说在等"), &w).is_ok());
     }
 
     /// 坏包、下到一半运行时没了：说得出错，不留半份
@@ -256,37 +327,25 @@ mod tests {
         let home = home();
         let w = Words::default();
         let base = runtime(&home, "base", "base");
-        let bad = |_: &Addon| {
-            let file = home.cache().join("bad.tar.xz");
-            std::fs::write(&file, "not a package")?;
-            Ok(file)
+        let copied = |part: &Path, pin: &Pin| copy(&home, part, pin);
+        let add = |change: &dyn Fn(&Path), get: &dyn Fn(&Path, &Pin) -> Result<()>| {
+            let _ = crate::download::clean_cache(&home).unwrap();
+            add_from(&[made(&home, &ADDONS[0], change)], &home, "base", Some("mono"), get, &|| (), &w)
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, bad).is_err());
+        assert!(add(&|archive| std::fs::write(archive, "not a package").unwrap(), &copied).is_err());
         assert!(!base.join("share/wine/mono").exists());
         // 断在半路的：头几个文件解得开，后面的没有了
-        let cut = |a: &Addon| {
-            let from = home.root().join("made").join(a.name);
-            std::fs::create_dir_all(&from)?;
-            let mut x = 1u32;
-            let noise: Vec<u8> = std::iter::repeat_with(|| {
-                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (x >> 24) as u8
-            })
-            .take(300_000)
-            .collect();
-            std::fs::write(from.join("noise"), noise)?;
-            let archive = pack(&home, a.name)?;
-            let whole = std::fs::metadata(&archive)?.len();
-            std::fs::File::options().write(true).open(&archive)?.set_len(whole / 2)?;
-            Ok(archive)
+        let cut = |archive: &Path| {
+            let whole = std::fs::metadata(archive).unwrap().len();
+            std::fs::File::options().write(true).open(archive).unwrap().set_len(whole / 2).unwrap();
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, cut).is_err());
+        assert!(add(&cut, &copied).is_err());
         assert!(!base.join("share/wine/mono").exists());
-        let gone = |a: &Addon| {
+        let gone = |part: &Path, pin: &Pin| {
             std::fs::remove_dir_all(&base)?;
-            pack(&home, a.name)
+            copied(part, pin)
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, gone).is_err());
+        assert!(add(&|_| (), &gone).is_err());
         let left: Vec<_> = std::fs::read_dir(home.runtimes()).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
     }

@@ -11,8 +11,8 @@ use base_nt::info::{self, Machine, ProcessFacts};
 use base_nt::names::{Kind, Name, Names};
 use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
 use base_nt::process::{
-    self, Ending, ThisProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
-    PROCESS_VM_READ,
+    self, Ending, ThisProcess, ENDED_WITH_SESSION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_VM_OPERATION, PROCESS_VM_READ,
 };
 use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
@@ -21,7 +21,7 @@ use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
     PAGE_READONLY, PAGE_READWRITE,
 };
-use base_nt::traffic::{Way, TRAFFIC};
+use base_nt::traffic::{Way, SAVING, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
 use base_nt::window::Near;
 use base_nt::winstation;
@@ -45,6 +45,10 @@ impl Arguments {
     /// 调用结束以前，`first` 起要有这个调用的全部参数。
     pub unsafe fn new(first: *const u64) -> Arguments {
         Arguments(first)
+    }
+    /// 参数在程序的栈上哪儿：叫得越里面越小
+    pub fn at(&self) -> u64 {
+        self.0 as u64
     }
     /// 第几个，从 0 数。
     pub fn get(&self, which: usize) -> u64 {
@@ -177,6 +181,7 @@ mod drag;
 mod enable;
 mod events;
 mod find;
+mod finishing;
 mod folder_watch;
 mod hook;
 mod hotkey;
@@ -304,11 +309,8 @@ struct EndSession {
     asked: std::collections::HashMap<u64, Vec<u32>>,
 }
 
-/// 窗口收起来多久以内，算可能还在收尾，和真 Windows 给在存盘的一样久
-const JUST_OUT: std::time::Duration = std::time::Duration::from_nanos(base_nt::session::SAVING_WITHIN * 100);
-
-/// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
-/// （`EndSession/stay_force`）是 0
+/// 只关这个程序（Cmd-Q）时都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
+/// （`EndSession/stay_force`）是 0。停环境、注销的不是（[`ENDED_WITH_SESSION`]）
 const END_SESSION_EXIT: u32 = 0;
 /// 只关这个程序时，发过 WM_CLOSE 以后等程序自己退多久（ADR 0279）：重启管理器等 30 秒（`EndSession/stay`、`stay_force`）。
 /// 注销、关机不等：文档「WM_ENDSESSION」，程序处理完这条消息以后随时可以结束
@@ -446,6 +448,8 @@ pub struct Calls<H: Host, P> {
     /// 环境要停、请这个进程走（[`Calls::leave`]），现在怎么样：[`base_nt::session::Leaving`]
     parting: std::sync::Mutex<parting::Parting>,
     parting_changed: std::sync::Condvar,
+    /// 跟哪些线程说过 WM_ENDSESSION(TRUE)（[`finishing`]）
+    heard: std::sync::Mutex<finishing::Heard>,
     /// 用户最后一次在这个程序里按键、点鼠标（[`counter`]，[`crate::mac_input::MacInput::is_a_new_press`]）
     touched: AtomicU64,
     /// 这个进程登记要的原始输入（ADR 0261）
@@ -742,6 +746,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             quit_refused: std::sync::Mutex::new(None),
             parting: std::sync::Mutex::default(),
             parting_changed: std::sync::Condvar::new(),
+            heard: std::sync::Mutex::default(),
             touched: AtomicU64::new(0),
         }
     }
@@ -775,6 +780,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Range`]），不和别的进程的重。要在开第一个窗口以前
     pub fn set_window_ranges(&self, claim: base_nt::window::Claim) {
         self.windows.claim_from(claim);
+    }
+
+    /// 头一回开顶层窗口的时候叫 `tell` 一声。只能设一次
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub fn on_first_window(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        self.windows.on_first(tell);
     }
 
     /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
@@ -2533,7 +2544,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
+            let _going = SAVING.begin();
             let flushed = self.space.flush(base, size);
+            SAVING.wrote(crate::clock::lately());
             let status = flushed.err().unwrap_or(Status::SUCCESS);
             let mut block = [0; 16];
             block[..4].copy_from_slice(&status.0.to_ne_bytes());
@@ -4561,10 +4574,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 等到表里有一个触发了（答它是第几个），或者队列里有 `种类` 的消息（答 `几个`，见 [`base_nt::queue::Queue::wakes`]），
     /// 或者到时候（WAIT_TIMEOUT）。0 个句柄只看队列。全都要的（MWMO_WAITALL）还没做；能被叫醒的（MWMO_ALERTABLE）照不能算，底座没有 APC
     fn msg_wait(&self, a: &Arguments) -> Status {
-        self.wait_for_messages(a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(3) as u32, a.get(4) as u32)
+        self.wait_for_messages(a.at(), a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(3) as u32, a.get(4) as u32)
     }
 
-    fn wait_for_messages(&self, count: u32, list: u64, timeout: u32, mask: u32, flags: u32) -> Status {
+    /// `stack` 是程序在哪儿叫的（[`Arguments::at`]）
+    fn wait_for_messages(&self, stack: u64, count: u32, list: u64, timeout: u32, mask: u32, flags: u32) -> Status {
         const WAIT_TIMEOUT: u32 = 258;
         const WAIT_FAILED: u32 = u32::MAX;
         const ERROR_INVALID_PARAMETER: u32 = 87;
@@ -4593,6 +4607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let start = std::time::Instant::now();
         let until = (timeout != INFINITE).then(|| start + std::time::Duration::from_millis(u64::from(timeout)));
         let look = base_nt::queue::Look::of_mask(mask).and(count);
+        let _awaiting = many.as_ref().and_then(wait::Many::awaiting);
         let mut first = true;
         let answer = loop {
             let seen = wait::generation();
@@ -4619,7 +4634,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(count);
             }
             if !expired {
-                queue.sleep(look);
+                let same = |marks: &[_]| many.as_ref().map_or(marks.is_empty(), |many| many.is(marks));
+                queue.sleep_at(look, stack, now.at, same, || many.as_ref().map_or(Some(Vec::new()), wait::Many::marks));
             }
             let next_due = queue.next_due();
             drop(queues);
@@ -4736,23 +4752,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 环境要停了（ADR 0320）：照注销问一遍（在自己的线程上）。都答应了不马上走，等叫停的人说大家都答应了（[`Calls::go_ahead`]）。
     /// 答这个叫停的是几号，它的连接断开时交回来（[`Calls::call_off`]）：叫停的都走了就是作罢，照文档「WM_QUERYENDSESSION」给问过的发
-    /// WM_ENDSESSION(FALSE)，以后再停从头问。不走的记下为什么（[`Calls::leaving`]）。
+    /// WM_ENDSESSION(FALSE)，以后再停从头问。不走的记下为什么（[`Calls::standing`]）。
     /// `hard` 是叫停的人已经定了要停：没响应的、不答应的都照真 Windows 强制关机那样接着往下走（同一篇的表 2），不等别人。
     ///
     /// `last` 是停环境的最后一步，收没有看得见的窗口的，不用等谁：两条消息照发，答不走的不算，处理完就走。那篇文档的表 1 关机时最多
     /// 给它 5 秒，这里不是关机，是用户在 App 里点了停、卸：丢了文件比多问一句坏得多，所以到了 5 秒不拦腰结束，照实说它怎么样，
-    /// 由叫停的人定。一个顶层窗口也没有、又没有在收尾的（[`Calls::finishing`]），已经照 `hard` 问过又到了点的，马上结束
+    /// 由叫停的人定。一个顶层窗口也没有、又没有在收尾的（[`Calls::nothing_left`]），已经照 `hard` 问过又到了点的，马上结束
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64
     where
         Self: Send + Sync + 'static,
     {
-        let nothing_to_do =
-            || self.windows.top_level_threads().is_empty() && self.finishing(std::time::Instant::now(), None).is_none();
+        let nothing_to_do = || self.nothing_left();
         let mut parting = self.parting();
         if last && if parting.busy() { hard && parting.hard() } else { nothing_to_do() } {
             drop(parting);
-            self.this.exit(END_SESSION_EXIT);
+            self.this.exit(ENDED_WITH_SESSION);
         }
         let (caller, round) = parting.join(hard, last);
         if let Some(round) = round {
@@ -4769,15 +4784,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// [`Calls::leave`] 的那条线程，办第 `round` 回。走了就不回来；叫停的都走了（[`parting::Parting::is`]）就收手
     fn part(&self, round: u64) {
         use base_nt::session::{Leaving, Reason, HUNG_AFTER};
+        use finishing::{Asked, Finished};
         use std::cell::Cell;
+        use std::collections::HashSet;
         use std::time::{Duration, Instant};
         const HUNG: Duration = Duration::from_nanos(HUNG_AFTER * 100);
         let flags = Reason::LogOut.flags();
-        let began = Instant::now();
         let gone = || !self.parting().is(round);
         let hard = || self.parting().hard();
-        // 等着的时候又开出来一扇窗口；是对话框，问过了
-        let (mut opened, mut asked_boxes) = (false, false);
+        // 一开始就看得见的窗口；等着的时候弹出来、问过了的对话框
+        let last = self.parting().last();
+        let first = self.first(last);
+        let mut boxes = HashSet::new();
         loop {
             // 用户自己点了「退出」的，等那一趟完，不再问一遍：走了就不回来了，没走成的才轮到这边
             let mut parting = self.parting();
@@ -4800,41 +4818,55 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.parting().say(round, if hung || late { Leaving::Silent } else { Leaving::Asking });
             };
             let no_matter = || hard() || unseen && !boxed.get();
-            // 等着的时候才开出来的可能是「正在保存」，没响应也不当它答应：等它来答，带着秒数的到点为止
-            let hung_agrees = || hard() && !opened;
-            let Some((mut why, threads)) = self.ask_everyone(Reason::LogOut, hung_agrees, no_matter, gone, look) else {
+            let asked = self.ask_everyone(self.left_to_ask(), Reason::LogOut, hard, no_matter, gone, look);
+            let Some(Asked { how: mut why, threads, hung, skipped }) = asked else {
                 // 刚好这时候点了「退出」，或者上一回的还没收完
                 std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             };
+            if why == Leaving::Agreed && self.wait_out(hard, gone, look) {
+                self.tell_everyone(&threads, false, flags, HUNG_AFTER, || false, |_| {});
+                continue;
+            }
+            // 靠着带秒数的跳过去的，那个人没了就照原来的算
+            let left_alone = |why| match skipped {
+                Some(skipped) if why == Leaving::Agreed && !unseen && !hard() && !self.parting().quit() => skipped,
+                _ => why,
+            };
             let agreed = counter();
+            self.end_said(agreed);
+            why = left_alone(why);
             if why == Leaving::Agreed && !self.told_to_go(round) {
                 why = Leaving::NotAsked;
             }
+            why = left_alone(why);
             // 答应以后等别的程序的时候，用户又在这里按过键、点过：可能又有没存的，重新问
-            let mut again = why == Leaving::Agreed && !hard() && self.touched.load(Ordering::Acquire) > agreed;
+            let mut again = why == Leaving::Agreed && !hard() && self.touched_since(agreed);
             if why == Leaving::Agreed && !again {
                 // 在存盘的不拦腰结束：久了还不取消息，告诉叫停的人它不理人，由他定
                 look(false);
                 self.tell_everyone(&threads, true, flags, u64::MAX, gone, look);
-                let last = self.finishing(began, None);
-                let main = |w: &base_nt::window::Seen, open: Duration| {
-                    !asked_boxes && if w.dialog { open >= HUNG } else { self.takes_messages(w.thread, open) }
-                };
-                let wait = last.is_some() || asked_boxes;
-                match wait.then(|| self.finish_up(began, last, gone, main, look)).flatten() {
-                    None => {
+                match self.finish_up(&self.kept(&hung, &first, HashSet::new()), &boxes, gone, look) {
+                    // 它存着的时候用户又打的字，存下来的里面没有：从头问
+                    Finished::Done if !hard() && self.touched_since(agreed) => again = true,
+                    Finished::Done => {
                         let parting = self.parting();
                         if parting.is(round) {
                             drop(parting);
                             self.clipboard_leave();
-                            self.this.exit(END_SESSION_EXIT);
+                            self.this.exit(ENDED_WITH_SESSION);
                         }
                         return;
                     }
-                    Some(w) if !w.dialog => (again, opened) = (true, true),
+                    Finished::Window(w) => {
+                        self.end_forgets(w.thread);
+                        again = true;
+                    }
                     // 它还开着，可能有没存的，由叫停的人定。带着秒数的问过它再等，到点为止
-                    Some(_) => (why, asked_boxes) = (Leaving::Refused, true),
+                    Finished::Box(w) => {
+                        boxes.insert(w.hwnd);
+                        why = Leaving::Refused;
+                    }
                 }
             } else {
                 self.tell_everyone(&threads, false, flags, HUNG_AFTER, || false, |_| {});
@@ -4846,74 +4878,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             parting.say(round, Leaving::Asking);
         }
-    }
-
-    /// 窗口都关了、藏了，还在收尾的线程，多半在存盘：好些程序点了关闭先收起窗口，在 WM_CLOSE 里、离开消息循环以后才存。从外面看和
-    /// 留在后台的一样是没有窗口，分得开的是它收起了最后一扇看得见的窗口、又没睡着等消息。它自己没了的，看主线程
-    /// （[`base_nt::window::Windows::thread_gone`]）。还有藏着的窗口的问过它：没来拿问话的是在忙；答了的，刚收起不久才接着看，
-    /// 从 `began` 往前 [`JUST_OUT`] 以内，或者以后，早就进了托盘的答应了就走。
-    /// 还有看得见的窗口时没有这一样：开着窗口的程序里，主线程开过启动画面、别的线程弹过框，现在睡着等别的，太平常了。
-    /// 看不出来的：它还在取消息、由别的线程存盘的，和留在后台的一个样
-    ///
-    /// 答哪一条、问没问过它。`known` 是上回答的：那时一扇也没有的，后来建了一扇还没显示（框、主窗口都是先建好再显示），也没问过它
-    fn finishing(&self, began: std::time::Instant, known: Option<(u64, bool)>) -> Option<(u64, bool)> {
-        let out = self.windows.out_of_sight()?;
-        base_nt::thread::Thread::by_id(out.thread)?;
-        let asked = known.filter(|known| known.0 == out.thread).map_or(out.hidden, |known| known.1);
-        let just_out = began.saturating_duration_since(out.since) < JUST_OUT;
-        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let busy = match queues.get(&out.thread) {
-            Some(queue) if asked && !just_out => queue.left_unasked(),
-            Some(queue) => !queue.only_waits(),
-            None => true,
-        };
-        busy.then_some((out.thread, asked))
-    }
-
-    /// 等 [`Calls::finishing`]（`last` 是头一回答的）和又开出来的窗口都完了，或者 `enough` 了，答 None。等的时候又开出来的，`main` 说是
-    /// 主窗口（登录完开出来的，给它的是开了多久）就答出来，要先问它；不是的（「正在保存」）接着等。对话框外面分不出是问「存不存」
-    /// 还是主窗口，先等用户答。5 秒还没做完的由 `look` 说一声
-    fn finish_up(
-        &self,
-        began: std::time::Instant,
-        mut last: Option<(u64, bool)>,
-        enough: impl Fn() -> bool,
-        main: impl Fn(&base_nt::window::Seen, std::time::Duration) -> bool,
-        look: impl Fn(bool),
-    ) -> Option<base_nt::window::Seen> {
-        use std::time::{Duration, Instant};
-        let mut since = Instant::now();
-        let mut shown = std::collections::HashMap::new();
-        while !enough() {
-            let (now, seen) = (self.finishing(began, last), self.windows.seen());
-            if now.is_none() && seen.is_empty() {
-                break;
-            }
-            shown = seen.iter().map(|w| (w.hwnd, *shown.get(&w.hwnd).unwrap_or(&Instant::now()))).collect();
-            if let Some(w) = seen.iter().find(|w| main(w, shown[&w.hwnd].elapsed())) {
-                return Some(*w);
-            }
-            if !seen.is_empty() && seen.iter().all(|w| w.dialog) {
-                since = Instant::now();
-            }
-            last = now.or(last);
-            look(since.elapsed() >= Duration::from_nanos(base_nt::session::HUNG_AFTER * 100));
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        None
-    }
-
-    /// 线程 `thread` 睡着只等消息（[`base_nt::queue::Queue::only_waits`]）
-    fn only_waits(&self, thread: u64) -> bool {
-        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        queues.get(&thread).is_some_and(base_nt::queue::Queue::only_waits)
-    }
-
-    /// 线程 `thread` 在取消息：睡着等着，或者近 1 秒取过。窗口才看见 `open` 这么久，以前取的是别的窗口的，不算
-    fn takes_messages(&self, thread: u64, open: std::time::Duration) -> bool {
-        let within = open.min(std::time::Duration::from_secs(1)).as_nanos() as u64 / 100;
-        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        queues.get(&thread).is_some_and(|queue| queue.quiet(counter()) < within)
     }
 
     /// 都答应了，等叫停的人说走。答走不走
@@ -4938,12 +4902,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn call_off(&self, caller: u64) {
         self.parting().leave(caller);
         self.parting_changed.notify_all();
-    }
-
-    /// 请它走以后怎么样了
-    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(crate) fn leaving(&self) -> base_nt::session::Leaving {
-        self.parting().how()
     }
 
     /// Mac 窗口里的一次输入（ADR 0272，在输入线程上，[`crate::mac_input`]）：和程序的 SendInput 走同一条路。
@@ -5015,7 +4973,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                             }
                             // 等完了才动它的剪贴板：它收尾时销毁主人窗口，还要收 WM_RENDERALLFORMATS 把欠着的补上
                             calls.clipboard_leave();
-                            calls.this.exit(END_SESSION_EXIT)
+                            calls.this.exit(if reason == Reason::Quit { END_SESSION_EXIT } else { ENDED_WITH_SESSION })
                         }
                         // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
                         Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
@@ -5037,39 +4995,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 照样问完，不管答什么都结束。答结束不结束；已经在结束的答 None
     pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
         use base_nt::session::{Leaving, Reason, HUNG_AFTER, SAVING_WITHIN};
+        use std::collections::HashSet;
         let refused = || self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let quit = reason == Reason::Quit;
         let force = quit && refused().is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
-        let began = std::time::Instant::now();
-        let (why, threads) = self.ask_everyone(reason, || true, || force, || false, |_| {})?;
-        let agreed = why == Leaving::Agreed;
-        // 窗口藏着的也给这么久，道理同 [`Calls::leave`]
-        let patience = if agreed { SAVING_WITHIN } else { HUNG_AFTER };
-        self.tell_everyone(&threads, agreed, reason.flags(), patience, || false, |_| {});
-        if quit {
-            *refused() = (!agreed).then(counter);
-        } else if agreed {
-            // 注销时窗口关了、藏了还在存盘的也给这么久。只关这个程序的由叫的人等
-            let until = std::time::Instant::now() + std::time::Duration::from_nanos(SAVING_WITHIN * 100);
-            if let last @ Some(_) = self.finishing(began, None) {
-                let main = |w: &base_nt::window::Seen, _| !w.dialog && self.only_waits(w.thread);
-                self.finish_up(began, last, || std::time::Instant::now() >= until, main, |_| {});
+        // 停环境说过「结束」、还在存盘的：现在不行，等它存完。卡住了的不等
+        let stuck = if quit { HashSet::new() } else { self.stuck() };
+        if !quit && self.in_end_but(&stuck) {
+            return Some(false);
+        }
+        let first = self.first(false);
+        let mut boxes = HashSet::new();
+        let mut until = None;
+        loop {
+            let to_ask = if quit { self.windows.top_level_threads() } else { self.left_to_ask() };
+            let asked = self.ask_everyone(to_ask, reason, || true, || force, || false, |_| {})?;
+            let said = counter();
+            self.end_said(said);
+            let agreed = asked.how == Leaving::Agreed;
+            // 窗口藏着的也给这么久，道理同 [`Calls::leave`]
+            let patience = if agreed { SAVING_WITHIN } else { HUNG_AFTER };
+            let saving = std::time::Duration::from_nanos(SAVING_WITHIN * 100);
+            let until = *until.get_or_insert_with(|| std::time::Instant::now() + saving);
+            self.tell_everyone(&asked.threads, agreed, reason.flags(), patience, || false, |_| {});
+            if quit {
+                *refused() = (!agreed).then(counter);
+            }
+            // 只关这个程序的由叫的人等
+            if quit || !agreed {
+                return Some(agreed);
+            }
+            // 窗口关了、藏了还在存盘的也给这么久。等的时候主窗口才开出来的，也问它
+            let kept = self.kept(&asked.hung, &first, stuck.clone());
+            match self.finish_up(&kept, &boxes, || std::time::Instant::now() >= until, |_| {}) {
+                finishing::Finished::Done if self.touched_since(said) && std::time::Instant::now() < until => {}
+                finishing::Finished::Done => return Some(true),
+                finishing::Finished::Window(w) => self.end_forgets(w.thread),
+                finishing::Finished::Box(w) => _ = boxes.insert(w.hwnd),
             }
         }
-        Some(agreed)
     }
 
     /// 结束会话的头一步，一条条线程问。`hung_agrees`：没响应的当它答应；不然它就是不走的那个，也不往下问。`force`：不答应的也算答应
     /// （一开始看一回，有不答应的再看一回）。两样都用到时才问：问到一半可能变（[`Calls::part`]）。`gone`、`hung` 见 [`Calls::session_round`]。
-    /// 答怎么样（Agreed、Refused、Silent）、问过还有响应的线程，接着一定要 [`Calls::tell_everyone`]；已经在问了的答 None
+    /// 接着一定要 [`Calls::tell_everyone`]；已经在问了的答 None
     fn ask_everyone(
         &self,
+        threads: Vec<u64>,
         reason: base_nt::session::Reason,
         hung_agrees: impl Fn() -> bool,
         force: impl Fn() -> bool,
         gone: impl Fn() -> bool + Copy,
         hung: impl Fn(bool) + Copy,
-    ) -> Option<(base_nt::session::Leaving, Vec<u64>)> {
+    ) -> Option<finishing::Asked> {
         use base_nt::session::{Leaving, Outcome, HUNG_AFTER};
         let (flags, forced) = (reason.flags(), force());
         {
@@ -5079,29 +5057,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             *session = Some(EndSession { force: forced, ..EndSession::default() });
         }
-        let mut asked = Vec::new();
-        let mut why = Leaving::Agreed;
-        for thread in self.windows.top_level_threads() {
+        let mut asked = finishing::Asked { how: Leaving::Agreed, threads: Vec::new(), hung: Vec::new(), skipped: None };
+        for thread in threads {
             if gone() {
                 break;
             }
-            match self.session_round(&[thread], None, flags, HUNG_AFTER, gone, hung) {
-                Outcome::Agreed { hung } if hung.is_empty() => asked.push(thread),
-                Outcome::Agreed { .. } if hung_agrees() => {}
+            let (how, skips) = match self.session_round(&[thread], None, flags, HUNG_AFTER, gone, hung) {
+                Outcome::Agreed { hung } if hung.is_empty() => {
+                    asked.threads.push(thread);
+                    continue;
+                }
                 Outcome::Agreed { .. } => {
-                    why = Leaving::Silent;
-                    break;
+                    asked.hung.push(thread);
+                    (Leaving::Silent, hung_agrees())
                 }
                 Outcome::Refused => {
-                    asked.push(thread);
-                    if !force() {
-                        why = Leaving::Refused;
-                        break;
-                    }
+                    asked.threads.push(thread);
+                    (Leaving::Refused, force())
                 }
+            };
+            if !skips {
+                asked.how = how;
+                break;
             }
+            asked.skipped.get_or_insert(how);
         }
-        Some((why, asked))
+        Some(asked)
     }
 
     /// 第二步：告诉问过的线程结束不结束，等它们处理完，最多等到一直不取消息 `patience` 这么久。`gone`、`hung` 见 [`Calls::session_round`]
@@ -5226,6 +5207,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 (agreed, Some(asked))
             }
             Some(ending) => {
+                self.end_begins(me, ending, &before);
                 for &hwnd in &before {
                     let _ = self.send(hwnd, WM_ENDSESSION, u64::from(ending), u64::from(flags));
                 }
@@ -5236,6 +5218,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         let _ = self.send(hwnd, base_nt::window::WM_CLOSE, 0, 0);
                     }
                 }
+                self.end_is_over(me);
                 (true, None)
             }
         };
@@ -5903,7 +5886,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => {
                     self.idle.reach();
                     let queue = Self::own_queue(&mut queues);
-                    queue.sleep(base_nt::queue::Look::of_filter(&filter));
+                    let look = base_nt::queue::Look::of_filter(&filter);
+                    queue.sleep_at(look, a.at(), now.at, <[_]>::is_empty, || Some(Vec::new()));
                     // 有计时器的最多等到它到点（ADR 0273）
                     let due = queue.next_due();
                     let changed = &self.queue_changed;
@@ -9090,8 +9074,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut until = None;
         // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
-        let falling_asleep =
-            || (Self::with_apcs(alertable, wait::key(&self.handles, object)), wait::watch(&self.handles, object));
+        let mut awaiting = None;
+        let falling_asleep = |awaiting: &mut Option<wait::Awaiting>| {
+            *awaiting = wait::awaiting(&self.handles, object);
+            (Self::with_apcs(alertable, wait::key(&self.handles, object)), wait::watch(&self.handles, object))
+        };
         loop {
             let seen = wait::generation();
             // 排着的先跑，等的东西好没好都不看、也不拿走（Window/apc_ready、apc_auto）；句柄不对的先答不对（没问过）。
@@ -9120,12 +9107,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Status::TIMEOUT;
                     }
                     // 等的是计时器：到点时醒来看（ADR 0292）
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, wait::earlier(Some(until), wait::due(&self.handles, object)), keys);
                 }
                 // 计时器设了：到点会触发（ADR 0292）
                 Wait::Forever if let Some(due) = wait::due(&self.handles, object) => {
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
@@ -9138,7 +9125,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status::NOT_IMPLEMENTED;
                 }
                 Wait::Forever => {
-                    let (keys, _) = keys.get_or_insert_with(falling_asleep);
+                    let (keys, _) = keys.get_or_insert_with(|| falling_asleep(&mut awaiting));
                     wait::wait_for_change_on(seen, None, keys);
                 }
             }
@@ -9157,7 +9144,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
         // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问，同时登记脉冲（[`base_nt::pulse`]）
         let mut keys = None;
-        let falling_asleep = || (Self::with_apcs(a.boolean(3), many.keys()), many.watch());
+        let mut awaiting = None;
+        let falling_asleep = |awaiting: &mut Option<wait::Awaiting>| {
+            *awaiting = many.awaiting();
+            (Self::with_apcs(a.boolean(3), many.keys()), many.watch())
+        };
         loop {
             let seen = wait::generation();
             if let Some(status) = Self::alerted(a.boolean(3)) {
@@ -9178,10 +9169,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Some(until)) => wait::wait_for_change_on(
                     seen,
                     wait::earlier(Some(until), due),
-                    &keys.get_or_insert_with(falling_asleep).0,
+                    &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0,
                 ),
                 None if due.is_some() => {
-                    wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(falling_asleep).0)
+                    wait::wait_for_change_on(seen, due, &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0)
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) && !many.from_elsewhere() => {
@@ -9190,7 +9181,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                None => wait::wait_for_change_on(seen, None, &keys.get_or_insert_with(falling_asleep).0),
+                None => {
+                    wait::wait_for_change_on(seen, None, &keys.get_or_insert_with(|| falling_asleep(&mut awaiting)).0)
+                }
             }
         }
     }
@@ -9997,9 +9990,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(6) as u32,
             byte_offset: a.get(7),
         };
+        // 一大块的可能写很久（慢的盘），写着的时候就算在写
+        let going = (call.length >= 1 << 20).then(|| SAVING.begin());
         match file::write_found(found.as_ref().map_err(|e| *e), &self.handles, &self.memory, call) {
             Ok((written, event)) => {
                 TRAFFIC.moved(Way::Write, written.into());
+                // 往终端、别的程序的管道里写的不是在存盘
+                if matches!(&found, Ok(Opened { object: Object::File(file), .. }) if file.is_disk()) {
+                    SAVING.wrote(crate::clock::lately());
+                }
+                drop(going);
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.put_result(call.io_status_block, Status::SUCCESS, written);
                 if let Some(event) = event {
@@ -10046,7 +10046,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtFlushBuffersFile」的 2 个参数：文件、IO_STATUS_BLOCK（ADR 0242）
     fn flush_file(&self, a: &Arguments) -> Status {
+        let _going = SAVING.begin();
         let done = file::flush(&self.handles, &self.memory, a.handle(0), a.get(1));
+        SAVING.wrote(crate::clock::lately());
         self.locked(a.get(1), done)
     }
 

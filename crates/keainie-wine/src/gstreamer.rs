@@ -31,13 +31,21 @@ pub const MARKER: &str = "lib/libgstreamer-1.0.0.dylib";
 pub const REGISTRY: &str = "registry-x86_64.bin";
 
 /// 把官方安装包解开，合并要用的子包到 `root`（只留 x86_64）。`work` 是临时目录，调用方负责清理。
-/// 出错的话照 `words` 说
-pub fn unpack(pkg: &Path, version: &str, work: &Path, root: &Path, words: &Words) -> Result<()> {
+/// 出错的话照 `words` 说。`hold` 给每个解包的程序当标准输入（见 [`crate::download`]）
+pub(crate) fn unpack(
+    pkg: &Path,
+    version: &str,
+    work: &Path,
+    root: &Path,
+    hold: impl Fn() -> Result<Stdio>,
+    words: &Words,
+) -> Result<()> {
     let expanded = work.join("expanded");
     let status = Command::new("/usr/sbin/pkgutil")
         .arg("--expand-full")
         .arg(pkg)
         .arg(&expanded)
+        .stdin(hold()?)
         .stdout(Stdio::null())
         .status()
         .with_context(|| fill(&words.run_failed, &["pkgutil"]))?;
@@ -54,6 +62,7 @@ pub fn unpack(pkg: &Path, version: &str, work: &Path, root: &Path, words: &Words
             .args(["--arch", "x86_64"])
             .arg(&payload)
             .arg(root)
+            .stdin(hold()?)
             .status()
             .with_context(|| fill(&words.run_failed, &["ditto"]))?;
         if !status.success() {
@@ -84,7 +93,7 @@ pub fn launch_vars(dir: &Path) -> Vec<(String, String)> {
 
 /// 预先建好插件索引：用组件里的 gst-inspect（x86_64，和 Wine 一样在 Rosetta 下跑）扫一遍插件。
 /// 出错的话照 `words` 说
-pub fn build_registry(dir: &Path, words: &Words) -> Result<()> {
+pub(crate) fn build_registry(dir: &Path, hold: Stdio, words: &Words) -> Result<()> {
     let inspect = dir.join("bin/gst-inspect-1.0");
     let mut cmd = Command::new(&inspect);
     cmd.env_clear().env("HOME", std::env::var_os("HOME").unwrap_or_default());
@@ -92,7 +101,7 @@ pub fn build_registry(dir: &Path, words: &Words) -> Result<()> {
         cmd.env(k, v);
     }
     // 在进程里扫（不另开 gst-plugin-scanner），实测快得多。
-    cmd.env("GST_REGISTRY_FORK", "no").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.env("GST_REGISTRY_FORK", "no").stdin(hold).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = cmd.spawn().with_context(|| fill(&words.run_failed, &[&inspect.display().to_string()]))?;
     let start = Instant::now();
     loop {

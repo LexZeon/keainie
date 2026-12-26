@@ -17,8 +17,8 @@
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use crate::region::Region;
 use crate::shape::extent;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 mod edges;
@@ -757,15 +757,6 @@ pub enum Fallback {
     Under,
 }
 
-/// 收起了最后一扇看得见的窗口的线程（[`Windows::out_of_sight`]）
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutOfSight {
-    pub thread: u64,
-    pub since: std::time::Instant,
-    /// 它还有藏着的顶层窗口
-    pub hidden: bool,
-}
-
 /// 一扇看得见的顶层窗口
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seen {
@@ -781,8 +772,12 @@ pub struct Windows {
     slots: Mutex<Vec<Slot>>,
     /// 激活过几回
     activations: AtomicU64,
-    /// 最近一扇看得见的顶层窗口没了、藏起来了，是哪条线程的、什么时候（[`Windows::out_of_sight`]）
-    last_out: Mutex<Option<(u64, std::time::Instant)>>,
+    /// 收起过看得见的顶层窗口的线程，各收过几回（[`Windows::on_screen`]）；最近一回是什么时候
+    put_away: Mutex<(BTreeMap<u64, u64>, Option<std::time::Instant>)>,
+    /// 有过顶层窗口，看得见看不见都算（[`Windows::had_any`]）
+    had: AtomicBool,
+    /// 开出头一个顶层窗口时叫一声，见 [`Windows::on_first`]
+    first: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
     claim: std::sync::OnceLock<Claim>,
 }
@@ -805,6 +800,11 @@ impl Windows {
     /// 以后句柄的段向 `claim` 要。只能设一次，要在放进第一个窗口以前
     pub fn claim_from(&self, claim: Claim) {
         let _ = self.claim.set(claim);
+    }
+
+    /// 头一回有顶层窗口的时候叫 `tell` 一声（[`Windows::had_any`]），窗口还没放进来。只能设一次
+    pub fn on_first(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.first.set(tell);
     }
 
     /// 要一段新的，接在 `slots` 后面
@@ -849,6 +849,9 @@ impl Windows {
         }
         let at = slots.iter().position(|slot| slot.window.is_none())?;
         let parent = window.parent;
+        if window.is_top() && !self.had.swap(true, Ordering::Relaxed) {
+            self.first.get().inspect(|tell| tell());
+        }
         let slot = &mut slots[at];
         slot.uses = slot.uses.wrapping_add(1).max(1);
         slot.window = Some(window);
@@ -995,36 +998,48 @@ impl Windows {
         !self.seen().is_empty()
     }
 
-    fn last_out(&self) -> std::sync::MutexGuard<'_, Option<(u64, std::time::Instant)>> {
-        self.last_out.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn put_away(&self) -> std::sync::MutexGuard<'_, (BTreeMap<u64, u64>, Option<std::time::Instant>)> {
+        self.put_away.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// 线程 `thread` 有一扇看得见的顶层窗口没了、藏起来了（拿着窗口表的锁）
     fn went_out(&self, thread: u64) {
-        *self.last_out() = Some((thread, std::time::Instant::now()));
+        let mut put_away = self.put_away();
+        *put_away.0.entry(thread).or_default() += 1;
+        put_away.1 = Some(std::time::Instant::now());
     }
 
-    /// 程序有过看得见的顶层窗口，现在一扇也没有了：最后那扇是哪条线程的、什么时候没的，那条线程还有没有藏着的
-    pub fn out_of_sight(&self) -> Option<OutOfSight> {
+    /// 线程 `gone` 没了。它收起过看得见的窗口的、跟它说过「结束」的（`told`），换看 `heir`：接着收尾的多半是等着它的那条（主线程）
+    pub fn thread_gone(&self, gone: u64, heir: Option<u64>, told: bool) {
+        let threads = &mut self.put_away().0;
+        let watched = threads.remove(&gone).is_some() || told;
+        if let Some(heir) = heir.filter(|_| watched) {
+            threads.entry(heir).or_default();
+        }
+    }
+
+    /// 看得见的顶层窗口，和收起过这种窗口的线程、各收过几回，是同一刻的：分两回读，窗口刚好在中间收起来的两边都看不到
+    pub fn on_screen(&self) -> (Vec<Seen>, BTreeMap<u64, u64>) {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (thread, since) = (*self.last_out())?;
-        let mut windows = slots.iter().filter_map(|slot| slot.window.as_ref());
-        if windows.clone().any(Window::seen) {
-            return None;
-        }
-        Some(OutOfSight { thread, since, hidden: windows.any(|w| w.thread == thread && w.is_top()) })
+        (Windows::seen_in(&slots), self.put_away().0.clone())
     }
 
-    /// 线程 `gone` 没了。最后那扇看得见的窗口是它的，换看 `heir`：收尾的多半是等着它的那条（主线程）
-    pub fn thread_gone(&self, gone: u64, heir: Option<u64>) {
-        let mut out = self.last_out();
-        if let Some((_, since)) = out.filter(|out| out.0 == gone) {
-            *out = heir.map(|heir| (heir, since));
-        }
+    /// 开过顶层窗口没有，看得见看不见、还在不在都算，消息窗口不算
+    pub fn had_any(&self) -> bool {
+        self.had.load(Ordering::Relaxed)
+    }
+
+    /// 最近一回收起看得见的顶层窗口是什么时候
+    pub fn last_put_away(&self) -> Option<std::time::Instant> {
+        self.put_away().1
     }
 
     /// 看得见的顶层窗口
     pub fn seen(&self) -> Vec<Seen> {
-        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Windows::seen_in(&self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    fn seen_in(slots: &[Slot]) -> Vec<Seen> {
         let seen = |slot: &Slot| {
             let w = slot.window.as_ref().filter(|w| w.seen())?;
             Some(Seen { hwnd: slot.handle(), thread: w.thread, dialog: w.dialog != 0 })
@@ -2303,11 +2318,14 @@ mod tests {
         assert_eq!(windows.rejoin(0x1234), (0, 0), "窗口不在");
     }
 
-    /// 停环境要的（ADR 0320 第 4 条）：问哪几条线程；最后一扇看得见的窗口没了、藏了以后，是哪条线程的
+    /// 停环境要的（ADR 0320 第 4 条）：问哪几条线程；看得见的有哪些，哪几条线程收起过看得见的、几回
     #[test]
-    fn whose_window_was_seen_last() {
+    fn who_put_their_windows_away() {
         let windows = Windows::new();
-        let out = || windows.out_of_sight().map(|out| (out.thread, out.hidden));
+        let told = std::sync::Arc::new(AtomicU64::new(0));
+        let tell = std::sync::Arc::clone(&told);
+        windows.on_first(Box::new(move || _ = tell.fetch_add(1, Ordering::Relaxed)));
+        let away = || windows.on_screen().1.into_iter().collect::<Vec<_>>();
         let of = |thread: u64| Window { thread, ..plain() };
         let show = |hwnd: u32, on: bool| {
             windows.with(u64::from(hwnd), |w| w.style = if on { w.style | WS_VISIBLE } else { w.style & !WS_VISIBLE })
@@ -2315,44 +2333,66 @@ mod tests {
         let remove = |hwnd: u32| windows.remove(u64::from(hwnd));
         // 只有消息窗口的线程没有可问的，显示、藏起来也不算有过窗口；子窗口也不算
         let com = windows.add(Window { message: true, ..of(4) }).unwrap();
+        assert!(!windows.had_any() && told.load(Ordering::Relaxed) == 0);
         let hidden = windows.add(of(8)).unwrap();
+        remove(windows.add(of(8)).unwrap());
+        assert!(windows.had_any() && told.load(Ordering::Relaxed) == 1, "只说一声");
         let child = windows.add(Window { parent: hidden, style: WS_CHILD, ..of(12) }).unwrap();
         for hwnd in [com, child] {
             show(hwnd, true);
             show(hwnd, false);
         }
-        assert_eq!((windows.top_level_threads(), out(), windows.any_seen()), (vec![8], None, false));
+        assert_eq!((windows.top_level_threads(), windows.seen(), away()), (vec![8], vec![], vec![]));
         // 藏起来、又出来、关掉
-        let (main, helper) = (windows.add(of(16)).unwrap(), windows.add(of(16)).unwrap());
+        let main = windows.add(of(16)).unwrap();
         show(main, true);
-        assert_eq!((out(), windows.any_seen()), (None, true));
+        assert_eq!((away(), windows.any_seen()), (vec![], true));
         show(main, false);
-        assert_eq!(out(), Some((16, true)));
+        assert_eq!((away(), windows.any_seen()), (vec![(16, 1)], false));
         show(main, true);
-        assert_eq!(out(), None);
         remove(main);
-        assert_eq!(out(), Some((16, true)), "还有一扇藏着的");
-        remove(helper);
-        assert_eq!(out(), Some((16, false)));
-        // 两条线程都有：还剩一扇看得见的就不算；看最后那扇是谁的
+        assert_eq!((away(), windows.any_seen()), (vec![(16, 2)], false));
+        // 两条线程都有：各记各的，还开着的那扇照样看得见
         let (first, second) = (windows.add(of(20)).unwrap(), windows.add(Window { dialog: 1, ..of(24) }).unwrap());
         show(first, true);
         show(second, true);
         let seen = |hwnd, thread, dialog| Seen { hwnd, thread, dialog };
         assert_eq!(windows.seen(), [seen(first, 20, false), seen(second, 24, true)]);
         remove(second);
-        assert_eq!(out(), None);
-        remove(first);
-        assert_eq!(out(), Some((20, false)));
-        // 线程没了，换看主线程；别的线程没了不相干
-        windows.thread_gone(24, Some(2));
-        assert_eq!(out(), Some((20, false)));
-        let since = windows.out_of_sight().unwrap().since;
-        windows.thread_gone(20, Some(2));
-        assert_eq!(windows.out_of_sight().unwrap().since, since, "还是那时候收起的");
-        assert_eq!(out(), Some((2, false)));
-        windows.thread_gone(2, None);
-        assert_eq!(out(), None);
+        assert_eq!((windows.seen(), away()), (vec![seen(first, 20, false)], vec![(16, 2), (24, 1)]));
+        // 线程没了，换看主线程，不算它自己收的；没收起过窗口的没了不相干
+        windows.thread_gone(20, Some(2), false);
+        assert_eq!(away(), [(16, 2), (24, 1)]);
+        windows.thread_gone(24, Some(2), false);
+        windows.thread_gone(16, Some(2), false);
+        assert_eq!(away(), [(2, 0)]);
+        windows.thread_gone(2, None, false);
+        assert_eq!(away(), []);
+        // 只有藏着的窗口、可是跟它说过「结束」的，一样换看主线程
+        windows.thread_gone(8, Some(2), true);
+        assert_eq!(away(), [(2, 0)]);
+    }
+
+    /// 别的线程不停地显示、藏起的时候读：不许读到「没有看得见的，也没有谁收起过」
+    #[test]
+    fn a_window_is_open_or_put_away() {
+        let windows = Windows::new();
+        let main = u64::from(windows.add(Window { thread: 16, style: WS_VISIBLE, ..plain() }).unwrap());
+        std::thread::scope(|scope| {
+            let flips = scope.spawn(|| {
+                for _ in 0..100_000 {
+                    windows.with(main, |w| w.style ^= WS_VISIBLE);
+                }
+            });
+            // 上回看见它开着时收起过几回：现在没开着，一定又多收了
+            let mut open_at = 0;
+            while !flips.is_finished() {
+                let (seen, away) = windows.on_screen();
+                let times = away.get(&16).copied().unwrap_or_default();
+                assert!(!seen.is_empty() || times > open_at, "{times}");
+                open_at = if seen.is_empty() { open_at } else { times };
+            }
+        });
     }
 
     /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，

@@ -323,6 +323,14 @@ fn plan_file(
         notes.splice(d3d12_at..d3d12_at, said);
     }
     let dotnet = pe.is_some_and(|p| p.dotnet);
+    if dotnet && on_base {
+        let id = found.as_ref().map(|(cfg, _)| &cfg.runtime).or(chosen.as_ref().map(|(id, _)| id));
+        let w = crate::texts::wine_words();
+        let lacking = id.and_then(|id| keainie_wine::addons::missing(home, id, Some("mono"), &w).ok());
+        if let Some([addon, ..]) = lacking.as_deref() {
+            notes.push(tr!("open.plan.dotnet_first", addon.pin.size_bytes >> 20));
+        }
+    }
     let host = keainie_core::HostInfo::probe(home.root());
     let dxmt_installed = keainie_wine::components::installed_dxmt(home).is_some();
     let plan = match found {
@@ -332,7 +340,7 @@ fn plan_file(
             if d3d12_only && !own_d3d12 && !on_base && cfg.graphics != GraphicsBackend::Wined3d {
                 notes.push(tr!("open.plan.d3d12_backend", cfg.name, cfg.graphics.id(), cfg.name));
             }
-            if dotnet && !f.mono {
+            if dotnet && !f.mono && !on_base {
                 notes.push(tr!("open.plan.missing_mono", cfg.runtime));
             }
             Plan {
@@ -564,7 +572,8 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.runtime", id, keainie_wine::pins::download_bytes(pin) >> 20));
         }
-        keainie_wine::install::install_with(home, pin, quiet, &crate::texts::wine_words())?;
+        keainie_wine::install::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
+        super::addons_later(home, pin.id);
         plan.install_runtime = None;
     }
     if plan.install_dxmt {
@@ -573,7 +582,7 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.dxmt", pin.size_bytes >> 20));
         }
-        keainie_wine::components::install_with(home, pin, quiet, &crate::texts::wine_words())?;
+        keainie_wine::components::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
         plan.install_dxmt = false;
     }
     if plan.env_state == "create" {

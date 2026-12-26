@@ -275,6 +275,17 @@ impl State {
     }
 }
 
+/// 从来没有过窗口的程序给停掉时的退出码（STATUS_CONTROL_C_EXIT）：真 Windows 2025 上关掉控制台、CTRL_BREAK、重启管理器停掉的都是它
+/// （tools/nt-answers/endcode.c）。没有控制台的也用它：重启管理器强制的给 0，可是开它的程序见 0 就当做成了，去删原件
+const STOPPED_EXIT: u32 = 0xC000_013A;
+
+/// 给信号 `signal` 停掉的退出码：停环境时收的（[`crate::leaving`]）、关了终端、按了 Ctrl-C、用户在 Mac 上强制退出的，和真 Windows 上
+/// 关掉控制台的一样。崩了的不是
+fn stopped_by(signal: i32) -> Option<i32> {
+    let stops = matches!(signal, libc::SIGKILL | libc::SIGTERM | libc::SIGHUP | libc::SIGINT);
+    stops.then_some(STOPPED_EXIT as i32)
+}
+
 /// 这个进程开的、还有人拿着的子进程
 static CHILDREN: Mutex<Vec<std::sync::Weak<Child>>> = Mutex::new(Vec::new());
 
@@ -536,7 +547,8 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
         let mut state = child.state();
         state.times = Some(times);
         let status = process.wait();
-        let mac = status.as_ref().ok().and_then(std::process::ExitStatus::code);
+        use std::os::unix::process::ExitStatusExt;
+        let mac = status.as_ref().ok().and_then(|status| status.code().or_else(|| stopped_by(status.signal()?)));
         if state.ended_with.is_none() && state.reported.is_none() && crate::verbose() {
             eprintln!("底座：子进程 {} 没交回退出码就结束了（Mac 的退出状态 {status:?}）", child.id);
         }
@@ -780,6 +792,8 @@ mod tests {
         assert_eq!(State::default().finish(Some(0)), 1);
         assert_eq!(State::default().finish(Some(42)), 42);
         assert_eq!(State::default().finish(None), u32::MAX);
+        assert_eq!(State::default().finish(stopped_by(libc::SIGKILL)), 0xC000_013A);
+        assert_eq!(State::default().finish(stopped_by(libc::SIGSEGV)), u32::MAX);
     }
 
     #[test]

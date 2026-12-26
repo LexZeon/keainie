@@ -1,0 +1,12 @@
+close console C000013A 0
+close batch C000013A 0 stopped
+break console C000013A 0
+break hidden C000013A 0
+break detached 00000103 6
+break batch 00000103 0 stopped
+rm console 00000005 0
+rm hidden C000013A 0
+rm detached 00000103 351
+rm_force console 00000005 0
+rm_force hidden C000013A 0
+rm_force detached 00000000 0

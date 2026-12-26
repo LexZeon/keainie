@@ -106,6 +106,16 @@ impl Parting {
         self.callers.values().any(|caller| caller.hard)
     }
 
+    /// 一来就说了走吧：最后收没有窗口的那一步。只在刚开始这一回的时候问
+    pub fn last(&self) -> bool {
+        self.callers.values().any(|caller| caller.go)
+    }
+
+    /// 用户自己点了「退出」
+    pub fn quit(&self) -> bool {
+        self.quit
+    }
+
     /// 答应了的可以走了
     pub fn goes(&self) -> bool {
         self.quit || self.callers.values().any(|caller| caller.go || caller.hard)

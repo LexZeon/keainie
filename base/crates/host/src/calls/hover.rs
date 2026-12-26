@@ -141,10 +141,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserWaitMessage()`（文档「WaitMessage」）：等到队列里有上次看过以后新来的（哪种都算），答 1
-    pub(super) fn wait_message(&self, _: &Arguments) -> Status {
+    pub(super) fn wait_message(&self, a: &Arguments) -> Status {
         /// 文档「GetQueueStatus」的 QS_ALLINPUT
         const QS_ALLINPUT: u32 = 0x04FF;
-        Status(u32::from(self.wait_for_messages(0, 0, u32::MAX, QS_ALLINPUT, 0).0 != u32::MAX))
+        Status(u32::from(self.wait_for_messages(a.at(), 0, 0, u32::MAX, QS_ALLINPUT, 0).0 != u32::MAX))
     }
 
     /// 这条线程顺手做的底座自己的事：插入符该闪的闪，鼠标停够了的投 WM_MOUSEHOVER（wParam 是按着的键，lParam 是光标在客户区里的位置；

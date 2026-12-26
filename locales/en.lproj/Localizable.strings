@@ -654,6 +654,9 @@
 "open.plan.d3d12_backend" = "The graphics backend for environment %1$@ is %2$@. D3D12 requires wined3d. To switch, use keainie env set %3$@ --graphics wined3d";
 /* %@ 为 cfg.runtime，原样保留运行时标识，只有可能失败 */
 "open.plan.missing_mono" = "This .NET program may fail to open because runtime %@ doesn’t include Mono";
+
+/* %@ 为 MB */
+"open.plan.dotnet_first" = "This is a .NET program. The first time, Keainie downloads the .NET part first (about %@ MB)";
 "open.plan.rosetta_required" = "Rosetta 2 must be installed first. The user must run softwareupdate --install-rosetta in Terminal and accept Apple’s license agreement";
 "open.document.program" = "Only a Windows program (.exe) or a shortcut (.lnk) in an environment can open another file with --with.";
 /* %@ 为 doc.display() */
@@ -775,6 +778,9 @@
 "cli.help.runtime.available" = "  keainie runtime available [--json]      List the pinned runtime releases available to install.\n";
 /* 无参数 */
 "cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] Download and install a pinned runtime release, verifying its SHA-256\n                                          checksum. Defaults to the stable release.\n";
+
+/* 无参数 */
+"cli.help.runtime.addons" = "  keainie runtime addons <id> [--json]    Add the parts a Keainie base runtime ships separately (.NET and web views,\n                                          about 120 MB). This also happens in the background after an install.\n";
 /* 无参数 */
 "cli.help.runtime.use" = "  keainie runtime use [<id>|default] [--json]\n                                          Choose the runtime for new environments, or show the current choice.\n                                          Existing environments keep theirs.\n";
 /* 无参数 */
@@ -883,6 +889,13 @@
 "cli.cmd.runtime_in_use" = "New environments use %@";
 /* no arguments */
 "cli.cmd.runtime_preparing" = "Getting this runtime ready, a few seconds…";
+
+/* 1 为运行时 id，2 为附件的名字，3 为 MB */
+"cli.cmd.addon_download" = "Runtime %1$@ still needs %2$@. Downloading it now (about %3$@ MB)…";
+"cli.cmd.addon_waits" = "Keainie is already downloading or installing something. Waiting for that to finish…";
+
+/* %@ 为运行时 id */
+"cli.cmd.addons_complete" = "Runtime %@ has all its parts";
 /* %@ is the reason */
 "cli.cmd.runtime_not_prepared" = "Could not get it ready. It still works, but the first program you open takes a few seconds longer: %@";
 /* 无参数 */
@@ -929,6 +942,8 @@
 "cli.cmd.cache_empty" = "The download cache is empty. No changes were made.";
 /* 1 为 removed.len()，2 为 freed >> 20 */
 "cli.cmd.cache_removed" = "Downloaded packages removed: %1$@. Space freed: %2$@ MB";
+/* %@ 为文件名，几个的用空格隔开 */
+"cli.cmd.cache_in_use" = "Still being downloaded or installed, so not removed: %@";
 /* 无参数 */
 "cli.cmd.env_empty" = "No environments yet. Create one with keainie env create <name>";
 /* 无参数 */
@@ -1045,6 +1060,9 @@
 "cli.action.delete.trash_failed" = "Couldn’t move %1$@ to the Trash (trash returned %2$@). No files were deleted.";
 /* 1 为 child.id()，2 为 graphics.id()，3 为 log.display() */
 "cli.action.run.started" = "Started process %1$@ with graphics backend %2$@. Log file — %3$@";
+
+/* 无参数 */
+"cli.action.run.dotnet_missing" = "This program needs the .NET part, and downloading it failed (connect to the internet and open the program again)";
 /* 无参数 */
 "cli.action.log.server_exit" = "The Wine background service (wineserver) quit unexpectedly. Keainie stopped the remaining programs in the environment";
 /* 1 为 name，2 为 log.display() */
@@ -1063,6 +1081,8 @@
 "cli.action.log.replacement_finished" = "Exit code %@. A new process with the same name took over and has also exited. Its exit code is unavailable";
 /* 无参数 */
 "cli.action.log.success" = "Exit code 0";
+/* 无参数 */
+"cli.action.log.stopped" = "Stopped with the environment, or force quit on the Mac";
 /* 无参数 */
 "cli.action.log.wait_failed" = "Couldn’t wait for the program to exit";
 /* Last line of a run log; the code adds the ==== frame around it. %1$@: how it ended (cli.action.log.exit_code and the like), %2$@: seconds it ran, one decimal */
@@ -1151,6 +1171,7 @@
 "wine.install.runtime_in_use" = "Environments %1$@ still use runtime %2$@: switch their runtime first (keainie env set <name> --runtime <id>) or delete these environments";
 "wine.install.trash_failed" = "Could not move %1$@ to the Trash (trash exit code %2$@)";
 "wine.install.download_failed" = "Could not download %1$@ (curl exit code %2$@)";
+"wine.install.download_cut" = "The download of %1$@ was interrupted (curl exit code %2$@). The %3$@ MB already downloaded is kept, and trying again continues from there";
 "wine.install.no_file_name" = "The download address has no file name";
 "wine.install.cleanup_failed" = "Could not clean up %@";
 "wine.install.verify_failed" = "The downloaded file failed verification";

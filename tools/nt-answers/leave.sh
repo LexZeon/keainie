@@ -20,7 +20,8 @@ for home in "$one" "$two"; do
     mkdir -p "$home/drive_c/leave" "$home/dosdevices" && ln -s ../drive_c "$home/dosdevices/c:"
     x86_64-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -static -o "$home/drive_c/leave/leave.exe" "$here/leave.c" -ladvapi32 -lshell32 || exit 2
 done
-of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}"; }
+# 等久了隔 10 秒说一句在等谁，不看
+of() { KEAINIE_BASE_HOME=$1 "$base" "${@:2}" | sed '/^asking/d'; }
 # 在环境 $1 里开一个，等它说 ready；Mac 进程号在 pid 里
 open() {
     local out="$1/$2.out"; rm -f "$out"
@@ -30,6 +31,8 @@ open() {
     echo "$2 没开起来" >&2
 }
 here_now() { of "$1" --list | cut -f2 | sort | uniq -c | tr -s ' '; }
+# 进程 $1 没了没有。停的先看见它的锁放了，进程随后才收完：正在退的（E）、等着收尸的（Z）算没了，别的等它半秒
+gone() { for _ in $(seq 25); do case $(ps -o state= -p "$1") in '' | *E* | Z*) return 0 ;; esac; sleep 0.02; done; return 1; }
 halted=()
 # 停住的那些是这个脚本自己开的，没停掉的按进程号收
 trap 'of "$one" --stop 0; of "$two" --stop 0; of "$work/new" --stop 0; [ ${#halted[@]} -eq 0 ] || kill -9 "${halted[@]}" 2>/dev/null' EXIT
@@ -66,7 +69,7 @@ kill $stranger; wait $stranger 2>/dev/null
 
 # 用管理员开的（两种记号：ShellExecuteEx 的 runas、CreateProcessWithTokenW）：开它们的已经走了，照样列得出来、先问、再收
 for how in runas token; do
-    (cd "$one/drive_c/leave" && of "$one" --ntdll-start "$ntdll" leave.exe $how "C:\\leave\\$how.txt" < /dev/null >> "$work/err.txt" 2>&1)
+    (cd "$one/drive_c/leave" && KEAINIE_BASE_HOME=$one "$base" --ntdll-start "$ntdll" leave.exe $how "C:\\leave\\$how.txt" < /dev/null >> "$work/err.txt" 2>&1)
     check "$how 开得起来" 0 $?
     for _ in $(seq 300); do [ -e "$one/drive_c/leave/$how.txt.ready" ] && break; sleep 0.1; done
 done
@@ -87,7 +90,7 @@ took=$(($(date +%s) - began)); check "十个停住的一起问（列加等 $took
 began=$(date +%s)
 of "$one" --stop 20; check "停住的停得掉" 0 $?
 took=$(($(date +%s) - began)); check "停十个和停一个一样久（$took 秒）" 1 $((took <= 7))
-left=0; for one_of in "${halted[@]}"; do kill -0 "$one_of" 2>/dev/null && left=$((left + 1)); done
+left=0; for one_of in "${halted[@]}"; do gone "$one_of" || left=$((left + 1)); done
 check "说停了的真的一个也没了" 0 $left
 [ $left -ne 0 ] || halted=()
 
@@ -146,7 +149,7 @@ check "存着盘的说得出是谁" "2|silent $pid leave.exe" "$(cat "$work/stop
 for _ in $(seq 200); do grep -q DONE "$one/drive_c/leave/late.txt" && break; sleep 0.1; done; sleep 1
 check "它存完了还在，没有替它结束" " 2 $exe|DONE|81" "$(here_now "$one")|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')|$(wc -l < "$one/drive_c/leave/late.txt" | tr -d ' ')"
 rm -f "$one/drive_c/leave/late.txt"
-of "$one" --stop 30; check "说了 30 秒的从头问，等它又存完" "0|DONE|" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')|$(here_now "$one")"
+of "$one" --stop 30; check "没人再动过它：说过的不再说，不从头又存一遍" "0||" "$?|$(tail -1 "$one/drive_c/leave/late.txt" 2>/dev/null)|$(here_now "$one")"
 
 # 键盘、Cmd-Q 走不开窗口时的台（底座的 stage.rs）
 stage="$work/stage"; rm -rf "${stage:?}"; mkdir -p "$stage"
@@ -202,56 +205,66 @@ done
 
 # 正按着 Cmd-Q、正结束、正等别的程序的时候，再来停一回、按 Cmd-Q、注销
 last() { tail -1 "$one/drive_c/leave/$1" 2>/dev/null | tr -d '\r'; }
-stop_both() { of "$one" --stop > /dev/null & sleep 1; of "$one" --stop 30; }
-fresh() { rm -f "$one"/*.out "$one"/drive_c/leave/*.txt "$stage/in"; }
+# 放在后台停。开下一格以前要等它退完：程序走了它晚几十毫秒才走，新开的会被它一起停掉
+stops=()
+later() { of "$one" --stop "$@" > /dev/null & stops+=($!); }
+fresh() {
+    of "$one" --stop 0
+    [ ${#stops[@]} -eq 0 ] || wait "${stops[@]}"
+    stops=(); rm -f "$one"/*.out "$one"/drive_c/leave/*.{txt,answer} "$stage/in"
+}
 # Cmd-Q 弹着框在问的：跟着等，不弹第二个框；再按一回 Cmd-Q、注销，也不再弹
 for how in stop hard both quit logout; do
     fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'
     echo quit >> "$stage/in"; sleep 1
     case $how in
-    stop) of "$one" --stop > /dev/null & ;;
-    hard) of "$one" --stop 30 > /dev/null & ;;
-    both) stop_both > /dev/null & ;;
+    stop) later ;;
+    hard) later 30 ;;
+    both) later; sleep 1; later 30 ;;
     *) echo "$how" >> "$stage/in" ;;
     esac
     sleep 2.5; before=$(here_now "$one"); echo 6 > "$one/drive_c/leave/words.txt.answer"
     of "$one" --wait 10; check "Cmd-Q 问着的时候，${how}：等用户答完，只问一遍" " 1 $exe|0|words|1" "$before|$?|$(last words.txt)|$(grep -c asked "$one/ask.out")"
-    of "$one" --stop 0
 done
 # 用户在 Cmd-Q 的框里点了取消：Cmd-Q 作罢；停环境的接着问自己的那一遍，再点取消就不走
 fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'; asker=$pid
 echo quit >> "$stage/in"; sleep 1; patient & waiter=$!
 sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer"; sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "Cmd-Q 点了取消：停环境的再问一遍，也点了取消就不走" "2|refused $asker leave.exe| 1 $exe|2" "$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(here_now "$one")|$(grep -c asked "$one/ask.out")"
-of "$one" --stop 0
 # 按了 Cmd-Q、窗口都关了在存盘 8 秒：先停一回、再来一回带秒数的；再按一回 Cmd-Q；注销
 for how in both quit logout; do
     fresh; KEAINIE_BASE_STAGE=$stage open "$one" hide 'C:\leave\late.txt' main 8
     echo quit >> "$stage/in"; sleep 1
-    [ $how = both ] && stop_both > /dev/null || echo $how >> "$stage/in"
+    if [ $how = both ]; then later; sleep 1; of "$one" --stop 30; else echo $how >> "$stage/in"; fi
     of "$one" --wait 20; check "按了 Cmd-Q 在存盘的时候，${how}：等它存完" "0|DONE" "$?|$(last late.txt)"
 done
 # 停环境说了结束，它在 WM_ENDSESSION 里存盘 8 秒：再停一回、再来一回带秒数的、按 Cmd-Q、注销，都等它存完。都是不带秒数的
 # 5 秒说它不理人就走了，注销时答 Mac 现在不行，它存完了接着开着
 for how in stop hard quit logout; do
     fresh; KEAINIE_BASE_STAGE=$stage open "$one" slow 'C:\leave\late.txt'
-    of "$one" --stop > /dev/null & sleep 1
+    later; sleep 1
     case $how in stop) of "$one" --stop > /dev/null ;; hard) of "$one" --stop 30 ;; *) echo $how >> "$stage/in" ;; esac
     of "$one" --wait 20; code=$?
     case $how in stop | logout) stays=1 ;; *) stays=0 ;; esac
     check "说了结束在存盘的时候，${how}：等它存完" "$stays|DONE" "$code|$(last late.txt)"
 done
+# 停了一回没停成，它存完了，用户又打了字：可能又有没存的，再停要从头问、等它又存完
+fresh; KEAINIE_BASE_STAGE=$stage open "$one" slow 'C:\leave\late.txt'
+of "$one" --stop > /dev/null; code=$?
+for _ in $(seq 100); do [ "$(last late.txt)" = DONE ] && break; sleep 0.1; done; sleep 0.5
+echo 'key 41' >> "$stage/in"; sleep 0.5; rm -f "$one/drive_c/leave/late.txt"
+of "$one" --stop 30; check "存完以后又打了字：再停重新问，等它又存完" "2|0|DONE" "$code|$?|$(last late.txt)"
 # 一个答应了、在等另一个答「存不存」。又来一个带秒数的：不等了，答应了的马上收到「结束」、存完；一直没人答的到点收
 fresh; open "$one" slow 'C:\leave\late.txt'; open "$one" ask 'C:\leave\words.txt'
-of "$one" --stop > /dev/null & sleep 1.5
+later; sleep 1.5
 of "$one" --stop 12; check "答应了在等别的，又来一个带秒数的：马上收到结束，存得完" "0|DONE|" "$?|$(last late.txt)|$(here_now "$one")"
 fresh; open "$one" slow 'C:\leave\late.txt'; open "$one" ask 'C:\leave\words.txt'
-of "$one" --stop > /dev/null & sleep 1.5
+later; sleep 1.5
 (sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer") &
 of "$one" --stop 20; check "那一个点了取消也一样" "0|DONE|" "$?|$(last late.txt)|$(here_now "$one")"
 # 又来一个不带秒数的：一起等，一起走
 fresh; open "$one" save 'C:\leave\saved.txt'; open "$one" ask 'C:\leave\words.txt'
-of "$one" --stop > /dev/null & sleep 1; patient & waiter=$!; sleep 1
+later; sleep 1; patient & waiter=$!; sleep 1
 echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "答应了在等别的，又来一个不带秒数的：一起走，只问一遍" "0||query(0,80000000) end(1,80000000) helper=1|1" "$(cat "$work/stopped")|$(here_now "$one")|$(last saved.txt)|$(grep -c asked "$one/ask.out")"
 # 用户自己在答应了的那个里按 Cmd-Q：它不等了，马上走，别的接着问。Mac 注销这时候答「现在不行」，问完了再说
@@ -261,10 +274,10 @@ check "答应了在等别的：注销不动它，按 Cmd-Q 马上走" " 3 $exe| 
 echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 # 两回停一起等到了收藏着窗口的那一步，后来的带着秒数：它在存盘，照样等它存完
 fresh; open "$one" ask 'C:\leave\words.txt'; open "$one" slow 'C:\leave\late.txt' hidden
-of "$one" --stop > /dev/null & sleep 1; of "$one" --stop 30 & waiter=$!; sleep 1
+later; sleep 1; of "$one" --stop 30 & waiter=$!; sleep 1
 echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "两回停一起收藏着窗口在存盘的：等它存完" "0|DONE" "$?|$(last late.txt)"
-rm -f "$one"/*.out "$one"/drive_c/leave/*.txt "$stage/in"
+fresh
 
 # 没有看得见的窗口的不许挡，等有窗口的走了才收，两条消息照发
 open "$one" hidden; open "$one" ask 'C:\leave\words.txt'
@@ -368,6 +381,18 @@ check "它的也存了盘" "query(0,80000000) end(1,80000000) helper=1" "$(tr -d
 of "$two" --wait; check "没有的时候马上等到" 0 $?
 of "$one" --stop 一会儿 2>/dev/null; check "说不清几秒的不做" 126 $?
 
+# 从 Mac 上开的，人要它停，不当它失败：keainie run 看的就是它的 Mac 退出码。快捷方式、批处理经 start /wait 开，它把孩子的退出码带出来，也一样；
+# 它没有窗口，也可能先给收掉了（137），那边认得（crates/keainie/src/main.rs 的 was_stopped）
+for how in 'leave.exe' 'start /wait C:\leave\leave.exe'; do
+    rm -f "$one/drive_c/leave/mine.txt" "$one/drive_c/leave/mine.txt.ready"
+    # shellcheck disable=SC2086
+    (cd "$one/drive_c/leave" && KEAINIE_BASE_HOME=$one exec "$base" --ntdll-start "$ntdll" $how save 'C:\leave\mine.txt' < /dev/null >> "$work/err.txt" 2>&1) & mine=$!
+    for _ in $(seq 300); do [ -e "$one/drive_c/leave/mine.txt.ready" ] && break; sleep 0.1; done
+    of "$one" --stop; wait $mine; code=$?
+    [ "$how" = leave.exe ] || code=${code/137/0}
+    check "从 Mac 上开的有窗口的（${how%% *}），停了不当它失败" "0 query(0,80000000) end(1,80000000) helper=1" "$code $(tr -d '\r' < "$one/drive_c/leave/mine.txt")"
+done
+
 # 正在开门的：环境头一回开要从头登记，门最慢。看得见它就停，一次比一次晚；说停了的，不许接着开起来
 new="$work/new"
 for late in 0 0.02 0.1 0.5 0 0.02 0.1 0.5; do
@@ -380,9 +405,9 @@ for late in 0 0.02 0.1 0.5 0 0.02 0.1 0.5; do
     of "$new" --wait 0.01; early=$?
     sleep $late
     of "$new" --stop; stopped=$?
-    kill -0 $pid 2>/dev/null; dead=$?; now=$(of "$new" --list)
+    gone $pid; dead=$?; now=$(of "$new" --list)
     sleep 1
-    check "看得见以后 $late 秒停：等不到、停得好、真的没了、没有再开起来" "1 0 1||" "$early $stopped $dead|$now|$(of "$new" --list)"
+    check "看得见以后 $late 秒停：等不到、停得好、真的没了、没有再开起来" "1 0 0||" "$early $stopped $dead|$now|$(of "$new" --list)"
 done
 rm -rf "${new:?}"
 rm -rf "${one:?}" "${two:?}" "${stage:?}"
