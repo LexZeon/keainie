@@ -30,6 +30,10 @@ pub struct Facts<'a> {
     /// 电脑名（[`crate::start::computer_name`]）、机器号（[`machine_guid`]）
     pub computer: &'a str,
     pub guid: &'a str,
+    /// 运行时带着 Mono：开得了 .NET 程序（[`crate::dotnet`]）
+    pub mono: bool,
+    /// 运行时带着哪一版 Gecko（[`crate::bundled::gecko`]）
+    pub gecko: Option<&'a str>,
 }
 
 /// 表里一格的内容；`Text`、`Path` 里的 `{名字}` 换成这台机器的
@@ -298,6 +302,7 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         (Root::LocalMachine, "", MACHINE),
         (Root::LocalMachine, r"SOFTWARE\Classes\", crate::file_types::CLASSES),
         (Root::CurrentUser, "", PERSON),
+        (Root::LocalMachine, "", if facts.mono { crate::dotnet::KEYS } else { &[] }),
     ] {
         for (path, cells) in table {
             let path = parts(&format!("{under}{path}"));
@@ -329,6 +334,11 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
             put("~MHz", Data::Number(facts.mhz));
         }
     }
+    if let Some(version) = facts.gecko {
+        let (path, name) = (parts(&format!(r"SOFTWARE\Wine\MSHTML\{version}")), "GeckoPath".into());
+        let data = Data::Text(format!(r"C:\{}", crate::bundled::gecko("system32", version)));
+        steps.push(Step::Value { root: Root::LocalMachine, path, name, data });
+    }
     steps.extend(low(&steps));
     steps
 }
@@ -355,10 +365,16 @@ fn low(steps: &[Step]) -> Vec<Step> {
                 out.extend(there(path).map(|path| key(&path[2..])));
             }
             Step::Value { root: root @ Root::LocalMachine, path, name, data } => {
+                if crate::dotnet::WIDE_ONLY.contains(&name.as_str()) {
+                    continue;
+                }
                 let data = match name.as_str() {
                     "ProgramFilesDir" => Data::Text(r"C:\Program Files (x86)".into()),
                     "CommonFilesDir" => Data::Text(r"C:\Program Files (x86)\Common Files".into()),
-                    _ => data.clone(),
+                    _ => match data {
+                        Data::Text(text) => Data::Text(crate::dotnet::narrow_text(text)),
+                        same => same.clone(),
+                    },
                 };
                 let value =
                     |path: Vec<String>| Step::Value { root: *root, path: path[2..].to_vec(), name: name.clone(), data };
@@ -442,7 +458,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0xeedd_abf5_bb2f_0d23;
+pub const PRINT: u64 = 0x3509_2042_5927_40a1;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {
@@ -487,7 +503,16 @@ mod tests {
     #[test]
     fn the_print_is_the_one_of_this_version() {
         let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
-        let facts = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 1, computer: "C", guid: GUID };
+        let facts = Facts {
+            machine: &machine,
+            vendor: "V",
+            processor: "P",
+            mhz: 1,
+            computer: "C",
+            guid: GUID,
+            mono: true,
+            gecko: Some("2.0"),
+        };
         let hash = format!("{:?}", steps(&facts))
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
@@ -509,6 +534,8 @@ mod tests {
             mhz: 2400,
             computer: COMPUTER,
             guid: GUID,
+            mono: true,
+            gecko: Some("2.47.4"),
         };
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
         tree.register(&steps(&facts));
@@ -578,8 +605,16 @@ mod tests {
     #[test]
     fn nothing_is_left_unfilled() {
         let machine = Machine { processors: 1, physical_pages: 1, signature: 0 };
-        let facts =
-            Facts { machine: &machine, vendor: "AuthenticAMD", processor: "P", mhz: 0, computer: "C", guid: GUID };
+        let facts = Facts {
+            machine: &machine,
+            vendor: "AuthenticAMD",
+            processor: "P",
+            mhz: 0,
+            computer: "C",
+            guid: GUID,
+            mono: true,
+            gecko: Some("2.0"),
+        };
         for step in steps(&facts) {
             if let Step::Value { name, data: Data::Text(text) | Data::Expand(text), .. } = step {
                 let left =
@@ -615,11 +650,54 @@ mod tests {
         }
     }
 
+    /// 装软件的程序怎么认 .NET 装没装（文档「How to determine which .NET Framework versions are installed」），两种位数各看各的
+    /// （`tools/nt-answers/dotnet.c`）；运行时没带 Mono、Gecko 的一把都没有
+    #[test]
+    fn dotnet_is_said_to_be_there_only_when_the_runtime_carries_it() {
+        let registry = placed();
+        let (wide, low) = (r"\Registry\Machine\Software", r"\Registry\Machine\Software\WOW6432Node");
+        let full = r"Microsoft\NET Framework Setup\NDP\v4\Full";
+        for (side, folder) in [(wide, "Framework64"), (low, "Framework")] {
+            let read = |path: &str, name: &str| read(&registry, &format!(r"{side}\{path}"), name);
+            assert_eq!(read(full, "Release"), Some((4, "80ff4".into())), "{side}");
+            let path = format!(r"C:\Windows\Microsoft.NET\{folder}\v4.0.30319\");
+            assert_eq!(read(full, "InstallPath"), Some((1, path)));
+            let root = format!(r"C:\Windows\Microsoft.NET\{folder}\");
+            assert_eq!(read(r"Microsoft\.NETFramework", "InstallRoot"), Some((1, root)));
+            assert_eq!(read(r"Microsoft\.NETFramework", "Enable64Bit").is_some(), side == wide);
+            // 32 位程序说的 system32 会换成 syswow64，两边写的是同一句
+            let gecko = r"C:\windows\system32\gecko\2.47.4\wine_gecko";
+            assert_eq!(read(r"Wine\MSHTML\2.47.4", "GeckoPath"), Some((1, gecko.into())));
+        }
+        let machine = Machine { processors: 1, physical_pages: 1, signature: 0 };
+        let facts = Facts {
+            machine: &machine,
+            vendor: "V",
+            processor: "P",
+            mhz: 0,
+            computer: "C",
+            guid: GUID,
+            mono: false,
+            gecko: None,
+        };
+        let said = format!("{:?}", steps(&facts));
+        assert!(!said.contains("NET Framework Setup") && !said.contains("MSHTML") && !said.contains(".NETFramework"));
+    }
+
     /// 文件夹是登记着的那些，那句「别用这把键」不是文件夹
     #[test]
     fn the_registered_folders_are_the_ones_to_make() {
         let machine = Machine { processors: 1, physical_pages: 1, signature: 0 };
-        let facts = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 0, computer: "C", guid: GUID };
+        let facts = Facts {
+            machine: &machine,
+            vendor: "V",
+            processor: "P",
+            mhz: 0,
+            computer: "C",
+            guid: GUID,
+            mono: true,
+            gecko: Some("2.0"),
+        };
         let folders = folders(&steps(&facts));
         for want in [
             r"Users\Keainie\Favorites",

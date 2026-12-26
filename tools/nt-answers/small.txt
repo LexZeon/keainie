@@ -169,6 +169,10 @@ gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
 gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
 paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
 paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
+dotnet.c	dotnet/windows-2025.tsv	123	-ladvapi32
+dotnet.c	dotnet32/windows-2025.tsv	123	-m32 -ladvapi32
+mshtml.c	mshtml/windows-2025.tsv	10	-lole32 -loleaut32 -luuid -luser32
+mshtml.c	mshtml32/windows-2025.tsv	10	-m32 -lole32 -loleaut32 -luuid -luser32
 again.c	again/windows-2025.tsv	51	-luser32
 again.c	again32/windows-2025.tsv	51	-m32 -luser32
 limit.c	limit.windows-2025.txt	385	-lntdll

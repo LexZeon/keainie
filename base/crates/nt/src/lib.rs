@@ -12,6 +12,7 @@ pub mod attach;
 #[cfg(test)]
 mod bare;
 pub mod blend;
+pub mod bundled;
 pub mod caret;
 pub mod class;
 pub mod class_long;
@@ -27,6 +28,7 @@ pub mod dib;
 pub mod directory;
 pub mod display;
 pub mod dos;
+pub mod dotnet;
 pub mod duplicate;
 pub mod electric;
 pub mod exception;

@@ -24,6 +24,8 @@ pub const DIR_RELOC: usize = 5;
 pub const DIR_TLS: usize = 9;
 /// 延迟导入表（文档「PE Format」的 Delay-Load Import Tables）
 pub const DIR_DELAY_IMPORT: usize = 13;
+/// CLR 的头（文档「PE Format」的 CLR Runtime Header，内容见 ECMA-335 II.25.3.3）：有它的是 .NET 程序
+pub const DIR_CLR: usize = 14;
 
 const PAGE: u32 = 0x1000;
 /// 节的内容在文件里从这个大小的整数倍开始，写的不是整数倍就往下取（image_content_section_start_* 各题）
@@ -396,6 +398,11 @@ impl<'a> Image<'a> {
     /// 链接时有没有说可以换地方放。没说的，系统不替它改重定位（ADR 0125）。
     pub fn may_move(&self) -> bool {
         self.dll_characteristics & DLL_DYNAMIC_BASE != 0
+    }
+
+    /// 是不是 .NET 程序（[`DIR_CLR`]）
+    pub fn is_managed(&self) -> bool {
+        self.dirs[DIR_CLR].rva != 0 && self.dirs[DIR_CLR].size != 0
     }
 
     /// 是 dll 还是 exe（文档「PE Format」的 IMAGE_FILE_DLL）

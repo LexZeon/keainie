@@ -7,6 +7,7 @@
 //! 第 ② 关要走 ntdll.dll 自己的启动流程（ADR 0162，[`run_in_ntdll`]）：底座只放 exe 和 ntdll.dll，从 `LdrInitializeThunk` 进去，
 //! 装 dll、接导入、跑初始化都由 ntdll.dll 的装载器做。能跑通以后它成为默认，近路删掉。
 
+use crate::bundled::Bundled;
 use crate::calls::Calls;
 use crate::child::Inherited;
 use crate::files::{self, MacFile};
@@ -514,7 +515,9 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 /// - `C:\windows\Fonts` 里摆好指着 Mac 字体文件的链接（[`crate::fonts::place_links`]）。安装程序能往里放字体；
 ///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
-fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<(), Error> {
+/// - 运行时带着 Mono、Gecko 的，挂在借来的 dll 找它们的地方（[`crate::bundled`]），答有哪几样；
+///   有 Mono 的，`C:\windows\Microsoft.NET` 下面两个系统文件夹也摆上（[`crate::dotnet`]）。
+fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<Bundled, Error> {
     let base = base_folder()?;
     let c = base.join("drive_c");
     if place_drives(drives, &base, system)? {
@@ -528,12 +531,27 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     }
     crate::nls::keep_language_in(base.join("language.stamp"));
     // 运行时的数据文件夹在 dll 文件夹往上三层（和 NLS 表一样，[`crate::nls::folder_next_to`]）
+    let mut bundled = Bundled::default();
     if let Some(root) = system.ancestors().nth(3) {
-        crate::fonts::bring_from(root.join("share").join("wine").join("fonts"));
+        let data = root.join("share").join("wine");
+        crate::fonts::bring_from(data.join("fonts"));
+        bundled = crate::bundled::mount(drives, &c, &data);
+    }
+    // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上。上一层是真的文件夹，程序往里装自己的
+    if let (Some(mono), Some(print)) = (&bundled.mono, print) {
+        let from =
+            crate::dotnet::From { mono, wide: system, narrow: &crate::runtime_registry::narrow_folder(system), print };
+        if let Some(folder) = crate::dotnet::folder(&from, &base, crate::verbose()) {
+            make_folders(&c, &[r"windows\Microsoft.NET".to_string()])?;
+            for under in base_nt::dotnet::FOLDERS {
+                let name = under.rsplit('\\').next().unwrap_or(under);
+                drives.mount_read_only(b'C', under, folder.join(name));
+            }
+        }
     }
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
-    Ok(())
+    Ok(bundled)
 }
 
 /// [`set_drives`] 里和找路径有关的：有哪些盘、上面挂着哪两个 dll 文件夹。答有没有 32 位的那个
@@ -676,7 +694,12 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
     let runtime = crate::runtime_registry::fingerprint(&system);
-    set_drives(&calls.drives, &system, runtime.as_deref())?;
+    let bundled = set_drives(&calls.drives, &system, runtime.as_deref())?;
+    // 没有 Mono 时借来的 mscoree 只往调试输出里写一句，程序拿着 255 就退了。在这里拦下：底座说的话 App 看得到，
+    // 开它的程序也马上知道没开成，不用等它自己退
+    if image.is_managed() && bundled.mono.is_none() {
+        return Err(Error::Missing(".NET：这是 .NET 程序，运行时里没有 Mono（share/wine/mono）".into()));
+    }
     for letter in calls.drives.letters() {
         calls.names.add_drive(letter);
     }
@@ -697,6 +720,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         mhz,
         computer: &computer,
         guid: &guid,
+        mono: bundled.mono.is_some(),
+        gecko: bundled.gecko.as_deref(),
     };
     let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
