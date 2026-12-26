@@ -1187,13 +1187,32 @@ impl Table {
 
     /// 刚把第 `at` 条的名字改成了 `to`：以后认的是它。`to` 上已经不是它的（马上又给别人动了）留着原来的凭据：
     /// 改过名的，没动过那一样不算了，别的几样照样认得出
-    pub(super) fn renamed(&mut self, id: Id, at: usize, to: PathBuf) {
+    pub(super) fn renamed(&mut self, id: Id, at: usize, to: Spot) {
+        self.again(id, at, to.path.to_path_buf(), |live, _| {
+            let seen = live.look(to)?;
+            Some((seen.folder_of(to), to.path.to_path_buf(), seen))
+        });
+    }
+
+    /// 重新记第 `at` 条，`look` 说它在哪个文件夹里、现在的路径、看到的样子；看不到的只把路径换成 `to`
+    fn again(
+        &mut self,
+        id: Id,
+        at: usize,
+        to: PathBuf,
+        look: impl FnOnce(&Live, Option<&Name>) -> Option<(u64, PathBuf, Seen)>,
+    ) {
         // 自己改名惹出来的先收下，别算到新名字头上
         self.drain();
         let Some(opens) = self.files.get(&id) else { return };
         let watched = opens.watching != 0;
         let live = opens.fds.first.and_then(|fd| self.live(id, fd));
-        let fresh = live.and_then(|live| named(live, &Through::real(to.clone()), watched));
+        let before = self.link_mut(id, at).and_then(|(_, link)| match &link.kept {
+            Kept::Named(name) => Some(name.clone()),
+            _ => None,
+        });
+        let fresh = live.and_then(|live| look(&live, before.as_ref()));
+        let fresh = fresh.map(|(folder, path, seen)| Kept::Named(Live::stamp_in(folder, path, &seen, watched, None)));
         let old = self.going(id, at, None);
         let Some((_, link)) = self.link_mut(id, at) else { return };
         match (fresh, &mut link.kept) {
@@ -1229,10 +1248,17 @@ impl Table {
         found
     }
 
-    /// 动完了：[`Table::settle`] 认过的还在原来的地方，重新记一遍
+    /// 动完了：[`Table::settle`] 认过的还在原来的地方，重新记一遍。它在的文件夹这一会儿给人改了名的，到那个文件夹里看：
+    /// 这一眼没看到，刚才惹出来的就会算到它头上，HFS+ 上再也认不出（`swap.c`）
     pub(super) fn resettle(&mut self, id: Id, found: Vec<(usize, PathBuf)>) {
         for (at, path) in found {
-            self.renamed(id, at, path);
+            self.again(id, at, path.clone(), |live, before| {
+                let here = live.look(&path).map(|seen| (seen.folder_of(&path), path.clone(), seen));
+                here.or_else(|| {
+                    let name = before.filter(|name| name.path == path)?;
+                    name.in_its_folder(live).map(|(path, seen)| (name.folder, path, seen))
+                })
+            });
         }
     }
 

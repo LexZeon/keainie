@@ -2255,7 +2255,7 @@ pub fn rename(drives: &Drives, file: &File<MacFile>, to: Place, last: &[u16], ho
         };
         if let Ok(Some(())) = done {
             table.moved_on(id, mac.raw(), stood);
-            table.renamed(id, mac.link, target);
+            table.renamed(id, mac.link, new);
             if let Some(other) = other {
                 table.merge(id, other, mac.link);
                 others.retain(|(at, _)| *at != other);
