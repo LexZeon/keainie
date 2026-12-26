@@ -33,6 +33,7 @@ use super::nolinks::{self, Metadata, Spot};
 use super::status_of;
 use crate::shared::{Mark, Proof};
 use base_nt::Status;
+use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::macos::fs::MetadataExt as _;
@@ -271,6 +272,11 @@ impl Seen {
         self.own == before.own && (self.names <= 1) == (before.names <= 1)
     }
 
+    /// 在的文件夹就是 `folder`。几个名字又分不出号的（符号链接）Mac 答的可能是另一个名字的文件夹：说不准，当不是
+    pub(super) fn is_in(&self, folder: &Metadata) -> bool {
+        self.folder == folder.ino() && self.file.0 == folder.dev() && (self.own.is_some() || self.names <= 1)
+    }
+
     /// 加进来的时间当得了凭据的：每个名字各有各的、分得出是哪个的（几个名字的符号链接 Mac 只答一个），以后加的名字不会一样。
     /// APFS 的精确到纳秒，是这样；HFS+ 的只到秒，新加的硬链接还把原来那个的时间抄过去（本机量过），当不了
     fn telling(&self) -> Option<Time> {
@@ -283,11 +289,11 @@ impl Seen {
     }
 
     /// `path` 上这一项在哪个文件夹里。几个名字又分不出号的（符号链接），Mac 答的可能是另一个名字的文件夹（本机量过），照路径的上一层问
-    fn folder_of(&self, path: &Path) -> u64 {
+    fn folder_of<'a>(&self, at: impl Into<Spot<'a>>) -> u64 {
         if self.own.is_some() || self.names <= 1 {
             return self.folder;
         }
-        Spot::from(path).parent().unwrap_or(0)
+        at.into().parent().unwrap_or(0)
     }
 }
 
@@ -349,12 +355,12 @@ impl Live {
 
     /// `path` 上的就是这个文件，还是 `before` 那一项（刚才看到的，后来只改过名）：名字自己的号一样，仍旧是只此一个、不止一个。
     /// 有号的没了号（几个名字变成了一个，剩下的不一定是它）、换了号的都不是，从头再认
-    pub(super) fn same(&self, path: &Path, before: &Seen) -> bool {
+    pub(super) fn same<'a>(&self, path: impl Into<Spot<'a>>, before: &Seen) -> bool {
         self.look(path).is_some_and(|now| now.same(before))
     }
 
     /// `path` 上的就是这个文件的，答盘上的名字是不是就照 `path` 写的，连大小写
-    pub(super) fn spelled(&self, path: &Path) -> Option<bool> {
+    pub(super) fn spelled<'a>(&self, path: impl Into<Spot<'a>>) -> Option<bool> {
         self.look(path).map(|now| now.spelled)
     }
 
@@ -424,8 +430,13 @@ impl Live {
 
     /// 记下 `path` 上的这一项。`before` 是认它用的那一份
     fn stamp(path: PathBuf, seen: &Seen, watched: bool, before: Option<&Name>) -> Name {
+        Live::stamp_in(seen.folder_of(&path), path, seen, watched, before)
+    }
+
+    /// [`Live::stamp`]，在哪个文件夹里已经知道的
+    fn stamp_in(folder: u64, path: PathBuf, seen: &Seen, watched: bool, before: Option<&Name>) -> Name {
         Name {
-            folder: seen.folder_of(&path),
+            folder,
             own: seen.own,
             // 这回的当不了凭据：留着原来的，以后加的名字照样只会更晚
             added: seen.telling().or_else(|| before?.added),
@@ -615,6 +626,8 @@ pub(super) enum Through {
     Path { path: PathBuf, direct: bool },
     /// 自己刚在这条路径上建的
     Made { path: PathBuf, direct: bool },
+    /// 开着的文件夹里叫这个名字的，`made` 是自己刚在里面建的。文件夹可能正给人改名：名字在它里面看，记的路径看的时候再问它
+    Inside { folder: super::Within, name: OsString, made: bool },
     /// 现成的 fd，没说经哪个名字开的：只有一个名字的就是它
     Only,
     /// 说不准是哪个
@@ -681,6 +694,17 @@ fn named(live: Live, through: &Through, told: bool) -> Option<Kept> {
         on(path.to_path_buf()).or_else(|| if direct { None } else { settled() })
     };
     match through {
+        Through::Inside { folder, name, made: new } => {
+            let path = || folder.path().ok().map(|folder| folder.join(name));
+            let look = || {
+                let path = path()?;
+                let at = Spot { folder: folder.as_raw_fd(), path: &path };
+                let seen = live.look(at)?;
+                Some(Kept::Named(Live::stamp_in(seen.folder_of(at), path, &seen, told, None)))
+            };
+            let new = || new.then(|| made(live, told).unwrap_or_else(|| lost(path().as_deref())));
+            look().or_else(new)
+        }
         Through::Path { path, direct } => given(path, *direct),
         Through::Made { path, direct } => {
             Some(given(path, *direct).or_else(|| made(live, told)).unwrap_or_else(|| lost(Some(path))))

@@ -12,7 +12,7 @@
 
 use std::ffi::{CString, OsStr, OsString};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -34,9 +34,10 @@ pub(super) fn c_path(at: &Path) -> io::Result<CString> {
     CString::new(at.as_os_str().as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
-/// 一个名字在哪：整条路径，`folder` 是 AT_FDCWD；或者开着的文件夹 `folder` 里的 `path`，只有一段，文件夹给人挪走了也还是它
+/// 一个名字在哪：整条路径，`folder` 是 AT_FDCWD；或者开着的文件夹 `folder` 里叫 `path` 最后一段的那一个，前面几段（有的话）只是
+/// 那个文件夹当时在哪，碰 Mac 的时候不看：文件夹给人改了名、挪走了，动的也还是它里面的
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Spot<'a> {
+pub(crate) struct Spot<'a> {
     pub folder: RawFd,
     pub path: &'a Path,
 }
@@ -47,16 +48,31 @@ impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Spot<'a> {
     }
 }
 
-impl Spot<'_> {
+impl<'a> Spot<'a> {
     pub(super) fn c(self) -> io::Result<CString> {
+        if self.is_inside() {
+            return c_path(self.path.file_name().ok_or(io::ErrorKind::InvalidInput)?.as_ref());
+        }
         c_path(self.path)
+    }
+    /// 说的是哪个开着的文件夹里的，不是整条路径
+    pub(super) fn is_inside(self) -> bool {
+        self.folder != libc::AT_FDCWD
+    }
+    /// 同一个文件夹里的 `path`
+    pub(super) fn beside<'b>(self, path: &'b Path) -> Spot<'b> {
+        Spot { folder: self.folder, path }
     }
     /// 在的文件夹是哪个 inode
     pub(super) fn parent(self) -> Option<u64> {
-        if self.folder != libc::AT_FDCWD {
-            return super::names::stat(self.folder).map(|folder| folder.st_ino);
+        self.folder_now().map(|folder| folder.ino())
+    }
+    /// 在的文件夹现在的样子；没有了的、路上换成了链接的 None
+    pub(super) fn folder_now(self) -> Option<Metadata> {
+        if self.is_inside() {
+            return super::names::stat(self.folder).map(Metadata);
         }
-        Metadata::direct(self.path.parent()?).ok().map(|folder| folder.ino())
+        Metadata::direct(self.path.parent()?).ok()
     }
 }
 
@@ -83,7 +99,7 @@ impl Metadata {
         }
     }
     /// 符号链接都跟过去
-    pub(crate) fn of(at: &Path) -> io::Result<Metadata> {
+    pub(crate) fn of<'a>(at: impl Into<Spot<'a>>) -> io::Result<Metadata> {
         Metadata::ask(at.into(), 0)
     }
     /// 最后一段是符号链接的，问它自己
@@ -132,7 +148,7 @@ impl std::fmt::Debug for Metadata {
 
 /// `at` 真正的位置，符号链接都跟过去。一次就问得到，比一段段走快十倍。有好几个名字的文件，`man 2 getattrlist` 说答得不一定是哪个，
 /// 照旧一段段走
-pub(super) fn real_path(at: &Path) -> Option<PathBuf> {
+pub(super) fn real_path<'a>(at: impl Into<Spot<'a>>) -> Option<PathBuf> {
     /// 问回来的（`man 2 getattrlist`）：总长、给了哪几样、路径放在哪、有几个名字（只有文件有）
     #[repr(C, packed(4))]
     struct Answer {
@@ -142,8 +158,9 @@ pub(super) fn real_path(at: &Path) -> Option<PathBuf> {
         names: u32,
         text: [u8; libc::PATH_MAX as usize],
     }
+    let at = at.into();
     let at_once = || {
-        let path = c_path(at).ok()?;
+        let path = at.c().ok()?;
         // 安全：都是整数，全是 0 也是有效的
         let (mut want, mut answer): (libc::attrlist, Answer) = unsafe { std::mem::zeroed() };
         want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
@@ -151,8 +168,10 @@ pub(super) fn real_path(at: &Path) -> Option<PathBuf> {
         want.fileattr = libc::ATTR_FILE_LINKCOUNT;
         let size = std::mem::size_of::<Answer>();
         // 安全：path 以 0 结尾，两块都是自己的内存、大小照着给
-        let done =
-            unsafe { libc::getattrlist(path.as_ptr(), (&raw mut want).cast(), (&raw mut answer).cast(), size, 0) };
+        let done = unsafe {
+            let (want, answer) = ((&raw mut want).cast(), (&raw mut answer).cast());
+            libc::getattrlistat(at.folder, path.as_ptr(), want, answer, size, 0)
+        };
         let given = answer.given;
         let one_name = given.fileattr & libc::ATTR_FILE_LINKCOUNT == 0 || answer.names == 1;
         if done != 0 || given.commonattr & libc::ATTR_CMN_FULLPATH == 0 || !one_name {
@@ -165,7 +184,11 @@ pub(super) fn real_path(at: &Path) -> Option<PathBuf> {
         let text = bytes.get(start..start.checked_add(length)?)?;
         Some(PathBuf::from(OsString::from_vec(text.to_vec())))
     };
-    at_once().or_else(|| at.canonicalize().ok())
+    let whole = || match at.is_inside() {
+        true => Some(super::fd_path(at.folder).ok()?.join(at.path.file_name()?)),
+        false => Some(at.path.to_path_buf()),
+    };
+    at_once().or_else(|| whole()?.canonicalize().ok())
 }
 
 /// `man 2 rename`：`flags` 是 RENAME_EXCL 这些。两头的路上都不许有链接
@@ -187,34 +210,80 @@ pub(super) fn remove_file<'a>(at: impl Into<Spot<'a>>) -> io::Result<()> {
 }
 
 /// 空的才删得掉
-pub(super) fn remove_folder(path: &Path) -> io::Result<()> {
-    unlink(path.into(), libc::AT_REMOVEDIR)
+pub(super) fn remove_folder<'a>(at: impl Into<Spot<'a>>) -> io::Result<()> {
+    unlink(at.into(), libc::AT_REMOVEDIR)
 }
 
 /// `man 2 faccessat`：Mac 让不让 `what`
-pub(super) fn may(path: &Path, what: libc::c_int, direct: bool) -> io::Result<()> {
-    let path = c_path(path)?;
+pub(super) fn may<'a>(at: impl Into<Spot<'a>>, what: libc::c_int, direct: bool) -> io::Result<()> {
+    let at = at.into();
+    let path = at.c()?;
     let flags = if direct { AT_SYMLINK_NOFOLLOW_ANY } else { libc::AT_SYMLINK_NOFOLLOW };
     // 安全：path 以 0 结尾
-    done(unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), what, flags) })
+    done(unsafe { libc::faccessat(at.folder, path.as_ptr(), what, flags) })
 }
 
-/// 开着 `path` 在的文件夹，和 `path` 在里面叫什么。只为了在里面动（O_SEARCH），不要读的权限
-pub(super) fn inside(path: &Path, direct: bool) -> io::Result<(OwnedFd, CString)> {
-    let (folder, name) = path.parent().zip(path.file_name()).ok_or(io::ErrorKind::PermissionDenied)?;
-    let (folder, name) = (c_path(folder)?, c_path(name.as_ref())?);
-    // 安全：folder 以 0 结尾；开成了的 fd 只有这里拿着
-    let fd = unsafe { libc::open(folder.as_ptr(), libc::O_SEARCH | libc::O_CLOEXEC | when(direct)) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
+/// 开着 `at` 在的文件夹，和它在里面叫什么。只为了在里面动（O_SEARCH），不要读的权限
+pub(super) fn inside<'a>(at: impl Into<Spot<'a>>, direct: bool) -> io::Result<(OwnedFd, CString)> {
+    let at = at.into();
+    if at.is_inside() {
+        // 安全：开着的文件夹在这次调用里一直开着
+        let folder = unsafe { BorrowedFd::borrow_raw(at.folder) };
+        return Ok((folder.try_clone_to_owned()?, at.c()?));
     }
-    // 安全：同上
-    Ok((unsafe { OwnedFd::from_raw_fd(fd) }, name))
+    let path = at.path;
+    let (folder, name) = path.parent().zip(path.file_name()).ok_or(io::ErrorKind::PermissionDenied)?;
+    Ok((folder_at(libc::AT_FDCWD, folder, direct)?, c_path(name.as_ref())?))
+}
+
+/// 开着 `from`（开着的文件夹，或者 AT_FDCWD）底下的文件夹 `path`，可以有几段；开成了再在里面动（O_SEARCH）。
+/// `direct`：路上、最后都不许有符号链接，有就是 ELOOP；不是的跟过去
+pub(super) fn folder_at(from: RawFd, path: &Path, direct: bool) -> io::Result<OwnedFd> {
+    let path = c_path(path)?;
+    let flags = libc::O_SEARCH | libc::O_DIRECTORY | libc::O_CLOEXEC | when(direct);
+    // 安全：path 以 0 结尾；开成了的 fd 只有这里拿着
+    unsafe {
+        match libc::openat(from, path.as_ptr(), flags) {
+            fd if fd < 0 => Err(io::Error::last_os_error()),
+            fd => Ok(OwnedFd::from_raw_fd(fd)),
+        }
+    }
+}
+
+/// 开着的文件夹 `folder` 再开一次，这回能列（O_SEARCH 开的列不了）
+pub(super) fn to_list(folder: RawFd) -> io::Result<OwnedFd> {
+    // 安全：folder 是打开的；开成了的 fd 只有这里拿着
+    unsafe {
+        match libc::openat(folder, c".".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) {
+            fd if fd < 0 => Err(io::Error::last_os_error()),
+            fd => Ok(OwnedFd::from_raw_fd(fd)),
+        }
+    }
+}
+
+/// 照 `flags` 开 `at`；带 O_CREAT 的建普通文件，权限照 `umask` 去
+pub(super) fn open_with<'a>(at: impl Into<Spot<'a>>, flags: libc::c_int) -> io::Result<OwnedFd> {
+    let at = at.into();
+    let path = at.c()?;
+    loop {
+        // 安全：path 以 0 结尾；开成了的 fd 只有这里拿着
+        match unsafe { libc::openat(at.folder, path.as_ptr(), flags | libc::O_CLOEXEC, 0o666) } {
+            fd if fd < 0 => {
+                let error = io::Error::last_os_error();
+                // 给信号打断的再来（标准库也这样）
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            // 安全：同上
+            fd => return Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
+        }
+    }
 }
 
 /// `man 2 mkdir`，建好就开着，中间没有空子
-pub(super) fn make_folder(path: &Path, direct: bool) -> io::Result<OwnedFd> {
-    let (folder, name) = inside(path, direct)?;
+pub(super) fn make_folder<'a>(at: impl Into<Spot<'a>>, direct: bool) -> io::Result<OwnedFd> {
+    let (folder, name) = inside(at, direct)?;
     // 安全：folder 是打开的，name 以 0 结尾；开成了的 fd 只有这里拿着
     unsafe {
         done(libc::mkdirat(folder.as_raw_fd(), name.as_ptr(), 0o777))?;
@@ -228,7 +297,7 @@ pub(super) fn make_folder(path: &Path, direct: bool) -> io::Result<OwnedFd> {
 }
 
 /// `man 2 link`：给 `from` 多一个名字 `to`；是符号链接的，多的是链接自己的名字
-pub(super) fn link(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn link<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>) -> io::Result<()> {
     let (new_folder, new) = inside(to, true)?;
     let (old_folder, old) = inside(from, true)?;
     // 安全：两个文件夹都是打开的，两个名字都以 0 结尾
@@ -236,7 +305,7 @@ pub(super) fn link(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// `man 2 symlink`：在 `at` 建一个写着 `text` 的符号链接
-pub(super) fn symlink(text: &OsStr, at: &Path) -> io::Result<()> {
+pub(super) fn symlink<'a>(text: &OsStr, at: impl Into<Spot<'a>>) -> io::Result<()> {
     let ((folder, name), text) = (inside(at, true)?, c_path(text.as_ref())?);
     // 安全：folder 是打开的，两个都以 0 结尾
     done(unsafe { libc::symlinkat(text.as_ptr(), folder.as_raw_fd(), name.as_ptr()) })
@@ -259,10 +328,11 @@ pub(super) fn read_link<'a>(at: impl Into<Spot<'a>>) -> io::Result<PathBuf> {
 }
 
 /// `man clonefile`：照开着的 `fd` 在 `to` 克隆一份，已经有了的是 EEXIST
-pub(super) fn clone_of(fd: RawFd, to: &Path) -> io::Result<()> {
-    let to = c_path(to)?;
+pub(super) fn clone_of<'a>(fd: RawFd, to: impl Into<Spot<'a>>) -> io::Result<()> {
+    let at = to.into();
+    let to = at.c()?;
     // 安全：fd 是打开的，to 以 0 结尾
-    done(unsafe { libc::fclonefileat(fd, libc::AT_FDCWD, to.as_ptr(), CLONE_NOFOLLOW_ANY) })
+    done(unsafe { libc::fclonefileat(fd, at.folder, to.as_ptr(), CLONE_NOFOLLOW_ANY) })
 }
 
 /// 开着 `at` 上的这一个，是链接就是链接自己

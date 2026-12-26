@@ -27,6 +27,8 @@ pub const OBJ_INHERIT: u32 = 2;
 pub const OBJ_OPENIF: u32 = 0x80;
 /// 句柄都关了名字也还在（同上）。要 SeCreatePermanentPrivilege，普通程序没有：C0000061（NtCreateDirectoryObject/permanent、/permanent_unnamed）
 pub const OBJ_PERMANENT: u32 = 0x10;
+/// 名字的路上不许有符号链接，有就答 C000050B（同上）
+pub const OBJ_DONT_REPARSE: u32 = 0x1000;
 /// 64 位程序里 OBJECT_ATTRIBUTES 有多大
 const ATTRIBUTES_SIZE: u32 = 0x30;
 const BACKSLASH: u16 = b'\\' as u16;

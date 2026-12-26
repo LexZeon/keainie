@@ -1,0 +1,24 @@
+a_thread 对换了 6355 回
+a_process 对换了 3372 回
+Swap/a_thread/open	0
+Swap/a_thread/open_deeper	0
+Swap/a_thread/create	0
+Swap/a_thread/delete	0
+Swap/a_thread/folder	0
+Swap/a_thread/rename	0
+Swap/a_thread/rename_across	0
+Swap/a_thread/hard_link	0
+Swap/a_thread/attributes	0
+Swap/a_thread/list	0
+Swap/a_thread/swapped	1
+Swap/a_process/open	0
+Swap/a_process/open_deeper	0
+Swap/a_process/create	0
+Swap/a_process/delete	0
+Swap/a_process/folder	0
+Swap/a_process/rename	0
+Swap/a_process/rename_across	0
+Swap/a_process/hard_link	0
+Swap/a_process/attributes	0
+Swap/a_process/list	0
+Swap/a_process/swapped	1

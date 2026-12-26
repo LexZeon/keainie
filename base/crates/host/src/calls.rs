@@ -3175,22 +3175,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let file::Create { open: how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
             let name = self.name_of_a_file(a.get(2))?;
-            let file = match self.target_named(&name)? {
-                base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
-                base_nt::dos::Target::Console(named) => self.open_console(named, how)?,
-                base_nt::dos::Target::Socket => crate::files::open_socket()?,
-                base_nt::dos::Target::Network => crate::files::open_network(how)?,
-                // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
-                base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
-                base_nt::dos::Target::PipeRoot => crate::files::open_pipe_root(how)?,
-                base_nt::dos::Target::File(path) => {
+            let file = match name.asked() {
+                Some(asked) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
                     let once = || {
-                        let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
+                        let found = crate::files::find_to_open(&self.drives, asked, how, itself)?;
                         crate::files::open_existing(&found, how, false, delete_on_close)
                     };
                     crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?
                 }
+                None => self.open_device(&name, how)?.0,
             };
             let flags = HandleFlags::from_attributes(name.flags);
             let handle =
@@ -3204,57 +3198,86 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         open().err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 说一个文件的 OBJECT_ATTRIBUTES，照开着的文件夹写的换成从根写起的
-    fn name_of_a_file(&self, at: u64) -> Result<Name, Status> {
-        self.rooted(Name::read(&self.memory, at)?)
+    /// OBJECT_ATTRIBUTES 说的是哪个文件
+    fn name_of_a_file(&self, at: u64) -> Result<FileName, Status> {
+        self.file_named(Name::read(&self.memory, at)?)
     }
 
-    /// 照一个打开着的文件夹（RootDirectory）写的名字换成从根写起的（[`base_nt::dos::below`]，规矩见 relopen.c）。它改过名的照现在的名字；
-    /// 句柄有哪几种权限不看（`root_only_synchronize`）；`\??` 这个目录也行（`on_dos_devices`），别的目录没问过
-    fn rooted(&self, name: Name) -> Result<Name, Status> {
+    /// 认 RootDirectory 的调用都从这里走。照一个打开着的文件夹写的（规矩见 relopen.c、linkroot.c），说的就是那个文件夹里的，它叫什么、
+    /// 在哪都不看（[`crate::files::Below`]）；句柄有哪几种权限也不看（`root_only_synchronize`）；
+    /// `\??` 这个目录也行（`on_dos_devices`），别的目录没问过
+    fn file_named(&self, name: Name) -> Result<FileName, Status> {
+        let flags = name.flags;
+        let whole = |name: Name| Ok(FileName { of: Named::Whole(self.target_named(&name)?), flags });
         if name.root == 0 {
-            return Ok(name);
+            return whole(name);
         }
         // 进程、线程自己的伪句柄不在表里，它们是别的对象（`on_this_process`）
         if matches!(name.root, CURRENT_PROCESS | CURRENT_THREAD) {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         }
-        let root = match self.handles.get(name.root)?.object {
+        match self.handles.get(name.root)?.object {
             // 管道的一头下面没有名字（`on_a_pipe`）
-            Object::File(file) if file.storage().pipe().is_some() => return Err(Status::OBJECT_NAME_INVALID),
-            // 已经删了的（`after_the_root_was_deleted`）
-            Object::File(file) => {
-                let mac = file.storage().mac_path().map_err(|_| Status::DELETE_PENDING)?;
-                if !file.storage().is_at(&mac) {
-                    return Err(Status::DELETE_PENDING);
-                }
-                format!("\\??\\{}", self.drives.windows_path(&mac).ok_or(Status::NOT_IMPLEMENTED)?)
+            Object::File(file) if file.storage().pipe().is_some() => Err(Status::OBJECT_NAME_INVALID),
+            // 控制台、NUL 这些设备：没问过
+            Object::File(file) if !file.storage().is_on_a_disk() => Err(Status::NOT_IMPLEMENTED),
+            Object::File(root) => {
+                let (parts, must_be_folder) = base_nt::dos::split_below(name.text.as_deref())?;
+                Ok(FileName { of: Named::Below(crate::files::Below { root, parts, must_be_folder }), flags })
             }
-            Object::Directory(directory) if self.names.is_dos_devices(&directory) => r"\??".to_string(),
-            Object::Directory(_) => return Err(Status::NOT_IMPLEMENTED),
-            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
-        };
-        let text = base_nt::dos::below(&root, name.text.as_deref())?;
-        Ok(Name { root: 0, text: Some(text), flags: name.flags })
+            Object::Directory(directory) if self.names.is_dos_devices(&directory) => {
+                let text = base_nt::dos::below(r"\??", name.text.as_deref())?;
+                whole(Name { root: 0, text: Some(text), flags })
+            }
+            Object::Directory(_) => Err(Status::NOT_IMPLEMENTED),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
     }
 
-    /// 文档「NtDeleteFile」：按名字删。和打开时带 FILE_DELETE_ON_CLOSE、马上关掉一样；最后是符号链接的删链接自己
+    /// 打开的不是盘上的文件：设备、管道的另一端。第二个是 IOSB 里的 Information，按 `NtCreateFile` 的说
+    fn open_device(
+        &self,
+        name: &FileName,
+        how: file::Open,
+    ) -> Result<(base_nt::file::File<crate::files::MacFile>, u64), Status> {
+        use base_nt::dos::Target;
+        let Named::Whole(target) = &name.of else { return Err(Status::NOT_IMPLEMENTED) };
+        Ok(match target {
+            // NUL 设备只当它总在：除了打开的几种都没问过
+            Target::Nul => (crate::files::open_nul(how)?, file::FILE_OPENED),
+            // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
+            Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
+            Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
+            Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
+            // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
+            Target::Pipe(name) => (self.pipes.open(name, how)?, file::FILE_OPENED),
+            Target::PipeRoot => (crate::files::open_pipe_root(how)?, file::FILE_OPENED),
+            Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
+        })
+    }
+
+    /// 文档「NtDeleteFile」：按名字删。和平常那样打开、带 FILE_DELETE_ON_CLOSE、马上关掉一样，最后是符号链接的也跟过去：指着文件的删那头，
+    /// 指着空文件夹的删那个文件夹，链接都留着；那头没有的答 C0000034，有东西的文件夹答 0、什么都不动
+    /// （真 Windows Server 2025，`linkroot.c` 的 `*_delete_*`）
     fn delete_file(&self, a: &Arguments) -> Status {
         const FILE_OPEN: u32 = 1;
-        let options = file::FILE_DELETE_ON_CLOSE | file::FILE_OPEN_REPARSE_POINT;
         let delete = || {
             let file::Create { open: how, delete_on_close, .. } =
-                file::create_options(file::DELETE, 7, options, FILE_OPEN)?;
-            let base_nt::dos::Target::File(path) = base_nt::dos::parse(&self.name_of_a_file(a.get(0))?)? else {
-                return Err(Status::NOT_IMPLEMENTED);
-            };
+                file::create_options(file::DELETE, 7, file::FILE_DELETE_ON_CLOSE, FILE_OPEN)?;
+            let name = self.name_of_a_file(a.get(0))?;
+            let asked = name.asked().ok_or(Status::NOT_IMPLEMENTED)?;
             let once = || {
-                let found = crate::files::find_to_open(&self.drives, &path, how, true)?;
+                let found = crate::files::find_to_open(&self.drives, asked, how, false)?;
                 crate::files::open_existing(&found, how, false, delete_on_close)
             };
             crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND).map(drop)
         };
-        delete().err().unwrap_or(Status::SUCCESS)
+        match delete() {
+            Ok(()) => Status::SUCCESS,
+            // 转着圈的：打开答 C0000280，这里答没有（同上，`*_delete_loop`）
+            Err(Status::REPARSE_POINT_NOT_RESOLVED) => Status::OBJECT_NAME_NOT_FOUND,
+            Err(status) => status,
+        }
     }
 
     /// 文档「NtCreateFile」的 11 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、初始大小、属性、共享方式、
@@ -3271,23 +3294,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let options = a.get(8) as u32;
             let how = file::create_options(a.get(1) as u32, a.get(6) as u32, options, a.get(7) as u32)?;
             let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-            let locate = if itself { crate::files::locate_itself } else { crate::files::locate };
             let name = self.name_of_a_file(a.get(2))?;
-            let (file, information) = match self.target_named(&name)? {
-                // NUL 设备只当它总在：除了打开的几种都没问过
-                base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
-                // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
-                base_nt::dos::Target::Console(named) => (self.open_console(named, how.open)?, file::FILE_CREATED),
-                base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
-                base_nt::dos::Target::Network => (crate::files::open_network(how.open)?, file::FILE_OPENED),
-                // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
-                base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
-                base_nt::dos::Target::PipeRoot => (crate::files::open_pipe_root(how.open)?, file::FILE_OPENED),
-                base_nt::dos::Target::File(path) => {
+            let (file, information) = match name.asked() {
+                None => self.open_device(&name, how.open)?,
+                Some(asked) => {
                     // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
                     // （两条线程同时「没有就建」，后到的那条要开到先到的建的）
                     let mut unsettled = Status::OBJECT_NAME_NOT_FOUND;
-                    let once = || match locate(&self.drives, &path)? {
+                    let once = || match crate::files::locate_to_open(&self.drives, asked, how.open, itself)? {
                         Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
                             (Action::Open { empty }, information) => {
                                 let file = crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?;
@@ -3295,13 +3309,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                             }
                             (Action::Make, _) => unreachable!("有的不会再建"),
                         },
-                        Place::Missing { folder, name, read_only, dangling, direct } => {
+                        Place::Missing { folder, name, read_only, dangling, direct, within } => {
                             if dangling {
                                 file::dangling(how.open.want, how.disposition)?;
                             }
                             let (_, information) = file::decide(how.disposition, None)?;
                             let (open, attributes) = (how.open, a.get(5) as u32);
-                            let folder = (folder.as_path(), direct);
+                            let folder = crate::files::Inside { folder: &folder, direct, within: within.as_ref() };
                             match crate::files::make(folder, &name, read_only, open, how.delete_on_close, attributes) {
                                 Err(Status::OBJECT_NAME_COLLISION) => {
                                     unsettled = Status::OBJECT_NAME_COLLISION;
@@ -3396,20 +3410,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （文档「GetFileAttributesW」的 Symbolic link behavior；真 Windows Server 2025）
     fn attributes_by_name(&self, a: &Arguments, answer: impl Fn(&crate::files::Found) -> Vec<u8>) -> Status {
         let query = || {
-            let found = match self.target_named(&self.name_of_a_file(a.get(0))?)? {
-                // NUL 设备不答这个（/nul）
-                base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
-                // 管道、控制台、网络的两个设备答什么还没问过
-                base_nt::dos::Target::Pipe(_)
-                | base_nt::dos::Target::Console(_)
-                | base_nt::dos::Target::PipeRoot
-                | base_nt::dos::Target::Socket
-                | base_nt::dos::Target::Network => return Err(Status::NOT_IMPLEMENTED),
-                base_nt::dos::Target::File(path) => match crate::files::find_itself(&self.drives, &path) {
+            let name = self.name_of_a_file(a.get(0))?;
+            let found = match (name.asked(), &name.of) {
+                (Some(asked), _) => match crate::files::find_itself(&self.drives, asked) {
                     // 中间转着圈的，打开答 C0000280，这两个调用答 C0000034（真 Windows Server 2025）
                     Err(Status::REPARSE_POINT_NOT_RESOLVED) => return Err(Status::OBJECT_NAME_NOT_FOUND),
                     found => found?,
                 },
+                // NUL 设备不答这个（/nul）
+                (None, Named::Whole(base_nt::dos::Target::Nul)) => return Err(Status::INVALID_INFO_CLASS),
+                // 管道、控制台、网络的两个设备答什么还没问过
+                _ => return Err(Status::NOT_IMPLEMENTED),
             };
             // 放在哪是空的：C0000005（/null_buffer）
             if !self.memory.write(a.get(1), &answer(&found)) {
@@ -10593,13 +10604,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return crate::files::beside(&self.drives, opened, &name);
         }
+        self.target_below(to).map(|(place, _)| place)
+    }
+
+    /// 改名、建链接的目标，写了文件夹的，和它的最后一段。照句柄写的，句柄开的是文件的、名字是空的答 C000000D
+    /// （真 Windows Server 2025，`linkroot.c` 的 `file_rename_into`、`file_link_into`）
+    fn target_below(&self, to: &file::Rename) -> Result<(crate::files::Place, Vec<u16>), Status> {
         let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
-        let name = self.rooted(name)?;
-        let path = match base_nt::dos::parse(&name)? {
-            base_nt::dos::Target::File(path) => path,
-            _ => return Err(Status::ACCESS_DENIED),
+        let name = self.file_named(name)?;
+        let parts = match &name.of {
+            Named::Below(below) if below.parts.is_empty() || !below.root.is_folder() => {
+                return Err(Status::INVALID_PARAMETER)
+            }
+            Named::Below(below) => &below.parts,
+            Named::Whole(base_nt::dos::Target::File(path)) => &path.parts,
+            Named::Whole(_) => return Err(Status::ACCESS_DENIED),
         };
-        crate::files::locate_target(&self.drives, &path)
+        let asked = name.asked().ok_or(Status::ACCESS_DENIED)?;
+        Ok((crate::files::locate_target(&self.drives, asked)?, parts.last().cloned().unwrap_or_default()))
     }
 
     /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]），
@@ -10616,14 +10638,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
                 return Ok((crate::files::beside(&self.drives, &opened, &name)?, to.name.clone()));
             }
-            let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
-            let name = self.rooted(name)?;
-            let path = match base_nt::dos::parse(&name)? {
-                base_nt::dos::Target::File(path) => path,
-                _ => return Err(Status::ACCESS_DENIED),
-            };
-            let last = path.parts.last().cloned().unwrap_or_default();
-            crate::files::locate_target(&self.drives, &path).map(|place| (place, last))
+            self.target_below(&to)
         };
         let done = match find() {
             Err(status) if status != Status::DELETE_PENDING && status != Status::OBJECT_NAME_COLLISION => {
@@ -10635,6 +10650,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok((place, last)) => crate::files::rename(&self.drives, &opened, place, &last, how),
         };
         self.end(call, done)
+    }
+}
+
+/// OBJECT_ATTRIBUTES 说的文件（[`Calls::file_named`]）
+struct FileName {
+    of: Named,
+    flags: u32,
+}
+
+enum Named {
+    /// 从根写起的
+    Whole(base_nt::dos::Target),
+    /// 照开着的写的
+    Below(crate::files::Below),
+}
+
+impl FileName {
+    /// 是盘上的文件、文件夹；设备、管道的 None
+    fn asked(&self) -> Option<crate::files::Asked<'_>> {
+        let from = match &self.of {
+            Named::Whole(base_nt::dos::Target::File(path)) => crate::files::From::Drive(path),
+            Named::Whole(_) => return None,
+            Named::Below(below) => crate::files::From::Open(below),
+        };
+        Some(crate::files::Asked { from, dont_reparse: self.flags & base_nt::names::OBJ_DONT_REPARSE != 0 })
     }
 }
 
