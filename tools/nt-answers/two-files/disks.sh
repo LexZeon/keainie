@@ -53,7 +53,7 @@ for kind in "APFS:apfs" "HFS+:hfs" "ExFAT:exfat" "MS-DOS FAT32:fat32"; do
         kill -9 "$victim"
         wait "$victim" 2> /dev/null
         check "$folder" "kill -9 第 $turn 回"
-        left=$((left + $(ls -A "$folder" | grep -c '^\.keainie-')))
+        left=$((left + $(find "$folder" -maxdepth 1 -name '.keainie-*' | wc -l)))
     done
     echo "  kill -9 $kills 回，夹里留下的临时名 $left 个"
 
