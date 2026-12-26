@@ -14,6 +14,7 @@
  * - runas <文件>：用管理员开一个 save <文件>，自己走；
  * - token <文件>：用管理员再开一个自己，由它经 CreateProcessWithTokenW 开 save <文件>（借来的 advapi32 给这一种另放一种记号），都走。
  * 最后再加一个 hidden：窗口不显示。再加一个 two：另一条线程也有一扇窗口，问它时答应，一秒后关掉窗口、线程正常结束。
+ * 最后加 gives 的，一按键就把前台给最后加了 taken 的那个程序。
  * 不带「用管理员」的先打一行 ready；save 窗口开好了还建一个 <文件>.ready，管理员开的那些标准输出不接在这边。库：-ladvapi32 -lshell32 */
 #include <windows.h>
 #include <shellapi.h>
@@ -24,7 +25,7 @@ static const char *file;
 static HANDLE helper;
 /* slow：花几秒写文件；when：在哪条消息里写，0 是离开消息循环以后；hides：写以前先把窗口藏起来；
    pumps：写着的时候还取消息 */
-static int slow, hides, pumps;
+static int slow, hides, pumps, gives;
 static UINT when = WM_ENDSESSION;
 static char seen[200], answer[MAX_PATH];
 /* 替用户点：框开着、有人写了答案，才点 */
@@ -88,6 +89,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if ((f = fopen(file, "w"))) { fprintf(f, "%shelper=%d\n", seen, WaitForSingleObject(helper, 0) == WAIT_TIMEOUT); fclose(f); }
         return 0;
     }
+    if (m == WM_KEYDOWN && gives) SetForegroundWindow(FindWindowA("leave", "taken"));
     if (m == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcA(h, m, w, l);
 }
@@ -111,7 +113,7 @@ int main(int argc, char **argv)
     WNDCLASSA c; MSG m; STARTUPINFOA si; PROCESS_INFORMATION pi; char me[MAX_PATH], line[600];
     int hidden, two;
     if (argc < 2) return 2;
-    hidden = !strcmp(argv[argc - 1], "hidden"); two = !strcmp(argv[argc - 1], "two");
+    hidden = !strcmp(argv[argc - 1], "hidden"); two = !strcmp(argv[argc - 1], "two"); gives = !strcmp(argv[argc - 1], "gives");
     if (!strcmp(argv[1], "quiet")) { printf("ready\n"); fflush(stdout); Sleep(INFINITE); return 1; }
     if (argc > 2 && !strcmp(argv[1], "ask")) { file = argv[2]; snprintf(answer, sizeof answer, "%s.answer", file); CreateThread(NULL, 0, hand, NULL, 0, NULL); }
     else if (argc > 2 && (!strcmp(argv[1], "slow") || !strcmp(argv[1], "busy"))) { file = argv[2]; slow = 8; pumps = *argv[1] == 'b'; }
@@ -126,7 +128,7 @@ int main(int argc, char **argv)
         helper = pi.hProcess;
     }
     memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleA(NULL); c.lpszClassName = "leave"; RegisterClassA(&c);
-    CreateWindowA("leave", "leave", WS_OVERLAPPEDWINDOW | (hidden ? 0 : WS_VISIBLE), 0, 0, 200, 100, NULL, NULL, c.hInstance, NULL);
+    CreateWindowA("leave", strcmp(argv[argc - 1], "taken") ? "leave" : "taken", WS_OVERLAPPEDWINDOW | (hidden ? 0 : WS_VISIBLE), 0, 0, 200, 100, NULL, NULL, c.hInstance, NULL);
     if (two) { HANDLE opened = CreateEventA(NULL, FALSE, FALSE, NULL); CreateThread(NULL, 0, second, opened, 0, NULL); WaitForSingleObject(opened, INFINITE); }
     printf("ready\n"); fflush(stdout);
     if (file) { FILE *f; snprintf(line, sizeof line, "%s.ready", file); if ((f = fopen(line, "w"))) fclose(f); }

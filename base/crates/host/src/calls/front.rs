@@ -18,13 +18,16 @@ use std::sync::PoisonError;
 
 /// 给那边的线程放一件换前台的事：不是真有的系统调用，程序按号叫不到
 pub(crate) const NAME: &str = "KeainieFrontEvent";
-/// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程，[`STAYS`] 的只有窗口；[`TYPED`] 的是消息、wParam、lParam、哪个键
+/// 哪一件：[`COMES`]、[`GOES`] 的后面是那边的窗口、另一条线程，[`STAYS`] 的只有窗口；[`TYPED`] 的是消息、wParam、lParam、哪个键，
+/// [`TOUCHED`] 的没有
 pub(super) const SHAPE: &[Kind] = &[Kind::Value; 5];
 const GOES: u64 = 0;
 const COMES: u64 = 1;
 const TYPED: u64 = 2;
 /// 要换给那边的窗口没换成：在它自己的线程里激活，前台不动
 const STAYS: u64 = 3;
+/// 用户按了一下键，马上交过来：停环境时答应过的要重新问（ADR 0320）
+const TOUCHED: u64 = 4;
 
 fn parcel(values: [u64; 5]) -> Parcel {
     Parcel { arguments: values.map(Argument::Value).to_vec(), ..Parcel::default() }
@@ -144,6 +147,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 用户在这边的 Mac 窗口里按了一下键，前台刚换到别的进程、Mac 还没跟上：键要交到那边去，动过的也是那个程序
+    pub(super) fn touched_abroad(&self) {
+        let Some(elsewhere) = self.elsewhere.get() else { return };
+        if let Some((_, _, Some(process))) = self.front_window() {
+            let _ = elsewhere.tell(process, NAME, &parcel([TOUCHED, 0, 0, 0, 0]));
+        }
+    }
+
     /// [`NAME`]：别的进程换了前台，和这边的一个窗口有关；或者在那边按了键，前台在这边
     pub(super) fn front_event(&self, a: &Arguments) -> Status {
         if !abroad::is_for_another() {
@@ -151,6 +162,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         if a.get(0) == TYPED {
             self.key_typed(a.get(1) as u32, a.get(2), a.get(3), a.get(4) as u8);
+            return Status(1);
+        }
+        if a.get(0) == TOUCHED {
+            self.touched.store(counter(), Ordering::Release);
             return Status(1);
         }
         let (comes, hwnd, other) = (a.get(0) == COMES, a.get(1) as u32, a.get(2));

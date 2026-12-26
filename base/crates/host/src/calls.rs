@@ -5021,6 +5021,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use crate::mac_input::MacInput;
         if input.is_a_new_press(&self.desk().held()) {
             self.touched.store(counter(), Ordering::Release);
+            if matches!(input, MacInput::Key { .. } | MacInput::Unit { .. }) {
+                self.touched_abroad();
+            }
         }
         match input {
             MacInput::Active { held } => {
