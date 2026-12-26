@@ -473,11 +473,13 @@ impl Watcher {
         !self.doubts.is_empty()
     }
 
-    /// 过一会儿来收拾一次。一批在哪里断开、去看的时候又过了几下都不一定，照先后猜的会猜错；一个名字最后一次说到时看见的
-    /// 总是对的，所以上回就说不准、到现在还没有下文的，照看见的补上
-    pub fn tidy(&mut self) {
+    /// 过一会儿来收拾一次。一批在哪里断开、去看的时候又过了几下都不一定，照先后猜的会猜错：上回就说不准、到现在还没有下文的，
+    /// 用 `look` 再看一眼现在什么样，照看见的补上。不照说到时看见的：上面的文件夹动了，Mac 不单说里头的，
+    /// 那时正好搬走、现在又回来了的，看见的早就不对了
+    pub fn tidy(&mut self, look: impl Fn(&[u16]) -> Option<Now>) {
         let late = |_: &Vec<u16>, (_, waited): &mut (Happened, bool)| std::mem::replace(waited, true);
         let mut late: Vec<Happened> = self.doubts.extract_if(late).map(|(_, (one, _))| one).collect();
+        late.iter_mut().for_each(|one| one.now = look(&one.name));
         late.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let names: HashSet<&[u16]> = late.iter().map(|one| &one.name[..]).collect();
         // 等不到新名字的：来过、走了都说。名字上已经是别的文件的，换人的时候说过
@@ -488,17 +490,14 @@ impl Watcher {
             }
         }
         for one in &late {
-            let off = self.is_off(one);
-            match one.now.filter(|_| off) {
-                Some(now) => {
-                    let known = self.here(one, now, None);
+            let before = self.known.remove(&one.name);
+            match one.now {
+                Some(now) if before.is_some() || self.known_gone(&one.name) => {
+                    let known = self.here(one, now, before.filter(|before| !before.unsure));
                     self.remember(&one.name, known);
                 }
-                None if off => {
-                    let before = self.known.remove(&one.name);
-                    self.gone(one, before);
-                }
-                None => {}
+                None if before.is_some() => self.gone(one, before),
+                _ => {}
             }
         }
     }
@@ -1004,9 +1003,9 @@ mod tests {
         assert_eq!(read(&mut watcher), ["4:s\\b", "5:s\\c", "4:s\\c", "5:s\\d"], "又说一遍的不算");
         assert!(!watcher.has_doubts());
         watcher.saw(&[around("s\\d", 7)]);
-        watcher.tidy();
+        watcher.tidy(|_| None);
         assert_eq!(read(&mut watcher), Vec::<String>::new());
-        watcher.tidy();
+        watcher.tidy(|_| None);
         assert_eq!(read(&mut watcher), ["2:s\\d"]);
     }
 
@@ -1263,6 +1262,49 @@ mod tests {
         );
     }
 
+    fn folder(one: Happened) -> Happened {
+        Happened { folder: true, ..one }
+    }
+    /// 盘上什么样，照名字找
+    fn on(disk: Vec<(&str, Now)>) -> impl Fn(&[u16]) -> Option<Now> {
+        let units = |name: &str| name.encode_utf16().collect::<Vec<_>>();
+        let disk: HashMap<Vec<u16>, Now> = disk.into_iter().map(|(name, now)| (units(name), now)).collect();
+        move |name| disk.get(name).copied()
+    }
+
+    /// 真 Windows Server 2025（文件夹里刚写过一笔就搬走、又搬回，六回都没有一条说文件没了）：说写过的那件，去看的时候文件夹
+    /// 正不在；以后文件夹回来了，不报
+    #[test]
+    fn a_folder_away_for_a_moment_loses_nothing() {
+        let start = || {
+            let mut watcher = Watcher::new(ALL, true, START, 4096);
+            watcher.has([(event("s", None).name, 3, true)]);
+            watcher
+        };
+        let wrote = Happened { written: true, file: Some(10), ..event("s\\f", None) };
+        let go = |from, to| [folder(left(from, 3)), folder(came(to, 3))];
+        let there = |name| on(vec![(name, now(10, 5, 900, 1001))]);
+        // 说走了、说回来了各一批；一件没说
+        let apart = vec![go("s", "t").to_vec(), go("t", "s").to_vec()];
+        for (moves, told) in [(apart, 4), (vec![], 0)] {
+            let mut watcher = start();
+            watcher.saw(std::slice::from_ref(&wrote));
+            moves.iter().for_each(|batch| watcher.saw(batch));
+            assert_eq!(read(&mut watcher).len(), told);
+            (0..3).for_each(|_| watcher.tidy(there("s\\f")));
+            assert_eq!(read(&mut watcher), ["3:s\\f"]);
+        }
+        // 反过来：看的时候在，收拾的时候不在了，不说它来了
+        for (disk, want) in [(vec![], vec![]), (vec![("s\\f", now(11, 5, 900, 1001))], vec!["1:s\\f"])] {
+            let mut watcher = start();
+            let there = Some(now(11, 5, 900, 1001));
+            watcher.saw(&[Happened { removed: true, now: there, ..left("s\\f", 10) }]);
+            assert_eq!(read(&mut watcher), ["2:s\\f"]);
+            (0..3).for_each(|_| watcher.tidy(on(disk.clone())));
+            assert_eq!(read(&mut watcher), want);
+        }
+    }
+
     #[test]
     fn only_what_was_asked_for() {
         let folder = |filter| {
@@ -1499,13 +1541,13 @@ mod tests {
             }
             watcher.saw(&all);
             if roll(6) == 0 {
-                watcher.tidy();
+                watcher.tidy(|name| after[look].get(&String::from_utf16_lossy(name)).copied());
                 log.push("    收拾".into());
             }
             hear(&mut watcher, &mut told, &mut log);
         }
         for _ in 0..3 {
-            watcher.tidy();
+            watcher.tidy(|name| disk.get(&String::from_utf16_lossy(name)).copied());
             hear(&mut watcher, &mut told, &mut log);
         }
         (told.into_iter().collect(), disk.into_keys().collect(), log)
