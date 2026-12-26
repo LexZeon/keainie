@@ -1494,11 +1494,20 @@ fn ignores_case(folder: &std::path::Path) -> bool {
 
 /// 两个名字是不是同一个：不分大小写
 pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     a.to_uppercase() == b.to_uppercase()
 }
 
 /// 同上，名字是 UTF-16；不成对的 UTF-16 只和一模一样的算同一个
 fn same_part(a: &[u16], b: &[u16]) -> bool {
+    // 按名字找一个文件，每个挂上的文件夹都要比两回：平常的名字直接比，不先换成字符串
+    let plain = |part: &[u16]| part.iter().all(|unit| *unit < 0x80);
+    if plain(a) && plain(b) {
+        let upper = |unit: &u16| (*unit as u8).to_ascii_uppercase();
+        return a.iter().map(upper).eq(b.iter().map(upper));
+    }
     match (String::from_utf16(a), String::from_utf16(b)) {
         (Ok(a), Ok(b)) => same_name(&a, &b),
         _ => a == b,
@@ -6093,6 +6102,16 @@ mod tests {
         assert!(same_name("W-1.TXT", "w-1.txt"));
         assert!(same_name("Ärger", "ärger"));
         assert!(!same_name("w-1.txt", "w-1.txt."));
+        // 走近路的和一个个换成大写再比的一样
+        let names =
+            ["", "a", "A", "[", "{", "@", "`", "a.b", "A.B", "ab", "ss", "SS", "ß", "s", "ſ", "k", "K", "é", "É"];
+        for (a, b) in names.iter().flat_map(|a| names.iter().map(move |b| (*a, *b))) {
+            let want = a.to_uppercase() == b.to_uppercase();
+            let wide = |name: &str| name.encode_utf16().collect::<Vec<u16>>();
+            assert_eq!((same_name(a, b), same_part(&wide(a), &wide(b))), (want, want), "{a:?} {b:?}");
+        }
+        // 不成对的 UTF-16 只和一模一样的算同一个
+        assert!(same_part(&[0xd800, 0x61], &[0xd800, 0x61]) && !same_part(&[0xd800, 0x61], &[0xd800, 0x41]));
         assert_eq!(crate::winmeta::file_time((0, 0)), 116_444_736_000_000_000, "1970 年 1 月 1 日（文档「FILETIME」）");
     }
 }
