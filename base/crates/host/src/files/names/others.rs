@@ -642,7 +642,7 @@ fn open_again(file: (u64, u64), name: &Name) -> Option<std::fs::File> {
         Live::of(there.as_raw_fd(), true).is_some_and(|live| live.file == file).then_some(there)
     };
     let moved = || {
-        let folder = std::fs::File::open(name.path.parent()?).ok()?;
+        let folder = nolinks::open_itself(name.path.parent()?).ok()?;
         open(&path_by_id(folder.as_raw_fd(), file.1).ok()?)
     };
     open(&name.path).or_else(moved)

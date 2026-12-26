@@ -1017,21 +1017,30 @@ impl Found {
             let metadata = if itself { Metadata::of_itself(&path) } else { Metadata::of(&path) }?;
             return Ok(Found::of(path, metadata, false));
         }
-        let ends_in_a_link = match Metadata::direct(&path) {
-            Ok(own) if itself || !own.is_symlink() => return Ok(Found::of(path, own, true)),
-            Ok(_) => true,
-            Err(e) if e.raw_os_error() == Some(libc::ELOOP) => false,
-            Err(e) => return Err(e),
-        };
-        let real = match (itself, path.parent(), path.file_name()) {
-            (true, Some(folder), Some(name)) => nolinks::real_path(folder).map(|folder| folder.join(name)),
-            _ => nolinks::real_path(&path),
-        };
+        let looped = |e: &io::Error| e.raw_os_error() == Some(libc::ELOOP);
         // 那头没有的、转着圈的：错误码照旧
-        let real = real.ok_or_else(|| Metadata::of(&path).err().unwrap_or_else(|| io::ErrorKind::NotFound.into()))?;
-        let own = Metadata::direct(&real)?;
-        let through = ends_in_a_link.then_some(path);
-        Ok(Found { through, ..Found::of(real, own, false) })
+        let lost = |at: &std::path::Path| Metadata::of(at).err().unwrap_or_else(|| io::ErrorKind::NotFound.into());
+        // 上层的链接解开了没有。解开了还有的，是刚给人换的，再来
+        let (mut at, mut direct) = (path.clone(), true);
+        for _ in 0..8 {
+            match Metadata::direct(&at) {
+                Ok(own) if itself || !own.is_symlink() => return Ok(Found::of(at, own, direct)),
+                Ok(_) => {
+                    let real = real_path(&at).ok_or_else(|| lost(&at))?;
+                    match Metadata::direct(&real) {
+                        Ok(own) => return Ok(Found { through: Some(at), ..Found::of(real, own, false) }),
+                        Err(e) if looped(&e) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(e) if looped(&e) => {
+                    let above = path.parent().and_then(real_path).zip(path.file_name());
+                    (at, direct) = (above.map(|(above, name)| above.join(name)).ok_or_else(|| lost(&path))?, false);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(lost(&path))
     }
 }
 
@@ -1178,7 +1187,7 @@ fn locate_last(drives: &Drives, path: &base_nt::dos::FilePath, last: Last) -> Re
     if let Ok(Place::Found(found)) = &place {
         let link = if found.symlink { Some(&found.path) } else { found.through.as_ref() };
         if let Some(link) = link.filter(|link| moves::is_holding(link)) {
-            moves::settle_holding(link);
+            moves::settle_holding(link, found.direct);
             place = locate_as_it_is(drives, path, last);
         }
     }
@@ -1545,7 +1554,7 @@ pub fn open_existing(
     // 就这么用下去，改的那个要是断在了半路上，照新名字清空的就是原文件
     let given = found.through.as_ref().unwrap_or(&found.path);
     if !entry.steady && moves::is_holding(given) {
-        moves::settle_holding(given);
+        moves::settle_holding(given, found.direct);
         return Ok(None);
     }
     // 共享方式合得来才清空：不让开的时候文件不动（NtCreateFile/share_read_then_overwrite、/share_read_then_supersede，ADR 0245）
@@ -1556,7 +1565,7 @@ pub fn open_existing(
     }
     if empty && found.symlink {
         // 旧的那笔账先销，再关旧的 fd
-        let link = nolinks::settled(&found.path);
+        let link = if found.direct { found.path.clone() } else { nolinks::settled(&found.path) };
         let Some(new) = empty_instead_of(&link, found.metadata.file())? else { return Ok(None) };
         entry = enter_as_it_is(&new, Through::Made { path: link, direct: true }, deletes).map_err(mac_error)?;
         fd = new;
@@ -2399,7 +2408,8 @@ impl MacFile {
         }
         if keep(&[b'.'.into(); 2]) {
             let folder = self.mac_path()?.parent().ok_or(Status::UNSUCCESSFUL)?.to_path_buf();
-            let folder = Found::at(folder, false, false).map_err(mac_error)?;
+            let own = Metadata::direct(&folder).map_err(mac_error)?;
+            let folder = Found::of(folder, own, true);
             entries.push(one("..", basic_information(&folder), folder.metadata.ino()));
         }
         Ok(entries)
@@ -2966,7 +2976,7 @@ impl Storage for MacFile {
                     stat = there.unwrap_or(stat);
                 } else if let Some(path) = here().map(|here| here.join(bytes)).filter(|path| moves::is_holding(path)) {
                     // 正在改过去的新名字：原来的名字还在，列那一个就行
-                    moves::settle_holding(&path);
+                    moves::settle_holding(&path, true);
                     continue;
                 } else {
                     symlink = Some(Points::to(there.is_some_and(|there| is(&there, libc::S_IFDIR))));
@@ -5139,6 +5149,188 @@ mod tests {
             let file = find_itself(&drives, &dos(&format!(r"D:\{name}"))).unwrap();
             let how = base_nt::file::Open {
                 access: 0x1_0000,
+    /// 一边照平常存盘、改名、建硬链接、删、设属性，一边有人把路上的文件夹和指到盘外的链接对调：外面同名的文件一个不少、
+    /// 一个字不变、没有多出名字、没给打上记号；里面的，成了的就是新的那份，没成的还是原来那份
+    #[test]
+    fn nothing_outside_is_touched_while_the_way_there_changes() {
+        use base_nt::file::{Dispose, SetBasic, Want, LINK_FLAGS};
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const WORKERS: usize = 4;
+        const ALL: u32 = 0x1F_01FF;
+        let (root, drives) = given("saving");
+        let (game, secret) = (root.join("game"), root.join("secret"));
+        std::fs::create_dir(game.join("keep")).unwrap();
+        std::os::unix::fs::symlink(&secret, game.join("away")).unwrap();
+        let ours = |i: usize, n: u32| format!("own {i} {n}");
+        for i in 0..WORKERS {
+            std::fs::write(game.join(format!("in/doc{i}")), ours(i, 0)).unwrap();
+            for name in ["doc", "new", "one", "gone"] {
+                std::fs::write(secret.join(format!("{name}{i}")), format!("outside {name}{i}")).unwrap();
+            }
+        }
+        let outside = || {
+            let mut all: Vec<_> = std::fs::read_dir(&secret).unwrap().flatten().collect();
+            all.sort_by_key(std::fs::DirEntry::file_name);
+            let one = |e: std::fs::DirEntry| {
+                let m = e.metadata().unwrap();
+                (e.file_name(), std::fs::read_to_string(e.path()).unwrap(), m.ino(), m.nlink(), m.mode())
+            };
+            all.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let before = outside();
+        let how = |want| base_nt::file::Open { access: ALL, keeps_position: true, want, share: 7, mode: 0x20 };
+        let open = |at: &str| {
+            let once = || open_existing(&find_itself(&drives, &dos(at))?, how(Want::File), false, false);
+            until_settled(once).ok().flatten()
+        };
+        // 建好、写上，路不通的再来
+        let made = |at: &str, text: &str| loop {
+            let Ok(Place::Missing { folder, name, direct, .. }) = locate(&drives, &dos(at)) else {
+                if let Some(old) = open(at) {
+                    let _ = old.storage().dispose(DELETE);
+                }
+                continue;
+            };
+            let Ok(file) = make((&folder, direct), &name, false, how(Want::File), false, 0x80) else { continue };
+            // 安全：text 这么长，fd 是打开的
+            let wrote = unsafe { libc::write(file.storage().raw(), text.as_ptr().cast(), text.len()) };
+            assert_eq!(usize::try_from(wrote), Ok(text.len()));
+            break file;
+        };
+        let flags = |flags| LinkHow::from_flags(flags, LINK_FLAGS);
+        let last = |at: &str| at.rsplit('\\').next().unwrap().encode_utf16().collect::<Vec<u16>>();
+        let moved = |file: &File<MacFile>, to: &str, how: u32| {
+            locate_target(&drives, &dos(to)).and_then(|place| rename(&drives, file, place, &last(to), flags(how)))
+        };
+        let over = AtomicBool::new(false);
+        let work = |i: usize| {
+            let (mut n, mut kept, mut saved, mut done) = (0, 0, Vec::new(), [0u32; 5]);
+            while !over.load(Ordering::Relaxed) {
+                n += 1;
+                // 存盘：写在旁边，再盖过去
+                let new = made(&format!(r"D:\in\new{i}"), &ours(i, n));
+                match moved(&new, &format!(r"D:\in\doc{i}"), 1) {
+                    Ok(()) => (kept, done[0]) = (n, done[0] + 1),
+                    Err(_) => new.storage().dispose(DELETE).unwrap_or(()),
+                }
+                drop(new);
+                // 搬到路没动过的文件夹里
+                let one = made(&format!(r"D:\in\one{i}"), &ours(i, n));
+                let keep = format!(r"D:\keep\{i}-{n}");
+                if moved(&one, &keep, 0).is_ok() {
+                    saved.push((format!("{i}-{n}"), n));
+                    done[1] += 1;
+                }
+                drop(one);
+                let Some(doc) = open(&format!(r"D:\in\doc{i}")) else { continue };
+                let hidden = SetBasic { attributes: Some(2), ..SetBasic::default() };
+                done[2] += u32::from(doc.storage().set_basic(hidden).is_ok());
+                // 多一个名字
+                let to = locate_target(&drives, &dos(&format!(r"D:\keep\link{i}-{n}")));
+                if to.and_then(|to| super::link(&doc, to, flags(0))).is_ok() {
+                    saved.push((format!("link{i}-{n}"), kept));
+                    done[3] += 1;
+                }
+                drop(doc);
+                // 建了就删
+                let gone = made(&format!(r"D:\in\gone{i}"), "gone");
+                let how = Dispose { posix: n % 2 == 0, ..DELETE };
+                done[4] += u32::from(gone.storage().dispose(how).is_ok());
+            }
+            (kept, saved, done)
+        };
+        let ends = std::thread::scope(|scope| {
+            let (a, b) = (nolinks::c_path(&game.join("in")).unwrap(), nolinks::c_path(&game.join("away")).unwrap());
+            let swap = || unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
+            let workers: Vec<_> = (0..WORKERS).map(|i| scope.spawn(move || work(i))).collect();
+            let began = std::time::Instant::now();
+            let mut wait = 1u64;
+            while began.elapsed().as_secs() < 3 {
+                for most in [600, 150] {
+                    wait = wait.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    std::thread::sleep(std::time::Duration::from_micros((wait >> 33) % most));
+                    assert_eq!(swap(), 0);
+                }
+            }
+            over.store(true, Ordering::Relaxed);
+            workers.into_iter().map(|worker| worker.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(outside(), before);
+        let secret = nolinks::c_path(&secret).unwrap();
+        let mark = crate::winmeta::CHILDREN.as_ptr();
+        // 安全：两个都以 0 结尾，只问有没有
+        let marked = unsafe { libc::getxattr(secret.as_ptr(), mark, std::ptr::null_mut(), 0, 0, 0) };
+        assert!(marked < 0, "外面的文件夹给打上了记号");
+        for (i, (kept, saved, done)) in ends.into_iter().enumerate() {
+            assert!(done.iter().all(|&times| times > 0), "{i} {done:?}");
+            assert_eq!(std::fs::read_to_string(game.join(format!("in/doc{i}"))).unwrap(), ours(i, kept), "{done:?}");
+            for (name, n) in saved {
+                assert_eq!(std::fs::read_to_string(game.join("keep").join(&name)).unwrap(), ours(i, n), "{name}");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 文件有几个名字，经链接开到其中一个的，记的就是那一个：系统一次问来的说不准是哪个
+    /// （`man 2 getattrlist` 的 ATTR_CMN_FULLPATH），记错了删、改名动的就是另一个
+    #[test]
+    fn a_link_to_one_of_several_names_leads_to_that_one() {
+        let (root, drives) = given("several");
+        let game = root.join("game");
+        for folder in ["a-first", "z-last"] {
+            std::fs::create_dir(game.join(folder)).unwrap();
+        }
+        std::os::unix::fs::symlink("in", game.join("near")).unwrap();
+        for (i, other) in ["a-first/b.txt", "z-last/b.txt", "in/b.txt"].into_iter().enumerate() {
+            let at = game.join("in/a.txt");
+            std::fs::hard_link(&at, game.join(other)).unwrap();
+            std::os::unix::fs::symlink("near/a.txt", game.join(format!("link{i}"))).unwrap();
+            for path in [r"D:\near\a.txt".to_string(), format!(r"D:\link{i}")] {
+                // 刚用过的是另一个名字
+                std::fs::read(game.join(other)).unwrap();
+                let found = find(&drives, &dos(&path)).unwrap();
+                assert_eq!(found.path, at, "{path} {other}");
+                let how = base_nt::file::Open {
+                    access: 0x1F_01FF,
+                    keeps_position: true,
+                    want: base_nt::file::Want::File,
+                    share: 7,
+                    mode: 0x20,
+                };
+                let file = open_found(&found, how).unwrap();
+                std::fs::read(game.join(other)).unwrap();
+                file.storage().dispose(DELETE).unwrap();
+                drop(file);
+                assert!(!at.exists() && game.join(other).exists(), "{path} {other}");
+                std::fs::hard_link(game.join(other), &at).unwrap();
+            }
+            std::fs::remove_file(game.join(other)).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 占着新名字的链接（exFAT、FAT32 上改名的半路）在盘符是环境给的时候也认得：不会当成那头的文件，把原来的清空、删掉
+    #[test]
+    fn a_held_name_is_not_the_file_it_points_at() {
+        let (root, drives) = given("held");
+        let game = root.join("game");
+        std::os::unix::fs::symlink("in", game.join("near")).unwrap();
+        for path in [r"D:\in\b.txt", r"D:\near\b.txt"] {
+            let held = game.join("in/b.txt");
+            std::os::unix::fs::symlink(moves::held_link("a.txt"), &held).unwrap();
+            assert!(moves::is_holding(&held));
+            // 没人在改了还占着的：收掉，当没有
+            match locate(&drives, &dos(path)) {
+                Ok(Place::Missing { folder, name, .. }) => assert_eq!(folder.join(name), held, "{path}"),
+                other => panic!("{path} {other:?}"),
+            }
+            assert!(held.symlink_metadata().is_err(), "{path}");
+            assert_eq!(std::fs::read(game.join("in/a.txt")).unwrap(), b"inside");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
                 keeps_position: true,
                 want: base_nt::file::Want::Either,
                 share: 7,

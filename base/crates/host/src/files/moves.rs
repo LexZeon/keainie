@@ -290,7 +290,7 @@ pub(crate) fn spelled(path: &Path) -> Option<std::ffi::OsString> {
         list.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
         list.commonattr = libc::ATTR_CMN_NAME;
         let (at, size) = (answer.as_mut_ptr().cast(), answer.len());
-        libc::getattrlist(c.as_ptr(), (&raw mut list).cast(), at, size, libc::FSOPT_NOFOLLOW)
+        libc::getattrlist(c.as_ptr(), (&raw mut list).cast(), at, size, libc::FSOPT_NOFOLLOW_ANY)
     };
     let from = 4 + i32::from_ne_bytes([answer[4], answer[5], answer[6], answer[7]]) as usize;
     let name = answer.get(from..).unwrap_or_default().split(|&byte| byte == 0).next().unwrap_or_default();
@@ -492,14 +492,20 @@ pub(crate) fn is_holding(path: &Path) -> bool {
     std::fs::read_link(path).is_ok_and(|to| holds_a_name(&to))
 }
 
+/// 占着新名字的链接里写什么，指着同一个文件夹里的 `name`
+#[cfg(test)]
+pub(super) fn held_link(name: &str) -> String {
+    format!("{HOLDING}{name}")
+}
+
 fn holds_a_name(link: &Path) -> bool {
     link.as_os_str().as_bytes().starts_with(HOLDING.as_bytes())
 }
 
 /// `path` 给占着（[`is_holding`]）：等改的那个改完；没人在改了还占着的，是断在了半路上，收掉。原文件一直在它原来的名字上，
-/// 这个名字当还没有。答完要重新找
-pub(super) fn settle_holding(path: &Path) {
-    let path = &nolinks::settled(path);
+/// 这个名字当还没有。答完要重新找。`direct`：`path` 是真正的位置，不是的先换成
+pub(super) fn settle_holding(path: &Path, direct: bool) {
+    let path = &if direct { path.to_path_buf() } else { nolinks::settled(path) };
     let folder = path.parent().and_then(|folder| Metadata::direct(folder).ok()).map(|folder| folder.file());
     match crate::shared::shared().and_then(|shared| shared.lock_names([folder, None])) {
         Some(_lock) => clear_holding(path),
@@ -716,7 +722,7 @@ mod tests {
         // 没人在改了还占着的收掉，原文件不动；用户自己的链接不碰
         let to = moved.join("one/deep/b");
         if crate::shared::shared().is_some() {
-            settle_holding(&to);
+            settle_holding(&to, true);
             assert!(to.symlink_metadata().is_err());
         }
         let own = moved.join("own");
