@@ -34,9 +34,27 @@ pub struct FilePath {
     pub must_be_folder: bool,
 }
 
+/// 照一个打开着的 `root`（它的名字，`\??\C:\a` 那样）写的名字，换成从根写起的（文档「OBJECT_ATTRIBUTES」的 RootDirectory；
+/// 真 Windows Server 2025：relopen.c）。名字是空的说的是它自己，文件也行（`empty`、`on_a_file_empty`）；没有名字不行（`no_name`）；
+/// 不能再从根写起（`leading_slash`、`whole_name`）
+pub fn below(root: &str, text: Option<&[u16]>) -> Result<Vec<u16>, Status> {
+    let text = text.ok_or(Status::OBJECT_NAME_INVALID)?;
+    if text.first() == Some(&BACKSLASH) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let mut whole: Vec<u16> = root.encode_utf16().collect();
+    if !text.is_empty() {
+        if whole.last() != Some(&BACKSLASH) {
+            whole.push(BACKSLASH);
+        }
+        whole.extend_from_slice(text);
+    }
+    Ok(whole)
+}
+
 /// 拆开程序给的名字。先查整个名字的写法，再去找（写法不对和找不到一起来时，报写法不对：没问过）。
 pub fn parse(name: &Name) -> Result<Target, Status> {
-    // 相对于一个打开的文件夹：还没做
+    // 相对于一个打开的文件夹的，先换成从根写起的（[`below`]）
     if name.root != 0 {
         return Err(Status::NOT_IMPLEMENTED);
     }
@@ -73,8 +91,14 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
     if !tail.is_empty() {
         parts.extend(tail.split(|c| *c == BACKSLASH).map(<[u16]>::to_vec));
     }
-    if parts.iter().any(|part| !legal(part)) {
+    // 中间有一段是 `.` 的说前面那段找不到，不说写法不对（relopen.c 的 `dot_inside`、`no_root_dot_inside`）；最后一段是 `.` 的、`..` 照样不对
+    let last = parts.len().saturating_sub(1);
+    let here = |(i, part): (usize, &Vec<u16>)| i < last && part[..] == [u16::from(b'.')];
+    if parts.iter().enumerate().any(|(i, part)| !legal(part) && !here((i, part))) {
         return Err(Status::OBJECT_NAME_INVALID);
+    }
+    if parts.iter().enumerate().any(here) {
+        return Err(Status::OBJECT_PATH_NOT_FOUND);
     }
     Ok(Target::File(FilePath { drive, parts, must_be_folder }))
 }
@@ -209,15 +233,40 @@ mod tests {
         assert_eq!(parse_str(r"\??\missing\pipe"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\missing"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\C:"), Err(Status::INVALID_PARAMETER));
-        for bad in [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\.\b", r"\??\C:\a\..", r"\??\C:\a*", r"\??\C:\a\\"] {
+        for bad in
+            [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\a\.", r"\??\C:\a\..", r"\??\C:\..\b", r"\??\C:\a*", r"\??\C:\a\\"]
+        {
             assert_eq!(parse_str(bad), Err(Status::OBJECT_NAME_INVALID), "{bad}");
         }
         let alone = |text: &str| drive_alone(&Name::absolute(text, 0x40));
         assert_eq!((alone(r"\??\q:"), alone(r"\??\GLOBALROOT\Device\HarddiskVolume4")), (Some(b'Q'), Some(b'D')));
         assert_eq!((alone(r"\??\C:\"), alone(r"\??\C:\a"), alone(r"\??\nul"), alone("")), (None, None, None, None));
+        assert_eq!(parse_str(r"\??\C:\.\b"), Err(Status::OBJECT_PATH_NOT_FOUND));
+        assert_eq!(parse_str(r"\??\C:\.\b*"), Err(Status::OBJECT_NAME_INVALID));
         assert_eq!(parse_str("a.txt"), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse_str(""), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse(&Name { root: 0, text: None, flags: 0 }), Err(Status::OBJECT_PATH_SYNTAX_BAD));
+    }
+
+    /// 照开着的文件夹写的（relopen.c）
+    #[test]
+    fn names_below_an_open_folder() {
+        let below = |root: &str, text: &str| {
+            let text: Vec<u16> = text.encode_utf16().collect();
+            below(root, Some(&text)).map(|whole| String::from_utf16(&whole).unwrap())
+        };
+        for (root, text, want) in [
+            (r"\??\C:\a", "b.txt", r"\??\C:\a\b.txt"),
+            (r"\??\C:\a", r"b\c", r"\??\C:\a\b\c"),
+            (r"\??\C:\", "b", r"\??\C:\b"),
+            (r"\??\C:\", "", r"\??\C:\"),
+            (r"\??\C:\a", "", r"\??\C:\a"),
+            (r"\??", r"C:\a", r"\??\C:\a"),
+        ] {
+            assert_eq!(below(root, text).as_deref(), Ok(want), "{root} {text}");
+        }
+        assert_eq!(below(r"\??\C:\a", r"\b"), Err(Status::INVALID_PARAMETER));
+        assert_eq!(super::below(r"\??\C:\a", None), Err(Status::OBJECT_NAME_INVALID));
     }
 
     /// 不从 `\??\` 写起的（真 Windows：devpath.c）

@@ -908,6 +908,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryInformationToken" => Self::query_token,
             "NtQueryVolumeInformationFile" => Self::query_volume,
             "NtQueryAttributesFile" => Self::query_attributes,
+            "NtDeleteFile" => Self::delete_file,
             "NtQueryFullAttributesFile" => Self::query_full_attributes,
             "NtOpenFile" => Self::open_file,
             "NtCreateFile" => Self::create_file_secured,
@@ -3172,7 +3173,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let options = a.get(5) as u32;
             let file::Create { open: how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
-            let name = Name::read(&self.memory, a.get(2))?;
+            let name = self.name_of_a_file(a.get(2))?;
             let file = match self.target_named(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
                 base_nt::dos::Target::Socket => crate::files::open_socket()?,
@@ -3201,6 +3202,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         open().err().unwrap_or(Status::SUCCESS)
     }
 
+    /// 说一个文件的 OBJECT_ATTRIBUTES，照开着的文件夹写的换成从根写起的
+    fn name_of_a_file(&self, at: u64) -> Result<Name, Status> {
+        self.rooted(Name::read(&self.memory, at)?)
+    }
+
+    /// 照一个打开着的文件夹（RootDirectory）写的名字换成从根写起的（[`base_nt::dos::below`]，规矩见 relopen.c）。它改过名的照现在的名字；
+    /// 句柄有哪几种权限不看（`root_only_synchronize`）；`\??` 这个目录也行（`on_dos_devices`），别的目录没问过
+    fn rooted(&self, name: Name) -> Result<Name, Status> {
+        if name.root == 0 {
+            return Ok(name);
+        }
+        // 进程、线程自己的伪句柄不在表里，它们是别的对象（`on_this_process`）
+        if matches!(name.root, CURRENT_PROCESS | CURRENT_THREAD) {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        }
+        let root = match self.handles.get(name.root)?.object {
+            // 管道的一头下面没有名字（`on_a_pipe`）
+            Object::File(file) if file.storage().pipe().is_some() => return Err(Status::OBJECT_NAME_INVALID),
+            // 已经删了的（`after_the_root_was_deleted`）
+            Object::File(file) => {
+                let mac = file.storage().mac_path().map_err(|_| Status::DELETE_PENDING)?;
+                if !file.storage().is_at(&mac) {
+                    return Err(Status::DELETE_PENDING);
+                }
+                format!("\\??\\{}", self.drives.windows_path(&mac).ok_or(Status::NOT_IMPLEMENTED)?)
+            }
+            Object::Directory(directory) if self.names.is_dos_devices(&directory) => r"\??".to_string(),
+            Object::Directory(_) => return Err(Status::NOT_IMPLEMENTED),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        };
+        let text = base_nt::dos::below(&root, name.text.as_deref())?;
+        Ok(Name { root: 0, text: Some(text), flags: name.flags })
+    }
+
+    /// 文档「NtDeleteFile」：按名字删。和打开时带 FILE_DELETE_ON_CLOSE、马上关掉一样；最后是符号链接的删链接自己
+    fn delete_file(&self, a: &Arguments) -> Status {
+        const FILE_OPEN: u32 = 1;
+        let options = file::FILE_DELETE_ON_CLOSE | file::FILE_OPEN_REPARSE_POINT;
+        let delete = || {
+            let file::Create { open: how, delete_on_close, .. } =
+                file::create_options(file::DELETE, 7, options, FILE_OPEN)?;
+            let base_nt::dos::Target::File(path) = base_nt::dos::parse(&self.name_of_a_file(a.get(0))?)? else {
+                return Err(Status::NOT_IMPLEMENTED);
+            };
+            let once = || {
+                let found = crate::files::find_to_open(&self.drives, &path, how, true)?;
+                crate::files::open_existing(&found, how, false, delete_on_close)
+            };
+            crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND).map(drop)
+        };
+        delete().err().unwrap_or(Status::SUCCESS)
+    }
+
     /// 文档「NtCreateFile」的 11 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、初始大小、属性、共享方式、
     /// 有没有时怎么做（disposition）、选项、扩展属性、它的长度（ADR 0168）。
     /// 属性建的时候带上（ADR 0251，打开有的不管，/basic_open_readonly）；初始大小、扩展属性还没管（tools/nt-answers/q_create.h 都给的空）。
@@ -3216,7 +3270,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let how = file::create_options(a.get(1) as u32, a.get(6) as u32, options, a.get(7) as u32)?;
             let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
             let locate = if itself { crate::files::locate_itself } else { crate::files::locate };
-            let name = Name::read(&self.memory, a.get(2))?;
+            let name = self.name_of_a_file(a.get(2))?;
             let (file, information) = match self.target_named(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
@@ -3337,7 +3391,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （文档「GetFileAttributesW」的 Symbolic link behavior；真 Windows Server 2025）
     fn attributes_by_name(&self, a: &Arguments, answer: impl Fn(&crate::files::Found) -> Vec<u8>) -> Status {
         let query = || {
-            let found = match self.target_named(&Name::read(&self.memory, a.get(0))?)? {
+            let found = match self.target_named(&self.name_of_a_file(a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
                 // 管道、网络的两个设备答什么还没问过
@@ -10516,7 +10570,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 改名、建链接的目标在哪（ADR 0241、0254）：只有一段、不带反斜杠的在 `opened` 现在所在的文件夹里（/rename_simple_name）；
-    /// 别的照打开文件的规矩找（从一个打开的文件夹算起的还没做），只能是盘上的文件。
+    /// 别的照打开文件的规矩找，只能是盘上的文件。
     /// 目标正在删的也找给 [`crate::files::rename`]、[`crate::files::link`]：是同一个文件的另一个名字时不碍事，别的在那边拦。
     /// 只有一段的，经 `opened` 开的名字已经没了、文件还有别的名字：没有文件夹可放，C000000D（真 Windows Server 2025）
     fn target_of(
@@ -10533,6 +10587,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return crate::files::beside(&self.drives, opened, &name);
         }
         let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
+        let name = self.rooted(name)?;
         let path = match base_nt::dos::parse(&name)? {
             base_nt::dos::Target::File(path) => path,
             _ => return Err(Status::ACCESS_DENIED),
@@ -10540,7 +10595,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         crate::files::locate_target(&self.drives, &path)
     }
 
-    /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]，从一个打开的文件夹算起的还没做），
+    /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]），
     /// 只能改成盘上的文件；只有一段、不带反斜杠的，在原来的文件夹里改（/rename_simple_name）。成功时 Information 是 0。
     ///
     /// 找到目标那一层以后出的错 IO_STATUS_BLOCK 也写，前面的不写，同 [`Calls::link`]（`tools/nt-answers/rename.c`）
@@ -10555,6 +10610,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Ok((crate::files::beside(&self.drives, &opened, &name)?, to.name.clone()));
             }
             let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
+            let name = self.rooted(name)?;
             let path = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::File(path) => path,
                 _ => return Err(Status::ACCESS_DENIED),

@@ -2278,6 +2278,14 @@ impl MacFile {
         path.or_else(|| if folder() { None } else { any_name(self.raw()) }).map_or_else(|| fd_path(self.raw()), Ok)
     }
 
+    /// 它现在还在 `path` 那里：删了的文件夹 Mac 照样答得出以前的路径
+    pub(crate) fn is_at(&self, path: &std::path::Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let there = path.symlink_metadata();
+        self.stat()
+            .is_ok_and(|own| there.is_ok_and(|there| (own.st_dev as u64, own.st_ino) == (there.dev(), there.ino())))
+    }
+
     /// 经这个打开开的那个名字现在在 Mac 上的路径，能照它删、改名的（[`names`]）；已经没了的、认不准的、没要 DELETE 权限没记的是 None
     pub(crate) fn own_name(&self) -> Option<std::path::PathBuf> {
         open_files().find(self.id?, self.link)

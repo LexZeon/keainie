@@ -244,3 +244,5 @@ two-files/watched.c	two-files/watched.windows-2025.txt	27	-
 two-files/corners.c	two-files/corners.windows-2025.txt	8	-
 crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
 crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
+relopen.c	relopen/windows-2025.tsv	100	-
+relopen.c	relopen32/windows-2025.tsv	100	-m32
