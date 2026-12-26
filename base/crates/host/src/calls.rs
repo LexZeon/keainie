@@ -10298,7 +10298,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if mac.some_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
                 return Err(Status::INVALID_PARAMETER);
             }
-            return crate::files::beside(opened, &name);
+            return crate::files::beside(&self.drives, opened, &name);
         }
         let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
         let path = match base_nt::dos::parse(&name)? {
@@ -10320,7 +10320,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let find = || {
             if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
                 let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                return Ok((crate::files::beside(&opened, &name)?, to.name.clone()));
+                return Ok((crate::files::beside(&self.drives, &opened, &name)?, to.name.clone()));
             }
             let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
             let path = match base_nt::dos::parse(&name)? {

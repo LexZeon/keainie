@@ -934,6 +934,14 @@ impl Drives {
     fn holds(&self, real: &std::path::Path) -> Result<(), Status> {
         self.drive_and_name(real).map(|_| ()).ok_or(Status::OBJECT_PATH_NOT_FOUND)
     }
+    /// 盘符是环境给的，`folder`（真正的位置）就得在给了的盘上；不在的答没有这条路。盘符不是环境给的不管
+    fn within(&self, folder: &std::path::Path) -> Result<(), Status> {
+        let fenced = self.table().given.is_some();
+        if fenced {
+            self.holds(folder)?;
+        }
+        Ok(())
+    }
     /// 直接挂在 `path` 下面的
     fn hung_under(&self, path: &base_nt::dos::FilePath) -> Vec<Hung> {
         let under = |m: &&Mount| {
@@ -1815,10 +1823,15 @@ pub fn network_open_information(found: &Found) -> [u8; 56] {
 }
 
 /// 改名时只给了一段名字（不带反斜杠）：在 `file` 现在所在的文件夹里找（/rename_simple_name）。是符号链接的找的是它自己（[`locate_itself`]）。
-/// 名字已经没了的答 C0000022（真 Windows Server 2025）
-pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
+/// 名字已经没了的答 C0000022（真 Windows Server 2025）。
+///
+/// 开着的时候给人在 Mac 上挪到了盘外的（盘符是环境给的），答 C000003A，和写全路径一样：盘外的文件夹没给过它，不在里面建名字、
+/// 不盖里面的文件（ADR 0320 的第 3 条）。真 Windows 上 `subst` 出来的盘挪到外面照样改得成（Server 2025 答 0），这里有意不给
+pub fn beside(drives: &Drives, file: &File<MacFile>, name: &str) -> Result<Place, Status> {
     let here = file.storage().some_name().ok_or(Status::ACCESS_DENIED)?;
     let folder = here.parent().ok_or(Status::ACCESS_DENIED)?;
+    // 底座自己摆的字体那头也在盘外，它们本来就不给改名、不给第二个名字：照旧答 C0000022
+    drives.within(folder).map_err(|gone| if file.storage().guarded { Status::ACCESS_DENIED } else { gone })?;
     match entry(folder, name) {
         Some(path) => {
             let own = Metadata::direct(&path).map_err(mac_error)?;
@@ -4578,7 +4591,7 @@ mod tests {
 
         let (y, other) = (open("y.dat"), open("w.dat"));
         y.storage().dispose(delete).unwrap();
-        let target = || beside(&other, "y.dat").unwrap();
+        let target = || beside(&drives, &other, "y.dat").unwrap();
         let named: Vec<u16> = "y.dat".encode_utf16().collect();
         assert_eq!(rename(&drives, &other, target(), &named, LinkHow::default()), Err(Status::OBJECT_NAME_COLLISION));
         assert_eq!(
@@ -4673,19 +4686,23 @@ mod tests {
         };
         let how = |flags| base_nt::file::LinkHow::from_flags(flags, base_nt::file::LINK_FLAGS);
         let a = open("x.dat", 0x1_0000 | 0x10_0000, Want::File);
-        link(&a, beside(&a, "y.dat").unwrap(), how(0)).unwrap();
+        link(&a, beside(&drives, &a, "y.dat").unwrap(), how(0)).unwrap();
         let (x, y) = (std::fs::metadata(root.join("x.dat")).unwrap(), std::fs::metadata(root.join("y.dat")).unwrap());
         assert_eq!(((x.dev(), x.ino()), x.nlink()), ((y.dev(), y.ino()), 2));
-        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(0)), Err(Status::OBJECT_NAME_COLLISION));
-        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), how(0)), Err(Status::OBJECT_NAME_COLLISION), "/link_self");
-        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), how(1)), Ok(()), "/link_self_replace");
+        assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(0)), Err(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(
+            link(&a, beside(&drives, &a, "x.dat").unwrap(), how(0)),
+            Err(Status::OBJECT_NAME_COLLISION),
+            "/link_self"
+        );
+        assert_eq!(link(&a, beside(&drives, &a, "x.dat").unwrap(), how(1)), Ok(()), "/link_self_replace");
         assert_eq!(std::fs::metadata(root.join("x.dat")).unwrap().nlink(), 2);
         let folder = open("d", 0x10_0000, Want::Folder);
-        assert_eq!(link(&folder, beside(&a, "e").unwrap(), how(0)), Err(Status::FILE_IS_A_DIRECTORY));
+        assert_eq!(link(&folder, beside(&drives, &a, "e").unwrap(), how(0)), Err(Status::FILE_IS_A_DIRECTORY));
 
         assert_eq!(status_of_name(&drives, "y.dat"), None);
         let z: Vec<u16> = "z.dat".encode_utf16().collect();
-        rename(&drives, &a, beside(&a, "z.dat").unwrap(), &z, LinkHow::default()).unwrap();
+        rename(&drives, &a, beside(&drives, &a, "z.dat").unwrap(), &z, LinkHow::default()).unwrap();
         let there = |name: &str| root.join(name).exists();
         assert_eq!((there("x.dat"), there("y.dat"), there("z.dat")), (false, true, true));
         assert_eq!(a.storage().mac_path().unwrap().file_name().unwrap(), "z.dat", "改了名的跟着");
@@ -4722,11 +4739,11 @@ mod tests {
         let how = |flags| LinkHow::from_flags(flags, base_nt::file::LINK_FLAGS);
         let a = open("x.dat", 0x10_0000);
         let b = open("y.dat", 0x1 | 0x10_0000);
-        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "开着的");
+        assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "开着的");
         let guarded = open_shared("y.dat", 0x1 | 0x10_0000, 3);
-        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(3)), Err(Status::SHARING_VIOLATION), "不许删的");
+        assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(3)), Err(Status::SHARING_VIOLATION), "不许删的");
         drop(guarded);
-        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(3)), Ok(()), "POSIX");
+        assert_eq!(link(&a, beside(&drives, &a, "y.dat").unwrap(), how(3)), Ok(()), "POSIX");
         let mut old = String::new();
         std::fs::File::open(format!("/dev/fd/{}", b.storage().raw())).unwrap().read_to_string(&mut old).unwrap();
         assert_eq!((old.as_str(), std::fs::read(root.join("y.dat")).unwrap()), ("Y", b"X".to_vec()), "开着的读原来的");
@@ -4734,8 +4751,8 @@ mod tests {
         let mut perms = std::fs::metadata(root.join("r.dat")).unwrap().permissions();
         perms.set_readonly(true);
         std::fs::set_permissions(root.join("r.dat"), perms).unwrap();
-        assert_eq!(link(&a, beside(&a, "r.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "只读的");
-        assert_eq!(link(&a, beside(&a, "r.dat").unwrap(), how(0x41)), Ok(()), "忽略只读");
+        assert_eq!(link(&a, beside(&drives, &a, "r.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "只读的");
+        assert_eq!(link(&a, beside(&drives, &a, "r.dat").unwrap(), how(0x41)), Ok(()), "忽略只读");
         assert_eq!(std::fs::read(root.join("r.dat")).unwrap(), b"X".to_vec());
         assert!(how(0x200).unknown, "文档没列的位");
         assert_eq!(how(8), LinkHow::default(), "不继承存储保留区：Mac 上没有，不做什么");
@@ -4762,7 +4779,7 @@ mod tests {
         const MOVE: u32 = 0x1_0000 | 0x10_0000;
         let to = |file: &File<MacFile>, name: &str, flags| {
             let last: Vec<u16> = name.encode_utf16().collect();
-            rename(&drives, file, beside(file, name)?, &last, LinkHow::from_flags(flags, RENAME_FLAGS))
+            rename(&drives, file, beside(&drives, file, name)?, &last, LinkHow::from_flags(flags, RENAME_FLAGS))
         };
         let holds = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
         for name in ["a", "b", "c", "r"] {
@@ -5160,6 +5177,66 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 开着的文件给人在 Mac 上挪到了盘外：只给一段名字的改名（第 10 类）、建链接（第 11 类）不落在盘外，那里的文件一个不动。
+    /// 挪到盘里别的文件夹的照样改得成；盘符不是环境给的照旧跟过去
+    #[test]
+    fn a_file_carried_off_the_drive_takes_no_name_there() {
+        use base_nt::file::{Want, LINK_FLAGS, RENAME_FLAGS};
+        let (root, drives) = given("carried");
+        let (game, out) = (root.join("game"), root.join("secret"));
+        let old = Drives::default();
+        old.set(b'D', game.clone());
+        std::fs::create_dir(game.join("other")).unwrap();
+        let put = |at: std::path::PathBuf| std::fs::write(&at, at.file_name().unwrap().as_encoded_bytes()).unwrap();
+        for at in [game.join("in/y"), game.join("in/x"), out.join("doc")] {
+            put(at);
+        }
+        let open = |at: &str, access| {
+            let how = base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 };
+            open_found(&find(&drives, &dos(at)).unwrap(), how).unwrap()
+        };
+        let named = |name: &str| name.encode_utf16().collect::<Vec<u16>>();
+        let moved = |drives: &Drives, file: &File<MacFile>, to: &str| {
+            rename(drives, file, beside(drives, file, to)?, &named(to), LinkHow::from_flags(1, RENAME_FLAGS))
+        };
+        let linked =
+            |file: &File<MacFile>, to: &str| link(file, beside(&drives, file, to)?, LinkHow::from_flags(1, LINK_FLAGS));
+        let read = |at: std::path::PathBuf| std::fs::read_to_string(at).unwrap();
+        let list = |folder: &std::path::Path| {
+            let mut all: Vec<_> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+            all.sort();
+            all
+        };
+
+        // x 只读：没记是经哪个名字开的，用它现在有的一个
+        let (y, x) = (open(r"D:\in\y", 0x1F_01FF), open(r"D:\in\x", 0x12_0089));
+        std::fs::rename(game.join("in/y"), out.join("y")).unwrap();
+        // 开着的 x 在盘外多了一个名字，盘里的那个没了
+        std::fs::hard_link(game.join("in/x"), out.join("x")).unwrap();
+        std::fs::remove_file(game.join("in/x")).unwrap();
+        let before = list(&out);
+        for to in ["doc", "fresh"] {
+            assert_eq!(moved(&drives, &y, to), Err(Status::OBJECT_PATH_NOT_FOUND), "改名 {to}");
+            for file in [&y, &x] {
+                assert_eq!(linked(file, to), Err(Status::OBJECT_PATH_NOT_FOUND), "建链接 {to}");
+            }
+        }
+        assert_eq!((list(&out), read(out.join("doc"))), (before, "doc".into()));
+
+        // 搬到盘里别的文件夹的，在那个文件夹里改
+        std::fs::rename(out.join("y"), game.join("other/y")).unwrap();
+        assert_eq!((linked(&y, "two"), moved(&drives, &y, "z")), (Ok(()), Ok(())));
+        assert_eq!(list(&game.join("other")), ["two", "z"]);
+        assert_eq!((read(game.join("other/two")), read(game.join("other/z"))), ("y".into(), "y".into()));
+
+        // 没有给盘符的家照旧
+        put(game.join("in/w"));
+        let w = open(r"D:\in\w", 0x1F_01FF);
+        std::fs::rename(game.join("in/w"), out.join("w")).unwrap();
+        assert_eq!((moved(&old, &w, "doc"), read(out.join("doc"))), (Ok(()), "w".into()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 一边照平常存盘、改名、建硬链接、删、设属性，一边有人把路上的文件夹和指到盘外的链接对调：外面同名的文件一个不少、
     /// 一个字不变、没有多出名字、没给打上记号；里面的，成了的就是新的那份，没成的还是原来那份
     #[test]
@@ -5529,6 +5606,17 @@ mod tests {
         let look = |name: &str| find(&drives, &dos(&format!(r"C:\windows\Fonts\{name}"))).map(|found| found.read_only);
         assert_eq!(look("ours.ttf"), Ok(true));
         assert_eq!(look("near"), Ok(true), "那头在程序的盘上");
+        // 经这里的链接开的不给第二个名字：那头在盘外的（底座摆的字体都是，这里拿开着时挪出去的代替），只给一段名字也这样答
+        let read = base_nt::file::Open {
+            access: 0x12_0089,
+            keeps_position: true,
+            want: base_nt::file::Want::File,
+            share: 7,
+            mode: 0x20,
+        };
+        let near = open_found(&find(&drives, &dos(r"C:\windows\Fonts\near")).unwrap(), read).unwrap();
+        std::fs::rename(root.join("game/in/a.txt"), root.join("secret/b.txt")).unwrap();
+        assert_eq!(beside(&drives, &near, "again.ttf").err(), Some(Status::ACCESS_DENIED));
         for out in ["one", "all", r"all\a.txt", r"all\none.txt"] {
             assert_eq!(look(out), Err(Status::OBJECT_PATH_NOT_FOUND), "{out}");
         }
@@ -5727,7 +5815,11 @@ mod tests {
             let to = place_of(&drives, r"temp\a.ttf");
             assert_eq!(link(&file, to, how(0)), Err(Status::ACCESS_DENIED), "{source}");
             // 只给一段名字的建在原文件旁边，也不行
-            assert_eq!(link(&file, beside(&file, "b.ttf").unwrap(), how(0)), Err(Status::ACCESS_DENIED), "{source}");
+            assert_eq!(
+                link(&file, beside(&drives, &file, "b.ttf").unwrap(), how(0)),
+                Err(Status::ACCESS_DENIED),
+                "{source}"
+            );
             assert_eq!(std::fs::metadata(root.join(mac)).unwrap().nlink(), 1, "{source}");
         }
         assert!(!root.join("c/temp/a.ttf").exists() && !root.join("mac/b.ttf").exists());
@@ -5871,7 +5963,7 @@ mod tests {
         let fonts = open_place(&drives, r"windows\Fonts", DELETE_ACCESS).unwrap();
         let old: Vec<u16> = "Fonts.old".encode_utf16().collect();
         assert_eq!(
-            rename(&drives, &fonts, beside(&fonts, "Fonts.old").unwrap(), &old, LinkHow::default()),
+            rename(&drives, &fonts, beside(&drives, &fonts, "Fonts.old").unwrap(), &old, LinkHow::default()),
             Err(Status::ACCESS_DENIED)
         );
         drop(fonts);
@@ -5893,7 +5985,7 @@ mod tests {
         let how = base_nt::file::Open { access: DELETE_ACCESS, keeps_position: true, want, share: 7, mode: 0x20 };
         let z = open_found(&z, how).unwrap();
         assert_eq!(
-            rename(&drives, &z, beside(&z, "w").unwrap(), &[b'w'.into()], LinkHow::default()),
+            rename(&drives, &z, beside(&drives, &z, "w").unwrap(), &[b'w'.into()], LinkHow::default()),
             Err(Status::ACCESS_DENIED)
         );
         drop(z);
