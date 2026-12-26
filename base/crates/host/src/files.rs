@@ -330,10 +330,11 @@ fn finish_those(mine: impl Fn(Id) -> bool) -> Option<std::sync::MutexGuard<'stat
     Some(table)
 }
 
-/// Mac 进程 `pid` 没了，等它结束的还没叫醒：它最后一个拿着的、关掉时要删的，没来得及删就由这边删（[`lent`]）
-pub(crate) fn process_gone(pid: u32) {
+/// Mac 进程 `pid`（`started` 那时起的，[`crate::times::started`]）没了，等它结束的还没叫醒：它最后一个拿着的、关掉时要删的，
+/// 没来得及删就由这边删（[`lent`]）
+pub(crate) fn process_gone(pid: u32, started: u64) {
     if any_doomed() {
-        lent::look_again(&mut open_files(), pid);
+        lent::look_again(&mut open_files(), pid, started);
     }
 }
 
@@ -4002,12 +4003,12 @@ mod tests {
             // 别的测试在开子进程的那一下，它的槽的锁还拿着：等它放
             there.die();
             if waited {
-                process_gone(std::process::id());
+                process_gone(std::process::id(), crate::times::process_started());
                 assert!(!a.exists());
             } else {
                 assert!(!open_files().doomed_at(&a));
                 std::fs::write(&a, "NEW").unwrap();
-                process_gone(std::process::id());
+                process_gone(std::process::id(), crate::times::process_started());
                 drop(opened(&a));
                 assert_eq!(std::fs::read_to_string(&a).unwrap(), "NEW");
             }

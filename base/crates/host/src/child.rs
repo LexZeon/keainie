@@ -546,7 +546,7 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
     #[cfg(target_arch = "x86_64")]
     child.line.hang_up();
     // 它没来得及删的先删掉，再叫醒等它的（真 Windows 的 xgone.c 的 killed）
-    crate::files::process_gone(process.id());
+    crate::files::process_gone(process.id(), child.created);
     // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
     // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     // 作业先数清楚，再叫醒等这个进程的

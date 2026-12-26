@@ -45,7 +45,7 @@ const HINTS: usize = 1024;
 /// 一个等着删的名字几个字
 const GOING_WORDS: usize = PATH + libc::PATH_MAX as usize / 8;
 
-/// 每个槽几个字：用到第几项了、槽的主人的 Mac 进程号、动过几次名字（单数是正在动）、在动哪两个文件（[`half`]，0 是说不出来）
+/// 每个槽几个字：用到第几项了、槽的主人是谁（[`who_is`]）、动过几次名字（单数是正在动）、在动哪两个文件（[`half`]，0 是说不出来）
 const HEAD_WORDS: usize = 4;
 const HEADS_AT: usize = super::OPENS_AT;
 /// 一共有几个等着删的名字
@@ -189,6 +189,16 @@ impl Drop for Moving<'_> {
 thread_local! {
     /// 测试里装作这条线程上放不下了（[`Shared::opens_put`]）
     pub(crate) static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 一个 Mac 进程：进程号会给重新用（九万九千多个就转一圈，重启又从小的数起），连它几时起的一起算
+/// （[`crate::times::started`]，内核记着的，它自己和开它的那个问到的一样）。几时起的问不出来的是 0，谁也不是
+fn who_is(pid: u32, started: u64) -> u64 {
+    if started == 0 {
+        0
+    } else {
+        mix((pid.into(), started)) | 1
+    }
 }
 
 /// 有固定文件号的盘按文件算，没有的按盘算：那种盘上同一个文件的号会变
@@ -772,19 +782,21 @@ impl Shared {
         })
     }
 
-    /// Mac 进程 `pid` 刚没了：它最后一个拿着的、没来得及关的，都拿出来归这边收尾。一个只给一个人
+    /// Mac 进程 `pid`（`started` 那时起的）刚没了：它最后一个拿着的、没来得及关的，都拿出来归这边收尾。一个只给一个人。
+    /// 号一样、起的时候不一样的是以前的另一个：没人等它结束，它留下的谁也不再删
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(crate) fn orphans_of(&self, pid: u32) -> Vec<Going> {
-        if !self.going_any() {
+    pub(crate) fn orphans_of(&self, pid: u32, started: u64) -> Vec<Going> {
+        let gone = who_is(pid, started);
+        if gone == 0 || !self.going_any() {
             return Vec::new();
         }
         self.opens_locked(|| {
-            let theirs = |&slot: &usize| self.opens_owner(slot).load(SeqCst) == u64::from(pid);
+            let theirs = |&slot: &usize| self.opens_owner(slot).load(SeqCst) == gone;
             let slots: Vec<usize> = (0..SLOTS).filter(theirs).filter(|&slot| !self.slot_alive(slot)).collect();
             let mut all = Vec::new();
             for at in 0..GOINGS {
                 let Some(going) = self.going_at(at) else { continue };
-                let theirs = self.going_word(at, ORPHAN).load(SeqCst) == u64::from(pid)
+                let theirs = self.going_word(at, ORPHAN).load(SeqCst) == gone
                     || slots.iter().any(|&slot| self.held_in(slot, &going) || self.claimer(at) == Some(slot));
                 if theirs && !self.going_held(&going) && !self.claimed(at) {
                     self.going_free(at);
@@ -825,7 +837,7 @@ impl Shared {
         if self.opens_moves(slot).load(SeqCst) % 2 == 1 {
             self.moved(slot);
         }
-        self.opens_owner(slot).store(std::process::id().into(), SeqCst);
+        self.opens_owner(slot).store(who_is(std::process::id(), crate::times::process_started()), SeqCst);
     }
 }
 
@@ -841,6 +853,11 @@ mod tests {
     /// 几时加进来的那个名字
     fn named(added: u64) -> Proof {
         Proof { own: None, mark: Mark::Added(added) }
+    }
+
+    /// 装作这个进程刚没了，等它结束的那个来看
+    fn mine(shared: &Shared) -> Vec<Going> {
+        shared.orphans_of(std::process::id(), crate::times::process_started())
     }
 
     fn going(path: &str, added: u64) -> Going {
@@ -1006,7 +1023,7 @@ mod tests {
         assert!(a.going_put(&left) && a.going_put(&Going { steady: false, ..going("/fat", 9) }));
         assert_eq!(b.going_claim(FILE), std::slice::from_ref(&left));
         b.die();
-        assert_eq!(a.orphans_of(std::process::id()), std::slice::from_ref(&left), "等它结束的那边接着收");
+        assert_eq!(mine(&a), std::slice::from_ref(&left), "等它结束的那边接着收");
         // 它的槽已经给了别的进程
         let c = Shared::open(&path).unwrap();
         let slot = c.slot().unwrap();
@@ -1014,7 +1031,7 @@ mod tests {
         assert_eq!(c.going_claim(FILE), std::slice::from_ref(&left));
         a.opens_locked(|| a.forget_opens(slot));
         assert!(a.slot_alive(slot));
-        assert_eq!(a.orphans_of(std::process::id()), std::slice::from_ref(&left));
+        assert_eq!(mine(&a), std::slice::from_ref(&left));
         // 没人等它结束：当平常的
         assert!(a.going_put(&left));
         assert_eq!(c.going_claim(FILE), [left]);
@@ -1028,21 +1045,29 @@ mod tests {
     fn what_a_dead_process_was_deleting_goes_to_one() {
         let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("orphans");
-        let pid = std::process::id();
         let b = Shared::open(&path).unwrap();
         a.opens_put(FILE, named(8)).unwrap();
         assert!(a.going_put(&going("/x", 8)));
-        assert!(b.orphans_of(pid).is_empty(), "还开着");
+        assert!(mine(&b).is_empty(), "还开着");
         a.die();
-        assert_eq!(b.orphans_of(pid), [going("/x", 8)]);
-        assert!(b.orphans_of(pid).is_empty() && !b.going_any());
+        // 号一样、起的时候不一样的是另一个；问不出几时起的，谁的也不是
+        let (pid, started) = (std::process::id(), crate::times::process_started());
+        let another = |shared: &Shared| {
+            [(pid, started - 10), (pid, started + 10), (pid + 1, started), (pid, 0)]
+                .iter()
+                .all(|(pid, started)| shared.orphans_of(*pid, *started).is_empty())
+        };
+        assert!(another(&b));
+        assert_eq!(mine(&b), [going("/x", 8)]);
+        assert!(mine(&b).is_empty() && !b.going_any());
         let c = Shared::open(&path).unwrap();
         c.opens_put(FILE, named(8)).unwrap();
         assert!(c.going_put(&going("/x", 8)));
         let slot = c.slot().unwrap();
         c.die();
         b.opens_locked(|| b.forget_opens(slot));
-        assert_eq!(b.orphans_of(pid), [going("/x", 8)]);
+        assert!(another(&b));
+        assert_eq!(mine(&b), [going("/x", 8)]);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -109,9 +109,9 @@ pub(super) fn elsewhere(loan: Loan) -> bool {
     shared().is_some_and(|shared| shared.others_have(loan, Kind::Lent))
 }
 
-/// Mac 进程 `pid` 刚没了，等它结束的人还没叫醒：它最后一个拿着的、关掉时要删的，这边替它删（[`Table::remove_left`]）
-pub(super) fn look_again(table: &mut Table, pid: u32) {
-    for going in shared().map(|shared| shared.orphans_of(pid)).unwrap_or_default() {
+/// Mac 进程 `pid`（`started` 那时起的）刚没了，等它结束的人还没叫醒：它最后一个拿着的、关掉时要删的，这边替它删（[`Table::remove_left`]）
+pub(super) fn look_again(table: &mut Table, pid: u32, started: u64) {
+    for going in shared().map(|shared| shared.orphans_of(pid, started)).unwrap_or_default() {
         table.remove_left(&going);
     }
 }
@@ -150,6 +150,10 @@ mod tests {
     fn hand(file: &File<MacFile>, access: u32) -> File<MacFile> {
         let (fd, passed) = to_inherit(file);
         wrap_inherited(fd.try_clone_to_owned().unwrap(), passed, access).unwrap()
+    }
+    /// 装作这个进程没了，等它结束的来看
+    fn i_am_gone() {
+        process_gone(std::process::id(), crate::times::process_started());
     }
     /// 名字在、按名字也开得了（不是正在删）
     fn there(path: &Path) -> bool {
@@ -262,7 +266,7 @@ mod tests {
         let loan = to_inherit(&mine).1.leaves.unwrap();
         other.record_add(loan, crate::shared::Kind::Lent);
         drop(mine);
-        process_gone(std::process::id());
+        i_am_gone();
         assert!(there(&path), "别的进程还拿着");
         drop(other);
         gone_soon(&path);
@@ -313,7 +317,7 @@ mod tests {
         });
         gone_soon(&y(&renamed));
         for _ in 0..3 {
-            process_gone(std::process::id());
+            i_am_gone();
         }
         assert_eq!(std::fs::read(&replaced).unwrap(), b"new", "名字上换了新文件");
         assert_eq!(std::fs::read(y(&linked)).unwrap(), b"abc", "剩下的是另一个名字");
@@ -325,7 +329,7 @@ mod tests {
     /// 别的测试线程正好在开子进程的话，那一下它也拿着这张表的锁，等它放
     fn gone_soon(path: &Path) {
         for _ in 0..200 {
-            process_gone(std::process::id());
+            i_am_gone();
             if !path.exists() {
                 return;
             }
