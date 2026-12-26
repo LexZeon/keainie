@@ -7,7 +7,7 @@ use crate::times::Watch;
 use base_nt::process::mac_from_id;
 use base_nt::session::{Leaving, Standing};
 use base_nt::window::Seen;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// 新开的窗口隔这么久取过两回消息，才是在好好取消息的主窗口：开出「正在保存」、画完就埋头去存的只取头一阵
@@ -66,6 +66,8 @@ impl Heard {
 #[derive(Debug)]
 pub(super) struct First {
     windows: HashMap<u32, u64>,
+    /// 那时候每条线程收起过几回窗口：没响应的要等 5 秒才当它答应，这 5 秒里关了窗口去存盘的看得出来
+    away: BTreeMap<u64, u64>,
     at: Instant,
 }
 
@@ -184,15 +186,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 停的时候看得见的窗口
     /// `last`：停环境的最后一步才说到的，停的时候没有看得见的窗口。现在弹着的框是停了以后才弹的，在问用户，不当它自己答应了
     pub(super) fn first(&self, last: bool) -> First {
-        let seen = self.windows.seen();
+        let (seen, away) = self.windows.on_screen();
         let windows = seen.iter().filter(|w| !(last && w.dialog)).map(|w| (w.hwnd, w.thread)).collect();
-        First { windows, at: Instant::now() }
+        First { windows, away, at: Instant::now() }
     }
 
     /// 说完了，往下看哪几条线程：停的时候（`first`）、说的时候有看得见的窗口的。`hung` 是没响应、没说成的，`stuck` 是不等了的。
     /// 别的说过的线程不在这里面，每回从 [`Heard`] 里读：换了一个叫停的也接着看它们
     pub(super) fn kept(&self, hung: &[u64], first: &First, stuck: HashSet<u64>) -> Kept {
-        let away = self.windows.on_screen().1;
         let mut threads: HashMap<u64, Mine> = HashMap::new();
         for (thread, told) in self.heard().told() {
             if !told.windows.is_empty() {
@@ -208,7 +209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .filter(|w| *w.1 == thread && hung.contains(&thread))
                     .map(|w| *w.0)
                     .collect(),
-                away: away.get(&thread).copied().unwrap_or_default(),
+                away: first.away.get(&thread).copied().unwrap_or_default(),
                 told: false,
             });
         }
@@ -240,20 +241,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let works = writes_lately()
             || self.heard().inside().any(|(thread, _)| !stuck.contains(&thread) && acts(thread))
             || self.windows.seen().iter().any(|w| w.dialog && acts(w.thread));
-        Standing { how: self.parting().how(), works, helper: self.nothing_left(), awaits }
+        Standing { how: self.parting().how(), works, awaits }
     }
 
-    /// 它开的、从来没有过窗口的，一层层往下：多半在替它做事（压缩、转码），和它自己的线程一样看。答有没有谁手上有事
+    /// 它开的、从来没有过窗口的，一层层往下：多半在替它做事（压缩、转码），和它自己的线程一样看。答有没有谁手上有事；
+    /// 答不上来的（正在开门、还没露面）不知道，也算有
     fn helpers(&self) -> (Vec<u32>, bool) {
-        let (mut helpers, mut works, mut next) = (Vec::new(), false, crate::times::children(std::process::id()));
-        while let Some(mac) = next.pop() {
-            if let Some(standing) = crate::peer::standing(mac).filter(|standing| standing.helper) {
-                works |= standing.works;
-                helpers.push(mac);
-                next.extend(crate::times::children(mac));
-            }
-        }
+        let windowed = |mac| crate::shared::shared().is_some_and(|shared| shared.is_windowed(mac));
+        let mut helpers = crate::times::below(std::process::id(), windowed);
         helpers.sort_unstable();
+        let works = helpers.iter().any(|&mac| crate::peer::standing(mac).is_none_or(|standing| standing.works));
         (helpers, works)
     }
 

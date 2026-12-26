@@ -7,7 +7,7 @@
 use crate::peer::Running;
 use crate::times::Watch;
 use base_nt::session::{Leaving, Standing};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -154,7 +154,7 @@ impl<'a> Asking<'a> {
     }
 
     /// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
-    /// 一家子的从上往下说，见 [`Families`]。
+    /// 从来没有过窗口的不用说，连着它开的一起停住、一起结束（[`Stopped`]）；替有窗口的程序做事的先等一等，见 [`Families`]。
     ///
     /// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
     /// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问（[`Asking::ask`] 问过），到了点马上走。停在孩子上的，孩子没了再给它 5 秒收尾
@@ -183,6 +183,7 @@ impl<'a> Asking<'a> {
         // 说过的，连接留到收完：断了它就当没停过
         let mut held = HashMap::new();
         let mut families = Families::default();
+        let (except, me) = (self.except, std::process::id());
         let (mut first, mut came) = (None, 0);
         let mut glance = FIRST_GLANCE;
         loop {
@@ -203,7 +204,10 @@ impl<'a> Asking<'a> {
             // 带秒数的，到点以前总要都说过，也给够 5 秒
             let hurry = over.is_some_and(|over| now + SILENT_AFTER >= over);
             let said = |mac: u32| kind(mac) == Some(Told::Yes) || asked.contains_key(&mac);
-            let behind = families.behind(&all, &standings, said, hurry);
+            // 停的时候碰都不碰的：有窗口的另外说，叫停的自己
+            let present = crate::shared::Present::at(self.folder);
+            let apart = |mac: u32| mac == me || Some(mac) == except || present.windowed(mac);
+            let behind = families.behind(&all, &standings, said, hurry, &apart);
             let behind: HashSet<u32> =
                 behind.into_iter().filter(|mac| kind(*mac).is_none() && !asked.contains_key(mac)).collect();
             if until.is_none() {
@@ -255,6 +259,15 @@ impl<'a> Asking<'a> {
             if !new.is_empty() {
                 glance = FIRST_GLANCE;
             }
+            let (new, helpers): (Vec<_>, Vec<_>) = new.into_iter().partition(|one| one.starting || one.windowed());
+            if !helpers.is_empty() {
+                let stopped = Stopped::new(&helpers, apart);
+                // 刚好开出窗口来的，下一圈再说
+                if !stopped.all.iter().any(|&mac| apart(mac)) {
+                    stopped.kill();
+                    told.extend(helpers.iter().map(|one| (one.mac, (Told::Killed, Instant::now() + AT_ONCE))));
+                }
+            }
             let answers = crate::peer::say_farewell(&new, until.is_some());
             let now = Instant::now();
             for (one, answer) in new.iter().zip(answers) {
@@ -273,28 +286,29 @@ impl<'a> Asking<'a> {
                     starting.insert(one.mac);
                 }
             }
-            // 说过的不在这里强行结束，除非是硬停、到了点。那时候还没轮到说的也收，一样从里到外：先收等着的，就没机会收尾了
-            let late: Vec<_> = all
+            // 说过的不在这里强行结束，除非是硬停、到了点。那时候还没轮到说的也收
+            let mut late: Vec<_> = all
                 .iter()
                 .filter(|one| match told.get(&one.mac) {
                     Some(&(kind, at)) => now >= at && (until.is_some() || kind != Told::Yes),
-                    None => {
-                        let late = behind.contains(&one.mac) && over.is_some_and(|over| now >= over);
-                        late && families.innermost(one.mac, &all)
-                    }
+                    None => behind.contains(&one.mac) && over.is_some_and(|over| now >= over),
                 })
                 .collect();
             let stuck = late.iter().filter(|one| matches!(told.get(&one.mac), Some((Told::Killed, _)))).count();
             if stuck > 0 {
                 return Ending::Stuck(stuck);
             }
-            for one in late {
-                if matches!(told.get(&one.mac), Some((Told::Yes, _))) && awaits(one.mac) && spared.insert(one.mac) {
-                    told.insert(one.mac, (Told::Yes, now + SILENT_AFTER));
-                    continue;
-                }
-                one.kill();
-                told.insert(one.mac, (Told::Killed, now + AT_ONCE));
+            late.retain(|one| {
+                let spare =
+                    matches!(told.get(&one.mac), Some((Told::Yes, _))) && awaits(one.mac) && spared.insert(one.mac);
+                let state = if spare { (Told::Yes, now + SILENT_AFTER) } else { (Told::Killed, now + AT_ONCE) };
+                told.insert(one.mac, state);
+                !spare
+            });
+            if !late.is_empty() {
+                // 没到点的不碰，刚冒出来的一起收
+                let later = |mac: u32| all.iter().any(|one| one.mac == mac) && !late.iter().any(|one| one.mac == mac);
+                Stopped::new(&late, |mac| later(mac) || apart(mac)).kill();
             }
             if all.is_empty() {
                 return Ending::Over;
@@ -322,18 +336,17 @@ pub(crate) enum Ending {
 /// 一家子的先后。开它的那个还在的先不说：它多半在替那个做事，先没了会耽误人家存盘，有的（Chromium）还会马上再开一个，收不完。
 ///
 /// 可是开它的那个也可能正等着它结束（启动画面关了、等主程序退了再收拾的起动器），两边互相等。所以一家子看着，领头的说过、
-/// 从它到最里面的帮手都闲着（[`Watch`]），才接着说它这时候开着的那几个：停在它们身上的看满 1 秒，看不出来的 2 秒。以后再开的不说。
+/// 从它到最远的帮手都闲着（[`Watch`]），才接着说它这时候开着的那几个：停在它们身上的看满 1 秒，看不出来的 2 秒。以后再开的不说。
 ///
-/// 从来没有过窗口的（帮手）说一声就马上没了，所以从里到外一个个来，每走一个都从头看：中间那层多半只是在等里面的
-/// （`cmd /c 工具`），先收它，里面的就成了没人管的。领头的走了也还记着谁是替它做事的。
+/// 从来没有过窗口的（帮手）没有自己收尾的，看出来闲着就整串一起停住、再看一眼、一起结束（[`Stopped`]）。领头的走了也还记着谁是替它做事的。
 /// 从一开始就独自跑、没有窗口的命令行程序和它开的不在这里面，照真 Windows 马上收
 #[derive(Default)]
 struct Families {
     /// 谁开的它。开它的走了也记着
     parents: HashMap<u32, u32>,
-    /// 从来没有过窗口的
+    /// 从来没有过窗口的，走了也记着
     helpers: HashSet<u32>,
-    /// 领头的说过了，从什么时候起看着这一家子：下面有这几个
+    /// 领头的说过了，从什么时候起看着这一家子：有这几个
     watches: HashMap<u32, (Vec<u32>, Watch)>,
     /// 轮到领头的开的了：说的是哪几个
     batches: HashMap<u32, Vec<u32>>,
@@ -360,16 +373,28 @@ impl Families {
         above.take(self.parents.len()).find(|mac| !self.helpers.contains(mac)).copied()
     }
 
-    /// 还不能说的。`told` 答说过没有，`hurry` 是快到点了，要自己收尾的不能再等
+    /// 一家子：`head`（还在的话）和下面没有过窗口的。问系统谁开了谁，正在开门、还没露面的也在里面
+    fn family(&self, head: Option<u32>, kids: &[u32], apart: &impl Fn(u32) -> bool) -> Vec<u32> {
+        let helpers = kids.iter().copied().filter(|kid| self.helpers.contains(kid));
+        let mut family: Vec<u32> = head.into_iter().chain(helpers).collect();
+        let below: Vec<u32> = family.iter().flat_map(|&mac| crate::times::below(mac, apart)).collect();
+        family.extend(below);
+        family.sort_unstable();
+        family.dedup();
+        family
+    }
+
+    /// 还不能说的。帮手都在里面：闲着的在这里就收了。`told` 答说过没有，`hurry` 是快到点了，要自己收尾的不能再等，`apart` 见 [`Stopped::new`]
     fn behind(
         &mut self,
         all: &[Running],
         standings: &HashMap<u32, Standing>,
         told: impl Fn(u32) -> bool,
         hurry: bool,
+        apart: &impl Fn(u32) -> bool,
     ) -> HashSet<u32> {
-        for (&mac, standing) in standings {
-            let _ = if standing.helper { self.helpers.insert(mac) } else { self.helpers.remove(&mac) };
+        for one in all {
+            let _ = if one.windowed() { self.helpers.remove(&one.mac) } else { self.helpers.insert(one.mac) };
         }
         let mut families: HashMap<u32, Vec<u32>> = HashMap::new();
         for one in all {
@@ -380,29 +405,34 @@ impl Families {
         self.watches.retain(|head, _| families.contains_key(head));
         let mut behind = HashSet::new();
         for (head, kids) in families {
-            let (here, helper) = (all.iter().any(|one| one.mac == head), |kid: &u32| self.helpers.contains(kid));
-            let (told, mut idle) = (told(head), false);
-            if told || !here {
+            let here = all.iter().any(|one| one.mac == head);
+            let (told, mut turn) = (told(head), false);
+            // 领头的还在的只收一回，以后再开的不收
+            if told && !self.batches.contains_key(&head) || !here {
+                let family = self.family(here.then_some(head), &kids, apart);
                 let (was, watch) = self.watches.entry(head).or_insert_with(|| (Vec::new(), Watch::new()));
-                let family: Vec<u32> = kids.iter().copied().filter(helper).chain(here.then_some(head)).collect();
-                if watch.look(&family) || *was != kids {
-                    (*was, *watch) = (kids.clone(), Watch::new());
+                if watch.look(&family) || *was != family {
+                    (*was, *watch) = (family.clone(), Watch::new());
                 }
-                let stands = || family.iter().filter_map(|mac| standings.get(mac));
-                let stopped = !here || stands().any(|one| kids.iter().any(|kid| one.awaits.contains(kid)));
-                idle = watch.proves(if stopped { Watch::LONG } else { Watch::LONG * 2 });
-                if idle && stands().any(|standing| standing.works) {
-                    (*watch, idle) = (Watch::new(), false);
+                let awaited = |one: &Standing| kids.iter().any(|kid| one.awaits.contains(kid));
+                let stopped = !here || family.iter().filter_map(|mac| standings.get(mac)).any(awaited);
+                if watch.proves(if stopped { Watch::LONG } else { Watch::LONG * 2 }) {
+                    // 答不上来的（正在开门）、手上有事的，不算闲着
+                    let idle = |mac: &u32| standings.get(mac).is_some_and(|standing| !standing.works);
+                    let helpers: Vec<_> =
+                        all.iter().filter(|one| one.mac != head && family.contains(&one.mac)).collect();
+                    turn = family.iter().all(idle) && Stopped::idle(&helpers, &family, watch, apart);
+                    *watch = Watch::new();
                 }
             }
-            if idle {
-                self.batches.entry(head).or_insert_with(|| kids.clone());
+            if turn {
+                self.watches.remove(&head);
+                self.alone.remove(&head);
+                self.waited.insert(head, Instant::now());
+                self.batches.insert(head, kids.clone());
             }
-            let batch = self.batches.get(&head);
-            behind.extend(kids.iter().copied().filter(|kid| {
-                let turn = idle && (!here || batch.is_some_and(|batch| batch.contains(kid)));
-                !if helper(kid) { turn && self.innermost(*kid, all) } else { turn || !here || told && hurry }
-            }));
+            let goes = |kid: &u32| !self.helpers.contains(kid) && (turn || !here || told && hurry);
+            behind.extend(kids.iter().copied().filter(|kid| !goes(kid)));
         }
         behind
     }
@@ -425,12 +455,198 @@ impl Families {
         }
     }
 
-    /// 它开的都走了
-    fn innermost(&self, mac: u32, all: &[Running]) -> bool {
-        all.iter().all(|one| self.parents.get(&one.mac) != Some(&mac))
-    }
-
     fn watching(&self) -> bool {
         !self.watches.is_empty()
+    }
+}
+
+/// 停住了的一串。放手（drop）就都放开，接着跑，像没停过
+///
+/// 要收的一起停住（SIGSTOP）、一起结束，谁也不比它开的活得久：一个个收，里面的一没，`cmd` 就当那一步做完了，接着跑批处理的下一行
+/// （把原件删了、把半截的盖过去），互相看着的又开一个新的。停住了的看不到里面的没了，也开不出新的来
+struct Stopped {
+    all: Vec<u32>,
+    /// 都真停住了
+    still: bool,
+    /// 停住以前的信号：停到一半给 Ctrl-C 打断的话，它们就一直停在那儿了
+    mask: libc::sigset_t,
+}
+
+impl Stopped {
+    /// 停住 `these` 和它们开的，一层层往里：停住了一个再问系统它开着谁，刚冒出来、还没露面的也在里面。`apart` 认得的不碰
+    fn new(these: &[&Running], apart: impl Fn(u32) -> bool) -> Stopped {
+        /// 平常几十微秒，正写着一大块的几毫秒
+        const WITHIN: Duration = Duration::from_secs(1);
+        // 安全：两个信号集都是自己的内存，全是整数
+        let mask = unsafe {
+            let (mut most, mut was) = (std::mem::zeroed(), std::mem::zeroed());
+            libc::sigfillset(&mut most);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &most, &mut was);
+            was
+        };
+        let mut stopped = Stopped { all: Vec::new(), still: true, mask };
+        let mut next: VecDeque<u32> = these.iter().filter(|one| one.is_there()).map(|one| one.mac).collect();
+        let since = Instant::now();
+        while let Some(mac) = next.pop_front() {
+            if stopped.all.contains(&mac) {
+                continue;
+            }
+            stopped.all.push(mac);
+            loop {
+                // 叫一回不一定听得到：Rosetta 的进程刚开起来的那一下会丢掉它（几百到几千回里一回），再叫就停。
+                // 安全：只是发信号；刚看过，进程号还是它。它开的进程号也不会给了别人：开它的停住了，没人替它收尾
+                unsafe { libc::kill(mac as libc::pid_t, libc::SIGSTOP) };
+                if crate::times::stopped(mac) {
+                    break;
+                }
+                if since.elapsed() >= WITHIN {
+                    stopped.still = false;
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            next.extend(crate::times::children(mac).into_iter().filter(|&kid| !apart(kid)));
+        }
+        stopped
+    }
+
+    /// 一家子（`family`）看出来都闲着：把帮手（`helpers`）一起停住，再看一眼。多了谁、开出窗口来了、又写了文件的，放开它们，当没看出来。
+    /// 答收了没有
+    fn idle(helpers: &[&Running], family: &[u32], watch: &mut Watch, apart: &impl Fn(u32) -> bool) -> bool {
+        let new = std::cell::Cell::new(false);
+        let known = |mac: u32| family.contains(&mac);
+        let stopped = Stopped::new(helpers, |mac| {
+            let apart = apart(mac);
+            new.set(new.get() || !apart && !known(mac));
+            apart
+        });
+        let same = stopped.all.len() == helpers.len() && !new.get() && !stopped.all.iter().any(|&mac| apart(mac));
+        let idle = stopped.still && same && !watch.look(family);
+        if idle {
+            stopped.kill();
+        }
+        idle
+    }
+
+    fn kill(mut self) {
+        for mac in self.all.drain(..) {
+            // 安全：只是发信号；停住了的，进程号还是它
+            unsafe { libc::kill(mac as libc::pid_t, libc::SIGKILL) };
+        }
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        // 安全：只是发信号；停住了的，进程号还是它。信号集是停住以前的那个
+        unsafe {
+            self.all.iter().for_each(|&mac| _ = libc::kill(mac as libc::pid_t, libc::SIGCONT));
+            libc::pthread_sigmask(libc::SIG_SETMASK, &self.mask, std::ptr::null_mut());
+        }
+    }
+}
+
+/// 强行结束这几个和它们开的
+#[cfg(test)]
+pub(crate) fn end_together(these: &[&Running]) {
+    Stopped::new(these, |_| false).kill();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command};
+
+    /// 跑 `script`，当它是家在自己的文件夹里、没有过窗口的底座进程。`$OUT` 是写东西的文件
+    fn run(name: &str, script: &str) -> (std::path::PathBuf, Child, crate::shared::Shared) {
+        let folder = std::env::temp_dir().join(format!("keainie-stopped-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let child = Command::new("/bin/sh").args(["-c", script]).env("OUT", folder.join("out")).spawn().unwrap();
+        let table = crate::shared::Shared::open(&crate::shared::table_in(&folder)).unwrap();
+        table.here_as(child.id());
+        (folder, child, table)
+    }
+    #[track_caller]
+    fn soon(done: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !done() {
+            assert!(Instant::now() < until, "等了 20 秒");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// 里面的和外面的一起没：外面的不会看到里面的没了、接着做下一步。单收里面的，下一步就做了
+    #[test]
+    fn the_next_step_is_not_taken() {
+        for together in [true, false] {
+            let (folder, mut child, _table) = run("next", "/bin/sleep 60; echo second > $OUT");
+            soon(|| !crate::times::children(child.id()).is_empty());
+            if together {
+                let all = crate::peer::running(&folder);
+                let stopped = Stopped::new(&all.iter().collect::<Vec<_>>(), |_| false);
+                assert!(stopped.still && stopped.all.len() == 2 && stopped.all[0] == child.id());
+                stopped.kill();
+            } else {
+                // 安全：只是发信号，是刚开的那个
+                unsafe { libc::kill(crate::times::children(child.id())[0] as i32, libc::SIGKILL) };
+            }
+            child.wait().unwrap();
+            assert_eq!(folder.join("out").exists(), !together);
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
+    /// 放开的接着跑，像没停过
+    #[test]
+    fn who_is_let_go_goes_on() {
+        let (folder, mut child, _table) = run("go", "while :; do echo x >> $OUT; /bin/sleep 0.01; done");
+        let written = || std::fs::metadata(folder.join("out")).map_or(0, |data| data.len());
+        soon(|| written() > 0);
+        let all = crate::peer::running(&folder);
+        let stopped = Stopped::new(&all.iter().collect::<Vec<_>>(), |_| false);
+        let was = written();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(written(), was, "停住了");
+        drop(stopped);
+        soon(|| written() > was);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 停住以后看到多了谁、开出窗口来了、又写了文件的，放开，当没看出来；都对的才收
+    #[test]
+    fn only_the_idle_are_ended() {
+        let (folder, mut child, table) = run("idle", "/bin/sleep 60; echo second > $OUT");
+        soon(|| !crate::times::children(child.id()).is_empty());
+        let (all, me) = (crate::peer::running(&folder), child.id());
+        let (one, both) = (vec![me], vec![me, crate::times::children(me)[0]]);
+        let ends = |family: &[u32], windowed: u32| {
+            Stopped::idle(&[&all[0]], family, &mut Watch::new(), &|mac| mac == windowed)
+        };
+        assert!(!ends(&one, 0), "它开着一个，没人认得");
+        assert!(!ends(&both, 0), "它开着的不在要收的里面");
+        assert!(!ends(&one, me), "它开出窗口来了");
+        assert!(child.try_wait().unwrap().is_none() && !all[0].windowed());
+        table.windowed_as(me);
+        assert!(all[0].windowed());
+        // 它开的是有窗口的，不碰
+        assert!(ends(&one, both[1]));
+        assert!(!child.wait().unwrap().success());
+        // 安全：只是发信号，是它开的那个
+        unsafe { libc::kill(both[1] as i32, libc::SIGKILL) };
+        assert!(!folder.join("out").exists());
+        drop(table);
+        std::fs::remove_dir_all(&folder).unwrap();
+        let (folder, mut child, _table) = run("idle", "x=$(printf '%40000s'); while :; do echo \"$x\" >> $OUT; done");
+        soon(|| folder.join("out").exists());
+        let all = crate::peer::running(&folder);
+        let mut watch = Watch::new();
+        watch.look(&[child.id()]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!Stopped::idle(&[&all[0]], &[child.id()], &mut watch, &|_| false), "又写了文件");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

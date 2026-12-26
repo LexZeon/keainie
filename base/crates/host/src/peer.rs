@@ -897,8 +897,13 @@ impl Running {
     }
 
     /// 这个进程号现在是它：套接字那头是，或者它还锁着自己的字节
-    fn is_there(&self) -> bool {
+    pub fn is_there(&self) -> bool {
         self.peer() == Some(self.mac) || self.present.has(self.mac)
+    }
+
+    /// 开过顶层窗口（[`crate::shared::Present::windowed`]）；看不到它锁着的字节的不知道，当开过，要问它
+    pub fn windowed(&self) -> bool {
+        !self.present.has(self.mac) || self.present.windowed(self.mac)
     }
 
     /// 程序坞里它叫什么（从壳里开的，[`crate::shells`]）；不从壳里开的 None。停住了的也问得出
@@ -915,14 +920,6 @@ impl Running {
     pub fn go(&self) {
         if let Some(line) = &self.line {
             let _ = send(line, &[GO], None);
-        }
-    }
-
-    /// 说了也不走的（停住了、到了点），强行结束它。认准了还是它再发信号
-    pub fn kill(&self) {
-        if self.is_there() {
-            // 安全：只是发信号；刚看过，这个进程号还是它
-            unsafe { libc::kill(self.mac as libc::pid_t, libc::SIGKILL) };
         }
     }
 
@@ -1747,7 +1744,7 @@ mod tests {
             let mut states = self.2.lock().unwrap();
             let how = if states.len() > 1 { states.pop() } else { states.first().copied() };
             let how = how.unwrap_or(Leaving::NotAsked);
-            Standing { how, works: false, helper: false, awaits: Default::default() }
+            Standing { how, works: false, awaits: Default::default() }
         }
         fn handles(&self) -> &Handles<Object<Mac>> {
             &self.0
@@ -1830,11 +1827,11 @@ mod tests {
         while !running(&folder).is_empty() && Instant::now() < gone {
             std::thread::sleep(Duration::from_millis(5));
         }
-        one.kill();
+        crate::leaving::end_together(&[one]);
         assert!(one.wait(None) && other.try_wait().unwrap().is_none());
         let table = crate::shared::Shared::open(&crate::shared::table_in(&folder)).unwrap();
         table.here_as(other.id());
-        one.kill();
+        crate::leaving::end_together(&[one]);
         assert!(!other.wait().unwrap().success());
         std::fs::remove_dir_all(&folder).unwrap();
     }

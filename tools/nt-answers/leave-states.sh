@@ -70,13 +70,19 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     *) echo logout >> "$stage/in"; of "$home" --wait 45; code=$? ;;
     esac
     took=$((($(date +%s%N) - began) / 1000000))
-    [ -z "$left" ] || how=$(cut -f1 <<< "$left")
+    [ -z "$left" ] || how=$(cut -f1 <<< "$left" | sort -u | xargs)
     of "$home" --wait 20 && now=走了 || now=还在
     asked=$(heard "$home")
     of "$home" --stop 0 > /dev/null
     file=$(tail -1 "$home/drive_c/saved.txt" 2> /dev/null | tr -d '\r'); case $file in DONE) file=存完 ;; '') file=没存 ;; *) file=断了 ;; esac
     [ ! -e "$home/drive_c/saved.txt.kid" ] || [ "$(tail -1 "$home/drive_c/saved.txt.kid" | tr -d '\r')" = DONE ] || file+=、子进程的断了
-    said="$before$code $how $([ $took -lt 4000 ] && echo 马上 || echo 等了) $asked $file $now"
+    # 等子进程的：批处理的下一行跑没跑，界面程序当没当它做成了，没了就再开的一共开了几个
+    [ ! -e "$home/drive_c/saved.txt.next" ] || file+=、批处理接着跑了
+    [ ! -e "$home/drive_c/saved.txt.trusted" ] || file+=、当它做成了
+    [ ! -e "$home/drive_c/saved.txt.opened" ] || file+="、开了 $(wc -l < "$home/drive_c/saved.txt.opened" | tr -d ' ') 个"
+    # --stop 30 最多 30 秒加收尾的 5 秒；Cmd-Q、注销不走的等满 45 秒，不算拖
+    long=等了; case $5 in quit | logout | relog | stale) ;; *) [ $took -lt 38000 ] || long=拖久了 ;; esac
+    said="$before$code $how $([ $took -lt 4000 ] && echo 马上 || echo $long) $asked $file $now"
     # shellcheck disable=SC2053  # 该答的里面可以有 *
     if [[ $said == $6 ]]; then echo "对：$2，$5：${said}（${took} 毫秒）"; else echo "不对：$2，$5：该是 $6，是 ${said}（$took 毫秒）"; fi > "$work/said/$1"
     rm -rf "${home:?}"

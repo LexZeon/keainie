@@ -103,6 +103,9 @@ const NAMES_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// 进程号后来给了别的程序的，没人锁
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const PROCESS_BYTE: i64 = 1 << 41;
+/// 从这里起，Mac 进程号是几的底座进程开过顶层窗口了，就锁着第几个字节（[`Shared::windowed`]）
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+const WINDOWED_BYTE: i64 = PROCESS_BYTE + (1 << 32);
 /// 几段各锁各的：槽、剪贴板在动名字的前面，动名字的 [`NAMES_BYTES`] 个和 [`GOINGS_TURN`] 那一个在进程的前面
 const _: () = assert!(
     CLIPBOARD_OWNER_BYTE < NAMES_BYTE && GOINGS_TURN >= NAMES_BYTES && NAMES_BYTE + (GOINGS_TURN as i64) < PROCESS_BYTE
@@ -215,9 +218,16 @@ impl Present {
 
     /// Mac 进程号是 `mac` 的底座进程还在
     pub(crate) fn has(&self, mac: u32) -> bool {
-        let held =
-            |file: &std::fs::File| held_elsewhere(file.as_raw_fd(), PROCESS_BYTE + i64::from(mac), 1, libc::F_WRLCK);
-        self.0.as_ref().is_some_and(|file| held(file).unwrap_or(false))
+        self.holds(PROCESS_BYTE + i64::from(mac))
+    }
+
+    /// 它开过顶层窗口，看得见看不见、还在不在都算
+    pub(crate) fn windowed(&self, mac: u32) -> bool {
+        self.holds(WINDOWED_BYTE + i64::from(mac))
+    }
+
+    fn holds(&self, byte: i64) -> bool {
+        self.0.as_ref().is_some_and(|file| held_elsewhere(file.as_raw_fd(), byte, 1, libc::F_WRLCK).unwrap_or(false))
     }
 
     /// 还在的那些的 Mac 进程号，从小到大。正在开门、还没开始听的也在里面
@@ -226,10 +236,13 @@ impl Present {
         let mut all = Vec::new();
         let mut at = PROCESS_BYTE;
         // 每回答的是最靠前的一段：从它后面接着问
-        while let Ok(Some((start, length))) = first_held(file.as_raw_fd(), at, 0, libc::F_WRLCK) {
+        while let Ok(Some((start, length))) = first_held(file.as_raw_fd(), at, WINDOWED_BYTE - at, libc::F_WRLCK) {
             let next = start.saturating_add(length.max(1));
             all.extend((start.max(at)..next).filter_map(|byte| u32::try_from(byte - PROCESS_BYTE).ok()));
             at = next;
+            if at >= WINDOWED_BYTE {
+                break;
+            }
         }
         all
     }
@@ -386,6 +399,22 @@ impl Shared {
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn here_as(&self, mac: u32) {
         let _ = ofd(self.raw(), PROCESS_BYTE + i64::from(mac), libc::F_WRLCK, false);
+    }
+
+    /// 说这个进程开过顶层窗口了（[`Present::windowed`]）：停环境的不用问它也知道，停住了的也是
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn windowed(&self) {
+        self.windowed_as(std::process::id());
+    }
+
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn windowed_as(&self, mac: u32) {
+        let _ = ofd(self.raw(), WINDOWED_BYTE + i64::from(mac), libc::F_WRLCK, false);
+    }
+
+    /// 别的底座进程 `mac` 开过顶层窗口
+    pub(crate) fn is_windowed(&self, mac: u32) -> bool {
+        held_elsewhere(self.raw(), WINDOWED_BYTE + i64::from(mac), 1, libc::F_WRLCK).unwrap_or(false)
     }
 
     /// 剪贴板同一时刻只有一个程序打开（文档「OpenClipboard」）：别的底座进程开着答 false。这个进程已经开着的再叫也答 true
