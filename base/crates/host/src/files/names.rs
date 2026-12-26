@@ -1785,23 +1785,22 @@ mod tests {
         let (file, id, at) = add(&mut table, &here, true);
         let who = (id, at, file.as_raw_fd());
         let known = || Untold::new(Some(base_nt::file::DELETE | base_nt::file::SYNCHRONIZE));
-        let (mut kept, mut heard) = (0, 0);
-        for _ in 0..200 {
+        // 一回当刚打开的问，一回当早就开着的问：两条路答得要一样
+        for soon in [true, false].into_iter().cycle().take(200) {
+            let known = || if soon { known().given(std::time::Duration::from_secs(60)) } else { Untold::new(None) };
             let untold = known();
             let (path, seen) = table.find_untold(who, &untold).unwrap();
-            kept += usize::from(untold.still());
+            assert_eq!(untold.still(), soon);
             assert!(path == here && look(&here).unwrap().same(&seen));
             std::fs::rename(&here, &there).unwrap();
             std::fs::write(&other, "c").unwrap();
             std::fs::rename(&other, &here).unwrap();
             let untold = known();
             let (path, _) = table.find_untold(who, &untold).unwrap();
-            heard += usize::from(untold.still());
-            assert_eq!(path, there);
+            assert_eq!((untold.still(), path), (soon, there.clone()));
             std::fs::remove_file(&here).unwrap();
             std::mem::swap(&mut here, &mut there);
         }
-        assert!(kept > 0 && heard > 0, "50 微秒里一回都没问完");
         // 搬到别的文件夹里的，说的是现在这个文件夹：动手前要锁它
         let inside = root.join("d");
         std::fs::create_dir(&inside).unwrap();

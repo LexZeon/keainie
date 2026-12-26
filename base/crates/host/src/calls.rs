@@ -19,7 +19,7 @@ use base_nt::section::{self, Rights, SECTION_QUERY};
 use base_nt::security;
 use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
-    PAGE_READONLY, PAGE_READWRITE,
+    PAGE_GUARD, PAGE_READONLY, PAGE_READWRITE,
 };
 use base_nt::traffic::{Way, SAVING, TRAFFIC};
 use base_nt::wait::{self, Delay, Wait};
@@ -1570,7 +1570,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwAllocateVirtualMemory」的 6 个参数：进程、地址放在哪、上限、大小放在哪、做什么、保护。
     fn allocate_memory(&self, a: &Arguments) -> Status {
         let bits = Self::reach_for_another(a.get(2));
-        let what = |base, size| self.space.allocate(base, bits, size, a.get(4) as u32, a.get(5) as u32);
+        let (kind, protect) = (a.get(4) as u32, a.get(5) as u32);
+        let what = |base, size| {
+            let new = self.space.allocate(base, bits, size, kind, protect)?;
+            if kind == MEM_COMMIT && protect & !PAGE_GUARD == PAGE_READWRITE {
+                self.space.lay_stack(&new);
+            }
+            Ok(new)
+        };
         self.change_memory(a, 1, 3, what).err().unwrap_or(Status::SUCCESS)
     }
 
@@ -2778,6 +2785,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         ];
         let mut ours = self.elsewhere.get().map_or_else(Vec::new, |elsewhere| elsewhere.everyone());
         ours.push(self.listed());
+        ours.push(crate::progman::listed());
         ours.sort_by_key(|one| one.id);
         all.extend(ours);
         all
@@ -3179,9 +3187,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtOpenFile」的 6 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、选项（ADR 0158）。
     /// 选项里有 FILE_OPEN_REPARSE_POINT 的，路径最后是符号链接时开的是链接自己（[`crate::files::locate_itself`]）。
     /// 选项和 `NtCreateFile` 的一样（文档「NtOpenFile」），带 FILE_DELETE_ON_CLOSE 的关掉时也删。
-    /// 成功时 IOSB 是 {0, FILE_OPENED}（文档「NtCreateFile」，/file）；不成的时候句柄和 IOSB 都不动（64 位，/missing_leaves 这些）。
+    /// 成功时 IOSB 是 {0, FILE_OPENED}（文档「NtCreateFile」，/file），NUL 设备是 {0, 0}（见 [`Self::open_device`]）；不成的时候句柄和 IOSB 都不动（64 位，/missing_leaves 这些）。
     fn open_file(&self, a: &Arguments) -> Status {
-        const FILE_OPENED: u64 = 1;
         let open = || {
             // 句柄、IOSB 放不了：C0000005（/null_handle、/null_iosb）
             if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
@@ -3192,22 +3199,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let file::Create { open: how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
             let name = self.name_of_a_file(a.get(2))?;
-            let file = match name.asked() {
+            let (file, information) = match name.asked() {
                 Some(asked) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
                     let once = || {
                         let found = crate::files::find_to_open(&self.drives, asked, how, itself)?;
                         crate::files::open_existing(&found, how, false, delete_on_close)
                     };
-                    crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?
+                    let file = crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+                    (file, file::FILE_OPENED)
                 }
-                None => self.open_device(&name, how)?.0,
+                None => self.open_device(&name, how)?,
             };
             let flags = HandleFlags::from_attributes(name.flags);
             let handle =
                 self.handles.insert_with(Object::File(Arc::new(file.with_mode(how.mode))), how.access, flags, None);
             let mut result = [0; 16];
-            result[8..].copy_from_slice(&FILE_OPENED.to_ne_bytes());
+            result[8..].copy_from_slice(&information.to_ne_bytes());
             self.memory.write(a.get(3), &result);
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(())
@@ -3234,8 +3242,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Err(Status::OBJECT_TYPE_MISMATCH);
         }
         match self.handles.get(name.root)?.object {
-            // 管道的一头下面没有名字（`on_a_pipe`）
-            Object::File(file) if file.storage().pipe().is_some() => Err(Status::OBJECT_NAME_INVALID),
+            Object::File(file) if file.storage().pipe().is_some() => {
+                // 管道的一头下面没有名字（`on_a_pipe`）；名字是空的开它的另一头，没有名字的管道只能这样开（piperoot.c 的
+                // `free_from_server`、`nameless_other`）。同名的几个实例里挑哪个空着的没问过，照名字开的挑
+                match (name.text.as_deref(), file.storage().pipe()) {
+                    (Some([]), Some(end)) => {
+                        let target = base_nt::dos::Target::Pipe(end.given_name().to_vec());
+                        Ok(FileName { of: Named::Whole(target), flags })
+                    }
+                    _ => Err(Status::OBJECT_NAME_INVALID),
+                }
+            }
+            Object::File(file) if file.storage().pipe_root().is_some() => {
+                let target = self.below_the_pipes(&file, name.text.as_deref(), false)?;
+                Ok(FileName { of: Named::Whole(target), flags })
+            }
             // 控制台、NUL 这些设备：没问过
             Object::File(file) if !file.storage().is_on_a_disk() => Err(Status::NOT_IMPLEMENTED),
             Object::File(root) => {
@@ -3251,24 +3272,56 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 照管道的根打开着的句柄写的名字（文档「OBJECT_ATTRIBUTES」的 RootDirectory；piperoot.c）
+    fn below_the_pipes(
+        &self,
+        root: &base_nt::file::File<crate::files::MacFile>,
+        text: Option<&[u16]>,
+        making: bool,
+    ) -> Result<base_nt::dos::Target, Status> {
+        match root.storage().pipe_root() {
+            Some(crate::files::PipeRoot::Root) => base_nt::dos::below_pipes(text, making),
+            _ => Err(Status::OBJECT_NAME_INVALID),
+        }
+    }
+
+    /// 要建的管道叫什么：整个名字，或者照管道的根写的。照根写、名字是空的是没有名字的管道：自己起一个，谁也问不到（`nameless`）
+    fn pipe_to_make(&self, name: &Name) -> Result<base_nt::dos::Target, Status> {
+        if name.root == 0 {
+            return base_nt::dos::parse(name);
+        }
+        match self.handles.get(name.root)?.object {
+            Object::File(root) if root.storage().pipe_root().is_some() => match name.text.as_deref() {
+                Some([]) => Ok(base_nt::dos::Target::Pipe(crate::pipes::nameless())),
+                text => self.below_the_pipes(&root, text, true),
+            },
+            // 照别的写的没问过
+            _ => Err(Status::NOT_IMPLEMENTED),
+        }
+    }
+
     /// 打开的不是盘上的文件：设备、管道的另一端。第二个是 IOSB 里的 Information，按 `NtCreateFile` 的说
     fn open_device(
         &self,
         name: &FileName,
         how: file::Open,
     ) -> Result<(base_nt::file::File<crate::files::MacFile>, u64), Status> {
+        use crate::files::PipeRoot;
         use base_nt::dos::Target;
         let Named::Whole(target) = &name.of else { return Err(Status::NOT_IMPLEMENTED) };
         Ok(match target {
             // NUL 设备只当它总在：除了打开的几种都没问过
-            Target::Nul => (crate::files::open_nul(how)?, file::FILE_OPENED),
+            // 真 Windows 的 Information 是 0，不是「打开了」（piperoot.c 的 `null_device`、`null_dos`）
+            Target::Nul => (crate::files::open_nul(how)?, 0),
             // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
+            Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
             // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
             Target::Pipe(name) => (self.pipes.open(name, how)?, file::FILE_OPENED),
-            Target::PipeRoot => (crate::files::open_pipe_root(how)?, file::FILE_OPENED),
+            Target::PipeRoot => (crate::files::open_pipe_root(how, PipeRoot::Root)?, file::FILE_OPENED),
+            Target::PipeDevice => (crate::files::open_pipe_root(how, PipeRoot::Device)?, file::FILE_OPENED),
             Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
         })
     }
@@ -3389,8 +3442,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let name = Name::read(&self.memory, a.get(2))?;
             let how = base_nt::pipe::check(&call)?;
-            let (file, information) = match base_nt::dos::parse(&name)? {
+            let (file, information) = match self.pipe_to_make(&name)? {
                 base_nt::dos::Target::Pipe(name) => self.pipes.create(&name, &call, how)?,
+                // 设备自己、别的写法没问过
+                base_nt::dos::Target::PipeDevice => return Err(Status::NOT_IMPLEMENTED),
                 // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
                 base_nt::dos::Target::PipeRoot => return Err(Status::OBJECT_NAME_INVALID),
                 // 在别处建管道还没问过
@@ -3398,6 +3453,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 | base_nt::dos::Target::Console(_)
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
+                | base_nt::dos::Target::Parked
                 | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
             let flags = HandleFlags::from_attributes(name.flags);
@@ -4513,6 +4569,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if base_nt::remote::carries_pointers(message) {
             self.set_last_error(abroad::ERROR_MESSAGE_SYNC_ONLY);
             return Status(0);
+        }
+        if self.is_shell(hwnd) {
+            return Status(1);
         }
         if self.post(hwnd, message, abroad::posted(message, a.get(2)), a.get(3)) {
             Status(1)
@@ -6096,6 +6155,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 wide(self.scroll_bar_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u64)
             }
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
+            crate::wine::MESSAGE_CALL_SEND_MESSAGE if self.is_shell(a.get(0)) => self.sent_to_shell(a),
+            crate::wine::MESSAGE_CALL_SEND_NOTIFY | crate::wine::MESSAGE_CALL_SEND_CALLBACK
+                if self.is_shell(a.get(0)) =>
+            {
+                Status(1)
+            }
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => self.send_message_timeout(a),
             crate::wine::MESSAGE_CALL_SEND_NOTIFY => self.send_notify(a),
@@ -6573,6 +6638,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
             CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT => there(hwnd).then_some(crate::wine::DPI_UNAWARE),
             // 文档「GetWindowTextLengthW」给别的进程的窗口用的：直接数窗口记着的字，不发 WM_GETTEXTLENGTH
+            CALL_HWND_GET_WINDOW_TEXT_LENGTH if self.is_shell(hwnd) => Some(crate::progman::TITLE.len() as u32),
             CALL_HWND_GET_WINDOW_TEXT_LENGTH => {
                 self.window_or_1400(hwnd).and_then(|_| self.windows.with(hwnd, |w| w.text.len() as u32))
             }
@@ -6683,7 +6749,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if a.get(0) as u32 == base_nt::window::DESKTOP {
                     let top = self.windows.everywhere_on(self.desktop_id());
                     return Status(if relation == base_nt::window::GW_CHILD {
-                        top.first().copied().unwrap_or(0)
+                        // 一扇也没有的，外壳的那扇在最上面
+                        let shell = || self.windows.card(base_nt::window::SHELL.into()).map(|shell| shell.hwnd);
+                        top.first().copied().or_else(shell).unwrap_or(0)
                     } else {
                         0
                     });
@@ -8409,6 +8477,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 别的用屏幕坐标；子窗口照父窗口的客户区）。答要从屏幕坐标减掉的
     fn placement_origin(&self, hwnd: u64) -> Option<(i32, i32)> {
         use base_nt::window::*;
+        if self.is_shell(hwnd) {
+            return Some((0, 0));
+        }
         let (parent, ex_style, window) = self.windows.with(hwnd, |w| (w.parent, w.ex_style, w.window))?;
         if parent != 0 {
             return self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top));
@@ -8433,12 +8504,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let hwnd = a.get(0);
+        let shell = || {
+            let card = self.windows.card(hwnd).filter(|_| self.is_shell(hwnd))?;
+            Some((card.style, card.window, (-1, -1), false))
+        };
         let Some(((style, window, min, restore_max), (dx, dy))) = self
             .windows
             .with(hwnd, |w| {
                 let normal = w.style & (WS_MINIMIZE | WS_MAXIMIZE) == 0;
                 (w.style, if normal { w.window } else { w.normal }, w.min_position, w.restore_max)
             })
+            .or_else(shell)
             .zip(self.placement_origin(hwnd))
         else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -9236,6 +9312,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let abroad = !self.is_there(top);
             (!abroad || self.home_of(top).is_some()).then_some((top, abroad))
         };
+        if a.get(0) as u32 == base_nt::window::SHELL && self.windows.card(a.get(0)).is_some() {
+            return self.front_to_shell();
+        }
         let Some((top, abroad)) = self.windows.root(a.get(0)).and_then(there) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
@@ -9282,7 +9361,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 别的进程的窗口：它那条线程的活动窗口写在合用的桌面上（two/fore.c 的 `first`、`deaf`）
             None => {
-                let Some((front, _, _)) = self.front_window() else { return Status(0) };
+                // 谁都不在前台时，前台是外壳的窗口（progman.c 的 `hidden front`、`destroyed front`）
+                let front = self.front_window().map_or(base_nt::window::SHELL, |(front, _, _)| front);
+                if front == base_nt::window::SHELL {
+                    let there = self.windows.see(front.into(), |w| w.desktop) == Some(self.desktop_id());
+                    return Status(if there { front } else { 0 });
+                }
                 let desktop = self.windows.see(front.into(), |w| w.desktop).unwrap_or(0);
                 (desktop, self.input.desk().active(front))
             }
@@ -9519,6 +9603,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Ok(base_nt::handles::Opened { object: Object::File(file), .. }) = self.handles.get(handle) else {
             return None;
         };
+        if file.kind() == file::Kind::Stream(file::Stream::Null) {
+            return Some(Ok(r"\Device\Null".into()));
+        }
+        // 命名管道和放它们的设备：设备路径（piperoot.c 的 `*_object`）；没有名字的答 C0000039（`nameless_object`）
+        if let Some(root) = file.storage().pipe_root() {
+            return Some(Ok(root.name().into()));
+        }
+        if let Some(name) = file.storage().pipe().map(|end| end.name()) {
+            let name = String::from_utf16_lossy(&name);
+            return Some(if name.is_empty() {
+                Err(Status::OBJECT_PATH_INVALID)
+            } else {
+                Ok(format!(r"\Device\NamedPipe{name}"))
+            });
+        }
         let mac = file.storage().mac_path().ok()?;
         let name = self.drives.windows_path(&mac).map(|path| format!("\\??\\{path}"));
         Some(name.ok_or(Status::OBJECT_PATH_NOT_FOUND))
@@ -9627,7 +9726,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(status) = file.storage().pipe().and_then(|end| self.pipe_control(&file, end, access, a)) {
                 return status;
             }
-            if file.storage().is_pipe_root() && a.get(5) as u32 == control::FSCTL_PIPE_WAIT {
+            if file.storage().pipe_root().is_some() && a.get(5) as u32 == control::FSCTL_PIPE_WAIT {
                 return self.wait_pipe(a);
             }
         }
@@ -10583,7 +10682,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_name(&self, call: FileInformation) -> Status {
         let named = || -> Result<(Vec<u8>, Status), Status> {
             let file = file::name_query(&self.handles, &self.memory, call)?;
-            let name = self.file_name(file.storage())?;
+            // 设备自己没有这一类（piperoot.c 的 `device_name`、`null_device_name`），管道的根叫 `\`（`root_name`）
+            let name = match (file.storage().pipe_root(), file.kind()) {
+                (Some(crate::files::PipeRoot::Device), _) => return Err(Status::INVALID_PARAMETER),
+                (Some(crate::files::PipeRoot::Root), _) => r"\".into(),
+                (None, file::Kind::Stream(file::Stream::Null)) => return Err(Status::INVALID_INFO_CLASS),
+                _ => self.file_name(file.storage())?,
+            };
             Ok(match file.storage().pipe() {
                 Some(_) => file::pipe_name_bytes(&name, call.length),
                 None => file::name_bytes(&name, call.length),

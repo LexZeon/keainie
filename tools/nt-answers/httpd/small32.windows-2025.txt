@@ -1,0 +1,413 @@
+start	0 0 0 0
+init	0 1154 1154 87 87 0
+session	0 87 87 87
+group	87 87 87
+queue	0 87 6
+unbound	0
+bind	122 0
+url	http://localhost:%d/	0	183	0
+url	http://localhost:%d	87	-	87
+url	http://localhost/	87	-	87
+url	http://LOCALHOST:%d/A/	0	183	0
+url	http://localhost:%d/a/b	0	183	0
+url	http://localhost:%d/a?b/	87	-	87
+url	http://127.0.0.1:%d/	0	183	0
+url	http://[::1]:%d/	0	183	0
+url	http://+:%d/	0	183	0
+url	http://*:%d/a/	0	183	0
+url	https://localhost:%d/	0	183	0
+url	ftp://localhost:%d/	87	-	87
+url	localhost:%d/	87	-	87
+url	http://localhost:0/	87	-	87
+url	http://localhost:70000/	87	-	87
+url	http://:%d/	87	-	87
+url	http://localhost:%d/a%%20b/	87	-	87
+url	http://localhost:%d/a//b/	87	-	87
+url		87	-	87
+listen	0
+get	receive	0	1
+get	request	flags 0 version 1.1 verb 4 - raw /a/b%20c/../d?x=1&y=%41 zero 0 context 99 same 0
+get	url	http://localhost:48323/a/d?x=1&y=%41 host localhost:48323 path /a/d query ?x=1&y=%41
+get	headers	20=*/*, text/html | 25=a=b | 28=localhost:48323 | 40=me | X-One:two, three | trailers 0
+get	more	received 153 chunks 0 ssl 0 family 2
+get	body	38	0	
+get	send	0	124
+get_again	send	1229	0
+get	client	open	124	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nX-Mine: yes\r\nDate: #\r\nContent-Length: 5\r\n\r\nhello
+post	receive	0	1
+post	request	flags 1 version 1.1 verb 6 - raw /post zero 0 context 99 same 0
+post	url	http://localhost:48323/post host localhost:48323 path /post query -
+post	headers	1=close | 11=11 | 12=text/plain | 28=localhost:48323 | trailers 0
+post	more	received 122 chunks 0 ssl 0 family 2
+post	body	0	4	hell
+post	body	0	4	o wo
+post	body	0	3	rld
+post	body	38	0	
+post	send	0	155
+post	client	closed	155	HTTP/1.1 201 Made\r\nContent-Type: text/plain\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok
+copy	receive	0	1
+copy	request	flags 0 version 1.1 verb 6 - raw /copy zero 0 context 99 same 0
+copy	url	http://localhost:48323/copy host localhost:48323 path /copy query -
+copy	headers	1=close | 11=5 | 28=localhost:48323 | trailers 0
+copy	more	received 89 chunks 1 type 0 hello ssl 0 family 2
+copy	body	38	0	
+copy	send	0	130
+copy	client	closed	130	HTTP/1.1 200 \r\nServer: Mine/1 Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+late	receive	0	1
+late	request	flags 1 version 1.1 verb 6 - raw /late zero 0 context 99 same 0
+late	url	http://localhost:48323/late host localhost:48323 path /late query -
+late	headers	1=close | 11=5 | 28=localhost:48323 | trailers 0
+late	more	received 88 chunks 1 type 0 hell ssl 0 family 2
+late	body	0	1	o
+late	body	38	0	
+late	send	0	114
+late	client	closed	114	HTTP/1.1 204 No Content\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\n\r\n
+chunked	receive	0	1
+chunked	request	flags 1 version 1.1 verb 6 - raw /chunked zero 0 context 99 same 0
+chunked	url	http://localhost:48323/chunked host localhost:48323 path /chunked query -
+chunked	headers	1=close | 5=X-T | 6=chunked | 28=localhost:48323 | trailers 0
+chunked	more	received 145 chunks 0 ssl 0 family 2
+chunked	body	0	8	helloabc
+chunked	body	38	0	
+chunked	send	0	116
+chunked	client	closed	116	HTTP/1.1 304 Not Modified\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\n\r\n
+expect	receive	0	1
+expect	request	flags 1 version 1.1 verb 6 - raw /expect zero 0 context 99 same 0
+expect	url	http://localhost:48323/expect host localhost:48323 path /expect query -
+expect	headers	1=close | 11=2 | 26=100-continue | 28=localhost:48323 | trailers 0
+expect	more	received 110 chunks 0 ssl 0 family 2
+expect	body	0	2	ab
+expect	body	38	0	
+expect	send	0	126
+expect	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+head	receive	0	1
+head	request	flags 0 version 1.1 verb 5 - raw /head zero 0 context 99 same 0
+head	url	http://localhost:48323/head host localhost:48323 path /head query -
+head	headers	1=close | 28=localhost:48323 | trailers 0
+head	more	received 65 chunks 0 ssl 0 family 2
+head	send	0	112
+head	client	closed	112	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\n\r\nhidden
+old	receive	995	0
+old	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+old_host	receive	0	1
+old_host	request	flags 0 version 1.0 verb 4 - raw /old_host zero 0 context 99 same 0
+old_host	url	http://localhost:48323/old_host host localhost:48323 path /old_host query -
+old_host	headers	28=localhost:48323 | trailers 0
+old_host	more	received 49 chunks 0 ssl 0 family 2
+old_host	send	0	126
+old_host	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+old_keep	receive	0	1
+old_keep	request	flags 0 version 1.0 verb 4 - raw /old_keep zero 0 context 99 same 0
+old_keep	url	http://localhost:48323/old_keep host localhost:48323 path /old_keep query -
+old_keep	headers	1=keep-alive | 28=localhost:48323 | trailers 0
+old_keep	more	received 73 chunks 0 ssl 0 family 2
+old_keep	send	0	131
+old_keep	client	open	131	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: keep-alive\r\nContent-Length: 1\r\n\r\nx
+verb	receive	995	0
+verb	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+stream	receive	0	1
+stream	request	flags 0 version 1.1 verb 4 - raw /stream zero 0 context 99 same 0
+stream	url	http://localhost:48323/stream host localhost:48323 path /stream query -
+stream	headers	28=localhost:48323 | trailers 0
+stream	more	received 47 chunks 0 ssl 0 family 2
+stream	send	0	87
+stream	send_more	0	9
+stream	send_more	0	8
+stream	send_more	1229	0
+stream	client	open	104	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\n\r\npart one part two
+framed	receive	0	1
+framed	request	flags 0 version 1.1 verb 4 - raw /framed zero 0 context 99 same 0
+framed	url	http://localhost:48323/framed host localhost:48323 path /framed query -
+framed	headers	28=localhost:48323 | trailers 0
+framed	more	received 47 chunks 0 ssl 0 family 2
+framed	send	0	115
+framed	send_more	0	7
+framed	send_more	0	5
+framed	client	open	127	HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\n\r\n2\r\nab\r\n0\r\n\r\n
+length	receive	0	1
+length	request	flags 0 version 1.1 verb 4 - raw /length zero 0 context 99 same 0
+length	url	http://localhost:48323/length host localhost:48323 path /length query -
+length	headers	28=localhost:48323 | trailers 0
+length	more	received 47 chunks 0 ssl 0 family 2
+length	send	0	106
+length	send_more	0	2
+length	send_more	0	2
+length	client	open	110	HTTP/1.1 200 OK\r\nContent-Length: 4\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\n\r\nabcd
+two	receive	0	1
+two	request	flags 0 version 1.1 verb 4 - raw /1 zero 0 context 99 same 0
+two	url	http://localhost:48323/1 host localhost:48323 path /1 query -
+two	headers	28=localhost:48323 | trailers 0
+two	more	received 42 chunks 0 ssl 0 family 2
+two	send	0	111
+two	receive	0	1
+two	request	flags 0 version 1.1 verb 4 - raw /2 zero 0 context 99 same 0
+two	url	http://localhost:48323/2 host localhost:48323 path /2 query -
+two	headers	1=close | 28=localhost:48323 | trailers 0
+two	more	received 61 chunks 0 ssl 0 family 2
+two	send	0	131
+two	client	closed	242	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nContent-Length: 5\r\n\r\nfirstHTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 6\r\n\r\nsecond
+unread	receive	0	1
+unread	request	flags 1 version 1.1 verb 4 - raw /unread zero 0 context 99 same 0
+unread	url	http://localhost:48323/unread host localhost:48323 path /unread query -
+unread	headers	11=3 | 28=localhost:48323 | trailers 0
+unread	more	received 69 chunks 0 ssl 0 family 2
+unread	send	0	111
+unread	receive	0	1
+unread	request	flags 0 version 1.1 verb 4 - raw /next zero 0 context 99 same 0
+unread	url	http://localhost:48323/next host localhost:48323 path /next query -
+unread	headers	1=close | 28=localhost:48323 | trailers 0
+unread	more	received 64 chunks 0 ssl 0 family 2
+unread	send	0	131
+unread	client	closed	242	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nContent-Length: 5\r\n\r\nfirstHTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 6\r\n\r\nsecond
+small	234	1	1
+small_again	0	/small
+small	send	0	126
+no_such	1229
+small	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+thrice	receive	0	1
+thrice	request	flags 0 version 1.1 verb 4 - raw /thrice zero 0 context 99 same 0
+thrice	url	http://localhost:48323/thrice host localhost:48323 path /thrice query -
+thrice	headers	1=close | 28=localhost:48323 | trailers 0
+thrice	more	received 66 chunks 0 ssl 0 family 2
+thrice	1229
+thrice	send	1229	0
+thrice	client	error	0	
+order	receive	0	1
+order	request	flags 0 version 1.1 verb 4 - raw /order zero 0 context 99 same 0
+order	url	http://localhost:48323/order host localhost:48323 path /order query -
+order	headers	1=close | 28=localhost:48323 | trailers 0
+order	more	received 65 chunks 0 ssl 0 family 2
+order	send	0
+order	client	closed	237	HTTP/1.1 200 OK\r\nCache-Control: v\r\nPragma: v\r\nContent-Language: v\r\nETag: v\r\nSet-Cookie: v\r\nServer: Microsoft-HTTPAPI/2.0\r\nAaaa: 1\r\nBbbb: \r\nWWW-Authenticate: v\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+after_bad	receive	995	0
+after_bad	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+cookies	receive	0	1
+cookies	request	flags 0 version 1.1 verb 4 - raw /cookies zero 0 context 99 same 0
+cookies	url	http://localhost:48323/cookies host localhost:48323 path /cookies query -
+cookies	headers	1=close | 25=a=1, b=2 | 28=localhost:48323 | Vary:q | x-a:1, 3 | X-B:2 | trailers 0
+cookies	more	received 126 chunks 0 ssl 0 family 2
+cookies	send	0	126
+cookies	client	closed	126	HTTP/1.1 200 OK\r\nContent-Length: 1\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\n\r\nx
+referers	receive	995	0
+referers	client	closed	518	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 339\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Header</h2>\r\n<hr><p>HTTP Error 400. The request has an invalid header name.</p>\r\n</BODY></HTML>\r\n
+slow	receive	0	1
+slow	request	flags 1 version 1.1 verb 6 - raw /slow zero 0 context 99 same 0
+slow	url	http://localhost:48323/slow host localhost:48323 path /slow query -
+slow	headers	1=close | 11=5 | 26=100-continue | 28=localhost:48323 | trailers 0
+slow	more	received 106 chunks 0 ssl 0 family 2
+slow	body	0	5	hello
+slow	body	38	0	
+slow	send	0	126
+slow	client	closed	151	HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+shut	receive	0	1
+shut	request	flags 0 version 1.1 verb 4 - raw /shut zero 0 context 99 same 0
+shut	url	http://localhost:48323/shut host localhost:48323 path /shut query -
+shut	headers	28=localhost:48323 | trailers 0
+shut	more	received 45 chunks 0 ssl 0 family 2
+shut	send	0	107
+shut	client	open	107	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nContent-Length: 1\r\n\r\nx
+drop	receive	0	1
+drop	request	flags 0 version 1.1 verb 4 - raw /drop zero 0 context 99 same 0
+drop	url	http://localhost:48323/drop host localhost:48323 path /drop query -
+drop	headers	28=localhost:48323 | trailers 0
+drop	more	received 45 chunks 0 ssl 0 family 2
+drop	send	0	127
+drop	client	closed	127	HTTP/1.1 404 Nope\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+escape	receive	0	1
+escape	request	flags 0 version 1.1 verb 8 - raw /A%2Fb%C3%A9%2b+c/./e//f%5Cg\h?q=%20\c3\a9 zero 0 context 99 same 0
+escape	url	http://LOCALHOST:48323/A/b{e9}++c/e/f/g/h?q=%20{c3}{a9} host LOCALHOST:48323 path /A/b{e9}++c/e/f/g/h query ?q=%20{c3}{a9}
+escape	headers	1=close | 28=LOCALHOST:48323 | 37=bytes=0- | x-mine: | trailers 0
+escape	more	received 125 chunks 0 ssl 0 family 2
+escape	send	0	125
+escape	client	closed	125	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+host_no_port	receive	0	1
+host_no_port	request	flags 0 version 1.1 verb 7 - raw / zero 0 context 99 same 0
+host_no_port	url	http://localhost:48323/ host localhost:48323 path / query -
+host_no_port	headers	1=close | 11=0 | 28=localhost | trailers 0
+host_no_port	more	received 73 chunks 0 ssl 0 family 2
+host_no_port	send	0	125
+host_no_port	client	closed	125	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+host_port	receive	0	1
+host_port	request	flags 0 version 1.1 verb 4 - raw / zero 0 context 99 same 0
+host_port	url	http://localhost:48323/ host localhost:48323 path / query -
+host_port	headers	1=close | 28=localhost:1 | trailers 0
+host_port	more	received 56 chunks 0 ssl 0 family 2
+host_port	send	0	125
+host_port	client	closed	125	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+host_ip	receive	995	0
+host_ip	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+absolute	receive	0	1
+absolute	request	flags 0 version 1.1 verb 4 - raw http://localhost:48323/abs zero 0 context 99 same 0
+absolute	url	http://localhost:48323/abs host localhost:48323 path /abs query -
+absolute	headers	1=close | 28=localhost:48323 | trailers 0
+absolute	more	received 75 chunks 0 ssl 0 family 2
+absolute	send	0	125
+absolute	client	closed	125	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+own_verb	receive	0	1
+own_verb	request	flags 0 version 1.1 verb 1 BREW raw /pot zero 0 context 99 same 0
+own_verb	url	http://localhost:48323/pot host localhost:48323 path /pot query -
+own_verb	headers	1=close | 28=localhost:48323 | A:b | trailers 0
+own_verb	more	received 71 chunks 0 ssl 0 family 2
+own_verb	send	0	125
+own_verb	client	closed	125	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 0\r\n\r\n
+cancel	receive	0	1
+cancel	request	flags 0 version 1.1 verb 4 - raw /cancel zero 0 context 99 same 0
+cancel	url	http://localhost:48323/cancel host localhost:48323 path /cancel query -
+cancel	headers	28=localhost:48323 | trailers 0
+cancel	more	received 47 chunks 0 ssl 0 family 2
+cancel	0
+cancel	send	1229	0
+cancel	client	error	0	
+no_host	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+other_host	client	closed	513	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 334\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+two_hosts	client	closed	518	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 339\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Header</h2>\r\n<hr><p>HTTP Error 400. The request has an invalid header name.</p>\r\n</BODY></HTML>\r\n
+bad_line	client	closed	334	<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Hostname</h2>\r\n<hr><p>HTTP Error 400. The request hostname is invalid.</p>\r\n</BODY></HTML>\r\n
+garbage	client	closed	505	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 326\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Verb</h2>\r\n<hr><p>HTTP Error 400. The request verb is invalid.</p>\r\n</BODY></HTML>\r\n
+version	client	closed	544	HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 350\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Service Unavailable</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Version Not Supported</h2>\r\n<hr><p>HTTP Error 505. The HTTP Version in the request is not supported.</p>\r\n</BODY></HTML>\r\n
+bad_header	client	closed	518	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 339\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Header</h2>\r\n<hr><p>HTTP Error 400. The request has an invalid header name.</p>\r\n</BODY></HTML>\r\n
+no_length	client	closed	527	HTTP/1.1 411 Length Required\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 344\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Length Required</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Length Required</h2>\r\n<hr><p>HTTP Error 411. The request must be chunked or have a content length.</p>\r\n</BODY></HTML>\r\n
+bad_length	client	closed	553	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 374\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Content Length</h2>\r\n<hr><p>HTTP Error 400. There is an invalid content length or chunk length in the request.</p>\r\n</BODY></HTML>\r\n
+two_lengths	client	closed	518	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 339\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid Header</h2>\r\n<hr><p>HTTP Error 400. The request has an invalid header name.</p>\r\n</BODY></HTML>\r\n
+bad_coding	client	closed	526	HTTP/1.1 501 Not Implemented\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 343\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Not Implemented</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Not Implemented</h2>\r\n<hr><p>HTTP Error 501. The request transfer encoding type is not supported.</p>\r\n</BODY></HTML>\r\n
+no_slash	client	closed	503	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 324\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid URL</h2>\r\n<hr><p>HTTP Error 400. The request URL is invalid.</p>\r\n</BODY></HTML>\r\n
+bad_percent	client	closed	503	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 324\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Invalid URL</h2>\r\n<hr><p>HTTP Error 400. The request URL is invalid.</p>\r\n</BODY></HTML>\r\n
+long_url	client	closed	517	HTTP/1.1 414 Request-URI Too Long\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 329\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Request URL Too Long</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Request URL Too Long</h2>\r\n<hr><p>HTTP Error 414. The request URL is too long.</p>\r\n</BODY></HTML>\r\n
+long_header	client	closed	525	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 346\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request - Request Too Long</h2>\r\n<hr><p>HTTP Error 400. The size of the request headers is too long.</p>\r\n</BODY></HTML>\r\n
+port	1 1
+later	997	103
+later_packet	1 0 1 77 1	/later
+later_send	1
+later_sent	1
+later	client	closed	130	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 5\r\n\r\nlater
+pending	997
+shutdown	0
+shutdown_packet	0 995 1
+after_shutdown	6
+gone	client	open	0	
+close	87 0 0 0
+add	http://localhost:%d/	0
+other_group	183
+no_queue	0
+whose	no_queue	/none/x	localhost:48323	0	-
+plain	get	997	1
+plain	packet	234	9999	80000005
+plain	get	0	1
+plain	packet	0	9999	0
+plain	send	0	126
+plain	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+plain	get	997	0
+plain	packet	234	9999	80000005
+plain	id	1
+plain	get	0	1
+plain	packet	0	9999	0
+plain	send	0	126
+plain	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\ny
+plain	bad_id	1229
+plain	packet	none
+skip	get	997	1
+skip	packet	234	9999	80000005
+skip	get	0	1
+skip	packet	none
+skip	send	0	126
+skip	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\nx
+skip	get	997	0
+skip	packet	234	9999	80000005
+skip	id	1
+skip	get	0	1
+skip	packet	none
+skip	send	0	126
+skip	client	closed	126	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 1\r\n\r\ny
+skip	bad_id	1229
+skip	packet	none
+cancelled	get	997	0
+cancelled	1 0 258
+cancelled	packet	995	0	c0000120
+kept	get	0	1
+disconnect	997
+kept	body	997
+kept	packet	0	5	0
+kept	end	38
+kept	packet	none
+kept	send	0	107
+kept	client	open	107	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nContent-Length: 1\r\n\r\nx
+disconnect	packet	0	0	0
+disconnected	1229
+left	get	0	1
+left	body	0 5
+left	body	1229 0
+left	send	1229	0
+left	client	open	0	
+away	get	0	1
+away	send	0	87
+away	send_more	1229	0
+away	client	open	0	
+fill	get	0	1
+fill	body	0 7
+fill	body	0 2
+fill	body	38 0
+fill	send	0	106
+fill	client	open	106	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nContent-Length: 0\r\n\r\n
+file	get	0	1
+file	send	0 535
+file	client	closed	535	HTTP/1.1 200 OK\r\nCache-Control: 0\r\nKeep-Alive: 3\r\nPragma: 4\r\nTrailer: 5\r\nUpgrade: 7\r\nVia: 8\r\nWarning: 9\r\nAllow: 10\r\nContent-Type: 12\r\nContent-Encoding: 13\r\nContent-Language: 14\r\nContent-Location: 15\r\nContent-MD5: 16\r\nContent-Range: 17\r\nExpires: 18\r\nLast-Modified: 19\r\nAccept-Ranges: 20\r\nAge: 21\r\nETag: 22\r\nLocation: 23\r\nProxy-Authenticate: 24\r\nRetry-After: 25\r\nSet-Cookie: 27\r\nVary: 28\r\nServer: 26 Microsoft-HTTPAPI/2.0\r\nWWW-Authenticate: 29\r\nDate: #\r\nConnection: close\r\nContent-Length: 14\r\n\r\n234-+-23456789
+add	http://localhost:%d/p/	0
+add	http://+:%d/p/	0
+add	http://*:%d/p/	0
+add	http://127.0.0.1:%d/p/	0
+add	http://localhost:%d/p/q/	0
+whose	all	/p/x	localhost:48323	3	-
+whose	all	/P	localhost:48323	3	-
+whose	all	/px	localhost:48323	1	-
+whose	all	/p/Q/x	localhost:48323	3	-
+whose	all	/p/x	127.0.0.1:48323	3	-
+whose	all	/p/x	example.com	3	-
+whose	all	/z	example.com	none	HTTP/1.1 404
+whose	no_plus	/p/x	localhost:48323	2	-
+whose	no_plus	/p/q	LocalHost	6	-
+whose	no_plus	/p/x	127.0.0.1:48323	5	-
+whose	no_plus	/p/x	example.com	5	-
+whose	no_plus	/q	127.0.0.1	none	HTTP/1.1 404
+whose	no_ip	/p/x	127.0.0.1:48323	4	-
+whose	no_ip	/q	127.0.0.1	none	HTTP/1.1 404
+taken	0 -1
+add	http://localhost:%d/	32
+add	http://+:%d/	32
+taken	0 -1
+add	http://localhost:%d/	32
+takes	10013
+query	0	87 0 0	0 36 0	0 36 0
+query	1	87 0 0	87 0 0	87 0 0
+query	2	87 0 0	0 16 0	0 16 0
+query	3	87 0 0	0 20 0	0 20 0
+query	4	0 4 3e8	87 0 0	87 0 0
+query	5	0 4 0	0 8 1	0 8 1
+query	6	0 4 0	87 0 0	87 0 0
+query	7	87 0 0	87 0 0	87 0 0
+query	8	87 0 0	0 36 0	0 36 0
+query	9	87 0 0	0 8 0	0 8 0
+query	10	87 0 0	0 16 1	0 16 1
+set	0 0 0 0 0 122
+state	0
+group_off	client	closed	513	HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 326\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Service Unavailable</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Service Unavailable</h2>\r\n<hr><p>HTTP Error 503. The service is unavailable.</p>\r\n</BODY></HTML>\r\n
+state	0
+queue_off	client	closed	513	HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 326\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Service Unavailable</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Application Offline</h2>\r\n<hr><p>HTTP Error 503. The application is offline.</p>\r\n</BODY></HTML>\r\n
+config	6 2 0 122
+named	183 0 1 2
+half	get	0	1
+half	send	0	106
+queue_closed	0
+half	client	error	106	HTTP/1.1 200 OK\r\nContent-Length: 9\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\n\r\n
+no_queue_left	client	closed	490	HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 311\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Bad Request</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Bad Request</h2>\r\n<hr><p>HTTP Error 400. The request is badly formed.</p>\r\n</BODY></HTML>\r\n
+session_closed	110061
+group_after	87
+one	0 0 183 2
+one	receive	0	1
+one	request	flags 0 version 1.1 verb 4 - raw /v1/x zero 0 context 0 same 0
+one	url	http://localhost:48323/v1/x host localhost:48323 path /v1/x query -
+one	headers	1=close | 28=localhost:48323 | trailers 0
+one	more	received 64 chunks 0 ssl 0 family 2
+one	send	0	128
+one	client	closed	128	HTTP/1.1 200 OK\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 3\r\n\r\none
+one_other	client	closed	492	HTTP/1.1 404 Not Found\r\nContent-Type: text/html; charset=us-ascii\r\nServer: Microsoft-HTTPAPI/2.0\r\nDate: #\r\nConnection: close\r\nContent-Length: 315\r\n\r\n<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN""http://www.w3.org/TR/html4/strict.dtd">\r\n<HTML><HEAD><TITLE>Not Found</TITLE>\r\n<META HTTP-EQUIV="Content-Type" Content="text/html; charset=us-ascii"></HEAD>\r\n<BODY><h2>Not Found</h2>\r\n<hr><p>HTTP Error 404. The requested resource is not found.</p>\r\n</BODY></HTML>\r\n
+one_end	6 1
+after_all	110061

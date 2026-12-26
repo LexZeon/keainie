@@ -14,6 +14,8 @@ net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
 pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
 start.c	start/windows-2025.tsv	12	-municode
+threadid.c	threadid/windows-2025.txt	16	-luser32
+threadid.c	threadid/windows-2025.txt	16	-m32 -luser32
 startup.c	startup/windows-2025.tsv	32	-
 sysreg.c	sysreg/windows-2025.tsv	157	-ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	targets/windows-2025.tsv	40	-
@@ -139,6 +141,7 @@ attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
 narrow.c	narrow/windows-2025.tsv	77	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	79	-m32 -lgdi32 -luser32
+two/capture.c	two/capture.windows-2025.txt	13	-luser32 -lgdi32
 two/fore.c	two/fore.windows-2025.txt	54	-luser32
 two/full.c	two/full.windows-2025.txt	6	-luser32
 two/newkeys.c	two/newkeys.windows-2025.txt	19	-luser32
@@ -155,7 +158,7 @@ palette.c	palette32/windows-2025.tsv	123	-m32 -lgdi32 -luser32
 affinity.c	affinity/windows-2025.tsv	15	-luser32
 affinity.c	affinity32/windows-2025.tsv	15	-m32 -luser32
 glyphs/sbix.c	glyphs/sbix.windows-2025.tsv	111	-ldwrite
-glyphs/families.c	glyphs/families.windows-2025.tsv	124	-ldwrite -lgdi32 -ladvapi32 -luser32
+glyphs/families.c	glyphs/families.windows-2025.tsv	127	-ldwrite -lgdi32 -ladvapi32 -luser32
 glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	26	-lgdi32 -luser32
 glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
 context.c	context/windows-2025.tsv	329	-
@@ -185,6 +188,7 @@ nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
 nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
 glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32 -luuid
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
+glyphs/standin.c	glyphs/standin.windows-2025.txt	901	-lgdi32
 filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
 chromium/xthread.c	chromium/xthread.windows-2025.txt	31	-lntdll
 chromium/xthread.c	small32/xthread.windows-2025.txt	31	-m32 -lntdll
@@ -215,8 +219,8 @@ reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
 scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
 ctlbytes.c	ctlbytes/windows-2025.tsv	86	-lgdi32 -luser32
 ctlbytes.c	ctlbytes32/windows-2025.tsv	87	-m32 -lgdi32 -luser32
-ownpicture.c	ownpicture/windows-2025.tsv	6	-lgdi32 -luser32
-ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32
+ownpicture.c	ownpicture/windows-2025.tsv	7	-lgdi32 -luser32
+ownpicture.c	ownpicture32/windows-2025.tsv	7	-m32 -lgdi32 -luser32
 gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
 spacemix.c	spacemix.windows-2025.txt	66	-
 spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
@@ -282,7 +286,7 @@ ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
 # 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4824	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4830	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
@@ -375,3 +379,32 @@ edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
 edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
 subthread.c	subthread/windows-2025.txt	54	-lgdi32
 subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32
+boxfront.c	boxfront/windows-2025.txt	16	-luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	21	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	21	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+nofront.c	nofront/windows-2025.txt	8	-luser32
+progman.c	progman/windows-2025.txt	63	-luser32 -ldwmapi
+progman.c	progman/windows-2025.txt	63	-m32 -luser32 -ldwmapi
+ownstack.c	ownstack/windows-2025.txt	57	-
+piperoot.c	piperoot/windows-2025.txt	104	-lntdll
+devtype.c	devtype/windows-2025.txt	108	-lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-
+piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
+devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-m32
+pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
+pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
+gsid.c	gsid/windows-2025.txt	1	-luser32
+gsid.c	gsid/windows-2025.txt	1	-m32 -luser32
+d3dkmt.c	d3dkmt/windows-2025.txt	13	-lgdi32
+d3dkmt.c	d3dkmt/windows-2025.txt	13	-m32 -lgdi32
+gsrace.c	gsrace/windows-2025.txt	3	
+gsrace.c	gsrace/windows-2025.txt	3	-m32
+icu.c	icu/icu.windows-2025.txt	92	
+icu.c	icu/icu.windows-2025.txt	92	-m32
+texlimit.c	texlimit/windows-2025.txt	25	-ld3d11 -ldxgi
+texlimit.c	texlimit/windows-2025.txt	25	-m32 -ld3d11 -ldxgi
+refused.c	refused/windows-2025.txt	23	-lws2_32
+refused.c	refused/windows-2025.txt	23	-m32 -lws2_32
+httpd.c	httpd/windows-2025.txt	410	-lhttpapi -lws2_32
+httpd.c	httpd/small32.windows-2025.txt	410	-m32 -lhttpapi -lws2_32

@@ -787,6 +787,13 @@ fn is_nameless(name: &[u16]) -> bool {
     name.iter().copied().take(PREFIX.len()).eq(PREFIX.encode_utf16())
 }
 
+/// 给没有名字的管道起的名字：建的人、开另一头的人都不拿它问（照根建、照服务端的句柄开，piperoot.c 的 `nameless*`），不重样就行
+pub fn nameless() -> Vec<u16> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let one = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("Win32.Pipes.nt.{:x}.{one:x}", std::process::id()).encode_utf16().collect()
+}
+
 /// 这个进程的 Windows 进程号
 fn my_id() -> u32 {
     base_nt::process::id_from_mac(std::process::id())

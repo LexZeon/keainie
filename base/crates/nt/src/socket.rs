@@ -98,6 +98,8 @@ pub const KEEPALIVE_VALUES: u32 = wine(214);
 pub const MESSAGE_SELECT: u32 = wine(215);
 pub const GET_PEER: u32 = wine(216);
 pub const DEFER: u32 = wine(217);
+/// SIO_TCP_INITIAL_RTO：我们自己加的（`base/wine-patches/0054`）
+pub const INITIAL_RTO: u32 = wine(400);
 pub const GET_INFO: u32 = wine(218);
 
 /// 这个码是不是套接字的
@@ -338,6 +340,19 @@ impl Address {
         match self {
             Address::V4 { ip, .. } => *ip == [0; 4],
             Address::V6 { ip, .. } => *ip == [0; 16],
+        }
+    }
+    pub fn same_port(&self, other: &Address) -> bool {
+        let port = |a: &Address| match a {
+            Address::V4 { port, .. } | Address::V6 { port, .. } => *port,
+        };
+        port(self) == port(other)
+    }
+    /// 本机的（127.x.x.x、::1）
+    pub fn is_loopback(&self) -> bool {
+        match self {
+            Address::V4 { ip, .. } => ip[0] == 127,
+            Address::V6 { ip, .. } => std::net::Ipv6Addr::from(*ip).is_loopback(),
         }
     }
     /// 没绑过的套接字自己的地址：全 0

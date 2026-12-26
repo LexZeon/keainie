@@ -1,0 +1,33 @@
+From: Keainie contributors
+Subject: [PATCH] dwmapi: No window is cloaked.
+
+Programs that list the windows on the screen (screenshot tools, window
+switchers) ask DwmGetWindowAttribute for DWMWA_CLOAKED first. Windows
+Server 2025 answers S_OK and 0 for the shell's Progman and for ordinary
+windows (tools/nt-answers/progman.c, line cloaked); Wine answered
+E_NOTIMPL.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -217,6 +217,19 @@
+         SetThreadDpiAwarenessContext(context);
+         break;
+     }
++    case DWMWA_CLOAKED:
++    {
++        /* nothing here hides a window that says it is visible */
++        DWORD *cloaked = pv_attribute;
++
++        if (!cloaked)
++            return E_INVALIDARG;
++        if (size < sizeof(*cloaked))
++            return E_NOT_SUFFICIENT_BUFFER;
++        *cloaked = 0;
++        hr = S_OK;
++        break;
++    }
+     default:
+         FIXME("attribute %ld not implemented.\n", attribute);
+         hr = E_NOTIMPL;

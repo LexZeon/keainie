@@ -3,7 +3,7 @@
 # 拼一份底座的运行时，App 装上就能用：base/pack.sh <编好的 Wine> <依赖库来源> <DXMT> <放哪> [编好的底座]
 #   编好的 Wine：KEAINIE_BASE=1 scripts/build-wine.sh 的产物（带 patches/wine 和 base/wine-patches 的那一份），里面是 lib/ share/
 #   依赖库来源：base/deps.sh 从源码编出来的那个文件夹（lib/、licenses/、SOURCE.txt）
-#   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份）
+#   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份），或者 dxmt.yml 编出来还没发布的
 #   放哪：<放哪>/<id>/{keainie-runtime.json,bin,lib,share}，已经有了就停下
 #   编好的底座：keainie-base、libbase_host.dylib 和三个替身库在一起的文件夹；不给就在这里编
 # 从哪来的每一样写进 share/doc/keainie-base/SOURCE.txt。没有服务进程、没有 wine 这个程序：底座不用它们。
@@ -41,7 +41,9 @@ cp "$dxmt/x86_64-unix/winemetal.so" "$to/lib/wine/x86_64-unix/"
 "$here/dlls/build.sh" "$to/lib/wine" > /dev/null
 "$here/media/build.sh" "$to/lib/wine" > /dev/null
 cp -p "$deps"/lib/*.dylib "$to/lib/"
-mkdir "$to/share/doc/keainie-base/licenses"
+mkdir -p "$to/share/doc/keainie-base/licenses"
+# 系统自带的 ICU：源码包放在 KEAINIE_ICU_SRC（没给就放临时文件夹，每次重下 28 MB）
+"$here/icu/build.sh" "${KEAINIE_ICU_SRC:-${TMPDIR:-/tmp}/keainie-icu-src}" "$to" > /dev/null
 cp "$deps"/licenses/*.txt "$to/share/doc/keainie-base/licenses/"
 cp "$built/keainie-base" "$built/libbase_host.dylib" "$to/bin/"
 for library in ntdll win32u winemac; do
@@ -52,6 +54,7 @@ rm -f "$to/lib/wine/x86_64-unix/"{win32u,winemac}.so
 {
     echo "底座（base/，自己写的，LGPL-2.1-or-later，部分文件 MIT）：仓库 LexZeon/keainie，提交 $(git -C "$here" rev-parse HEAD 2> /dev/null || echo 不明)。"
     echo "lib/wine、share/wine：从 CrossOver 的 LGPL 源码编的 Wine，补丁在 patches/wine 和 base/wine-patches，编法 KEAINIE_BASE=1 scripts/build-wine.sh。"
+    echo "lib/wine/*/icu.dll、icuin.dll、share/icu：base/icu/build.sh 从 ICU 79.1 的官方源码编的，没有改过（https://github.com/unicode-org/icu/releases/tag/release-79.1）"
     echo "lib/*.dylib：base/deps.sh 从下面这些源码编的，没有改过；许可证在 licenses/ 里："
     cat "$deps/SOURCE.txt"
     echo "d3d10core、d3d11、dxgi、winemetal：DXMT，来历见 $(basename "$dxmt")/SOURCE.txt。"
@@ -60,8 +63,8 @@ rm -f "$to/lib/wine/x86_64-unix/"{win32u,winemac}.so
 for f in COPYING.LIB LICENSE THIRD-PARTY.txt LICENSE-LLVM.txt SOURCE.txt; do [ ! -f "$dxmt/$f" ] || cp "$dxmt/$f" "$to/share/doc/keainie-base/dxmt-$f"; done
 printf '{ "id": "%s", "kind": "base", "version": "%s", "source": "local", "sha256": "0", "entry": "bin/keainie-base" }\n' "$id" "${id#keainie-base-}" > "$to/keainie-runtime.json"
 # 少一样都开不起来，宁可在这里停下：两种位数各要的那几个、替身、数据
-for need in bin/{keainie-base,libbase_host.dylib,ntdll.so,win32u.so,winemac.so} lib/wine/x86_64-windows/{ntdll,kernelbase,user32,wow64,wow64cpu,wow64win,icuuc,kbdus,winscard,msmpeg2vdec}.dll \
-    lib/wine/i386-windows/{ntdll,kernelbase,user32,icuuc,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib share/wine/{wine.inf,nls/locale.nls,fonts}; do
+for need in bin/{keainie-base,libbase_host.dylib,ntdll.so,win32u.so,winemac.so} lib/wine/x86_64-windows/{ntdll,kernelbase,user32,wow64,wow64cpu,wow64win,icu,icuin,icuuc,httpapi,kbdus,winscard,msmpeg2vdec}.dll \
+    lib/wine/i386-windows/{ntdll,kernelbase,user32,icu,icuin,icuuc,httpapi,kbdus,winscard,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib share/wine/{wine.inf,nls/locale.nls,fonts} share/icu/icudt79l.dat; do
     [ -e "$to/$need" ] || { echo "拼出来的缺 $need"; exit 1; }
 done
 echo "$to"

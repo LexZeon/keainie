@@ -80,6 +80,7 @@ pub fn in_any(process: &MacProcess) -> Result<bool, Status> {
         MacProcess::This => Ok(here()),
         // 已经结束的：在这个进程的作业里走掉了，别人的问不到了
         gone if gone.exit_code().is_some() => Ok(false),
+        other if mac_of(other) == crate::progman::MAC => Ok(false),
         other => crate::peer::in_a_job(mac_of(other)),
     }
 }

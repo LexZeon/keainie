@@ -1296,8 +1296,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => system_color(COLOR_MENUTEXT),
             };
             let (shown, _, keys) = menu::shown_text(item.text.as_deref().unwrap_or_default());
-            // 除不尽的偏下（高 19 的 `Window/poplook_pic_8_0_ink`）；旧样式的字比正中高一个点（`Window/poplook_ink_own`）
-            let top = r.top + (r.height() - height + 1) / 2 - i32::from(classic);
+            // 字高 15（Segoe UI 9 磅）放在正中，除不尽的偏上（高 22 的 `Window/poplook_ink`、高 19 的 `Window/poplook_pic_8_0_ink`）；
+            // 旧样式的字再高一个点（`Window/poplook_ink_own`）
+            let top = r.top + (r.height() - height) / 2 - i32::from(classic);
             let keys = keys.map(|keys| (popup.look.keys_left.get(k).copied().unwrap_or(0), keys));
             let (texts, top) =
                 if item.state & menu::MFS_DEFAULT != 0 { (&mut bold, top - lift) } else { (&mut texts, top) };

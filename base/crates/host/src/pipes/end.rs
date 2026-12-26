@@ -262,7 +262,7 @@ impl End {
         self.home
     }
     /// 建的时候起的名字，没有名字的也是原样
-    pub(super) fn given_name(&self) -> Arc<[u16]> {
+    pub fn given_name(&self) -> Arc<[u16]> {
         self.name.clone()
     }
     pub fn shape(&self) -> &Shape {

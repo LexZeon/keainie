@@ -326,60 +326,139 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 屏幕上 `area` 那块看着是什么（0x00RRGGBB，一行行从上往下）：这个程序看得见的顶层窗口从下往上叠；透明的照混出来的。
-    /// 别的程序的窗口、桌面底座看不到，涂成 [`DESKTOP`]；标题栏、边框是 Mac 画的，涂成 [`FRAME`]
+    /// 屏幕上 `area` 那块看着是什么（0x00RRGGBB，一行行从上往下）：看得见的顶层窗口从下往上叠，几个程序的一起（文档「BitBlt」：
+    /// 屏幕的 DC 抄到的是用户看得见的；tools/nt-answers/two/capture.c），透明的照混出来的。没有窗口的地方是桌面的底色 [`DESKTOP`]：
+    /// Mac 的桌面、别的 Mac 程序底座看不到；标题栏、边框是 Mac 画的，涂成 [`FRAME`]。那个程序没答的（停住了、刚没了）当它不在
     pub(in crate::calls) fn screen_pixels(&self, area: Rect) -> Vec<u32> {
         let width = area.width().max(0) as usize;
-        let mut out = vec![DESKTOP; width * area.height().max(0) as usize];
-        for top in self.windows.desktop_children(None).into_iter().rev() {
-            if !self.visible(u64::from(top)) {
+        let mut out = vec![0xff00_0000 | DESKTOP; width * area.height().max(0) as usize];
+        for top in self.windows.everywhere_on(self.desktop_id()).into_iter().rev() {
+            if self.windows.full(top.into()).is_some() {
+                self.lay(top, area, &mut out);
                 continue;
             }
-            let (Some(canvas), Some((window, look))) =
-                (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.look())))
-            else {
+            let there = self.windows.card(top.into()).filter(|card| card.style & base_nt::window::WS_VISIBLE != 0);
+            let part = there.map(|card| intersect(&card.window, &area)).filter(|part| !is_empty(part));
+            let (Some(part), Some(process), Some(elsewhere)) = (part, self.home_of(top), self.elsewhere.get()) else {
                 continue;
             };
-            let mut put = |rect: Rect, color: &dyn Fn(i32, i32) -> Option<u32>| {
-                let seen = intersect(&rect, &area);
-                for y in seen.top..seen.bottom {
-                    for x in seen.left..seen.right {
-                        if let Some(color) = color(x - rect.left, y - rect.top) {
-                            let at = &mut out[(y - area.top) as usize * width + (x - area.left) as usize];
-                            *at = if look.is_plain() { color & 0x00ff_ffff } else { over(color, *at) };
-                        }
-                    }
-                }
-            };
-            // 边框和画面不重叠：半透明的叠两遍就不对了
-            let size = (canvas.width(), canvas.height());
-            if !look.layer.is_updated() {
-                put(window, &|x, y| {
-                    let (x, y) = (x + window.left, y + window.top);
-                    let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
-                    // 边框不在画面里，不归玻璃管：只乘整扇的透明度
-                    (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
+            let mut theirs = Vec::new();
+            if elsewhere.read_layer(process, top, part, &mut theirs).is_err() {
+                continue;
+            }
+            let wide = part.width() as usize;
+            for (y, line) in (part.top..).zip(theirs.chunks_exact(wide)) {
+                let at = (y - area.top) as usize * width + (part.left - area.left) as usize;
+                out[at..at + wide].iter_mut().zip(line).for_each(|(under, pixel)| match pixel >> 24 {
+                    0 => {}
+                    255 => *under = *pixel,
+                    _ => *under = lay_over(*pixel, *under),
                 });
             }
+        }
+        out.iter_mut().for_each(|pixel| *pixel &= 0x00ff_ffff);
+        out
+    }
+
+    /// 别的程序要抄屏幕：顶层窗口 `top` 在 `area` 里的样子，单独一层（乘过透明度的 0xAARRGGBB，没有它的地方是 0）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn give_layer(&self, top: u32, area: Rect, out: &mut [u32]) {
+        out.fill(0);
+        self.lay(top, area, out);
+    }
+
+    /// 把这个程序的顶层窗口 `top` 叠到 `out`（`area` 那块，0xAARRGGBB）上；看不见的不动它
+    fn lay(&self, top: u32, area: Rect, out: &mut [u32]) {
+        if !self.visible(u64::from(top)) {
+            return;
+        }
+        let width = area.width().max(0) as usize;
+        let (Some(canvas), Some((window, look))) =
+            (self.canvas_area(top), self.windows.with(u64::from(top), |w| (w.window, w.look())))
+        else {
+            return;
+        };
+        // 平常的（不透明的）窗口一行行抄：录屏的一秒抄几十回整个屏幕，一点点叠一次要几十毫秒
+        let plain = look.is_plain();
+        if plain {
+            let sides = [
+                Rect { bottom: canvas.top, ..window },
+                Rect { top: canvas.bottom, ..window },
+                Rect { top: canvas.top, bottom: canvas.bottom, right: canvas.left, ..window },
+                Rect { top: canvas.top, bottom: canvas.bottom, left: canvas.right, ..window },
+            ];
+            for side in sides {
+                rows(out, area, side, |line, _, _| line.fill(FRAME | 0xff00_0000));
+            }
+            self.with_canvas(top, |surface| {
+                let whole = Rect { left: 0, top: 0, right: surface.width, bottom: surface.height };
+                let part = intersect(&canvas, &base_nt::paint::offset(&whole, canvas.left, canvas.top));
+                rows(out, area, part, |line, x, y| {
+                    let at = ((y - canvas.top) * surface.width + x - canvas.left) as usize;
+                    let from = surface.pixels.get(at..).unwrap_or_default();
+                    line.iter_mut().zip(from).for_each(|(to, pixel)| *to = pixel | 0xff00_0000);
+                });
+            });
+        }
+        let mut put = |rect: Rect, color: &dyn Fn(i32, i32) -> Option<u32>| {
+            let seen = intersect(&rect, &area);
+            for y in seen.top..seen.bottom {
+                for x in seen.left..seen.right {
+                    if let Some(color) = color(x - rect.left, y - rect.top) {
+                        let at = &mut out[(y - area.top) as usize * width + (x - area.left) as usize];
+                        *at = if look.is_plain() { color | 0xff00_0000 } else { lay_over(color, *at) };
+                    }
+                }
+            }
+        };
+        // 边框和画面不重叠：半透明的叠两遍就不对了
+        let size = (canvas.width(), canvas.height());
+        if !plain && !look.layer.is_updated() {
+            put(window, &|x, y| {
+                let (x, y) = (x + window.left, y + window.top);
+                let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
+                // 边框不在画面里，不归玻璃管：只乘整扇的透明度
+                (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))
+            });
+        }
+        if !plain {
             self.with_canvas(top, |surface| {
                 put(canvas, &|x, y| {
                     let pixel = surface.pixels.get((y * surface.width + x) as usize).filter(|_| x < surface.width)?;
                     Some(look.shown(*pixel, (x, y), size))
                 });
             });
-            if crate::cocoa::headless() {
-                // D3D 画的在客户区最上面，撑满（图层平常也是这样摆的）；子窗口的盖住父窗口的
-                for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
-                    let client = self.windows.with(u64::from(hwnd), |w| w.client).filter(|_| self.visible(hwnd.into()));
-                    let (Some(client), Some((wide, high, pixels))) = (client, crate::cocoa::offscreen::picture(hwnd))
-                    else {
-                        continue;
-                    };
-                    let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
-                    put(client, &|x, y| pixels.get(y as usize * high / h * wide + x as usize * wide / w).copied());
-                }
+        }
+        if crate::cocoa::headless() {
+            // D3D 画的在客户区最上面，撑满（图层平常也是这样摆的）；子窗口的盖住父窗口的
+            for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
+                let client = self.windows.with(u64::from(hwnd), |w| w.client).filter(|_| self.visible(hwnd.into()));
+                let (Some(client), Some((wide, high, pixels))) = (client, crate::cocoa::offscreen::picture(hwnd))
+                else {
+                    continue;
+                };
+                let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
+                put(client, &|x, y| pixels.get(y as usize * high / h * wide + x as usize * wide / w).copied());
             }
         }
-        out
     }
+}
+
+/// `area` 那块像素 `out` 里，`part` 盖着的每一行：交给 `f` 这一行、它的头一点在屏幕上的 x、y
+fn rows(out: &mut [u32], area: Rect, part: Rect, mut f: impl FnMut(&mut [u32], i32, i32)) {
+    let part = intersect(&part, &area);
+    if is_empty(&part) {
+        return;
+    }
+    let (width, wide) = (area.width() as usize, part.width() as usize);
+    let lines = out.chunks_exact_mut(width).skip((part.top - area.top) as usize).zip(part.top..part.bottom);
+    let from = (part.left - area.left) as usize;
+    lines.for_each(|(line, y)| f(&mut line[from..from + wide], part.left, y));
+}
+
+/// 同 [`over`]，`back` 也带着透明度（乘过的）：全透明的上面放什么就是什么，不透明的放完还是不透明
+fn lay_over(pixel: u32, back: u32) -> u32 {
+    let (above, under) = (pixel >> 24, back >> 24);
+    let alpha = above + (under * (255 - above) + 127) / 255;
+    alpha << 24 | over(pixel, back & 0x00ff_ffff)
 }

@@ -234,6 +234,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 socket.keepalive(number(&input, 0)? != 0, number(&input, 4)?, number(&input, 8)?)?;
                 answer(&[])
             }
+            socket::INITIAL_RTO => {
+                // TCP_INITIAL_RTO_PARAMETERS：头两个字节是等多久，后一个是敲几回
+                socket.knocks(*input()?.get(2).ok_or(Status::INVALID_PARAMETER)?)?;
+                answer(&[])
+            }
             socket::EVENT_SELECT => {
                 let (event, mask) =
                     socket::event_select(&input()?, base_nt::wow::is_on()).ok_or(Status::INVALID_PARAMETER)?;
@@ -400,6 +405,10 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         // 等着网卡、地址变的（Adapters/notify_cancel）
         if let Some(changes) = file.storage().changes() {
             count += changes
+                .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
+        }
+        if let Some(parked) = file.storage().parked() {
+            count += parked
                 .cancel(|r| which.is_none_or(|at| r.iosb == at) && thread.is_none_or(|thread| r.thread == thread));
         }
         // 盯着文件夹等变的（Window/watch_cancel）

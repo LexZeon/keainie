@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicU32;
 const PROCESS_TIMES: u32 = 4;
 const PROCESS_DEBUG_PORT: u32 = 7;
 const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
+/// 在哪个会话里（文档「ProcessIdToSessionId」经它问）：整个环境是一个会话，和自己的 PEB 里写的一样
+const PROCESS_SESSION_INFORMATION: u32 = 24;
 const PROCESS_WOW64_INFORMATION: u32 = 26;
 const PROCESS_IMAGE_INFORMATION: u32 = 37;
 const PROCESS_CYCLE_TIME: u32 = 38;
@@ -122,6 +124,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 没有 Windows 的调试器（/debug_port 答 0）
             PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),
+            PROCESS_SESSION_INFORMATION => base_nt::names::SESSION.to_le_bytes().to_vec(),
             PROCESS_DEFAULT_HARD_ERROR_MODE => HARD_ERROR_MODE.load(Ordering::Relaxed).to_le_bytes().to_vec(),
             PROCESS_IMAGE_INFORMATION => match self.main_image_information() {
                 Ok(bytes) => bytes,

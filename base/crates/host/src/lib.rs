@@ -46,11 +46,13 @@ pub mod memory;
 pub mod net;
 pub mod nls;
 pub mod pages;
+pub mod parked;
 pub mod pipes;
 pub mod power;
 mod prepared;
 #[cfg(feature = "count")]
 pub mod profile;
+mod progman;
 pub mod request;
 pub mod resume;
 pub mod runtime_registry;
