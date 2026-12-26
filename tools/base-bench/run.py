@@ -44,7 +44,7 @@ def main():
     wine = [str(pathlib.Path(wine_bin) / "wine"), str(exe)]
     wineserver = [str(pathlib.Path(wine_bin) / "wineserver")]
     sides = {
-        "底座": ([base, "--ntdll-start", ntdll, str(exe)], dict(os.environ)),
+        "底座": ([base, "--ntdll-start", ntdll, str(exe)], dict(os.environ, KEAINIE_HOME=str((out / "home").resolve()))),
         "Wine": (wine, wine_env),
     }
 

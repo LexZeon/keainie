@@ -15,6 +15,12 @@ ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work"
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(cd "$work" && pwd)/home || exit 1
+    export KEAINIE_HOME
+    rm -rf "${KEAINIE_HOME:?}"
+fi
 x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -o "$work/macinput.exe" "$here/macinput.c" -luser32 -lgdi32
 cd "$work"
 code=0

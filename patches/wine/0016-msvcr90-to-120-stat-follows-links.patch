@@ -1,0 +1,75 @@
+From: Keainie contributors
+Subject: [PATCH] msvcr90, msvcr100, msvcr110, msvcr120: _stat follows symbolic links.
+
+GetFileAttributesExW is about a link itself (see the patch "Show symbolic links made by Mac
+programs as symbolic links"), so _wstat64 said that a link to a file has 0 bytes. That is what
+msvcrt, msvcr80 and ucrtbase do on Windows Server 2025. The four versions in between open the
+link and return what _fstat64 says about its target: the target's size, no drive number, and a
+"file" for a folder since msvcr110; msvcr90 and msvcr100 fail for a link to a folder. Mount
+points are not followed. Asked with the same program on both, in three states of the target
+(free, open without sharing, no access).
+
+Written by the Keainie contributors from the answers of Windows Server 2025.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -3271,7 +3271,45 @@
+ }
+ 
+ #endif /* _MSVCR_VER >= 80 */
++
++#if _MSVCR_VER >= 90 && _MSVCR_VER < 140
++/* Keainie: on Windows Server 2025, msvcr90 to msvcr120 open a symbolic link, but not a mount point,
++ * and return what _fstat64() does for its target. Only since msvcr110 the target may be a directory.
++ * msvcrt, msvcr80 and ucrtbase return the data of the link itself. */
++static BOOL is_symlink(const wchar_t *path)
++{
++  WIN32_FIND_DATAW wfd;
++  HANDLE handle = FindFirstFileW(path, &wfd);
+ 
++  if (handle == INVALID_HANDLE_VALUE) return FALSE;
++  FindClose(handle);
++  return (wfd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && wfd.dwReserved0 == IO_REPARSE_TAG_SYMLINK;
++}
++
++static int stat_symlink_target(const wchar_t *path, struct _stat64 *buf)
++{
++  HANDLE handle;
++  int fd, ret;
++
++  handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
++          _MSVCR_VER >= 110 ? FILE_FLAG_BACKUP_SEMANTICS : 0, NULL);
++  if (handle == INVALID_HANDLE_VALUE)
++  {
++    TRACE("failed (%ld)\n", GetLastError());
++    *_errno() = ENOENT;
++    return -1;
++  }
++  if ((fd = _open_osfhandle((intptr_t)handle, _O_RDONLY)) == -1)
++  {
++    CloseHandle(handle);
++    return -1;
++  }
++  ret = _fstat64(fd, buf);
++  _close(fd);
++  return ret;
++}
++#endif
++
+ /*********************************************************************
+  *		_wstat64 (MSVCRT.@)
+  */
+@@ -3309,6 +3347,11 @@
+       return -1;
+   }
+ 
++#if _MSVCR_VER >= 90 && _MSVCR_VER < 140
++  if ((hfi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && is_symlink(path))
++    return stat_symlink_target(path, buf);
++#endif
++
+   memset(buf,0,sizeof(struct _stat64));
+ 
+   /* FIXME: rdev isn't drive num, despite what the docs says-what is it? */

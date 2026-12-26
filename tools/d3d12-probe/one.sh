@@ -10,6 +10,12 @@ export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用�
 here=$(cd "$(dirname "$0")" && pwd)
 base=$1 ntdll=$2 dlls=$(cd "$3" && pwd) work=$4 want=$5
 mkdir -p "$work"
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(cd "$work" && pwd)/home || exit 1
+    export KEAINIE_HOME
+    rm -rf "${KEAINIE_HOME:?}"
+fi
 exe="$work/d3d12-probe.exe"
 [ "$exe" -nt "$here/probe.cpp" ] || x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -w -o "$exe" "$here/probe.cpp" -ld3d12 -ldxgi -ldxguid -luuid
 for one in dxgi d3d12; do ln -sf "$dlls/x86_64-windows/$one.dll" "$work/$one.dll"; done

@@ -41,6 +41,19 @@ mktemp_check() {
 run "脚本里变量后面不能直接跟中文" ascii_check
 run "临时文件夹建不出来就停" mktemp_check
 
+# 起底座不说家在哪，C 盘、登记项就写进默认的 ~/.keainie/base：二十几个脚本这样写了半个月才发现（2026-12-25）
+base_home_check() {
+    local f bad=0
+    while IFS= read -r f; do
+        grep -qE 'KEAINIE_(BASE_)?HOME' "$f" && continue
+        echo "${f}：起了底座，没给 KEAINIE_HOME"
+        bad=1
+    done < <(git grep -lE '^[^#]*--ntdll-start"?( [^<]|,)' -- 'tools/*.sh' 'tools/*.py' 'scripts/*.sh')
+    return "$bad"
+}
+
+run "起底座的脚本都用自己的文件夹" base_home_check
+
 adr_dates() {
     # ADR 的日期写本机的日子（date +%F）。答案机日志里的时间是 UTC，照着写过，四条 ADR 写成了第二天（ADR 0264 那一轮改正）
     local today
@@ -73,6 +86,7 @@ run "人流统计脚本的自测" tools/nt-traffic/traffic.sh --self-test
 run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
 run "底座逐题比、接答案的自测" tools/base-round/test.sh
 run "数译文里局部数组的自测" tools/shader-corpus/test.sh
+run "没人在用电脑才开窗口的自测（假的闲多久）" tools/milestones/idle-test.sh
 run "开真游戏那一套的自测（假游戏、假键鼠，不开窗口）" tools/game-drive/test.sh
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh

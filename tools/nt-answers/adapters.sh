@@ -8,6 +8,8 @@ base=${1:?底座的程序} runtime=${2:?运行时文件夹}
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 x86_64-w64-mingw32-gcc -O1 -o "$work/adapters.exe" q_adapters.c -lws2_32 -liphlpapi
 KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_RT=$runtime timeout 120 "$base" --ntdll-start \
     "$runtime/lib/wine/x86_64-windows/ntdll.dll" "$work/adapters.exe" 2> "$work/err" | tr -d '\r' | grep '^Adapters/' > "$work/ours" || { tail "$work/err"; exit 1; }

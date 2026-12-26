@@ -15,6 +15,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$game/perf.args" ] || { echo "$game 里没有 perf.args" >&2; exit 2; }
 read -r -a args < "$game/perf.args"
 mkdir -p "$out"
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(cd "$out" && pwd)/home || exit 1
+    export KEAINIE_HOME
+    rm -rf "${KEAINIE_HOME:?}"
+fi
 for i in $(seq 1 "$runs"); do
     for keep in "$game"/*.keep; do
         [ -e "$keep" ] && cp "$keep" "${keep%.keep}"

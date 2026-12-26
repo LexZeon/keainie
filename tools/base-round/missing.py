@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 # 名字里有这些字的归这一类（从上往下找第一条对上的）
 CLASSES = [
@@ -71,12 +72,15 @@ def main():
     hits = collections.defaultdict(set)  # 没做的 → 撞上的软件
     classes = collections.defaultdict(set)  # 不认的类 → 撞上的软件
     ends = {}
+    # 家用完就删，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+    room = tempfile.TemporaryDirectory()
+    home = os.environ.get("KEAINIE_HOME") or room.name
     for raw in open(listing, encoding="utf-8"):
         raw = raw.rstrip("\n")
         if not raw.strip() or raw.startswith("#"):
             continue
         who, folder, seconds, command = raw.split("\t")
-        env = dict(os.environ, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_VERBOSE="1")
+        env = dict(os.environ, KEAINIE_HOME=home, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_VERBOSE="1")
         try:
             run = subprocess.run(
                 [base, "--ntdll-start", ntdll, *command.split(" ")],

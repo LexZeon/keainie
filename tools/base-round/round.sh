@@ -43,6 +43,8 @@ skip() { [[ "$SKIP" == *" $1 "* ]]; }
 # 程序看到的只有那一块屏，答案不变；没接副屏时什么都不挪。ROUND_MAIN_SCREEN=1 照旧在主屏上跑
 SHOW_ON=1
 [ -n "${ROUND_MAIN_SCREEN:-}" ] && SHOW_ON=
+# 开了会抢前台：没人在用电脑时才开，最多等 ROUND_WAIT 秒（缺省 600），等不到就这几样没跑、记分牌上说一声
+seen() { IDLE_WAIT=${ROUND_WAIT:-600} KEAINIE_BASE_SHOW_ON="$SHOW_ON" "$repo/tools/milestones/idle.sh" "$@"; }
 
 # 真 Windows 的答案是英语的机器给的：底座的界面语言跟着 Mac 走，分数不能跟着变（KEAINIE_BASE_LANG，见 host/src/nls.rs）
 export KEAINIE_BASE_LANG=${KEAINIE_BASE_LANG:-en-US}
@@ -147,21 +149,21 @@ if ! skip console; then
         tr -d '\r' < "$W/console.raw" > "$W/console.out" 2> /dev/null) &
 fi
 if ! skip triangle; then
-    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
+    (seen "$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
 fi
 # 交换链转向（ADR 0295）；三角形、小游戏、转向都用 KEAINIE_BASE_DXMT 给的 DXMT，不给用装好的 k3（2026-12-19 发布，带补丁 0003）
 if ! skip rotation; then
-    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/rotation.sh" "$B" "$N" "$W/rotation" > "$W/rotation.txt" 2>&1) &
+    (seen "$repo/tools/nt-answers/rotation.sh" "$B" "$N" "$W/rotation" > "$W/rotation.txt" 2>&1) &
 fi
 # 我们自己写的 D3D12 → Metal（base/d3d12，里程碑 M7b）：现编，在底座上跑 D3D12 探针，和真 Windows 的答案比
 if ! skip d3d12; then
     ("$repo/tools/d3d12-probe/ours.sh" "$B" "$N" "$W/d3d12" > "$W/d3d12.txt" 2>&1) &
 fi
 if ! skip game; then
-    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/game.sh" "$B" "$N" "$W/game" > "$W/game.txt" 2>&1) &
+    (seen "$repo/tools/nt-answers/game.sh" "$B" "$N" "$W/game" > "$W/game.txt" 2>&1) &
 fi
 if ! skip macinput; then
-    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
+    (seen "$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
 fi
 # Mac 的程序读 Windows 程序放的剪贴板：不开窗口，剪贴板用自己的一块
 if ! skip clipmac; then
@@ -240,6 +242,9 @@ ran=$(date +%s)
     [ -f "$W/d3d12.txt" ] && echo "自己的 D3D12  $(grep -m1 '^D3D12 ' "$W/d3d12.txt") $(grep -c '没做' "$W/d3d12.txt" | sed 's/^0$//; s/^\([0-9][0-9]*\)$/（撞上没做的 \1 处）/')"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
+    for one in triangle rotation game macinput; do # 有人在用电脑，没开成的
+        [ -f "$W/$one.txt" ] && grep -m1 '^一直有人在用电脑\|^有人来用电脑了' "$W/$one.txt"
+    done
     [ -f "$W/clipmac.txt" ] && grep -m1 '^Mac 读剪贴板' "$W/clipmac.txt"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
     [ -f "$W/small.txt" ] && grep '^小题' "$W/small.txt"

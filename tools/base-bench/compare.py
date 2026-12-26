@@ -7,6 +7,7 @@
 和 run.py 一样：每轮先后对调，输出写文件不接管道，冷启动也量（两边都写文件）；
 等程序退出、无效的不算都在 timing.py（ADR 0207）。
 """
+import os
 import pathlib
 import statistics
 import sys
@@ -31,10 +32,12 @@ def main():
     runs.mkdir(exist_ok=True)
     notes = []
     sides = {"改以前": before, "改以后": after}
+    # 两边各一个家：不写进默认的 ~/.keainie/base，也不会轮流把对方的登记项种子作废、每回重备
+    homes = {side: str((out / f"home-{at}").resolve()) for at, side in enumerate(sides)}
 
     def run(side, label, *args):
         return timing.timed([sides[side], "--ntdll-start", ntdll, str(exe), *args], runs / f"{label}.txt", cwd=out,
-                            want_end=not args)
+                            env=dict(os.environ, KEAINIE_HOME=homes[side]), want_end=not args)
 
     for side in sides:
         run(side, f"热身-{side}", "start")

@@ -8,6 +8,12 @@ export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用�
 base=$1 ntdll=$2 work=$3 times=${4:-8}
 sort "$work/want.tsv" > "$work/repeat-want.tsv"
 [ -s "$work/repeat-want.tsv" ] || { echo "先跑 ours.sh"; exit 2; }
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+if [ -z "${KEAINIE_HOME:-}" ]; then
+    KEAINIE_HOME=$(cd "$work" && pwd)/home || exit 1
+    export KEAINIE_HOME
+    rm -rf "${KEAINIE_HOME:?}"
+fi
 # shellcheck source=tools/d3d12-probe/rows.sh
 . "$(cd "$(dirname "$0")" && pwd)/rows.sh"
 running=()

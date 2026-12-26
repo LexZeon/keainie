@@ -9,6 +9,8 @@ shift 2
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
+# 底座的家（C 盘、登记项）用自己的，不写进默认的 ~/.keainie/base；外面给了 KEAINIE_HOME 就用外面的
+export KEAINIE_HOME=${KEAINIE_HOME:-$work/home}
 bad=0
 for one in "$@"; do
     from=$one.c
