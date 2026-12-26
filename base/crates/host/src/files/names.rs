@@ -33,6 +33,7 @@ use super::nolinks::{self, Metadata, Spot};
 use super::status_of;
 use crate::shared::{Mark, Proof};
 use base_nt::Status;
+use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::macos::fs::MetadataExt as _;
@@ -289,6 +290,11 @@ impl Seen {
         self.own == before.own && (self.names <= 1) == (before.names <= 1)
     }
 
+    /// 在的文件夹就是 `folder`。几个名字又分不出号的（符号链接）Mac 答的可能是另一个名字的文件夹：说不准，当不是
+    pub(super) fn is_in(&self, folder: &Metadata) -> bool {
+        self.folder == folder.ino() && self.file.0 == folder.dev() && (self.own.is_some() || self.names <= 1)
+    }
+
     /// 加进来的时间当得了凭据的：每个名字各有各的、分得出是哪个的（几个名字的符号链接 Mac 只答一个），以后加的名字不会一样。
     /// APFS 的精确到纳秒，是这样；HFS+ 的只到秒，新加的硬链接还把原来那个的时间抄过去（本机量过），当不了
     fn telling(&self) -> Option<Time> {
@@ -301,11 +307,13 @@ impl Seen {
     }
 
     /// `path` 上这一项在哪个文件夹里。几个名字又分不出号的（符号链接），Mac 答的可能是另一个名字的文件夹（本机量过），照路径的上一层问
-    fn folder_of(&self, path: &Path) -> u64 {
-        if self.own.is_some() || self.names <= 1 {
-            return self.folder;
-        }
-        Spot::from(path).parent().unwrap_or(0)
+    fn folder_of<'a>(&self, at: impl Into<Spot<'a>>) -> u64 {
+        self.told_folder().unwrap_or_else(|| at.into().parent().unwrap_or(0))
+    }
+
+    /// 这一眼就说得准在哪个文件夹里的
+    fn told_folder(&self) -> Option<u64> {
+        (self.own.is_some() || self.names <= 1).then_some(self.folder)
     }
 }
 
@@ -367,12 +375,12 @@ impl Live {
 
     /// `path` 上的就是这个文件，还是 `before` 那一项（刚才看到的，后来只改过名）：名字自己的号一样，仍旧是只此一个、不止一个。
     /// 有号的没了号（几个名字变成了一个，剩下的不一定是它）、换了号的都不是，从头再认
-    pub(super) fn same(&self, path: &Path, before: &Seen) -> bool {
+    pub(super) fn same<'a>(&self, path: impl Into<Spot<'a>>, before: &Seen) -> bool {
         self.look(path).is_some_and(|now| now.same(before))
     }
 
     /// `path` 上的就是这个文件的，答盘上的名字是不是就照 `path` 写的，连大小写
-    pub(super) fn spelled(&self, path: &Path) -> Option<bool> {
+    pub(super) fn spelled<'a>(&self, path: impl Into<Spot<'a>>) -> Option<bool> {
         self.look(path).map(|now| now.spelled)
     }
 
@@ -441,9 +449,16 @@ impl Live {
     }
 
     /// 记下 `path` 上的这一项。`before` 是认它用的那一份
+    /// 几个名字又分不出号的，是照文件夹没变认出来的（规矩 2 的「没动过」）：还在 `before` 那个文件夹里。照路径再问，文件夹正给人换走就问到别的上去了
     fn stamp(path: PathBuf, seen: &Seen, watched: bool, before: Option<&Name>) -> Name {
+        let folder = seen.told_folder().or(before.map(|before| before.folder)).unwrap_or_else(|| seen.folder_of(&path));
+        Live::stamp_in(folder, path, seen, watched, before)
+    }
+
+    /// [`Live::stamp`]，在哪个文件夹里已经知道的
+    fn stamp_in(folder: u64, path: PathBuf, seen: &Seen, watched: bool, before: Option<&Name>) -> Name {
         Name {
-            folder: seen.folder_of(&path),
+            folder,
             own: seen.own,
             // 这回的当不了凭据：留着原来的，以后加的名字照样只会更晚
             added: seen.telling().or_else(|| before?.added),
@@ -516,8 +531,7 @@ impl Name {
             // 没动过。文件夹自己可能改了名
             if not(libc::NOTE_DELETE | libc::NOTE_RENAME) {
                 let here = |path: &Path, seen: &Seen| seen.folder_of(path) == self.folder;
-                let there = || on(path_by_id(live.fd, self.folder).ok()?.join(self.path.file_name()?), &here);
-                if let Some(found) = on(self.path.clone(), &here).or_else(there) {
+                if let Some(found) = on(self.path.clone(), &here).or_else(|| self.in_its_folder(live)) {
                     return Some(found);
                 }
             }
@@ -535,6 +549,26 @@ impl Name {
                 here.map(|entry| entry.path()).find_map(|path| on(path, &mine))
             })
         })
+    }
+
+    /// 文件夹改了名，名字还在它里面。先开着文件夹、核对过是它，再在里面看：照它的路径看，问到路径以后它又给人换走就扑空了。
+    /// HFS+ 上没有别的凭据，扑空三回就当名字没了（两个文件夹不停对换，几万回里碰上一回，`swap.c`）
+    fn in_its_folder(&self, live: &Live) -> Option<(PathBuf, Seen)> {
+        let name = self.path.file_name()?;
+        for _ in 0..64 {
+            let path = path_by_id(live.fd, self.folder).ok()?;
+            // 开的时候已经换走了的（开不到、开到的是另一个），再问一次在哪
+            let Ok(folder) = nolinks::folder_at(libc::AT_FDCWD, &path, true) else { continue };
+            if stat(folder.as_raw_fd())
+                .is_none_or(|there| (there.st_dev as u64, there.st_ino) != (live.file.0, self.folder))
+            {
+                continue;
+            }
+            let path = path.join(name);
+            let seen = live.look(Spot { folder: folder.as_raw_fd(), path: &path })?;
+            return Some((path, seen));
+        }
+        None
     }
 
     /// 别的进程也认得的凭据
@@ -633,6 +667,8 @@ pub(super) enum Through {
     Path { path: PathBuf, direct: bool },
     /// 自己刚在这条路径上建的
     Made { path: PathBuf, direct: bool },
+    /// 开着的文件夹里叫这个名字的，`made` 是自己刚在里面建的。文件夹可能正给人改名：名字在它里面看，记的路径看的时候再问它
+    Inside { folder: super::Within, name: OsString, made: bool },
     /// 现成的 fd，没说经哪个名字开的：只有一个名字的就是它
     Only,
     /// 说不准是哪个
@@ -699,6 +735,17 @@ fn named(live: Live, through: &Through, told: bool) -> Option<Kept> {
         on(path.to_path_buf()).or_else(|| if direct { None } else { settled() })
     };
     match through {
+        Through::Inside { folder, name, made: new } => {
+            let path = || folder.path().ok().map(|folder| folder.join(name));
+            let look = || {
+                let path = path()?;
+                let at = Spot { folder: folder.as_raw_fd(), path: &path };
+                let seen = live.look(at)?;
+                Some(Kept::Named(Live::stamp_in(seen.folder_of(at), path, &seen, told, None)))
+            };
+            let new = || new.then(|| made(live, told).unwrap_or_else(|| lost(path().as_deref())));
+            look().or_else(new)
+        }
         Through::Path { path, direct } => given(path, *direct),
         Through::Made { path, direct } => {
             Some(given(path, *direct).or_else(|| made(live, told)).unwrap_or_else(|| lost(Some(path))))
@@ -1041,7 +1088,13 @@ impl Table {
             let watched = self.files.get(&id)?.watching != 0;
             let name = known(self)?;
             let live = self.live(id, fd)?;
-            let found = name.find(&live);
+            // 开着的文件夹没有第二个名字：它现在在哪，名字就在哪。上层改了名、没盯着它的，HFS+ 上凭据都对不上。
+            // 只能对开着的这样认：别的进程留下的只有一个号，号会给重新用（[`others`] 的 `find_left`）
+            let only = || {
+                let path = fd_path(live.fd).ok().filter(|_| live.folder)?;
+                live.look(&path).map(|seen| (path, seen))
+            };
+            let found = name.find(&live).or_else(only);
             // 找的时候名字又变了的，凭据可能已经不算数：重来
             self.drain();
             if known(self)?.since != name.since {
@@ -1138,13 +1191,32 @@ impl Table {
 
     /// 刚把第 `at` 条的名字改成了 `to`：以后认的是它。`to` 上已经不是它的（马上又给别人动了）留着原来的凭据：
     /// 改过名的，没动过那一样不算了，别的几样照样认得出
-    pub(super) fn renamed(&mut self, id: Id, at: usize, to: PathBuf) {
+    pub(super) fn renamed(&mut self, id: Id, at: usize, to: Spot) {
+        self.again(id, at, to.path.to_path_buf(), |live, _| {
+            let seen = live.look(to)?;
+            Some((seen.folder_of(to), to.path.to_path_buf(), seen))
+        });
+    }
+
+    /// 重新记第 `at` 条，`look` 说它在哪个文件夹里、现在的路径、看到的样子；看不到的只把路径换成 `to`
+    fn again(
+        &mut self,
+        id: Id,
+        at: usize,
+        to: PathBuf,
+        look: impl FnOnce(&Live, Option<&Name>) -> Option<(u64, PathBuf, Seen)>,
+    ) {
         // 自己改名惹出来的先收下，别算到新名字头上
         self.drain();
         let Some(opens) = self.files.get(&id) else { return };
         let watched = opens.watching != 0;
         let live = opens.fds.first.and_then(|fd| self.live(id, fd));
-        let fresh = live.and_then(|live| named(live, &Through::real(to.clone()), watched));
+        let before = self.link_mut(id, at).and_then(|(_, link)| match &link.kept {
+            Kept::Named(name) => Some(name.clone()),
+            _ => None,
+        });
+        let fresh = live.and_then(|live| look(&live, before.as_ref()));
+        let fresh = fresh.map(|(folder, path, seen)| Kept::Named(Live::stamp_in(folder, path, &seen, watched, None)));
         let old = self.going(id, at, None);
         let Some((_, link)) = self.link_mut(id, at) else { return };
         match (fresh, &mut link.kept) {
@@ -1180,10 +1252,21 @@ impl Table {
         found
     }
 
-    /// 动完了：[`Table::settle`] 认过的还在原来的地方，重新记一遍
+    /// 动完了：[`Table::settle`] 认过的还在原来的地方，重新记一遍。它在的文件夹这一会儿给人改了名的，到那个文件夹里看：
+    /// 这一眼没看到，刚才惹出来的就会算到它头上，HFS+ 上再也认不出（`swap.c`）
     pub(super) fn resettle(&mut self, id: Id, found: Vec<(usize, PathBuf)>) {
         for (at, path) in found {
-            self.renamed(id, at, path);
+            self.again(id, at, path.clone(), |live, before| {
+                let name = before.filter(|name| name.path == path);
+                let there = |name: &Name| Some((name.folder, name.in_its_folder(live)?));
+                match (live.look(&path), name) {
+                    // 说得准在哪个文件夹里的，或者只有路径可看的
+                    (Some(seen), name) if name.is_none() || seen.told_folder().is_some() => {
+                        Some((seen.folder_of(&path), path, seen))
+                    }
+                    (_, name) => name.and_then(there).map(|(folder, (path, seen))| (folder, path, seen)),
+                }
+            });
         }
     }
 
@@ -1321,7 +1404,10 @@ impl Table {
             );
         }
         open.into_iter().any(|(id, at, fd, named)| {
-            let path = if named { self.find_by(id, at, fd).map(|(path, _)| path) } else { self.any(id, fd) };
+            let found = if named { self.find_by(id, at, fd).map(|(path, _)| path) } else { None };
+            // 没要 DELETE 权限的在 HFS+ 上没有凭据可认：只有一个名字的，看那个名字在哪
+            let only = |table: &Table| table.live(id, fd).is_some_and(|live| live.names <= 1);
+            let path = found.or_else(|| self.any(id, fd).filter(|_| !named || only(self)));
             path.and_then(|path| real(&path)).is_some_and(|path| path.starts_with(&folder))
         })
     }
@@ -1616,6 +1702,35 @@ mod tests {
         let there = folder.metadata().unwrap();
         assert_eq!(seen.file, (there.dev(), there.ino()));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    /// 文件在的文件夹不停地和旁边的对换，名字一样、文件不一样：每回都在它里面找得到，不会当成没了
+    #[test]
+    fn a_name_is_found_while_its_folder_moves() {
+        let root = folder("swapped");
+        let (a, b, spare) = (root.join("a"), root.join("b"), root.join("spare"));
+        for at in [&a, &b] {
+            std::fs::create_dir(at).unwrap();
+            std::fs::write(at.join("doc"), "x").unwrap();
+        }
+        let file = std::fs::File::open(a.join("doc")).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        let name = Live::stamp(a.join("doc"), &live.look(&a.join("doc")).unwrap(), true, None);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let missed = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for (from, to) in [(&a, &spare), (&b, &a), (&spare, &b)] {
+                        std::fs::rename(from, to).unwrap();
+                    }
+                }
+            });
+            let missed = (0..20_000).filter(|_| name.in_its_folder(&live).is_none()).count();
+            done.store(true, Ordering::Relaxed);
+            missed
+        });
+        assert_eq!(missed, 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 路上有链接的，看名字、比打开的都当没有

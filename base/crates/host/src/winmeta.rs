@@ -207,6 +207,9 @@ pub(crate) enum Where<'a> {
     Path(&'a std::path::Path),
     Link(&'a std::path::Path),
     Direct(&'a std::path::Path),
+    /// 开着的文件夹里叫这个的，前面几段只是它在哪；是链接的是链接自己。没有照文件夹问扩展属性的调用，先开着它；
+    /// 开不了的（没有读的权限）照路径，同 [`Where::Direct`]
+    In(RawFd, &'a std::path::Path),
 }
 
 /// 一路上不许有符号链接，有就答 ELOOP（`man 2 getxattr`）。libc 没列，数值照 `sys/xattr.h`
@@ -221,18 +224,27 @@ pub(crate) fn read_fd(fd: RawFd) -> Option<Record> {
 /// 问不出来的（没了、路上换成了链接）None。先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
 fn load(at: Where) -> Option<(Option<Record>, bool)> {
     use std::os::unix::ffi::OsStrExt;
+    let opened = match at {
+        Where::In(folder, path) => crate::files::open_in(folder, path),
+        _ => None,
+    };
+    let at = match (&opened, at) {
+        (Some(file), _) => Where::Fd(std::os::fd::AsRawFd::as_raw_fd(file)),
+        (None, Where::In(_, path)) => Where::Direct(path),
+        (None, at) => at,
+    };
     #[cfg(test)]
     tests::LOADS.with(|n| n.set(n.get() + 1));
     let options = match at {
         Where::Link(_) => libc::XATTR_NOFOLLOW,
         Where::Direct(_) => XATTR_NOFOLLOW_ANY,
-        Where::Fd(_) | Where::Path(_) => 0,
+        Where::Fd(_) | Where::Path(_) | Where::In(..) => 0,
     };
     let path = match at {
         Where::Path(path) | Where::Link(path) | Where::Direct(path) => {
             Some(std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?)
         }
-        Where::Fd(_) => None,
+        Where::Fd(_) | Where::In(..) => None,
     };
     let mut names = [0u8; 256];
     // 安全：fd 是打开的，或者路径以 0 结尾；names 是自己的内存
@@ -349,7 +361,7 @@ fn on_apfs(at: Where) -> bool {
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     // 安全：fd 是打开的，或者路径以 0 结尾；fs 是自己的内存
     let ok = match at {
-        Where::Fd(fd) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
+        Where::Fd(fd) | Where::In(fd, _) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
         // `statfs` 跟着链接走：链接自己所在的盘看它在的文件夹
         Where::Link(path) | Where::Direct(path) => {
             return path.parent().is_some_and(|folder| on_apfs(Where::Path(folder)))
@@ -380,17 +392,34 @@ pub(crate) fn mark_folder(dir: &std::path::Path) -> Result<(), Status> {
     }
     // 安全：路径、名字以 0 结尾，值是一个字节
     let value = b"1".as_ptr().cast();
-    match unsafe { libc::setxattr(path.as_ptr(), CHILDREN.as_ptr(), value, 1, 0, XATTR_NOFOLLOW_ANY) } {
+    marked(unsafe { libc::setxattr(path.as_ptr(), CHILDREN.as_ptr(), value, 1, 0, XATTR_NOFOLLOW_ANY) })
+}
+
+/// [`mark_folder`]，文件夹开着
+fn mark_open_folder(dir: RawFd) -> Result<(), Status> {
+    let mut names = [0u8; 256];
+    // 安全：dir 是打开的，names 是自己的内存
+    let listed = unsafe { libc::flistxattr(dir, names.as_mut_ptr().cast(), names.len(), 0) };
+    if listed >= 0 && listed_has(&names, listed, CHILDREN) {
+        return Ok(());
+    }
+    // 安全：名字以 0 结尾，值是一个字节
+    marked(unsafe { libc::fsetxattr(dir, CHILDREN.as_ptr(), b"1".as_ptr().cast(), 1, 0, 0) })
+}
+
+fn marked(done: libc::c_int) -> Result<(), Status> {
+    match done {
         0 => Ok(()),
         _ if io::Error::last_os_error().raw_os_error() == Some(libc::ELOOP) => Err(Status::OBJECT_PATH_NOT_FOUND),
         _ => Err(last_error()),
     }
 }
 
-/// 有记录的文件（或文件夹）挪到 `to` 以前：给要去的文件夹打上记号
-pub(crate) fn before_moving(fd: RawFd, to: &std::path::Path) -> Result<(), Status> {
-    match (read_fd(fd), to.parent()) {
-        (Some(_), Some(dir)) => mark_folder(dir),
+/// 有记录的文件（或文件夹）挪到 `to` 以前：给要去的文件夹打上记号，`folder` 是它，开着的话
+pub(crate) fn before_moving(fd: RawFd, folder: Option<RawFd>, to: &std::path::Path) -> Result<(), Status> {
+    match (read_fd(fd), folder, to.parent()) {
+        (Some(_), Some(folder), _) => mark_open_folder(folder),
+        (Some(_), None, Some(dir)) => mark_folder(dir),
         _ => Ok(()),
     }
 }

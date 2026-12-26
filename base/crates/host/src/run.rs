@@ -7,6 +7,7 @@
 //! 第 ② 关要走 ntdll.dll 自己的启动流程（ADR 0162，[`run_in_ntdll`]）：底座只放 exe 和 ntdll.dll，从 `LdrInitializeThunk` 进去，
 //! 装 dll、接导入、跑初始化都由 ntdll.dll 的装载器做。能跑通以后它成为默认，近路删掉。
 
+use crate::bundled::Bundled;
 use crate::calls::Calls;
 use crate::child::Inherited;
 use crate::files::{self, MacFile};
@@ -469,7 +470,7 @@ fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64
 /// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart`
 fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<u64, Error> {
     let path = crate::runtime_registry::narrow_folder(system).join("ntdll.dll");
-    let ntdll = load::map(calls, &path)?;
+    let ntdll = load::map(calls, &path, false)?;
     if crate::verbose() {
         eprintln!("底座[{}]：32 位的 ntdll.dll 在 {:#x}", std::process::id(), ntdll.base());
     }
@@ -514,7 +515,9 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 /// - `C:\windows\Fonts` 里摆好指着 Mac 字体文件的链接（[`crate::fonts::place_links`]）。安装程序能往里放字体；
 ///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
-fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<(), Error> {
+/// - 运行时带着 Mono、Gecko 的，挂在借来的 dll 找它们的地方（[`crate::bundled`]），答有哪几样；
+///   有 Mono 的，`C:\windows\Microsoft.NET` 下面两个系统文件夹也摆上（真的文件夹，[`crate::dotnet`]）。
+fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<Bundled, Error> {
     let base = base_folder()?;
     let c = base.join("drive_c");
     if place_drives(drives, &base, system)? {
@@ -528,12 +531,21 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     }
     crate::nls::keep_language_in(base.join("language.stamp"));
     // 运行时的数据文件夹在 dll 文件夹往上三层（和 NLS 表一样，[`crate::nls::folder_next_to`]）
+    let mut bundled = Bundled::default();
     if let Some(root) = system.ancestors().nth(3) {
-        crate::fonts::bring_from(root.join("share").join("wine").join("fonts"));
+        let data = root.join("share").join("wine");
+        crate::fonts::bring_from(data.join("fonts"));
+        bundled = crate::bundled::mount(drives, &c, &data);
+    }
+    // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
+    if let Some(print) = print {
+        let narrow = crate::runtime_registry::narrow_folder(system);
+        let from = bundled.mono.as_ref().map(|mono| crate::dotnet::From { mono, wide: system, narrow: &narrow, print });
+        crate::dotnet::place(from.as_ref(), &base, &c, crate::verbose());
     }
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
-    Ok(())
+    Ok(bundled)
 }
 
 /// [`set_drives`] 里和找路径有关的：有哪些盘、上面挂着哪两个 dll 文件夹。答有没有 32 位的那个
@@ -608,6 +620,8 @@ pub struct FromParent {
     pub desktop: String,
     /// 用哪个令牌；没有的照这台机器的用户
     pub token: Option<base_nt::token::Token>,
+    /// 启动参数里控制台那一格，父进程填的（[`base_nt::console::at_start`]）
+    pub console: Option<u64>,
 }
 
 /// 是不是开起来就要是管理员的（[`base_nt::installer`]）。程序里没有清单的看旁边的 `<程序>.manifest`
@@ -642,7 +656,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         return Err(Error::Unsupported("直接执行 dll"));
     }
     // 32 位程序：从这里起底座照 WOW64 的样子摆（[`base_nt::wow`]）
-    let narrow = image.machine == base_pe::MACHINE_I386;
+    // 不挑处理器的 .NET 程序文件头写的也是 32 位，开成 64 位的（[`base_pe::Clr`]）
+    let clr = head.clr(exe);
+    let narrow = image.machine == base_pe::MACHINE_I386 && !clr.is_some_and(|clr| clr.starts_wide());
     if narrow {
         base_nt::wow::turn_on(image.large_address_aware());
     }
@@ -676,7 +692,12 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
     let runtime = crate::runtime_registry::fingerprint(&system);
-    set_drives(&calls.drives, &system, runtime.as_deref())?;
+    let bundled = set_drives(&calls.drives, &system, runtime.as_deref())?;
+    // 没有 Mono 时借来的 mscoree 只往调试输出里写一句，程序拿着 255 就退了。在这里拦下：底座说的话 App 看得到，
+    // 开它的程序也马上知道没开成，不用等它自己退
+    if image.is_managed() && bundled.mono.is_none() {
+        return Err(Error::Missing(".NET：这是 .NET 程序，运行时里没有 Mono（share/wine/mono）".into()));
+    }
     for letter in calls.drives.letters() {
         calls.names.add_drive(letter);
     }
@@ -697,6 +718,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         mhz,
         computer: &computer,
         guid: &guid,
+        mono: bundled.mono.is_some(),
+        gecko: bundled.gecko.as_deref(),
     };
     let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
@@ -755,12 +778,20 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
-    calls.space.follow_exe(narrow || image.high_entropy(), narrow || image.large_address_aware());
+    // 不挑处理器的 .NET 程序头上没写也用得到高处（tools/nt-answers/anycpu.c 的 `run_exe_anycpu`）
+    let any_width = !narrow && clr.is_some_and(|clr| clr.starts_wide());
+    let large = narrow || any_width || image.large_address_aware();
+    calls.space.follow_exe(narrow || image.high_entropy(), large);
     if let Some(highest) = base_nt::wow::highest() {
         calls.space.end_at(highest);
     }
-    let module = load::map(&calls, exe)?;
-    let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
+    let module = load::map(&calls, exe, any_width)?;
+    // 只有中间代码的入口由 ntdll.dll 换成 mscoree.dll 的（ECMA-335 II.25.2.3.1 说的那个入口只有老系统用），编译器可以不写
+    let il_only = clr.is_some_and(|clr| clr.il_only());
+    let entry = match module.entry() {
+        None if il_only => module.base(),
+        entry => entry.ok_or(Error::Unsupported("没有入口的程序"))?,
+    };
     if crate::verbose() {
         eprintln!("底座[{}]：ntdll.dll 在 {:#x}，exe 在 {:#x}", std::process::id(), ntdll.base(), module.base());
     }
@@ -802,6 +833,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     };
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
+    calls.start_console(base_nt::console::at_start(image.subsystem, parent.console)).map_err(Error::Status)?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
     match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {

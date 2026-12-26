@@ -169,6 +169,14 @@ gdirace.c	gdirace/windows-2025.tsv	24	-lgdi32 -luser32
 gdirace.c	gdirace32/windows-2025.tsv	24	-m32 -lgdi32 -luser32
 paletteuse.c	paletteuse/windows-2025.tsv	72	-lgdi32 -luser32
 paletteuse.c	paletteuse32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
+anycpu.c	anycpu/windows-2025.tsv	48	-
+anycpu.c	anycpu32/windows-2025.tsv	50	-m32
+dotnet.c	dotnet/windows-2025.tsv	123	-ladvapi32
+dotnet.c	dotnet32/windows-2025.tsv	123	-m32 -ladvapi32
+framework.c	framework/windows-2025.tsv	86	-ladvapi32
+framework.c	framework32/windows-2025.tsv	86	-m32 -ladvapi32
+mshtml.c	mshtml/windows-2025.tsv	10	-lole32 -loleaut32 -luuid -luser32
+mshtml.c	mshtml32/windows-2025.tsv	10	-m32 -lole32 -loleaut32 -luuid -luser32
 again.c	again/windows-2025.tsv	51	-luser32
 again.c	again32/windows-2025.tsv	51	-m32 -luser32
 limit.c	limit.windows-2025.txt	385	-lntdll
@@ -238,6 +246,20 @@ two-files/watched.c	two-files/watched.windows-2025.txt	27	-
 two-files/corners.c	two-files/corners.windows-2025.txt	8	-
 crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
 crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
+relopen.c	relopen/windows-2025.tsv	100	-
+relopen.c	relopen32/windows-2025.tsv	100	-m32
+linkroot.c	linkroot/windows-2025.tsv	139	-lntdll
+linkroot.c	linkroot32/windows-2025.tsv	139	-m32 -lntdll
+devnames.c	devnames/windows-2025.tsv	282	-lntdll
+devnames.c	devnames32/windows-2025.tsv	282	-m32 -lntdll
+swap.c	swap/windows-2025.tsv	22	-lntdll
+swap.c	swap32/windows-2025.tsv	22	-m32 -lntdll
+tree.c	tree/windows-2025.tsv	8	-lntdll
+tree.c	tree32/windows-2025.tsv	8	-m32 -lntdll
+placement.c	placement/windows-2025.tsv	24	-luser32
+placement.c	placement32/windows-2025.tsv	24	-m32 -luser32
+conopen.c	conopen/windows-2025.tsv	103	-
+conopen.c	conopen32/windows-2025.tsv	103	-m32
 # ansi* 几份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，用另一版问来的地址和真 Windows 不全一样，所以总分不满，哪些、为什么写在各自的 known 里；
 # 数的底管的是字对不对、有没有写到界外。ansitext、ansinote 两种位数都对 64 位的答案：32 位的真 Windows 有几行字会乱、会写到界外，不学它乱。
 # 32 位少的一行是 Kind/Mixed/ScrollBar_AAA_get：32 位真 Windows 就答 0（滚动条 A 版来问给地址），和 64 位的答案不同

@@ -132,7 +132,8 @@ pub fn release(layer: Id) {
     }
 }
 
-/// 窗口 `hwnd` 最后画出来的那一张：宽、高、一行行从上往下的 0x00RRGGBB。没有 Metal 图层的、还没画过的、格式不认得的答 None
+/// 窗口 `hwnd` 最后画出来的那一张：宽、高、一行行从上往下的 0xFFRRGGBB（图层不透明，DXMT 就这么设，
+/// 存的透明度不算数）。没有 Metal 图层的、还没画过的、格式不认得的答 None
 pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
     let runtime = runtime()?;
     let texture = {
@@ -155,7 +156,7 @@ pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
 #[derive(Clone, Copy)]
 struct Three(u64, u64, u64);
 
-/// 从贴图拷进共享的缓冲，等显卡做完，换成 0x00RRGGBB
+/// 从贴图拷进共享的缓冲，等显卡做完，换成 0xFFRRGGBB
 ///
 /// 安全：`texture` 是还在的二维 Metal 贴图
 unsafe fn read(runtime: &'static Runtime, texture: Id) -> Option<(usize, usize, Vec<u32>)> {
@@ -226,9 +227,9 @@ fn pixel_size(format: u64) -> Option<usize> {
     }
 }
 
-/// 一个像素换成 0x00RRGGBB。`p` 有 [`pixel_size`] 那么长
+/// 一个像素换成 0xFFRRGGBB，存的透明度不管。`p` 有 [`pixel_size`] 那么长
 fn rgb(format: u64, p: &[u8]) -> u32 {
-    let put = |r: u32, g: u32, b: u32| r << 16 | g << 8 | b;
+    let put = |r: u32, g: u32, b: u32| 0xff00_0000 | r << 16 | g << 8 | b;
     let word = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
     let ten = |shift: u32| ((word >> shift & 0x3ff) * 255 + 511) / 1023;
     match format {
@@ -240,7 +241,7 @@ fn rgb(format: u64, p: &[u8]) -> u32 {
             let half = |at: usize| to_srgb(half(u16::from_le_bytes([p[at], p[at + 1]])));
             put(half(0), half(2), half(4))
         }
-        _ => word & 0x00ff_ffff,
+        _ => word | 0xff00_0000,
     }
 }
 
@@ -270,13 +271,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pixels_of_every_layer_format_become_plain_rgb() {
-        assert_eq!(rgb(BGRA8, &[0x10, 0x20, 0x30, 0xff]), 0x0030_2010);
-        assert_eq!(rgb(RGBA8, &[0x10, 0x20, 0x30, 0xff]), 0x0010_2030);
+    fn pixels_of_every_layer_format_become_solid_rgb() {
+        // 存着透明的也当不透明的：图层就是这样上屏的
+        assert_eq!(rgb(BGRA8, &[0x10, 0x20, 0x30, 0]), 0xff30_2010);
+        assert_eq!(rgb(RGBA8, &[0x10, 0x20, 0x30, 0x7f]), 0xff10_2030);
         let word = (1023u32 | 512 << 10 | 3 << 30).to_le_bytes();
-        assert_eq!((rgb(RGB10A2, &word), rgb(BGR10A2, &word)), (0x00ff_8000, 0x0000_80ff));
+        assert_eq!((rgb(RGB10A2, &word), rgb(BGR10A2, &word)), (0xffff_8000, 0xff00_80ff));
         // 1.0、0.5、-1.0（binary16 的 3C00、3800、BC00）
-        assert_eq!(rgb(RGBA16_FLOAT, &[0, 0x3c, 0, 0x38, 0, 0xbc, 0, 0x3c]), 0x00ff_bc00);
+        assert_eq!(rgb(RGBA16_FLOAT, &[0, 0x3c, 0, 0x38, 0, 0xbc, 0, 0x3c]), 0xffff_bc00);
         assert_eq!((half(0x0001), half(0x7bff), half(0x7e00)), ((-24f32).exp2(), 65504.0, 0.0));
         assert_eq!((pixel_size(BGRA8), pixel_size(RGBA16_FLOAT), pixel_size(252)), (Some(4), Some(8), None));
     }
@@ -389,7 +391,11 @@ mod tests {
             }
             let (width, height, pixels) = picture(0x5a5a).expect("有画面");
             assert_eq!((width, height, pixels.len()), (64, 32, 64 * 32));
-            assert!(pixels.iter().all(|&p| p == round << 16 | 51 << 8 | 102), "第 {round} 张 {:x}", pixels[0]);
+            assert!(
+                pixels.iter().all(|&p| p == 0xff00_0000 | round << 16 | 51 << 8 | 102),
+                "第 {round} 张 {:x}",
+                pixels[0]
+            );
         }
         release(layer);
         assert_eq!(picture(0x5a5a), None);

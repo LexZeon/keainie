@@ -1,0 +1,102 @@
+Relopen/folder	00000000 1 \root\sub
+Relopen/folder/NtOpenFile	00000000 1 \root\sub
+Relopen/folder_any	00000000 1 \root\sub
+Relopen/folder_any/NtOpenFile	00000000 1 \root\sub
+Relopen/folder_as_file	c00000ba
+Relopen/folder_as_file/NtOpenFile	c00000ba
+Relopen/folder_other_case	00000000 1 \root\sub
+Relopen/folder_other_case/NtOpenFile	00000000 1 \root\sub
+Relopen/folder_slash	00000000 1 \root\sub
+Relopen/folder_slash/NtOpenFile	00000000 1 \root\sub
+Relopen/folder_two_slashes	c0000033
+Relopen/folder_two_slashes/NtOpenFile	c0000033
+Relopen/deep	00000000 1 \root\sub\deep
+Relopen/deep/NtOpenFile	00000000 1 \root\sub\deep
+Relopen/file	00000000 1 \root\f.txt
+Relopen/file/NtOpenFile	00000000 1 \root\f.txt
+Relopen/file_as_folder	c0000103
+Relopen/file_as_folder/NtOpenFile	c0000103
+Relopen/file_slash	c0000103
+Relopen/file_slash/NtOpenFile	c0000103
+Relopen/deep_file	00000000 1 \root\sub\deep\g.txt
+Relopen/deep_file/NtOpenFile	00000000 1 \root\sub\deep\g.txt
+Relopen/under_a_file	c000003a
+Relopen/under_a_file/NtOpenFile	c000003a
+Relopen/missing	c0000034
+Relopen/missing/NtOpenFile	c0000034
+Relopen/missing_below	c000003a
+Relopen/missing_below/NtOpenFile	c000003a
+Relopen/empty	00000000 1 \root
+Relopen/empty/NtOpenFile	00000000 1 \root
+Relopen/no_name	c0000033
+Relopen/no_name/NtOpenFile	c0000033
+Relopen/leading_slash	c000000d
+Relopen/leading_slash/NtOpenFile	c000000d
+Relopen/only_slash	c000000d
+Relopen/only_slash/NtOpenFile	c000000d
+Relopen/dot	c0000033
+Relopen/dot/NtOpenFile	c0000033
+Relopen/dot_dot	c0000033
+Relopen/dot_dot/NtOpenFile	c0000033
+Relopen/up_and_out	c0000033
+Relopen/up_and_out/NtOpenFile	c0000033
+Relopen/dot_sub	c000003a
+Relopen/dot_sub/NtOpenFile	c000003a
+Relopen/dot_inside	c000003a
+Relopen/dot_inside/NtOpenFile	c000003a
+Relopen/dot_dot_inside	c0000033
+Relopen/dot_dot_inside/NtOpenFile	c0000033
+Relopen/star	c0000033
+Relopen/star/NtOpenFile	c0000033
+Relopen/trailing_space	c0000034
+Relopen/trailing_space/NtOpenFile	c0000034
+Relopen/whole_name	c000000d
+Relopen/whole_name/NtOpenFile	c000000d
+Relopen/no_root_dot_inside	c000003a
+Relopen/no_root_dot_inside/NtOpenFile	c000003a
+Relopen/no_root	00000000 1 \root\sub
+Relopen/no_root/NtOpenFile	00000000 1 \root\sub
+Relopen/drive_name	c0000033
+Relopen/drive_name/NtOpenFile	c0000033
+Relopen/create_file	00000000 2 \root\new.txt
+Relopen/create_file_again	c0000035
+Relopen/create_folder	00000000 2 \root\newdir
+Relopen/create_below	00000000 2 \root\sub\deep\new.txt
+Relopen/create_below_missing	c000003a
+Relopen/overwrite	00000000 3 \root\new.txt
+Relopen/supersede	00000000 0 \root\new.txt
+Relopen/create_empty_name	00000000 1 \root
+Relopen/attributes_folder	00000000 10 00000000 10
+Relopen/attributes_file	00000000 0 00000000 0
+Relopen/attributes_missing	c0000034 0 c0000034 0
+Relopen/attributes_empty	00000000 10 00000000 10
+Relopen/delete_file	00000000 还在 0
+Relopen/delete_missing	c0000034
+Relopen/root_only_synchronize	00000000 1 \root\sub
+Relopen/root_only_synchronize/NtOpenFile	00000000 1 \root\sub
+Relopen/on_a_file	c000003a
+Relopen/on_a_file/NtOpenFile	c000003a
+Relopen/on_a_file_empty	00000000 1 \root\f.txt
+Relopen/on_a_file_empty/NtOpenFile	00000000 1 \root\f.txt
+Relopen/on_a_file_empty_as_folder	c0000103
+Relopen/on_a_file_empty_as_folder/NtOpenFile	c0000103
+Relopen/on_an_event	c0000024
+Relopen/on_an_event/NtOpenFile	c0000024
+Relopen/on_nothing	c0000008
+Relopen/on_nothing/NtOpenFile	c0000008
+Relopen/on_this_process	c0000024
+Relopen/on_this_process/NtOpenFile	c0000024
+Relopen/open_dos_devices	00000000
+Relopen/on_dos_devices	00000000 1 \root\sub
+Relopen/on_dos_devices/NtOpenFile	00000000 1 \root\sub
+Relopen/on_a_pipe	c0000033
+Relopen/on_a_pipe/NtOpenFile	c0000033
+Relopen/after_the_root_was_renamed	00000000 1 \root\sub\deep
+Relopen/after_the_root_was_renamed/NtOpenFile	00000000 1 \root\sub\deep
+Relopen/after_the_root_was_deleted	c0000056
+Relopen/after_the_root_was_deleted/NtOpenFile	c0000056
+Relopen/make_in_a_deleted_root	c0000056
+Relopen/rename_into_root	00000000 \root\inside.txt
+Relopen/rename_into_root_below	00000000 \root\sub\inside.txt
+Relopen/rename_no_root	00000000 \root\sub\beside.txt
+Relopen/clean	1

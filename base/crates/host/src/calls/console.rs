@@ -10,6 +10,9 @@ use base_nt::file::{Kind, Stream};
 /// 这个进程的控制台（终端只有一个，两端共用模式这些）
 static CONSOLE: std::sync::OnceLock<console::Console> = std::sync::OnceLock::new();
 
+/// 看不见的控制台（[`console::Start::Hidden`]）：照名字开的不接终端
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn the_console() -> &'static console::Console {
     CONSOLE.get_or_init(console::Console::default)
 }
@@ -58,6 +61,46 @@ fn terminal_size(fd: std::os::fd::RawFd) -> (u16, u16) {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 启动参数里控制台那一格在哪、多宽：32 位程序看的、改的是它自己那一份
+    fn console_parameter(&self) -> Option<(u64, usize)> {
+        let peb = self.this_process().peb;
+        let (at, wide) = match base_nt::wow::is_on() {
+            true => (peb + base_nt::wow::PEB_AFTER + base_nt::wow::PEB_PARAMETERS as u64, 4),
+            false => (peb + base_nt::start::PEB_PARAMETERS as u64, 8),
+        };
+        Some((self.read_word(at, wide)? + console::PARAMETER, wide))
+    }
+
+    /// 低位在前的一个数，`wide` 个字节
+    fn read_word(&self, at: u64, wide: usize) -> Option<u64> {
+        let mut word = [0; 8];
+        self.memory.read(at, &mut word[..wide]).then(|| u64::from_le_bytes(word))
+    }
+
+    /// 启动参数摆好以后：这个程序有没有控制台，写进那一格
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn start_console(&self, start: console::Start) -> Result<(), Status> {
+        HIDDEN.store(start == console::Start::Hidden, Ordering::Relaxed);
+        if start == console::Start::None {
+            return Ok(());
+        }
+        let (at, wide) = self.console_parameter().ok_or(Status::ACCESS_VIOLATION)?;
+        self.patch(at, &console::ATTACHED.to_le_bytes()[..wide])
+    }
+
+    /// 照名字打开控制台；没有控制台的（窗口程序、FreeConsole 以后）一律 C0000008（conopen.c 的 `none/*`、`*_after_free`）
+    pub(super) fn open_console(
+        &self,
+        named: console::Named,
+        how: file::Open,
+    ) -> Result<base_nt::file::File<H::File>, Status> {
+        let attached = self.console_parameter().and_then(|(at, wide)| self.read_word(at, wide));
+        if attached.unwrap_or(0) == 0 {
+            return Err(Status::INVALID_HANDLE);
+        }
+        crate::files::open_console(how, named.end(how.access)?, HIDDEN.load(Ordering::Relaxed))
+    }
+
     /// 文档「NtDeviceIoControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、
     /// 放回答的地方和长度。只做了控制台的（METHOD_BUFFERED）；事件、APC 不看。
     /// 不是控制台的句柄问控制台的事答 C0000008（kernelbase 换成 ERROR_INVALID_HANDLE，真 Windows 的 Console/mode_disk_file 这些）
@@ -66,8 +109,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 两个长度是 ULONG：高 32 位不算数（量到过 0x2_0000_0004 这样的）
         let (input, input_length, output, output_length) =
             (a.get(6), a.get(7) as u32 as usize, a.get(8), a.get(9) as u32 as usize);
-        let file = match self.handles.get(a.handle(0)) {
-            Ok(base_nt::handles::Opened { object: Object::File(file), .. }) => file,
+        let (file, access) = match self.handles.get(a.handle(0)) {
+            Ok(base_nt::handles::Opened { object: Object::File(file), access }) => (file, access),
             Ok(_) => return Status::OBJECT_TYPE_MISMATCH,
             Err(status) => return status,
         };
@@ -87,6 +130,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status::NOT_IMPLEMENTED;
             }
         };
+        if console::needs(code) & !access != 0 {
+            return Status::ACCESS_DENIED;
+        }
         let fd = file.storage().raw();
         let the = the_console();
         let read_input = |length: usize| -> Result<Vec<u8>, Status> {
@@ -112,17 +158,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
                 write_all(fd, &console::wide_to_utf8(&units)).map(|()| Vec::new())
             }),
+            (console::WRITE_FILE, End::Output) => {
+                read_input(input_length).and_then(|b| write_all(fd, &b).map(|()| Vec::new()))
+            }
             (console::READ_CONSOLE, End::Input) => {
                 let units = the.read(output_length / 2, || read_line(fd));
                 Ok(units.iter().flat_map(|u| u.to_le_bytes()).collect())
             }
             (console::GET_OUTPUT_INFO, End::Output) => {
                 let (columns, rows) = terminal_size(fd);
-                Ok(console::output_info(columns, rows))
+                Ok(console::output_info(columns, rows, the.colour()))
             }
+            (console::SET_OUTPUT_INFO, End::Output) => read_input(input_length)
+                .and_then(|b| the.set_output_info(&b))
+                .and_then(|escape| write_all(fd, escape.as_bytes()))
+                .map(|()| Vec::new()),
             // 输出端问输入的事、输入端写这些：真 Windows 答 ERROR_INVALID_HANDLE（Console/input_events_on_output 这些）
             (console::GET_INPUT_COUNT | console::READ_CONSOLE, End::Output)
-            | (console::WRITE_CONSOLE | console::GET_OUTPUT_INFO, End::Input) => Err(Status::INVALID_HANDLE),
+            | (
+                console::WRITE_CONSOLE | console::WRITE_FILE | console::GET_OUTPUT_INFO | console::SET_OUTPUT_INFO,
+                End::Input,
+            ) => Err(Status::INVALID_HANDLE),
             _ => {
                 if crate::verbose() {
                     eprintln!("底座：控制台还没做控制码 {code:#x}");

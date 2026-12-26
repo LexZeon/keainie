@@ -27,6 +27,8 @@ pub const OBJ_INHERIT: u32 = 2;
 pub const OBJ_OPENIF: u32 = 0x80;
 /// 句柄都关了名字也还在（同上）。要 SeCreatePermanentPrivilege，普通程序没有：C0000061（NtCreateDirectoryObject/permanent、/permanent_unnamed）
 pub const OBJ_PERMANENT: u32 = 0x10;
+/// 名字的路上不许有符号链接，有就答 C000050B（同上）
+pub const OBJ_DONT_REPARSE: u32 = 0x1000;
 /// 64 位程序里 OBJECT_ATTRIBUTES 有多大
 const ATTRIBUTES_SIZE: u32 = 0x30;
 const BACKSLASH: u16 = b'\\' as u16;
@@ -462,6 +464,7 @@ struct Goal {
 impl Goal {
     /// 系统自己放的（[`Names::keep`]）
     const KEEP: Goal = Goal { ignore_case: true, link_itself: true, creating: true };
+    const FIND: Goal = Goal { ignore_case: true, link_itself: false, creating: false };
 }
 
 /// 从一个目录往下走到了哪里
@@ -567,6 +570,15 @@ impl<H: Host> Names<H> {
             Some(found) => Ok(Some(found)),
             None => self.find_shared(directory, part, ignore_case),
         }
+    }
+
+    /// `directory` 是不是放着盘符的那个（`\??`、`\GLOBAL??`）
+    pub fn is_dos_devices(&self, directory: &Arc<Directory<H>>) -> bool {
+        let there = self.locate(&Handles::default(), &Name::absolute(r"\??", 0), Goal::FIND);
+        there.is_ok_and(|place| match place.found {
+            Some(Found { object: Object::Directory(dos), .. }) => Arc::ptr_eq(&dos, directory),
+            _ => false,
+        })
     }
 
     /// `directory` 里面有什么（`NtQueryDirectoryObject`），照名字的大写排（真 Windows 的次序是散列出来的，文档没有说次序）。

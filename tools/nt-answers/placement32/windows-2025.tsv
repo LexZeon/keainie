@@ -1,0 +1,24 @@
+get_0	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_44	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_43	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_45	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_4	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_big	ok=1 err=0 length=0x2c flags=0 show=0x1 normal=40,50,340,250
+get_no_window	ok=0 err=1400 length=0 flags=0x5a5a5a5a show=0x5a5a5a5a normal=1515870810,1515870810,1515870810,1515870810
+set_44	ok=1 err=0
+set_44_after	window=40,50,310x210 client=294x171 visible=0 size=1 pos=1
+set_0	ok=0 err=87
+set_0_after	window=40,50,310x210 client=294x171 visible=0 size=0 pos=0
+set_43	ok=0 err=87
+set_43_after	window=40,50,310x210 client=294x171 visible=0 size=0 pos=0
+set_45	ok=0 err=87
+set_45_after	window=40,50,310x210 client=294x171 visible=0 size=0 pos=0
+set_big	ok=0 err=87
+set_big_after	window=40,50,310x210 client=294x171 visible=0 size=0 pos=0
+popup	window=0,0,0x0 client=0x0 visible=0 size=1 pos=0
+popup_moved	window=109,158,0x0 client=0x0 visible=0 size=0 pos=1
+popup_from_got	ok=1 err=0
+popup_from_got_after	window=109,158,180x90 client=180x90 visible=0 size=1 pos=1
+popup_shown	window=109,158,180x90 client=180x90 visible=1 size=0 pos=1
+popup_shown_from_got	ok=1 err=0
+popup_shown_from_got_after	window=109,158,200x90 client=200x90 visible=1 size=1 pos=1

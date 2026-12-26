@@ -42,6 +42,7 @@ one() { # 源文件 答案 底 库
     home="$work/home-$name"
     rm -rf "${home:?}"
     cp -cR "$warm" "$home" 2> /dev/null || { rm -rf "${home:?}" && cp -R "$warm" "$home"; } || return
+    "$here/links.sh" "$here/$1" "$home" || return
     (cd "$home" && KEAINIE_BASE_LANG=$lang KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" < /dev/null 2> "$work/$name.err") |
         tr -d '\r' > "$work/$name.txt"
     rm -rf "${home:?}"

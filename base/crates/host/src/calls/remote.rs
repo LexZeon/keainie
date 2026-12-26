@@ -225,7 +225,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (done, Ok(()))
     }
 
-    /// 别的进程跑的是给哪种处理器的程序：看它那边主映像的文件头（PEB 的 ImageBaseAddress 在第 0x10 字节）。问不到的当 64 位的
+    /// 别的进程跑的是给哪种处理器的程序：看它那边主映像的文件头（PEB 的 ImageBaseAddress 在第 0x10 字节）。问不到的当 64 位的。
+    /// 不挑处理器的 .NET 程序头上写的是 32 位的，进程是 64 位的：32 位的进程还多一份 32 位的 PEB，里头写着同一个映像
     pub(super) fn machine_of(&self, other: &H::Process) -> u16 {
         let read = |at: u64, size: u64| {
             let piece = self.read_piece(Some(other), at, size).ok()?;
@@ -237,7 +238,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             use base_nt::process::Process as _;
             let image = read(other.peb().checked_add(0x10).filter(|at| *at != 0x10)?, 8)?;
             let header = read(image.checked_add(0x3c)?, 4)?;
-            read(image.checked_add(header + 4)?, 2)
+            let machine = read(image.checked_add(header + 4)?, 2)?;
+            let narrow = || read(other.peb() + base_nt::wow::PEB_AFTER + 8, 4) == Some(image);
+            let wide = machine == u64::from(base_pe::MACHINE_I386) && !narrow();
+            Some(if wide { base_pe::MACHINE_AMD64.into() } else { machine })
         };
         machine().map_or(base_pe::MACHINE_AMD64, |machine| machine as u16)
     }

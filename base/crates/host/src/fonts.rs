@@ -349,9 +349,10 @@ fn scan(folders: &[&Path]) -> Vec<Known> {
     out
 }
 
+static KNOWN: OnceLock<Vec<Known>> = OnceLock::new();
+
 /// Mac 上认出来的字体（头一回调时认）
 pub fn known() -> &'static [Known] {
-    static KNOWN: OnceLock<Vec<Known>> = OnceLock::new();
     KNOWN.get_or_init(|| {
         let mut all = scan(&FOLDERS.map(Path::new));
         // Mac 上真装了的用装的
@@ -436,15 +437,72 @@ impl Wanted {
     }
 }
 
+/// 拿字体自己的哪种名字比
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Called {
+    Family,
+    /// 合起来的家族名（name 表第 16 项）
+    Typographic,
+    Full,
+}
+
+impl Called {
+    fn names(self, known: &Known) -> &[String] {
+        match self {
+            Called::Family => &known.naming.families,
+            Called::Typographic => &known.naming.typographic,
+            Called::Full => std::slice::from_ref(&known.full),
+        }
+    }
+}
+
+/// 按名字找字体的索引：（哪种名字，照几个字比）→ 名字的头几个字 → 下标，从小到大
+type Index = HashMap<(Called, usize), HashMap<String, Vec<usize>>>;
+
 /// 挑字体的几样只看名字、粗细、斜体，装好的和程序自己带来的一样挑
 trait Named {
     fn known(&self) -> &Known;
+
+    /// `all` 有没有现成的索引
+    fn index(_: &[Self]) -> Option<&'static Index>
+    where
+        Self: std::marker::Sized,
+    {
+        None
+    }
 }
 
 impl Named for Known {
     fn known(&self) -> &Known {
         self
     }
+
+    /// 装好的有上千个，列一遍字体要按每个家族找一回：挨个比名字的话，GDI+ 程序（.NET 的窗体都是）头一回要字体得等半秒
+    fn index(all: &[Known]) -> Option<&'static Index> {
+        static INDEX: OnceLock<Index> = OnceLock::new();
+        // 还没认完的、只有一部分的，挨个比
+        let whole = KNOWN.get().is_some_and(|known| std::ptr::eq(known.as_slice(), all));
+        whole.then(|| INDEX.get_or_init(|| index(all)))
+    }
+}
+
+/// 竖排的（带着 `@`）少比一个字，见 [`Wanted::new`]。没有名字的不收：没给名字的谁都不是（[`Wanted::is`]）
+fn index(all: &[Known]) -> Index {
+    let mut index = Index::new();
+    for which in [Called::Family, Called::Typographic, Called::Full] {
+        for room in [NAME_ROOM, NAME_ROOM - 1] {
+            let by_name = index.entry((which, room)).or_default();
+            for (i, known) in all.iter().enumerate() {
+                for name in which.names(known).iter().filter(|name| !name.is_empty()) {
+                    let found: &mut Vec<usize> = by_name.entry(cut(name, room)).or_default();
+                    if found.last() != Some(&i) {
+                        found.push(i);
+                    }
+                }
+            }
+        }
+    }
+    index
 }
 
 impl Named for (usize, Arc<own::Own>) {
@@ -453,9 +511,16 @@ impl Named for (usize, Arc<own::Own>) {
     }
 }
 
-/// `all` 里哪几个（下标）叫 `want`，`own` 是拿字体自己的哪种名字比
-fn called<T: Named>(all: &[T], want: &Wanted, own: fn(&Known) -> &[String]) -> Vec<usize> {
-    (0..all.len()).filter(|&i| own(all[i].known()).iter().any(|n| want.is(n))).collect()
+fn looked_up(index: &Index, want: &Wanted, which: Called) -> Vec<usize> {
+    index.get(&(which, want.room)).and_then(|by_name| by_name.get(&want.seen)).cloned().unwrap_or_default()
+}
+
+/// `all` 里哪几个（下标，从小到大）叫 `want`
+fn called<T: Named>(all: &[T], want: &Wanted, which: Called) -> Vec<usize> {
+    match T::index(all) {
+        Some(index) => looked_up(index, want, which),
+        None => (0..all.len()).filter(|&i| which.names(all[i].known()).iter().any(|n| want.is(n))).collect(),
+    }
 }
 
 /// 家族 `family`（哪种语言的名字都行，不分大小写）里粗细、斜体最接近的那个。Windows 的家族是 name 表第 1 项
@@ -479,16 +544,19 @@ fn closest<T: Named>(all: &[T], family: &str, weight: i32, italic: bool) -> Opti
 /// `all` 里最合适的是第几个、差多远（家族名对不上只对上合起来的名字、斜体和粗细差多少）
 fn ranked<T: Named>(all: &[T], family: &str, weight: i32, italic: bool) -> Option<((bool, i32), usize)> {
     let want = Wanted::new(family);
-    let among = |typographic: bool, own: fn(&Known) -> &[String]| {
+    let among = |which: Called| {
         let far = |i: usize| {
             let naming = &all[i].known().naming;
-            (typographic, (i32::from(naming.italic != italic) * 10_000) + (naming.weight - weight).abs())
+            (
+                which == Called::Typographic,
+                (i32::from(naming.italic != italic) * 10_000) + (naming.weight - weight).abs(),
+            )
         };
         // 一样近的真 Windows 挑先装的；这里的先后只是文件名的次序，挑名字整个对上的
-        let part = |i: usize| !own(all[i].known()).iter().any(|n| want.is_whole(n));
-        called(all, &want, own).into_iter().min_by_key(|&i| (far(i), part(i))).map(|i| (far(i), i))
+        let part = |i: usize| !which.names(all[i].known()).iter().any(|n| want.is_whole(n));
+        called(all, &want, which).into_iter().min_by_key(|&i| (far(i), part(i))).map(|i| (far(i), i))
     };
-    among(false, |k| &k.naming.families).or_else(|| among(true, |k| &k.naming.typographic))
+    among(Called::Family).or_else(|| among(Called::Typographic))
 }
 
 /// 程序给的名字 `raw`（LOGFONT 里原样的）在真有的字体里是哪个。先原样找（长名字可能正好截在空格后面），再去掉两头的空格
@@ -1128,7 +1196,7 @@ fn members(family: &str) -> Vec<usize> {
 }
 
 fn styles<T: Named>(all: &[T], family: &str) -> Vec<usize> {
-    let mut found = called(all, &Wanted::new(family), |k| &k.naming.families);
+    let mut found = called(all, &Wanted::new(family), Called::Family);
     found.sort_by_key(|&i| {
         let naming = &all[i].known().naming;
         match (naming.weight >= font::FW_SEMIBOLD, naming.italic) {
@@ -1240,8 +1308,8 @@ pub fn enumerate(name: &str, wanted: u8) -> Vec<u8> {
         _ => {
             let full = || {
                 let own = own::enumerable();
-                let mine = called(&own, &wanted_name, |k| std::slice::from_ref(&k.full));
-                let mut found = called(known(), &wanted_name, |k| std::slice::from_ref(&k.full));
+                let mine = called(&own, &wanted_name, Called::Full);
+                let mut found = called(known(), &wanted_name, Called::Full);
                 found.extend(mine.into_iter().map(|k| own[k].0));
                 found
             };
@@ -1689,6 +1757,39 @@ mod tests {
     }
 
     /// 真 Windows 的 Window/text_faces：替换的答程序给的那个名字，中文名答英文名，认不得的、空的答 Arial
+    /// 索引答的和挨个比的一样：每个字体的每种名字、截到 30 和 31 个字的、带 `@` 的、大小写换过的、没有的
+    #[test]
+    fn the_index_finds_what_comparing_finds() {
+        let all = known();
+        assert!(Known::index(all).is_some() && Known::index(&all[1..]).is_none());
+        let mut names: Vec<String> = ["", "@", " ", "没有这个", "ARIAL", "@arial"].map(String::from).to_vec();
+        for known in all {
+            for which in [Called::Family, Called::Typographic, Called::Full] {
+                names.extend(
+                    which.names(known).iter().flat_map(|n| [n.clone(), format!("@{n}"), cut(n, 30), cut(n, 31)]),
+                );
+            }
+        }
+        names.sort();
+        names.dedup();
+        for name in names.iter().step_by(7) {
+            let want = Wanted::new(name);
+            for which in [Called::Family, Called::Typographic, Called::Full] {
+                let compared: Vec<usize> =
+                    (0..all.len()).filter(|&i| which.names(&all[i]).iter().any(|n| want.is(n))).collect();
+                assert_eq!(called(all, &want, which), compared, "{name:?} {which:?}");
+            }
+        }
+        // 装好的里头没有的两种：两个名字截短了一样的只答一回，没有名字的谁都找不到
+        let long = "KQ Alpha Display Semi Condensed";
+        let mut twice = made(&format!("{long} One"), "", 400);
+        twice.naming.families.push(format!("{long} Two"));
+        let (made, want) = (index(&[made("", "", 400), twice]), Wanted::new(long));
+        assert_eq!(looked_up(&made, &want, Called::Family), [1]);
+        assert!(looked_up(&made, &Wanted::new(""), Called::Family).is_empty());
+        assert!(looked_up(&made, &Wanted::new("@"), Called::Full).is_empty());
+    }
+
     #[test]
     fn names_follow_windows() {
         let name = |face: &str| choose(&named(face, -12)).map(|c| c.name.clone());
@@ -1894,7 +1995,7 @@ mod tests {
 
         // 全名也只比 31 个字
         let all = [made("KQ A", long, 400), made("KQ B", &format!("{long} Condensed"), 400), made("KQ C", short, 400)];
-        let full = |name: &str| called(&all, &Wanted::new(name), |k| std::slice::from_ref(&k.full));
+        let full = |name: &str| called(&all, &Wanted::new(name), Called::Full);
         assert_eq!((full(long), full(short), full(&short[..29])), (vec![0, 1], vec![2], vec![]));
     }
 
