@@ -391,7 +391,8 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
     }
     #[cfg(test)]
     tests::step_in("动完手");
-    if !blind && !who.live.same(to, who.seen) {
+    let spelled = if blind { None } else { who.live.same_spelled(to, who.seen) };
+    if !blind && spelled.is_none() {
         let number = |path: &Path| Metadata::direct(path).ok().map(|there| there.file());
         let found = number(to);
         // 改过去的是换上来的别的，还是自己的改过去以后又给人换了、挪走了：自己的动过没有，Mac 说得出来。
@@ -419,7 +420,8 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
             return Ok(None);
         }
     }
-    if let Onto::Folder | Onto::File(_) = onto {
+    // 刚看过写法就一样的，不用再问一遍
+    if matches!(onto, Onto::Folder | Onto::File(_)) && spelled != Some(true) {
         spell(to);
     }
     Ok(Some(()))

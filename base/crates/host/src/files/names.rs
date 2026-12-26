@@ -350,7 +350,12 @@ impl Live {
     /// `path` 上的就是这个文件，还是 `before` 那一项（刚才看到的，后来只改过名）：名字自己的号一样，仍旧是只此一个、不止一个。
     /// 有号的没了号（几个名字变成了一个，剩下的不一定是它）、换了号的都不是，从头再认
     pub(super) fn same(&self, path: &Path, before: &Seen) -> bool {
-        self.look(path).is_some_and(|now| now.same(before))
+        self.same_spelled(path, before).is_some()
+    }
+
+    /// [`Live::same`]，是它的答盘上的名字是不是就照 `path` 写的，连大小写
+    pub(super) fn same_spelled(&self, path: &Path, before: &Seen) -> Option<bool> {
+        self.look(path).filter(|now| now.same(before)).map(|now| now.spelled)
     }
 
     /// [`Live::same`]，中间只在同一个文件夹里改过名、没换过位的：加进来的时间说得出的也要一样。只此一个的文件没有号，
