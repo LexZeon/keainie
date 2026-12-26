@@ -1,0 +1,44 @@
+device 00000000
+output1 00000000
+no device 80070057 1
+duplicate 00000000
+desc size 1 format 87 rate 0 rotation 1 scan 1 scaling 0 in memory 1
+before: release 887a0001 dirty 887a0001 77 move 887a0001 77 shape 887a0001 77 map 887a0001 unmap 887a0001
+nulls 80070057 80070057
+first 00000000 presented 1 mouse 0 frames 1 coalesced 0 masked 0 meta 16 shape 0
+pointer visible 0 at 0 0
+texture size 1 format 87 mips 1 array 1 samples 1 usage 0 bind 28 cpu 0 misc 2900 mine 1
+window c81020
+acquire twice 887a0001 1
+map 00000000 unmap 00000000
+dirty 00000000 16 whole 1
+move 00000000 0
+shape small 80070057 need 0
+shape 00000000 need 0 type 0 size 0 0 pitch 0 hot 0 0
+release 00000000 again 887a0001
+quiet 887a0027
+nothing new 887a0027 1 waited 1
+nothing at once 887a0027 waited 0
+changed 00000000 presented 1 mouse 0 frames 1 meta 1 shape 0
+now 08b428
+dirty 00000000 covers it 1 only it 1
+same shape 00000000 0
+mouse 00000000 presented 1 mouse 0 frames 1 meta 16 resource 1
+pointer visible 0 at 0 0 window 08b428
+another 0 80070057
+last release 0
+output5 00000000
+aware 0 three 887a0004
+aware 0 bgra 887a0004
+aware 0 float 887a0004
+aware 0 none 887a0004
+aware 0 null 887a0004
+aware 0 flags 887a0004
+aware 0 odd 887a0004
+aware 1 three 00000000 format 87 frame 00000000
+aware 1 bgra 00000000 format 87 frame 00000000
+aware 1 float 00000000 format 87 frame 00000000
+aware 1 none 80070057
+aware 1 null 80070057
+aware 1 flags 00000000 format 87 frame 00000000
+aware 1 odd 80070057

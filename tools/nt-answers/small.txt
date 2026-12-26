@@ -383,8 +383,10 @@ boxfront.c	boxfront/windows-2025.txt	16	-luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	21	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
 evrpresenter.c	evrpresenter/windows-2025.txt	21	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
 nofront.c	nofront/windows-2025.txt	8	-luser32
-progman.c	progman/windows-2025.txt	63	-luser32 -ldwmapi
-progman.c	progman/windows-2025.txt	63	-m32 -luser32 -ldwmapi
+progman.c	progman/windows-2025.txt	64	-luser32 -ldwmapi
+progman.c	progman/windows-2025.txt	64	-m32 -luser32 -ldwmapi
+duplicate.c	duplicate/windows-2025.txt	35	-ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
+duplicate.c	duplicate/windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
 ownstack.c	ownstack/windows-2025.txt	57	-
 piperoot.c	piperoot/windows-2025.txt	104	-lntdll
 devtype.c	devtype/windows-2025.txt	108	-lntdll
