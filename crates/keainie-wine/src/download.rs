@@ -245,6 +245,8 @@ pub(crate) fn download(part: &Path, pin: &Pin, quiet: bool, w: &Words) -> Result
             curl.args(["--fail", "--location", "--no-buffer", "--proto", proto, "--tlsv1.2"])
                 .args(["--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "60"])
                 .args(["--continue-at", &size_of(part).to_string()])
+                // 用户自己的 .curlrc 照用（代理、证书写在里面），只是往标准输出写字、改写到哪的几样不能算数：包从那儿来
+                .args(["--output", "-", "--write-out", "", "--dump-header", "/dev/null"])
                 .arg(pin.url)
                 .arg(if quiet { "--silent" } else { "--progress-bar" })
                 .stdout(Stdio::piped());
@@ -920,6 +922,33 @@ mod tests {
         assert_eq!(size_of(&part), pin.size_bytes / 2);
         runtime(&home, &pin, &|| ()).unwrap();
         assert_eq!(server.requests().iter().map(|r| r.1).collect::<Vec<_>>(), [1000, pin.size_bytes / 2]);
+    }
+
+    /// 用户的 .curlrc 里叫 curl 多打几个字、照对面的名字存成文件的：包里一个字节不多，运行命令的文件夹里也不多东西
+    #[test]
+    fn what_the_user_told_curl_stays_out_of_the_package() {
+        let home = home("curlrc");
+        let server = Server::start(|_, _, _| How::Whole);
+        made_runtime(&home, "a");
+        let pin = server.pin(&home, "a", "a");
+        let (curl, here) = (home.root().join("curl"), home.root().join("here"));
+        std::fs::create_dir_all(&curl).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(curl.join(".curlrc"), "write-out = \"\\n\"\nremote-name-all\ndump-header = -\n").unwrap();
+        // 上回留着半截的也一样
+        let half = &server.files.lock().unwrap()["a.tar.xz"][..1000].to_vec();
+        std::fs::write(home.cache().join("a.tar.xz.part"), half).unwrap();
+        let done = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "download::tests::child", "--nocapture"])
+            .env("KEAINIE_TEST_DOWNLOAD", format!("{}\na\n{}", home.root().display(), told(&pin, &server)))
+            .env("CURL_HOME", &curl)
+            .current_dir(&here)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        assert_eq!(server.requests(), [("a.tar.xz".to_string(), 1000)]);
+        assert!(same(&home.root().join("made/a"), &home.runtimes().join("a")) && cached(&home).is_empty());
+        assert_eq!(here.read_dir().unwrap().count(), 0);
     }
 
     /// 没下成的半截留着，下一趟接着下；坏的半截、太长的整份丢掉重来，不会一直接在它后面
