@@ -7,7 +7,7 @@
 #
 # 名单和「平常的一件事」在 docs/research/targets.md 末尾；每款一份 apps/<名>.sh。
 # 下载夹里的安装包留着下回用（核对过摘要才用）。出夹里每款一个文件夹：log、截图、成品。
-# M12_JOBS=2 两款并排（最多两款）。盘剩不到 14 GB 停下等。运行时一律去掉 winecoreaudio.so：不出声、不弹麦克风框。
+# M12_JOBS=2 两款并排（最多两款）。盘剩不到 13 GB 停下等。运行时一律去掉 winecoreaudio.so：不出声、不弹麦克风框。
 # 有许可页、登录页、人机验证的不点，记成停在那一页。全过答 0，否则 1。
 set -u
 [ $# -ge 4 ] || { sed -n 3,13p "$0"; exit 2; }
@@ -30,8 +30,8 @@ rm -f "$base/rt/lib/wine/x86_64-unix/winecoreaudio.so"
 
 one() { # 名
     local free
-    while free=$(df -g /private/tmp | awk 'NR==2{print $4}'); [ "$free" -lt 14 ]; do
-        echo "盘剩 ${free} GB，不到 14，等着"
+    while free=$(df -g /private/tmp | awk 'NR==2{print $4}'); [ "$free" -lt 13 ]; do
+        echo "盘剩 ${free} GB，不到 13，等着"
         sleep 60
     done
     rm -rf -- "${out:?}/$1"

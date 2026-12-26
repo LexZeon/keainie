@@ -41,6 +41,6 @@ app_check() {
     waitfile 30 "$W/out.png" 100
     local n
     n=$(pixels "$W/out.png" 'r<100 and g<100 and b<100')
-    [ "$n" -gt 200 ] || die "图里没有那一笔（深色像素 $n）"
+    [ "$n" -gt 200 ] || die "图里没有那一笔（深色像素 ${n}）"
     pass "out.png $(pngsize "$W/out.png")，深色像素 $n"
 }

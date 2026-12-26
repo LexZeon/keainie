@@ -31,7 +31,10 @@ app_drive() {
     sleep 3
     shot 2
     step 关掉再开
-    chord 11 51
+    # Ctrl+Q 关掉后台子没有人回话，不当错
+    st "key 11 down" >/dev/null
+    st "key 51" >/dev/null
+    st "key 11 up" >/dev/null
     sleep 5
     start "${d[0]}/KeePassXC.exe" --keyfile 'C:\w\k.keyx' 'C:\w\db.kdbx'
     waitwin 90 'KeePassXC' 500

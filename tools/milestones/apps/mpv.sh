@@ -16,6 +16,6 @@ app_check() {
     step 核对
     local n
     n=$(pixels "$OUT/1.png" "$orange")
-    [ "$n" -gt 5000 ] || die "画面里没有片子（橙色像素 $n）"
-    pass "片子在放（橙色像素 $n）"
+    [ "$n" -gt 5000 ] || die "画面里没有片子（橙色像素 ${n}）"
+    pass "片子在放（橙色像素 ${n}）"
 }

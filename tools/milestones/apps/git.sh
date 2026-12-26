@@ -11,6 +11,6 @@ app_drive() {
 app_check() {
     step 核对
     waitfile 10 "$W/log.txt"
-    [ "$(cat "$W/log.txt")" = one ] && [ "$(cat "$W/dst/a.txt")" = hi ] || die "clone 出来的不对"
+    [ "$(cat "$W/log.txt")" = one ] && [ "$(tr -d '\r' <"$W/dst/a.txt")" = hi ] || die "clone 出来的不对"
     pass "bash 里建库、提交、clone"
 }

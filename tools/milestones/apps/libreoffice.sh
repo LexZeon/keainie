@@ -21,6 +21,11 @@ app_drive() {
     waitwin 240 'SALFRAME|LibreOffice|Writer' 500
     sleep 15
     shot 0
+    # 头一次开有个欢迎向导：Esc 关掉
+    step 关欢迎向导
+    key 1B
+    sleep 3
+    shot 0b
     step 写一页
     type_ 'Keainie M12 page'
     key 0D

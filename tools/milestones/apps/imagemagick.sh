@@ -16,5 +16,5 @@ app_check() {
     a=$(pngsize "$W/in.png") b=$(pngsize "$W/out.jpg")
     [ "$a" = 200x100 ] && [ "$b" = 50x100 ] || die "大小不对 $a $b"
     [ "$(pixels "$W/in.png" 'r>200 and b<60')" -gt 100 ] || die "生成的图没有红边"
-    pass "in.png $a、out.jpg $b"
+    pass "in.png ${a}、out.jpg $b"
 }

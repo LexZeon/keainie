@@ -33,6 +33,6 @@ app_check() {
     [ "$(sed -n 1,2p "$W/out.off" | tr -d '\r' | tr '\n' ' ')" = "NOFF 4 4 0 " ] || die "导出的网格不是四点四面"
     local n
     n=$(pixels "$OUT/1.png" 'abs(r-g)<12 and abs(g-b)<12 and 90<r<200' 500 300 1300 800)
-    [ "$n" -gt 5000 ] || die "视图里没画出网格（灰色像素 $n）"
-    pass "载入、渲染（灰面像素 $n）、导出 out.off"
+    [ "$n" -gt 5000 ] || die "视图里没画出网格（灰色像素 ${n}）"
+    pass "载入、渲染（灰面像素 ${n}）、导出 out.off"
 }

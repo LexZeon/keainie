@@ -28,14 +28,14 @@ finish() { # 过|不过 说明
     cd /
     chmod -R u+w "${work:?}" 2>/dev/null
     rm -rf -- "${work:?}"
-    echo "$1 $NAME：$2（$((SECONDS)) 秒）"
+    echo "$1 ${NAME}：${2}（$((SECONDS)) 秒）"
     exit 0
 }
-die() { finish 不过 "停在「$STEP」：$1"; }
+die() { finish 不过 "停在「${STEP}」：$1"; }
 pass() { finish 过 "$1"; }
 step() {
     STEP=$1
-    echo "== $1（$SECONDS 秒）"
+    echo "== ${1}（$SECONDS 秒）"
     [ "$SECONDS" -lt "$SEC" ] || die "超过时限 $SEC 秒"
 }
 
@@ -122,7 +122,7 @@ st() {
     tail -n +"$((from + 1))" "$STAGE/out" | grep -v '^[>.]'
     return 0
 }
-do_() { local c; for c in "$@"; do st "$c" >/dev/null || die "台子没回话（$c）"; sleep 0.3; done; }
+do_() { local c; for c in "$@"; do st "$c" >/dev/null || die "台子没回话（${c}）"; sleep 0.3; done; }
 shot() {
     st "shot $STAGE/$1.bmp" >/dev/null || return 1
     sleep 0.5
@@ -135,14 +135,15 @@ shot() {
 }
 # 等一扇看得见、标题或类名对得上的窗口：waitwin 秒 正则 [最小宽]。WX WY WW WH 是它的位置大小
 waitwin() {
-    local i=0 line
+    local line end=$((SECONDS + $1))
     while :; do
         line=$(st windows | grep -a -E "$2" | awk -v w="${3:-100}" '$7==1 && $5>=w' | head -n 1)
         [ -n "$line" ] && break
-        i=$((i + 1))
-        [ "$i" -lt "$1" ] && [ "$SECONDS" -lt "$SEC" ] || die "等不到窗口 $2"
+        # 按过了多少秒算：程序退了台子不回话，一问就要等一分钟
+        [ "$SECONDS" -lt "$end" ] && [ "$SECONDS" -lt "$SEC" ] || die "等不到窗口 $2"
         sleep 1
     done
+    # shellcheck disable=SC2034
     read -r _ _ WX WY WW WH _ <<<"$line"
 }
 # 点标题正好是这个的控件（tree 里找）：ctl 正则；找不到答 1
@@ -205,11 +206,11 @@ duration() {
     d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" 2>/dev/null)
     echo "${d%%.*}" | grep -x '[0-9]*' || echo 0
 }
-# 一段 4 秒、每秒 25 帧、纯橙色的无压缩 AVI（放片子、转码用）
+# make_avi 文件 [每秒几帧]：一段 100 帧（缺省 4 秒）、纯橙色的无压缩 AVI（放片子、转码用）
 make_avi() {
-    python3 -I - "$1" <<'PY'
+    python3 -I - "$1" "${2:-25}" <<'PY'
 import struct, sys
-w, h, n, fps = 320, 240, 100, 25
+w, h, n, fps = 320, 240, 100, int(sys.argv[2])
 def ch(t, d): return t + struct.pack('<I', len(d)) + d + (b'\0' if len(d) & 1 else b'')
 def lst(t, d): return ch(b'LIST', t + d)
 size = w * h * 3

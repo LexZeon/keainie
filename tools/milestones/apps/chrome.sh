@@ -6,7 +6,7 @@ app_drive() {
     unz "$A" "$DL/chrome.zip"
     cat >"$W/t.html" <<'HTML'
 <!doctype html><meta charset=utf-8><title>m12form</title>
-<form onsubmit="var a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['got '+q.value]));a.download='form.txt';document.body.appendChild(a);a.click();return false"><input id=q autofocus><button>go</button></form>
+<form onsubmit="var a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['got '+q.value]));a.download='form.txt';document.body.appendChild(a);a.click();return false"><input id=q autofocus><button>go</button></form>
 HTML
     start "$A/chrome-win64/chrome.exe" --no-first-run --no-default-browser-check --mute-audio '--user-data-dir=C:\w\prof' 'file:///C:/w/t.html'
     waitwin 90 'Chrome_WidgetWin|m12form' 400
