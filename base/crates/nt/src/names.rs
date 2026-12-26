@@ -594,7 +594,7 @@ impl<H: Host> Names<H> {
                 part == device
             }
         };
-        Arc::ptr_eq(directory, &self.devices) && DEVICES.iter().any(|device| same(&device))
+        Arc::ptr_eq(directory, &self.devices) && DEVICES.iter().any(same)
     }
 
     /// `directory` 是不是放着盘符的那个（`\??`、`\GLOBAL??`）
