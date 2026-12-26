@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * 窗口多的时候快不快：一扇窗口下面 20、100、200 个子窗口，挪它、列举、提到最上面、一步步走、按 Tab；旁边开着三个别的程序、各 20 扇窗口时
- * 一样来一遍（自己的子窗口不该跟着慢）。再是问键盘、按键入队。不对答案，一行一样：名字、一回多少纳秒（61 趟的中位数）。
+ * 一样来一遍（自己的子窗口不该跟着慢）。三扇顶层窗口之间走、列举，不带子窗口、带 120 个各一遍。再是问键盘、按键入队。不对答案，一行一样：名字、一回多少纳秒（61 趟的中位数）。
  *   many          旁边没有别的程序
  *   many beside   先开三个 */
 #define _WIN32_WINNT 0x0A00
@@ -53,6 +53,19 @@ int main(int argc, char **argv)
         NAME("%s%d 个子窗口：GetNextDlgTabItem", with, n); TIME(10, GetNextDlgTabItem(top, one, FALSE));
         DestroyWindow(top);
     }
+    /* 顶层窗口之间走一步、列举：各自开着多少子窗口不该有关系 */
+    HWND tops[3]; for (int i = 0; i < 3; i++) tops[i] = CreateWindowExW(0, L"ManyWindow", L"three", WS_OVERLAPPEDWINDOW | WS_VISIBLE, i * 9, i * 9, 600, 500, NULL, NULL, c.hInstance, NULL);
+    for (int n = 0; n <= 120; n += 120) {
+        for (int i = 0; i < n; i++) CreateWindowExW(0, L"ManyWindow", L"kid", WS_CHILD | WS_VISIBLE, i % 25 * 20, i / 25 * 20, 18, 18, tops[i % 2], NULL, NULL, NULL);
+        drain();
+        NAME("%s三扇顶层、共 %d 个子窗口：GW_HWNDNEXT 一步", with, n); TIME(500, GetWindow(tops[1], GW_HWNDNEXT));
+        NAME("%s三扇顶层、共 %d 个子窗口：GW_ENABLEDPOPUP", with, n); TIME(500, GetWindow(tops[1], GW_ENABLEDPOPUP));
+        NAME("%s三扇顶层、共 %d 个子窗口：GetTopWindow(0)", with, n); TIME(500, GetTopWindow(NULL));
+        NAME("%s三扇顶层、共 %d 个子窗口：EnumWindows", with, n); TIME(100, EnumWindows(each, 0));
+        NAME("%s三扇顶层、共 %d 个子窗口：FindWindow 没有的", with, n); TIME(100, FindWindowW(L"ManyWindow", L"none"));
+        NAME("%s三扇顶层、共 %d 个子窗口：WindowFromPoint", with, n); POINT at = { 30, 60 }; TIME(100, WindowFromPoint(at));
+    }
+    for (int i = 0; i < 3; i++) DestroyWindow(tops[i]);
     HWND a = CreateWindowExW(0, L"ManyWindow", L"a", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL, NULL, c.hInstance, NULL), b = CreateWindowExW(0, L"ManyWindow", L"b", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL, NULL, c.hInstance, NULL);
     NAME("%s两扇顶层窗口换前后", with); TIME(20, SetWindowPos(i & 1 ? a : b, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
     if (argc == 1) {

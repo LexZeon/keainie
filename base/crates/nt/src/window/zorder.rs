@@ -208,7 +208,7 @@ impl Windows {
             None => Order::new(),
             // 顶层窗口置不置顶已经在它的地方里了
             Some((0, beside)) => {
-                self.ranked_everywhere(beside).into_iter().map(|((topmost, _), w)| (w, topmost)).collect()
+                self.ranked_everywhere(0, beside).into_iter().map(|((topmost, _), w)| (w, topmost)).collect()
             }
             Some(_) => self.siblings(u64::from(hwnd)).into_iter().map(|w| (w, self.is_topmost(w))).collect(),
         }
