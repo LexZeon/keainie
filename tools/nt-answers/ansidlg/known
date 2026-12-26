@@ -1,19 +1,11 @@
 # 知道不一样的，各属哪一类：
-# 1. IsWindowUnicode（同 ansiproc 的 1）
-# 2. 对话框总是 W 版的过程，A 版的函数建的也是：程序的对话框过程收到的 WM_SETTEXT 是 W 版的字（装着 A 版的子类时，子类收到 A 版的）。
+# 1. 对话框总是 W 版的过程，A 版的函数建的也是：程序的对话框过程收到的 WM_SETTEXT 是 W 版的字（装着 A 版的子类时，子类收到 A 版的）。
 #    真 Windows 照建对话框、装过程的函数变。和 v5-100 一样；要改得连 DLGPROC 一起分两版，没有遇到要它的程序
 Kind/Dialog/A 1
-Back/AAA 2
-Kind/Back/AAA 1
-Back/WAA 2
-Kind/Back/WAA 1
-Back/AWA 2
-Kind/Back/AWA 1
-Back/WWA 2
-Kind/Back/WWA 1
-Back/AAW 2
-Kind/Back/AAW 1
-Back/WAW 2
-Kind/Back/WAW 1
-Back/AWW 2
-Kind/Back/AWW 1
+Back/AAA 1
+Back/WAA 1
+Back/AWA 1
+Back/WWA 1
+Back/AAW 1
+Back/WAW 1
+Back/AWW 1

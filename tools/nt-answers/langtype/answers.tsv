@@ -113,6 +113,60 @@ fr-FR/mask_WA_A	对
 fr-FR/mask_WA_W	对
 fr-FR/mask_WW_A	对
 fr-FR/mask_WW_W	对
+fr-FR/list_call_sendW	2
+fr-FR/list_call_sendA	2
+fr-FR/list_call_postW_loopA	2
+fr-FR/list_call_postW_loopW	2
+fr-FR/list_call_postA_loopA	2
+fr-FR/list_direct_sendW	2
+fr-FR/list_direct_sendA	2
+fr-FR/list_direct_postW_loopA	2
+fr-FR/list_direct_postW_loopW	2
+fr-FR/list_direct_postA_loopA	2
+fr-FR/half_chartoitem	对对对对
+fr-FR/half_menuchar	对对对对
+fr-FR/half_syschar	对对对对
+fr-FR/half_deadchar	对对对对
+fr-FR/half_sysdeadchar	对对对对
+fr-FR/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+fr-FR/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+fr-FR/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+fr-FR/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+fr-FR/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+fr-FR/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+fr-FR/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+fr-FR/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+fr-FR/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+fr-FR/title_A_0	对
+fr-FR/title_A_1	对
+fr-FR/title_A_2	对
+fr-FR/title_A_3	对
+fr-FR/title_W_0	对
+fr-FR/title_W_1	对
+fr-FR/title_W_2	对
+fr-FR/title_W_3	对
+fr-FR/tail_convert	5 0063 0061 0066 00e9
+fr-FR/tail_convert_4	4 0063 0061 0066 00e9
+fr-FR/tail_create	1 0063 0061 0066 00e9
+fr-FR/tail_settext	0 0063 0061 0066 00e9
+fr-FR/tail_addstring	0 0063 0061 0066 00e9
+fr-FR/tail_replacesel	0 0063 0061 0066 00e9
+fr-FR/tail_Edit	4 0063 0061 0066 00e9
+fr-FR/tail_Edit_len	4 4
+fr-FR/tail_Edit_set	4 0063 0061 0066 00e9
+fr-FR/tail_Edit_sub	4 0063 0061 0066 00e9
+fr-FR/tail_Static	4 0063 0061 0066 00e9
+fr-FR/tail_Static_len	4 4
+fr-FR/tail_Static_set	4 0063 0061 0066 00e9
+fr-FR/tail_Static_sub	4 0063 0061 0066 00e9
+fr-FR/tail_Button	4 0063 0061 0066 00e9
+fr-FR/tail_Button_len	4 4
+fr-FR/tail_Button_set	4 0063 0061 0066 00e9
+fr-FR/tail_Button_sub	4 0063 0061 0066 00e9
+fr-FR/tail_ListBox	4 0063 0061 0066 00e9
+fr-FR/tail_gettext	4 0063 0061 0066 00e9
+fr-FR/tail_getitem	4 0063 0061 0066 00e9
+fr-FR/tail_length	4 4
 fr-FR/end	ok
 ru-RU/system	代码页 1251
 ru-RU/own_A_sendW	c6 ff b8 b9 
@@ -229,6 +283,60 @@ ru-RU/mask_WA_A	对
 ru-RU/mask_WA_W	对
 ru-RU/mask_WW_A	对
 ru-RU/mask_WW_W	对
+ru-RU/list_call_sendW	2
+ru-RU/list_call_sendA	2
+ru-RU/list_call_postW_loopA	2
+ru-RU/list_call_postW_loopW	2
+ru-RU/list_call_postA_loopA	2
+ru-RU/list_direct_sendW	2
+ru-RU/list_direct_sendA	2
+ru-RU/list_direct_postW_loopA	2
+ru-RU/list_direct_postW_loopW	2
+ru-RU/list_direct_postA_loopA	2
+ru-RU/half_chartoitem	对对对对
+ru-RU/half_menuchar	对对对对
+ru-RU/half_syschar	对对对对
+ru-RU/half_deadchar	对对对对
+ru-RU/half_sysdeadchar	对对对对
+ru-RU/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+ru-RU/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+ru-RU/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+ru-RU/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+ru-RU/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+ru-RU/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+ru-RU/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+ru-RU/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+ru-RU/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+ru-RU/title_A_0	对
+ru-RU/title_A_1	错 空 / 空 0 0
+ru-RU/title_A_2	对
+ru-RU/title_A_3	对
+ru-RU/title_W_0	对
+ru-RU/title_W_1	对
+ru-RU/title_W_2	对
+ru-RU/title_W_3	对
+ru-RU/tail_convert	5 0063 0061 0066 0416
+ru-RU/tail_convert_4	4 0063 0061 0066 0416
+ru-RU/tail_create	1 0063 0061 0066 0416
+ru-RU/tail_settext	0 0063 0061 0066 0416
+ru-RU/tail_addstring	0 0063 0061 0066 0416
+ru-RU/tail_replacesel	0 0063 0061 0066 0416
+ru-RU/tail_Edit	4 0063 0061 0066 0416
+ru-RU/tail_Edit_len	4 4
+ru-RU/tail_Edit_set	4 0063 0061 0066 0416
+ru-RU/tail_Edit_sub	4 0063 0061 0066 0416
+ru-RU/tail_Static	4 0063 0061 0066 0416
+ru-RU/tail_Static_len	4 4
+ru-RU/tail_Static_set	4 0063 0061 0066 0416
+ru-RU/tail_Static_sub	4 0063 0061 0066 0416
+ru-RU/tail_Button	4 0063 0061 0066 0416
+ru-RU/tail_Button_len	4 4
+ru-RU/tail_Button_set	4 0063 0061 0066 0416
+ru-RU/tail_Button_sub	4 0063 0061 0066 0416
+ru-RU/tail_ListBox	4 0063 0061 0066 0416
+ru-RU/tail_gettext	4 0063 0061 0066 0416
+ru-RU/tail_getitem	4 0063 0061 0066 0416
+ru-RU/tail_length	4 4
 ru-RU/end	ok
 el-GR/system	代码页 1253
 el-GR/own_A_sendW	e1 d9 fe c0 
@@ -345,6 +453,60 @@ el-GR/mask_WA_A	对
 el-GR/mask_WA_W	对
 el-GR/mask_WW_A	对
 el-GR/mask_WW_W	对
+el-GR/list_call_sendW	2
+el-GR/list_call_sendA	2
+el-GR/list_call_postW_loopA	2
+el-GR/list_call_postW_loopW	2
+el-GR/list_call_postA_loopA	2
+el-GR/list_direct_sendW	2
+el-GR/list_direct_sendA	2
+el-GR/list_direct_postW_loopA	2
+el-GR/list_direct_postW_loopW	2
+el-GR/list_direct_postA_loopA	2
+el-GR/half_chartoitem	对对对对
+el-GR/half_menuchar	对对对对
+el-GR/half_syschar	对对对对
+el-GR/half_deadchar	对对对对
+el-GR/half_sysdeadchar	对对对对
+el-GR/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+el-GR/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+el-GR/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+el-GR/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+el-GR/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+el-GR/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+el-GR/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+el-GR/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+el-GR/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+el-GR/title_A_0	对
+el-GR/title_A_1	对
+el-GR/title_A_2	对
+el-GR/title_A_3	对
+el-GR/title_W_0	对
+el-GR/title_W_1	对
+el-GR/title_W_2	对
+el-GR/title_W_3	对
+el-GR/tail_convert	5 0063 0061 0066 03b1
+el-GR/tail_convert_4	4 0063 0061 0066 03b1
+el-GR/tail_create	1 0063 0061 0066 03b1
+el-GR/tail_settext	0 0063 0061 0066 03b1
+el-GR/tail_addstring	0 0063 0061 0066 03b1
+el-GR/tail_replacesel	0 0063 0061 0066 03b1
+el-GR/tail_Edit	4 0063 0061 0066 03b1
+el-GR/tail_Edit_len	4 4
+el-GR/tail_Edit_set	4 0063 0061 0066 03b1
+el-GR/tail_Edit_sub	4 0063 0061 0066 03b1
+el-GR/tail_Static	4 0063 0061 0066 03b1
+el-GR/tail_Static_len	4 4
+el-GR/tail_Static_set	4 0063 0061 0066 03b1
+el-GR/tail_Static_sub	4 0063 0061 0066 03b1
+el-GR/tail_Button	4 0063 0061 0066 03b1
+el-GR/tail_Button_len	4 4
+el-GR/tail_Button_set	4 0063 0061 0066 03b1
+el-GR/tail_Button_sub	4 0063 0061 0066 03b1
+el-GR/tail_ListBox	4 0063 0061 0066 03b1
+el-GR/tail_gettext	4 0063 0061 0066 03b1
+el-GR/tail_getitem	4 0063 0061 0066 03b1
+el-GR/tail_length	4 4
 el-GR/end	ok
 pl-PL/system	代码页 1250
 pl-PL/own_A_sendW	b3 a5 bf f3 
@@ -461,6 +623,60 @@ pl-PL/mask_WA_A	对
 pl-PL/mask_WA_W	对
 pl-PL/mask_WW_A	对
 pl-PL/mask_WW_W	对
+pl-PL/list_call_sendW	2
+pl-PL/list_call_sendA	2
+pl-PL/list_call_postW_loopA	2
+pl-PL/list_call_postW_loopW	2
+pl-PL/list_call_postA_loopA	2
+pl-PL/list_direct_sendW	2
+pl-PL/list_direct_sendA	2
+pl-PL/list_direct_postW_loopA	2
+pl-PL/list_direct_postW_loopW	2
+pl-PL/list_direct_postA_loopA	2
+pl-PL/half_chartoitem	对对对对
+pl-PL/half_menuchar	对对对对
+pl-PL/half_syschar	对对对对
+pl-PL/half_deadchar	对对对对
+pl-PL/half_sysdeadchar	对对对对
+pl-PL/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+pl-PL/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+pl-PL/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+pl-PL/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+pl-PL/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+pl-PL/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+pl-PL/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+pl-PL/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+pl-PL/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+pl-PL/title_A_0	对
+pl-PL/title_A_1	对
+pl-PL/title_A_2	对
+pl-PL/title_A_3	对
+pl-PL/title_W_0	对
+pl-PL/title_W_1	对
+pl-PL/title_W_2	对
+pl-PL/title_W_3	对
+pl-PL/tail_convert	5 0063 0061 0066 0142
+pl-PL/tail_convert_4	4 0063 0061 0066 0142
+pl-PL/tail_create	1 0063 0061 0066 0142
+pl-PL/tail_settext	0 0063 0061 0066 0142
+pl-PL/tail_addstring	0 0063 0061 0066 0142
+pl-PL/tail_replacesel	0 0063 0061 0066 0142
+pl-PL/tail_Edit	4 0063 0061 0066 0142
+pl-PL/tail_Edit_len	4 4
+pl-PL/tail_Edit_set	4 0063 0061 0066 0142
+pl-PL/tail_Edit_sub	4 0063 0061 0066 0142
+pl-PL/tail_Static	4 0063 0061 0066 0142
+pl-PL/tail_Static_len	4 4
+pl-PL/tail_Static_set	4 0063 0061 0066 0142
+pl-PL/tail_Static_sub	4 0063 0061 0066 0142
+pl-PL/tail_Button	4 0063 0061 0066 0142
+pl-PL/tail_Button_len	4 4
+pl-PL/tail_Button_set	4 0063 0061 0066 0142
+pl-PL/tail_Button_sub	4 0063 0061 0066 0142
+pl-PL/tail_ListBox	4 0063 0061 0066 0142
+pl-PL/tail_gettext	4 0063 0061 0066 0142
+pl-PL/tail_getitem	4 0063 0061 0066 0142
+pl-PL/tail_length	4 4
 pl-PL/end	ok
 tr-TR/system	代码页 1254
 tr-TR/own_A_sendW	fd dd f0 de 
@@ -577,6 +793,60 @@ tr-TR/mask_WA_A	对
 tr-TR/mask_WA_W	对
 tr-TR/mask_WW_A	对
 tr-TR/mask_WW_W	对
+tr-TR/list_call_sendW	2
+tr-TR/list_call_sendA	2
+tr-TR/list_call_postW_loopA	2
+tr-TR/list_call_postW_loopW	2
+tr-TR/list_call_postA_loopA	2
+tr-TR/list_direct_sendW	2
+tr-TR/list_direct_sendA	2
+tr-TR/list_direct_postW_loopA	2
+tr-TR/list_direct_postW_loopW	2
+tr-TR/list_direct_postA_loopA	2
+tr-TR/half_chartoitem	对对对对
+tr-TR/half_menuchar	对对对对
+tr-TR/half_syschar	对对对对
+tr-TR/half_deadchar	对对对对
+tr-TR/half_sysdeadchar	对对对对
+tr-TR/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+tr-TR/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+tr-TR/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+tr-TR/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+tr-TR/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+tr-TR/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+tr-TR/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+tr-TR/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+tr-TR/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+tr-TR/title_A_0	对
+tr-TR/title_A_1	对
+tr-TR/title_A_2	对
+tr-TR/title_A_3	对
+tr-TR/title_W_0	对
+tr-TR/title_W_1	对
+tr-TR/title_W_2	对
+tr-TR/title_W_3	对
+tr-TR/tail_convert	5 0063 0061 0066 0131
+tr-TR/tail_convert_4	4 0063 0061 0066 0131
+tr-TR/tail_create	1 0063 0061 0066 0131
+tr-TR/tail_settext	0 0063 0061 0066 0131
+tr-TR/tail_addstring	0 0063 0061 0066 0131
+tr-TR/tail_replacesel	0 0063 0061 0066 0131
+tr-TR/tail_Edit	4 0063 0061 0066 0131
+tr-TR/tail_Edit_len	4 4
+tr-TR/tail_Edit_set	4 0063 0061 0066 0131
+tr-TR/tail_Edit_sub	4 0063 0061 0066 0131
+tr-TR/tail_Static	4 0063 0061 0066 0131
+tr-TR/tail_Static_len	4 4
+tr-TR/tail_Static_set	4 0063 0061 0066 0131
+tr-TR/tail_Static_sub	4 0063 0061 0066 0131
+tr-TR/tail_Button	4 0063 0061 0066 0131
+tr-TR/tail_Button_len	4 4
+tr-TR/tail_Button_set	4 0063 0061 0066 0131
+tr-TR/tail_Button_sub	4 0063 0061 0066 0131
+tr-TR/tail_ListBox	4 0063 0061 0066 0131
+tr-TR/tail_gettext	4 0063 0061 0066 0131
+tr-TR/tail_getitem	4 0063 0061 0066 0131
+tr-TR/tail_length	4 4
 tr-TR/end	ok
 th-TH/system	代码页 874
 th-TH/own_A_sendW	a1 d3 e9 df 
@@ -693,6 +963,60 @@ th-TH/mask_WA_A	对
 th-TH/mask_WA_W	对
 th-TH/mask_WW_A	对
 th-TH/mask_WW_W	对
+th-TH/list_call_sendW	2
+th-TH/list_call_sendA	2
+th-TH/list_call_postW_loopA	2
+th-TH/list_call_postW_loopW	2
+th-TH/list_call_postA_loopA	2
+th-TH/list_direct_sendW	2
+th-TH/list_direct_sendA	2
+th-TH/list_direct_postW_loopA	2
+th-TH/list_direct_postW_loopW	2
+th-TH/list_direct_postA_loopA	2
+th-TH/half_chartoitem	对对对对
+th-TH/half_menuchar	对对对对
+th-TH/half_syschar	对对对对
+th-TH/half_deadchar	对对对对
+th-TH/half_sysdeadchar	对对对对
+th-TH/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+th-TH/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+th-TH/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+th-TH/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+th-TH/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+th-TH/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+th-TH/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+th-TH/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+th-TH/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+th-TH/title_A_0	对
+th-TH/title_A_1	对
+th-TH/title_A_2	对
+th-TH/title_A_3	对
+th-TH/title_W_0	对
+th-TH/title_W_1	对
+th-TH/title_W_2	对
+th-TH/title_W_3	对
+th-TH/tail_convert	5 0063 0061 0066 0e01
+th-TH/tail_convert_4	4 0063 0061 0066 0e01
+th-TH/tail_create	1 0063 0061 0066 0e01
+th-TH/tail_settext	0 0063 0061 0066 0e01
+th-TH/tail_addstring	0 0063 0061 0066 0e01
+th-TH/tail_replacesel	0 0063 0061 0066 0e01
+th-TH/tail_Edit	4 0063 0061 0066 0e01
+th-TH/tail_Edit_len	4 4
+th-TH/tail_Edit_set	4 0063 0061 0066 0e01
+th-TH/tail_Edit_sub	4 0063 0061 0066 0e01
+th-TH/tail_Static	4 0063 0061 0066 0e01
+th-TH/tail_Static_len	4 4
+th-TH/tail_Static_set	4 0063 0061 0066 0e01
+th-TH/tail_Static_sub	4 0063 0061 0066 0e01
+th-TH/tail_Button	4 0063 0061 0066 0e01
+th-TH/tail_Button_len	4 4
+th-TH/tail_Button_set	4 0063 0061 0066 0e01
+th-TH/tail_Button_sub	4 0063 0061 0066 0e01
+th-TH/tail_ListBox	4 0063 0061 0066 0e01
+th-TH/tail_gettext	4 0063 0061 0066 0e01
+th-TH/tail_getitem	4 0063 0061 0066 0e01
+th-TH/tail_length	4 4
 th-TH/end	ok
 ar-SA/system	代码页 1256
 ar-SA/own_A_sendW	c8 e1 c7 f0 
@@ -809,6 +1133,60 @@ ar-SA/mask_WA_A	对
 ar-SA/mask_WA_W	对
 ar-SA/mask_WW_A	对
 ar-SA/mask_WW_W	对
+ar-SA/list_call_sendW	2
+ar-SA/list_call_sendA	2
+ar-SA/list_call_postW_loopA	2
+ar-SA/list_call_postW_loopW	2
+ar-SA/list_call_postA_loopA	2
+ar-SA/list_direct_sendW	2
+ar-SA/list_direct_sendA	2
+ar-SA/list_direct_postW_loopA	2
+ar-SA/list_direct_postW_loopW	2
+ar-SA/list_direct_postA_loopA	2
+ar-SA/half_chartoitem	对对对对
+ar-SA/half_menuchar	对对对对
+ar-SA/half_syschar	对对对对
+ar-SA/half_deadchar	对对对对
+ar-SA/half_sysdeadchar	对对对对
+ar-SA/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+ar-SA/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+ar-SA/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+ar-SA/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+ar-SA/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+ar-SA/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+ar-SA/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+ar-SA/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+ar-SA/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+ar-SA/title_A_0	对
+ar-SA/title_A_1	对
+ar-SA/title_A_2	对
+ar-SA/title_A_3	对
+ar-SA/title_W_0	对
+ar-SA/title_W_1	对
+ar-SA/title_W_2	对
+ar-SA/title_W_3	对
+ar-SA/tail_convert	5 0063 0061 0066 0628
+ar-SA/tail_convert_4	4 0063 0061 0066 0628
+ar-SA/tail_create	1 0063 0061 0066 0628
+ar-SA/tail_settext	0 0063 0061 0066 0628
+ar-SA/tail_addstring	0 0063 0061 0066 0628
+ar-SA/tail_replacesel	0 0063 0061 0066 0628
+ar-SA/tail_Edit	4 0063 0061 0066 0628
+ar-SA/tail_Edit_len	4 4
+ar-SA/tail_Edit_set	4 0063 0061 0066 0628
+ar-SA/tail_Edit_sub	4 0063 0061 0066 0628
+ar-SA/tail_Static	4 0063 0061 0066 0628
+ar-SA/tail_Static_len	4 4
+ar-SA/tail_Static_set	4 0063 0061 0066 0628
+ar-SA/tail_Static_sub	4 0063 0061 0066 0628
+ar-SA/tail_Button	4 0063 0061 0066 0628
+ar-SA/tail_Button_len	4 4
+ar-SA/tail_Button_set	4 0063 0061 0066 0628
+ar-SA/tail_Button_sub	4 0063 0061 0066 0628
+ar-SA/tail_ListBox	4 0063 0061 0066 0628
+ar-SA/tail_gettext	4 0063 0061 0066 0628
+ar-SA/tail_getitem	4 0063 0061 0066 0628
+ar-SA/tail_length	4 4
 ar-SA/end	ok
 he-IL/system	代码页 1255
 he-IL/own_A_sendW	e0 f9 fa c8 
@@ -925,6 +1303,60 @@ he-IL/mask_WA_A	对
 he-IL/mask_WA_W	对
 he-IL/mask_WW_A	对
 he-IL/mask_WW_W	对
+he-IL/list_call_sendW	2
+he-IL/list_call_sendA	2
+he-IL/list_call_postW_loopA	2
+he-IL/list_call_postW_loopW	2
+he-IL/list_call_postA_loopA	2
+he-IL/list_direct_sendW	2
+he-IL/list_direct_sendA	2
+he-IL/list_direct_postW_loopA	2
+he-IL/list_direct_postW_loopW	2
+he-IL/list_direct_postA_loopA	2
+he-IL/half_chartoitem	对对对对
+he-IL/half_menuchar	对对对对
+he-IL/half_syschar	对对对对
+he-IL/half_deadchar	对对对对
+he-IL/half_sysdeadchar	对对对对
+he-IL/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+he-IL/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+he-IL/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+he-IL/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+he-IL/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+he-IL/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+he-IL/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+he-IL/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+he-IL/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+he-IL/title_A_0	对
+he-IL/title_A_1	对
+he-IL/title_A_2	对
+he-IL/title_A_3	对
+he-IL/title_W_0	对
+he-IL/title_W_1	对
+he-IL/title_W_2	对
+he-IL/title_W_3	对
+he-IL/tail_convert	5 0063 0061 0066 05d0
+he-IL/tail_convert_4	4 0063 0061 0066 05d0
+he-IL/tail_create	1 0063 0061 0066 05d0
+he-IL/tail_settext	0 0063 0061 0066 05d0
+he-IL/tail_addstring	0 0063 0061 0066 05d0
+he-IL/tail_replacesel	0 0063 0061 0066 05d0
+he-IL/tail_Edit	4 0063 0061 0066 05d0
+he-IL/tail_Edit_len	4 4
+he-IL/tail_Edit_set	4 0063 0061 0066 05d0
+he-IL/tail_Edit_sub	4 0063 0061 0066 05d0
+he-IL/tail_Static	4 0063 0061 0066 05d0
+he-IL/tail_Static_len	4 4
+he-IL/tail_Static_set	4 0063 0061 0066 05d0
+he-IL/tail_Static_sub	4 0063 0061 0066 05d0
+he-IL/tail_Button	4 0063 0061 0066 05d0
+he-IL/tail_Button_len	4 4
+he-IL/tail_Button_set	4 0063 0061 0066 05d0
+he-IL/tail_Button_sub	4 0063 0061 0066 05d0
+he-IL/tail_ListBox	4 0063 0061 0066 05d0
+he-IL/tail_gettext	4 0063 0061 0066 05d0
+he-IL/tail_getitem	4 0063 0061 0066 05d0
+he-IL/tail_length	4 4
 he-IL/end	ok
 vi-VN/system	代码页 1258
 vi-VN/own_A_sendW	f5 f0 e3 ec 
@@ -1041,6 +1473,60 @@ vi-VN/mask_WA_A	对
 vi-VN/mask_WA_W	对
 vi-VN/mask_WW_A	对
 vi-VN/mask_WW_W	对
+vi-VN/list_call_sendW	2
+vi-VN/list_call_sendA	2
+vi-VN/list_call_postW_loopA	2
+vi-VN/list_call_postW_loopW	2
+vi-VN/list_call_postA_loopA	2
+vi-VN/list_direct_sendW	2
+vi-VN/list_direct_sendA	2
+vi-VN/list_direct_postW_loopA	2
+vi-VN/list_direct_postW_loopW	2
+vi-VN/list_direct_postA_loopA	2
+vi-VN/half_chartoitem	对对对对
+vi-VN/half_menuchar	对对对对
+vi-VN/half_syschar	对对对对
+vi-VN/half_deadchar	对对对对
+vi-VN/half_sysdeadchar	对对对对
+vi-VN/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+vi-VN/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+vi-VN/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+vi-VN/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+vi-VN/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+vi-VN/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+vi-VN/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+vi-VN/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+vi-VN/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+vi-VN/title_A_0	对
+vi-VN/title_A_1	对
+vi-VN/title_A_2	对
+vi-VN/title_A_3	对
+vi-VN/title_W_0	对
+vi-VN/title_W_1	对
+vi-VN/title_W_2	对
+vi-VN/title_W_3	对
+vi-VN/tail_convert	5 0063 0061 0066 01a1
+vi-VN/tail_convert_4	4 0063 0061 0066 01a1
+vi-VN/tail_create	1 0063 0061 0066 01a1
+vi-VN/tail_settext	0 0063 0061 0066 01a1
+vi-VN/tail_addstring	0 0063 0061 0066 01a1
+vi-VN/tail_replacesel	0 0063 0061 0066 01a1
+vi-VN/tail_Edit	4 0063 0061 0066 01a1
+vi-VN/tail_Edit_len	4 4
+vi-VN/tail_Edit_set	4 0063 0061 0066 01a1
+vi-VN/tail_Edit_sub	4 0063 0061 0066 01a1
+vi-VN/tail_Static	4 0063 0061 0066 01a1
+vi-VN/tail_Static_len	4 4
+vi-VN/tail_Static_set	4 0063 0061 0066 01a1
+vi-VN/tail_Static_sub	4 0063 0061 0066 01a1
+vi-VN/tail_Button	4 0063 0061 0066 01a1
+vi-VN/tail_Button_len	4 4
+vi-VN/tail_Button_set	4 0063 0061 0066 01a1
+vi-VN/tail_Button_sub	4 0063 0061 0066 01a1
+vi-VN/tail_ListBox	4 0063 0061 0066 01a1
+vi-VN/tail_gettext	4 0063 0061 0066 01a1
+vi-VN/tail_getitem	4 0063 0061 0066 01a1
+vi-VN/tail_length	4 4
 vi-VN/end	ok
 zh-CN/system	代码页 936
 zh-CN/own_A_sendW	d0d6 c4ce a3a1 80 
@@ -1157,6 +1643,60 @@ zh-CN/mask_WA_A	对
 zh-CN/mask_WA_W	对
 zh-CN/mask_WW_A	对
 zh-CN/mask_WW_W	对
+zh-CN/list_call_sendW	2
+zh-CN/list_call_sendA	2
+zh-CN/list_call_postW_loopA	2
+zh-CN/list_call_postW_loopW	2
+zh-CN/list_call_postA_loopA	2
+zh-CN/list_direct_sendW	2
+zh-CN/list_direct_sendA	2
+zh-CN/list_direct_postW_loopA	2
+zh-CN/list_direct_postW_loopW	2
+zh-CN/list_direct_postA_loopA	2
+zh-CN/half_chartoitem	对对对对
+zh-CN/half_menuchar	对对对对
+zh-CN/half_syschar	对对对对
+zh-CN/half_deadchar	对对对对
+zh-CN/half_sysdeadchar	对对对对
+zh-CN/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+zh-CN/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+zh-CN/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+zh-CN/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+zh-CN/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+zh-CN/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+zh-CN/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+zh-CN/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+zh-CN/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+zh-CN/title_A_0	对
+zh-CN/title_A_1	对
+zh-CN/title_A_2	对
+zh-CN/title_A_3	对
+zh-CN/title_W_0	对
+zh-CN/title_W_1	对
+zh-CN/title_W_2	对
+zh-CN/title_W_3	对
+zh-CN/tail_convert	5 0063 0061 0066 003f
+zh-CN/tail_convert_4	4 0063 0061 0066 003f
+zh-CN/tail_create	1 0063 0061 0066 003f
+zh-CN/tail_settext	0 0063 0061 0066 003f
+zh-CN/tail_addstring	0 0063 0061 0066 003f
+zh-CN/tail_replacesel	0 0063 0061 0066 003f
+zh-CN/tail_Edit	4 0063 0061 0066 003f
+zh-CN/tail_Edit_len	4 4
+zh-CN/tail_Edit_set	4 0063 0061 0066 003f
+zh-CN/tail_Edit_sub	4 0063 0061 0066 003f
+zh-CN/tail_Static	4 0063 0061 0066 003f
+zh-CN/tail_Static_len	4 4
+zh-CN/tail_Static_set	4 0063 0061 0066 003f
+zh-CN/tail_Static_sub	4 0063 0061 0066 003f
+zh-CN/tail_Button	4 0063 0061 0066 003f
+zh-CN/tail_Button_len	4 4
+zh-CN/tail_Button_set	4 0063 0061 0066 003f
+zh-CN/tail_Button_sub	4 0063 0061 0066 003f
+zh-CN/tail_ListBox	4 0063 0061 0066 003f
+zh-CN/tail_gettext	4 0063 0061 0066 003f
+zh-CN/tail_getitem	4 0063 0061 0066 003f
+zh-CN/tail_length	4 4
 zh-CN/end	ok
 zh-TW/system	代码页 950
 zh-TW/own_A_sendW	a4a4 e9c5 43a1 57c6 
@@ -1273,6 +1813,60 @@ zh-TW/mask_WA_A	对
 zh-TW/mask_WA_W	对
 zh-TW/mask_WW_A	对
 zh-TW/mask_WW_W	对
+zh-TW/list_call_sendW	2
+zh-TW/list_call_sendA	2
+zh-TW/list_call_postW_loopA	2
+zh-TW/list_call_postW_loopW	2
+zh-TW/list_call_postA_loopA	2
+zh-TW/list_direct_sendW	2
+zh-TW/list_direct_sendA	2
+zh-TW/list_direct_postW_loopA	2
+zh-TW/list_direct_postW_loopW	2
+zh-TW/list_direct_postA_loopA	2
+zh-TW/half_chartoitem	对对对对
+zh-TW/half_menuchar	对对对对
+zh-TW/half_syschar	对对对对
+zh-TW/half_deadchar	对对对对
+zh-TW/half_sysdeadchar	对对对对
+zh-TW/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+zh-TW/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+zh-TW/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+zh-TW/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+zh-TW/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+zh-TW/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+zh-TW/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+zh-TW/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+zh-TW/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+zh-TW/title_A_0	对
+zh-TW/title_A_1	对
+zh-TW/title_A_2	对
+zh-TW/title_A_3	对
+zh-TW/title_W_0	对
+zh-TW/title_W_1	对
+zh-TW/title_W_2	对
+zh-TW/title_W_3	对
+zh-TW/tail_convert	5 0063 0061 0066 003f
+zh-TW/tail_convert_4	4 0063 0061 0066 003f
+zh-TW/tail_create	1 0063 0061 0066 003f
+zh-TW/tail_settext	0 0063 0061 0066 003f
+zh-TW/tail_addstring	0 0063 0061 0066 003f
+zh-TW/tail_replacesel	0 0063 0061 0066 003f
+zh-TW/tail_Edit	4 0063 0061 0066 003f
+zh-TW/tail_Edit_len	4 4
+zh-TW/tail_Edit_set	4 0063 0061 0066 003f
+zh-TW/tail_Edit_sub	4 0063 0061 0066 003f
+zh-TW/tail_Static	4 0063 0061 0066 003f
+zh-TW/tail_Static_len	4 4
+zh-TW/tail_Static_set	4 0063 0061 0066 003f
+zh-TW/tail_Static_sub	4 0063 0061 0066 003f
+zh-TW/tail_Button	4 0063 0061 0066 003f
+zh-TW/tail_Button_len	4 4
+zh-TW/tail_Button_set	4 0063 0061 0066 003f
+zh-TW/tail_Button_sub	4 0063 0061 0066 003f
+zh-TW/tail_ListBox	4 0063 0061 0066 003f
+zh-TW/tail_gettext	4 0063 0061 0066 003f
+zh-TW/tail_getitem	4 0063 0061 0066 003f
+zh-TW/tail_length	4 4
 zh-TW/end	ok
 ja-JP/system	代码页 932
 ja-JP/own_A_sendW	a082 bf8a b1 5c95 
@@ -1389,6 +1983,60 @@ ja-JP/mask_WA_A	对
 ja-JP/mask_WA_W	对
 ja-JP/mask_WW_A	对
 ja-JP/mask_WW_W	对
+ja-JP/list_call_sendW	2
+ja-JP/list_call_sendA	2
+ja-JP/list_call_postW_loopA	2
+ja-JP/list_call_postW_loopW	2
+ja-JP/list_call_postA_loopA	2
+ja-JP/list_direct_sendW	2
+ja-JP/list_direct_sendA	2
+ja-JP/list_direct_postW_loopA	2
+ja-JP/list_direct_postW_loopW	2
+ja-JP/list_direct_postA_loopA	2
+ja-JP/half_chartoitem	对对对对
+ja-JP/half_menuchar	对对对对
+ja-JP/half_syschar	对对对对
+ja-JP/half_deadchar	对对对对
+ja-JP/half_sysdeadchar	对对对对
+ja-JP/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+ja-JP/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+ja-JP/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+ja-JP/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+ja-JP/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+ja-JP/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+ja-JP/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+ja-JP/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+ja-JP/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+ja-JP/title_A_0	对
+ja-JP/title_A_1	对
+ja-JP/title_A_2	对
+ja-JP/title_A_3	对
+ja-JP/title_W_0	对
+ja-JP/title_W_1	对
+ja-JP/title_W_2	对
+ja-JP/title_W_3	对
+ja-JP/tail_convert	5 0063 0061 0066 30fb
+ja-JP/tail_convert_4	4 0063 0061 0066 30fb
+ja-JP/tail_create	1 0063 0061 0066 30fb
+ja-JP/tail_settext	0 0063 0061 0066 30fb
+ja-JP/tail_addstring	0 0063 0061 0066 30fb
+ja-JP/tail_replacesel	0 0063 0061 0066 30fb
+ja-JP/tail_Edit	4 0063 0061 0066 30fb
+ja-JP/tail_Edit_len	4 5
+ja-JP/tail_Edit_set	4 0063 0061 0066 30fb
+ja-JP/tail_Edit_sub	4 0063 0061 0066 30fb
+ja-JP/tail_Static	4 0063 0061 0066 30fb
+ja-JP/tail_Static_len	4 5
+ja-JP/tail_Static_set	4 0063 0061 0066 30fb
+ja-JP/tail_Static_sub	4 0063 0061 0066 30fb
+ja-JP/tail_Button	4 0063 0061 0066 30fb
+ja-JP/tail_Button_len	4 5
+ja-JP/tail_Button_set	4 0063 0061 0066 30fb
+ja-JP/tail_Button_sub	4 0063 0061 0066 30fb
+ja-JP/tail_ListBox	4 0063 0061 0066 30fb
+ja-JP/tail_gettext	4 0063 0061 0066 30fb
+ja-JP/tail_getitem	4 0063 0061 0066 30fb
+ja-JP/tail_length	4 4
 ja-JP/end	ok
 ko-KR/system	代码页 949
 ko-KR/own_A_sendW	a1b0 d1c7 aab3 a1a4 
@@ -1505,4 +2153,58 @@ ko-KR/mask_WA_A	对
 ko-KR/mask_WA_W	对
 ko-KR/mask_WW_A	对
 ko-KR/mask_WW_W	对
+ko-KR/list_call_sendW	2
+ko-KR/list_call_sendA	2
+ko-KR/list_call_postW_loopA	2
+ko-KR/list_call_postW_loopW	2
+ko-KR/list_call_postA_loopA	2
+ko-KR/list_direct_sendW	2
+ko-KR/list_direct_sendA	2
+ko-KR/list_direct_postW_loopA	2
+ko-KR/list_direct_postW_loopW	2
+ko-KR/list_direct_postA_loopA	2
+ko-KR/half_chartoitem	对对对对
+ko-KR/half_menuchar	对对对对
+ko-KR/half_syschar	对对对对
+ko-KR/half_deadchar	对对对对
+ko-KR/half_sysdeadchar	对对对对
+ko-KR/rich_RichEdit20A_0	长 对 照长度取对 多给地方对
+ko-KR/rich_RichEdit20A_1	长 对 照长度取对 多给地方对
+ko-KR/rich_RichEdit20A_2	长 对 照长度取对 多给地方对
+ko-KR/rich_RICHEDIT_0	长 对 照长度取对 多给地方对
+ko-KR/rich_RICHEDIT_1	长 对 照长度取对 多给地方对
+ko-KR/rich_RICHEDIT_2	长 对 照长度取对 多给地方对
+ko-KR/rich_RichEdit20W_0	长 对 照长度取对 多给地方对
+ko-KR/rich_RichEdit20W_1	长 对 照长度取对 多给地方对
+ko-KR/rich_RichEdit20W_2	长 对 照长度取对 多给地方对
+ko-KR/title_A_0	对
+ko-KR/title_A_1	对
+ko-KR/title_A_2	对
+ko-KR/title_A_3	对
+ko-KR/title_W_0	对
+ko-KR/title_W_1	对
+ko-KR/title_W_2	对
+ko-KR/title_W_3	对
+ko-KR/tail_convert	5 0063 0061 0066 003f
+ko-KR/tail_convert_4	4 0063 0061 0066 003f
+ko-KR/tail_create	1 0063 0061 0066 003f
+ko-KR/tail_settext	0 0063 0061 0066 003f
+ko-KR/tail_addstring	0 0063 0061 0066 003f
+ko-KR/tail_replacesel	0 0063 0061 0066 003f
+ko-KR/tail_Edit	4 0063 0061 0066 003f
+ko-KR/tail_Edit_len	4 4
+ko-KR/tail_Edit_set	4 0063 0061 0066 003f
+ko-KR/tail_Edit_sub	4 0063 0061 0066 003f
+ko-KR/tail_Static	4 0063 0061 0066 003f
+ko-KR/tail_Static_len	4 4
+ko-KR/tail_Static_set	4 0063 0061 0066 003f
+ko-KR/tail_Static_sub	4 0063 0061 0066 003f
+ko-KR/tail_Button	4 0063 0061 0066 003f
+ko-KR/tail_Button_len	4 4
+ko-KR/tail_Button_set	4 0063 0061 0066 003f
+ko-KR/tail_Button_sub	4 0063 0061 0066 003f
+ko-KR/tail_ListBox	4 0063 0061 0066 003f
+ko-KR/tail_gettext	4 0063 0061 0066 003f
+ko-KR/tail_getitem	4 0063 0061 0066 003f
+ko-KR/tail_length	4 4
 ko-KR/end	ok

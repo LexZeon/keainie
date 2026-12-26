@@ -222,29 +222,34 @@ wgl.c	wgl.windows-2025.txt	51	-lopengl32 -lgdi32 -luser32
 wgl.c	small32/wgl.windows-2025.txt	51	-m32 -lopengl32 -lgdi32 -luser32
 zerobits.c	zerobits/windows-2025.tsv	244	-lntdll
 zerobits.c	zerobits/windows-2025.tsv	175	-m32 -lntdll
-# ansi* 四份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，IsWindowUnicode 不跟着换过的过程变，所以总分不满，哪些、为什么写在各自的 known 里；
+# ansi* 几份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，用另一版问来的地址和真 Windows 不全一样，所以总分不满，哪些、为什么写在各自的 known 里；
 # 数的底管的是字对不对、有没有写到界外。ansitext、ansinote 两种位数都对 64 位的答案：32 位的真 Windows 有几行字会乱、会写到界外，不学它乱
-ansiproc.c	ansiproc/windows-2025.tsv	236	-lgdi32
-ansiproc.c	small32/ansiproc.windows-2025.txt	234	-m32 -lgdi32
-ansitext.c	ansitext/windows-2025.tsv	286	-lgdi32
-ansitext.c	ansitext/windows-2025.tsv	286	-m32 -lgdi32
-ansidlg.c	ansidlg/windows-2025.tsv	6	-lcomctl32 -lgdi32
-ansidlg.c	small32/ansidlg.windows-2025.txt	6	-m32 -lcomctl32 -lgdi32
-ansinote.c	ansinote/windows-2025.tsv	170	-lcomctl32 -lgdi32
-ansinote.c	ansinote/windows-2025.tsv	170	-m32 -lcomctl32 -lgdi32
+ansiproc.c	ansiproc/windows-2025.tsv	274	-lgdi32
+ansiproc.c	small32/ansiproc.windows-2025.txt	264	-m32 -lgdi32
+ansitext.c	ansitext/windows-2025.tsv	362	-lgdi32
+ansitext.c	ansitext/windows-2025.tsv	362	-m32 -lgdi32
+ansidlg.c	ansidlg/windows-2025.tsv	13	-lcomctl32 -lgdi32
+ansidlg.c	small32/ansidlg.windows-2025.txt	13	-m32 -lcomctl32 -lgdi32
+ansinote.c	ansinote/windows-2025.tsv	216	-lcomctl32 -lgdi32
+ansinote.c	ansinote/windows-2025.tsv	216	-m32 -lcomctl32 -lgdi32
+# ansimap：带字的消息在 A 版和 W 版之间怎么换，一格一格的表在 ansimap/README.md。ansiold：老的 A 版程序踩过的坑
+ansimap.c	ansimap/windows-2025.tsv	264	-lgdi32
+ansimap.c	small32/ansimap.windows-2025.txt	260	-m32 -lgdi32
+ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
+ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
 # langtype 的答案哪些是问来的、哪些是照文档填的，写在题头；中、日、韩少的七行是一条消息里放两个字节还是分两条，也写在那里
-langtype.c	langtype/answers.tsv	116	lang=ru-RU -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=el-GR -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=pl-PL -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=tr-TR -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=th-TH -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=ar-SA -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=he-IL -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=vi-VN -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	109	lang=zh-CN -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	109	lang=zh-TW -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	109	lang=ja-JP -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	109	lang=ko-KR -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=ru-RU -m32 -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	116	lang=ar-SA -m32 -lgdi32 -ladvapi32
-langtype.c	langtype/answers.tsv	109	lang=zh-CN -m32 -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ru-RU -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=el-GR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=pl-PL -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=tr-TR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=th-TH -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ar-SA -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=he-IL -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=vi-VN -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-CN -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-TW -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=ja-JP -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=ko-KR -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
+langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32

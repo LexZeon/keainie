@@ -9,6 +9,12 @@
  * 清单改不了，要重开机），照文档该是存什么取什么、打什么有什么，填的是法语那几行的「对」。底座上照 small.txt 一种语言跑一遍（lang=）。
  * 知道不一样的：中、日、韩的 own_A 五行，真 Windows 一条 WM_CHAR 里放两个字节，底座分成两条；own_W_sendA、own_W_postA_loopA，
  * 一个字节一条地发给 W 版的窗口，真 Windows 每条各答一个问号，底座拼回那个字。
+ * list_*、half_*、rich_*、title_* 几行：直接叫 GetWindowLongPtrA 答的地址的列表，打一个本国字选中哪一项；一个本国字放在 WM_CHARTOITEM 这些消息里发给 A 版的过程（先把栈涂脏），
+ * 双字节的两个字节放在一条里，头一个字节在低位（真 Windows 十三种语言都是这样；装着美式键盘、只换了代码页的中文进程里是问号）；RichEdit20A、RICHEDIT 里有本国字，W 版问长度、取字；本国字打头的标题，中间隔一层 A 版的子类。A 版的字头一个字节是 0xff（俄语的 я）时真 Windows 一律当资源号，
+ * 标题空掉：CreateWindowExA 给的照它（title_A_1），CreateWindowExW 给的、中间隔一层 A 版的不学它丢（title_W_1）。
+ * tail_* 几行：A 版的字尾巴是本国字的头一个字节，双字节的语言里是半个字（西文的老程序在中文系统上写 café 就是这样），换成 W 版的是几个字、后面有没有多出来。问的那台真 Windows 系统代码页是
+ * 1252，别的语言的进程里 user32 有几条路照 1252 换，换出来的那个字不算数；几个字、到哪为止照它答的，字照同一台上 MultiByteToWideChar 给的（问号，日文是中点）填。
+ * 知道不一样的：中、日、韩的 tail_create、tail_Edit、tail_Static、tail_Button 和三个 _len，建窗口时给的名字借来的 ntdll 把尾巴上那半个字丢掉，少一个问号；后面没有多的。
  * 打的字真 Windows 照键盘布局的语言换；底座只有美式一种布局，照系统的代码页换（补丁 0034）。
  * 中、日、韩的 mask_*_A：0x95 在那些代码页里只是半个字，真 Windows 装着美式键盘时是圆点，装着那种语言的键盘时是问号；底座报的是美式，是圆点。
  * 一行：语言/题\t答 */
@@ -171,13 +177,92 @@ static void dialogs(void)
         printf("\n"); fflush(stdout);
     }
 }
+/* 直接叫老过程的列表：aaa、?bb、本国字三项，打本国字的头一个字，该选中第 2 项 */
+static LRESULT CALLBACK straight(HWND h, UINT m, WPARAM w, LPARAM l) { return below(h, m, w, l); }
+static void lists(void)
+{
+    int direct, how; WCHAR z[2] = {native[0]};
+    for (direct = 0; direct < 2; direct++) for (how = 0; how < 5; how++)
+    {
+        HWND h = make(0, "ListBox", LBS_HASSTRINGS); SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)"aaa"); SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)"?bb"); SendMessageW(h, LB_ADDSTRING, 0, (LPARAM)native); SendMessageA(h, LB_SETCURSEL, 0, 0);
+        if (direct) { below = (WNDPROC)GetWindowLongPtrA(h, GWLP_WNDPROC); SetWindowLongPtrA(h, GWLP_WNDPROC, (LONG_PTR)straight); } else wrap(h, 0);
+        type(h, how, z[0]); printf("%s/list_%s_%s\t%d\n", lang, direct ? "direct" : "call", ways[how], (int)SendMessageA(h, LB_GETCURSEL, 0, 0)); DestroyWindow(h);
+    }
+    fflush(stdout);
+}
+/* 一个字放在 wParam 里的另外几条消息；发以前把栈涂脏 */
+static int half_got;
+static LRESULT CALLBACK half_a(HWND h, UINT m, WPARAM w, LPARAM l) { if (m == WM_CHARTOITEM || m == WM_MENUCHAR || m == WM_SYSCHAR || m == WM_DEADCHAR || m == WM_SYSDEADCHAR) { half_got = LOWORD(w); return 0; } return DefWindowProcA(h, m, w, l); }
+static __attribute__((noinline)) int dirty(int c) { volatile char big[6000]; int i, n = 0; for (i = 0; i < 6000; i++) big[i] = (char)c; for (i = 0; i < 6000; i++) n += big[i]; return n; }
+static void halves(void)
+{
+    static const UINT all[] = {WM_CHARTOITEM, WM_MENUCHAR, WM_SYSCHAR, WM_DEADCHAR, WM_SYSDEADCHAR}; static const char *names[] = {"chartoitem", "menuchar", "syschar", "deadchar", "sysdeadchar"}; int i, k; HWND h; WNDCLASSA a; memset(&a, 0, sizeof a); a.lpfnWndProc = half_a; a.lpszClassName = "HalfA"; a.hInstance = me; RegisterClassA(&a); h = make(0, "HalfA", 0);
+    for (i = 0; i < 5; i++)
+    {
+        printf("%s/half_%s\t", lang, names[i]);
+        for (k = 0; native[k]; k++) { char b[8] = {0}; int n = WideCharToMultiByte(CP_ACP, 0, native + k, 1, b, 8, NULL, NULL), want = n > 1 ? MAKEWORD(b[0], b[1]) : (BYTE)b[0]; dirty(0x41 + k); half_got = -1; SendMessageW(h, all[i], native[k], 0); if (half_got == want) printf("对"); else printf("错 %x ", half_got); }
+        printf("\n");
+    }
+    fflush(stdout); DestroyWindow(h);
+}
+static void riches(void)
+{
+    static const char *c[] = {"RichEdit20A", "RICHEDIT", "RichEdit20W"}; int i, k, j; LoadLibraryA("riched20.dll"); LoadLibraryA("riched32.dll");
+    for (i = 0; i < 3; i++) for (k = 0; k < 3; k++)
+    {
+        static WCHAR put[800], got[1600]; HWND h = make(1, c[i], ES_MULTILINE | ES_AUTOVSCROLL); int n, r; put[0] = 0; if (k == 0) lstrcpyW(put, L"hello "); if (k == 2) { for (j = 0; j < 700; j++) put[j] = 'a' + j % 26; put[j] = 0; put[300] = native[0]; } else lstrcatW(put, native);
+        SetWindowTextW(h, put); n = GetWindowTextLengthW(h); memset(got, 0, sizeof got); r = GetWindowTextW(h, got, n + 1); printf("%s/rich_%s_%d\t长 %s 照长度取", lang, c[i], k, n == lstrlenW(put) ? "对" : "错"); if (n != lstrlenW(put)) printf(" %d", n);
+        printf("%s", r == lstrlenW(put) && !lstrcmpW(got, put) ? "对" : "错"); memset(got, 0, sizeof got); r = GetWindowTextW(h, got, 1500); printf(" 多给地方%s\n", r == lstrlenW(put) && !lstrcmpW(got, put) ? "对" : "错"); DestroyWindow(h);
+    }
+    fflush(stdout);
+}
+/* 建窗口的半路套一层 A 版的子类，每个本国字各打头一回 */
+static LRESULT CALLBACK halfway(int c, WPARAM w, LPARAM l) { if (c == HCBT_CREATEWND) wrap((HWND)w, 0); return CallNextHookEx(NULL, c, w, l); }
+static void titles(void)
+{
+    int k, maker; HHOOK hook = SetWindowsHookExA(WH_CBT, halfway, NULL, GetCurrentThreadId()); char a[20];
+    for (maker = 0; maker < 2; maker++) for (k = 0; k < 4; k++) { HWND h; WCHAR t[4] = {native[k], 'a', 'b'}; WideCharToMultiByte(CP_ACP, 0, t, -1, a, 20, NULL, NULL); h = maker ? CreateWindowExW(0, L"Static", t, WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL) : CreateWindowExA(0, "Static", a, WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL); printf("%s/title_%c_%d\t", lang, "AW"[maker], k); same(h, t); printf("\n"); DestroyWindow(h); }
+    fflush(stdout); UnhookWindowsHookEx(hook);
+}
+/* 字尾是本国字的头一个字节：双字节的语言里是半个字（西文的老程序在中文系统上写 café 就是这样），A 版的字换成 W 版的以后是什么、后面有没有多出来 */
+static WCHAR tail_got[64]; static char tail_a[8];
+static void tail_keep(const WCHAR *w) { lstrcpynW(tail_got, w, 20); }
+static LRESULT CALLBACK tail_w(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_SETTEXT || m == LB_ADDSTRING || m == EM_REPLACESEL) { tail_keep((WCHAR *)l); return 1; }
+    if (m == WM_NCCREATE) { tail_keep(((CREATESTRUCTW *)l)->lpszName); return 1; }
+    return DefWindowProcW(h, m, w, l);
+}
+static LRESULT CALLBACK tail_p(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_GETTEXT || m == LB_GETTEXT) { strcpy((char *)l, tail_a); return (LRESULT)strlen(tail_a); }
+    if (m == WM_GETTEXTLENGTH || m == LB_GETTEXTLEN) return (LRESULT)strlen(tail_a);
+    return DefWindowProcA(h, m, w, l);
+}
+static void tail_row(const char *what, int n) { printf("%s/tail_%s\t%d", lang, what, n); words(tail_got); printf("\n"); fflush(stdout); memset(tail_got, 0, sizeof tail_got); }
+static void tails(void)
+{
+    static const char *c[] = {"Edit", "Static", "Button"}; WNDCLASSA a = {0}; WNDCLASSW w = {0}; HWND h; int i; a.hInstance = w.hInstance = me; a.lpfnWndProc = tail_p; a.lpszClassName = "TailA"; RegisterClassA(&a); w.lpfnWndProc = tail_w; w.lpszClassName = L"TailW"; RegisterClassW(&w);
+    strcpy(tail_a, "caf"); tail_a[3] = want_a[0]; tail_a[4] = 0;
+    i = MultiByteToWideChar(CP_ACP, 0, tail_a, -1, tail_got, 20); tail_row("convert", i); i = MultiByteToWideChar(CP_ACP, 0, tail_a, 4, tail_got, 20); tail_row("convert_4", i);
+    h = CreateWindowExA(0, "TailW", tail_a, WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL); tail_row("create", h != NULL);
+    dirty(0x41); SendMessageA(h, WM_SETTEXT, 0, (LPARAM)tail_a); tail_row("settext", 0); dirty(0x41); SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)tail_a); tail_row("addstring", 0); dirty(0x41); SendMessageA(h, EM_REPLACESEL, 0, (LPARAM)tail_a); tail_row("replacesel", 0); DestroyWindow(h);
+    for (i = 0; i < 3; i++)
+    {
+        int n; h = CreateWindowExA(0, c[i], tail_a, WS_CHILD, 0, 0, 90, 90, host, NULL, me, NULL); n = GetWindowTextW(h, tail_got, 20); tail_row(c[i], n); printf("%s/tail_%s_len\t%d %d\n", lang, c[i], GetWindowTextLengthW(h), GetWindowTextLengthA(h));
+        dirty(0x41); SetWindowTextA(h, tail_a); n = GetWindowTextW(h, tail_got, 20); tail_row(i ? i > 1 ? "Button_set" : "Static_set" : "Edit_set", n); wrap(h, 0); dirty(0x41); SetWindowTextA(h, tail_a); n = GetWindowTextW(h, tail_got, 20); tail_row(i ? i > 1 ? "Button_sub" : "Static_sub" : "Edit_sub", n); DestroyWindow(h);
+    }
+    h = make(0, "ListBox", LBS_HASSTRINGS); SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)tail_a); i = (int)SendMessageW(h, LB_GETTEXT, 0, (LPARAM)tail_got); tail_row("ListBox", i); DestroyWindow(h);
+    h = CreateWindowExA(0, "TailA", "", WS_CHILD, 0, 0, 9, 9, host, NULL, me, NULL); i = (int)SendMessageW(h, WM_GETTEXT, 20, (LPARAM)tail_got); tail_row("gettext", i); i = (int)SendMessageW(h, LB_GETTEXT, 0, (LPARAM)tail_got); tail_row("getitem", i);
+    printf("%s/tail_length\t%d %d\n", lang, (int)SendMessageW(h, WM_GETTEXTLENGTH, 0, 0), (int)SendMessageW(h, LB_GETTEXTLEN, 0, 0)); fflush(stdout); DestroyWindow(h);
+}
 static int run(int i, int load)
 {
     lang = langs[i].name; native = langs[i].text; me = GetModuleHandleW(NULL); if (load) { HKL k = LoadKeyboardLayoutA(langs[i].layout, KLF_ACTIVATE); ActivateKeyboardLayout(k, 0); }
     host = CreateWindowExA(0, "Static", "", WS_POPUP, 10, 10, 600, 500, NULL, NULL, me, NULL);
     WideCharToMultiByte(CP_ACP, 0, native, -1, want_a, 60, NULL, NULL);
     printf("%s/system\t代码页 %d%s\n", lang, GetACP(), GetACP() == langs[i].page ? "" : "（不对）");
-    own(); typing(); wrapped(); masks(); storing(); dialogs(); printf("%s/end\tok\n", lang); fflush(stdout); DestroyWindow(host); return 0;
+    own(); typing(); wrapped(); masks(); storing(); lists(); halves(); riches(); titles(); tails(); dialogs(); printf("%s/end\tok\n", lang); fflush(stdout); DestroyWindow(host); return 0;
 }
 static void copy(int i)
 {
