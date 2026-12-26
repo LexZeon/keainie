@@ -728,7 +728,7 @@ pub trait Owner: Send + Sync {
     fn leave(self: Arc<Self>, hard: bool);
     fn go_ahead(&self);
     fn call_off(&self);
-    /// 结束，结束以前给程序最多 5 秒收拾。不回来
+    /// 没有看得见的窗口的，两条消息照发，做完就走；一个窗口也没有的、`hard` 又问过的马上走。还没走的，[`Owner::leaving`] 答它怎么样
     fn farewell(self: Arc<Self>, hard: bool);
     /// 问得怎么样了
     fn leaving(&self) -> Leaving;
@@ -861,7 +861,7 @@ pub(crate) fn ask_to_leave(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     ask_together(all, &[LEAVE, hard.into()]).into_iter().map(|body| body.and_then(asking)).collect()
 }
 
-/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是在走了，false 是它得先问；没答上来的 None
+/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是照做了，false 是它得先问；没答上来的 None
 pub(crate) fn say_farewell(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     let going = |body: Vec<u8>| body.first().map(|&going| going != 0);
     ask_together(all, &[FAREWELL, hard.into()]).into_iter().map(|body| body.and_then(going)).collect()
@@ -1860,11 +1860,11 @@ mod tests {
         let tables: Vec<_> = tables.collect();
         let last = std::thread::spawn({
             let folder = folder.clone();
-            move || end(&folder, None, false)
+            move || end(&folder, None, None)
         });
         reaped.join().unwrap();
         drop(tables);
-        assert_eq!(last.join().unwrap(), Ending::Over);
+        assert!(matches!(last.join().unwrap(), Ending::Over));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1932,8 +1932,8 @@ mod tests {
         assert!(helper.try_wait().unwrap().is_none(), "没有窗口的还没收");
         // 最后收的时候看到有窗口的，不收，从头问；硬停的不管
         *owner.2.lock().unwrap() = vec![Leaving::Agreed];
-        assert_eq!(end(&folder, Some(helper.id()), false), Ending::AskAgain);
-        assert_eq!(end(&folder, Some(me), false), Ending::Over);
+        assert!(matches!(end(&folder, Some(helper.id()), None), Ending::AskAgain));
+        assert!(matches!(end(&folder, Some(me), None), Ending::Over));
         assert!(helper.wait().unwrap().success());
     }
 

@@ -39,8 +39,9 @@ pub(crate) fn stop(folder: &Path, except: Option<u32>, until: Option<Instant>) -
             return Ok(left);
         }
         // 收的时候刚好又开了一个有窗口的：从头再问
-        match end(folder, except, until.is_some()) {
+        match end(folder, except, until) {
             Ending::Over => return Ok(Vec::new()),
+            Ending::Left(left) => return Ok(left),
             Ending::AskAgain => {}
             Ending::Stuck(left) => return Err(left),
         }
@@ -137,19 +138,22 @@ impl<'a> Asking<'a> {
 }
 
 /// [`end`] 收得怎么样
-#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Ending {
     /// 一个也不剩
     Over,
     /// 有一个有看得见的窗口，没问过它
     AskAgain,
+    /// 剩下的都是不走的，没有动它们
+    Left(Left),
     /// 强行结束了还在的有几个
     Stuck(usize),
 }
 
-/// 剩下的都收掉：没有看得见的窗口的，给它最多 5 秒收拾；问不到的（停住了的）等一小会儿，强行结束。
-/// 正在开门的露了面再说一声。`hard` 是硬停：有窗口的也不问了，它们已经等到了点
-pub(crate) fn end(folder: &Path, except: Option<u32>, hard: bool) -> Ending {
+/// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
+///
+/// 没有 `until` 时，说过的不在这里强行结束：弹了框在问用户的一直等，5 秒还没做完的（多半在存盘）、用户点了取消的答出来，由叫停的人定。
+/// 有的是硬停：等到点，至少也给 5 秒；有窗口的不再问，它们已经等到了点
+pub(crate) fn end(folder: &Path, except: Option<u32>, until: Option<Instant>) -> Ending {
     // 问不到的、强行结束了的，再等这么久
     const AT_ONCE: Duration = Duration::from_secs(2);
     /// 说过了没有，等到什么时候
@@ -163,17 +167,47 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, hard: bool) -> Ending {
     let mut starting: HashSet<u32> = HashSet::new();
     loop {
         let all = others(folder, except);
+        let kind = |one: &Running| told.get(&one.mac).map(|&(kind, _)| kind);
+        if until.is_none() {
+            // 说过的怎么样了。这一圈才说的下一圈再问：它可能还没开始做，答的是上一回的
+            let doing: Vec<_> = all.iter().filter(|one| kind(one) == Some(Told::Yes)).collect();
+            let answers = crate::peer::how_they_leave(&doing);
+            let now = Instant::now();
+            let mut staying = HashMap::new();
+            for (one, how) in doing.iter().zip(answers) {
+                match how {
+                    Some(how @ (Leaving::Refused | Leaving::Silent)) => _ = staying.insert(one.mac, how),
+                    Some(Leaving::Asking | Leaving::Agreed) => {
+                        told.insert(one.mac, (Told::Yes, now + SILENT_AFTER + AT_ONCE));
+                    }
+                    // 刚走了的、半路停住了的都答不上来，停住了的久了才算
+                    Some(Leaving::NotAsked) | None if now >= told[&one.mac].1 => {
+                        staying.insert(one.mac, Leaving::Silent);
+                    }
+                    Some(Leaving::NotAsked) | None => {}
+                }
+            }
+            // 等别的都有了着落再说
+            if !all.is_empty() && staying.len() == all.len() {
+                return Ending::Left(
+                    all.into_iter().map(|one| (staying[&one.mac], one)).map(|(how, one)| (one, how)).collect(),
+                );
+            }
+        }
         // 没说过的，和上回还在开门、现在露了面的
         let new: Vec<_> = all
             .iter()
             .filter(|one| !told.contains_key(&one.mac) || !one.starting && starting.remove(&one.mac))
             .collect();
-        let answers = crate::peer::say_farewell(&new, hard);
+        let answers = crate::peer::say_farewell(&new, until.is_some());
         let now = Instant::now();
         for (one, answer) in new.iter().zip(answers) {
             let state = match answer {
                 Some(false) => return Ending::AskAgain,
-                Some(true) => (Told::Yes, now + SILENT_AFTER + AT_ONCE),
+                Some(true) => {
+                    let enough = now + SILENT_AFTER + AT_ONCE;
+                    (Told::Yes, until.map_or(enough, |until| until.max(enough)))
+                }
                 None => (Told::NotYet, now + AT_ONCE),
             };
             told.insert(one.mac, state);
@@ -181,7 +215,9 @@ pub(crate) fn end(folder: &Path, except: Option<u32>, hard: bool) -> Ending {
                 starting.insert(one.mac);
             }
         }
-        let late: Vec<_> = all.iter().filter(|one| now >= told[&one.mac].1).collect();
+        // 说过的不在这里强行结束，除非是硬停、到了点
+        let over = |one: &&Running| now >= told[&one.mac].1 && (until.is_some() || told[&one.mac].0 != Told::Yes);
+        let late: Vec<_> = all.iter().filter(over).collect();
         let stuck = late.iter().filter(|one| told[&one.mac].0 == Told::Killed).count();
         if stuck > 0 {
             return Ending::Stuck(stuck);
