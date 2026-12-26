@@ -92,18 +92,19 @@ const SLOT_BYTE: i64 = TABLE_BYTE + 1;
 const CLIPBOARD_BYTE: i64 = SLOT_BYTE + SLOTS as i64;
 /// 剪贴板的主人是这个进程的窗口（[`Shared::own_clipboard`]）
 const CLIPBOARD_OWNER_BYTE: i64 = CLIPBOARD_BYTE + 1;
-<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
 /// 动名字的（[`Shared::lock_names`]）：文件夹散到这么多个字节上，离上面的远一点，两边再加也碰不上
 const NAMES_BYTE: i64 = TABLE_BYTE + 4096;
 const NAMES_BYTES: u64 = 64;
 /// 等别的进程动完名字最多等这么久：动一次几十微秒，慢盘几毫秒；拿着锁的进程给人停住了的，不能跟着停住
 const NAMES_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-=======
 /// 从这里起，Mac 进程号是几的底座进程自己锁着第几个字节（[`Shared::here`]），进程没了 Mac 自己放。锁着就是那个进程还在：
 /// 进程号后来给了别的程序的，没人锁
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const PROCESS_BYTE: i64 = 1 << 41;
->>>>>>> refs/keep/m11
+/// 几段各锁各的：槽、剪贴板在动名字的前面，动名字的 [`NAMES_BYTES`] 个和 [`GOINGS_TURN`] 那一个在进程的前面
+const _: () = assert!(
+    CLIPBOARD_OWNER_BYTE < NAMES_BYTE && GOINGS_TURN >= NAMES_BYTES && NAMES_BYTE + (GOINGS_TURN as i64) < PROCESS_BYTE
+);
 
 /// 文件记录的种类
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -169,15 +170,10 @@ impl Drop for Shared {
 }
 
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
-/// 第 4 版多了目录、链接两种，旧的底座不认得；第 6 版加了开着的文件、等着删的名字，第 5 版只在开发时用过）。名字里带上有几页：改了样子忘了换版本号、
+/// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
-<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
-fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-6-{}", SIZE / 4096))
-=======
 pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-4-{}", SIZE / 4096))
->>>>>>> refs/keep/m11
+    folder.join(format!("shared-table-7-{}", SIZE / 4096))
 }
 
 /// 这个用户的那张表；第一次用的时候打开
@@ -356,7 +352,6 @@ impl Shared {
         self.file.as_raw_fd()
     }
 
-<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
     /// 要动 `folders`（设备号、inode）里的名字了：删、改名都要先认准名字在哪再动手，两步中间不许别的底座进程也动
     /// （Mac 没有「是这个文件才删」的调用）。真 Windows 一次改名、一次删除是一步。Mac 上别的程序不认这把锁，
     /// 那一头见 [`crate::files`] 的 moves.rs。等不到（[`NAMES_WAIT`]）的 None，照没有这把锁那样接着做
@@ -375,7 +370,8 @@ impl Shared {
             *held = Some(self.turn(which, NAMES_WAIT)?);
         }
         Some(held)
-=======
+    }
+
     /// 说这个进程在（[`Present`]）
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn here(&self) {
@@ -385,7 +381,6 @@ impl Shared {
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn here_as(&self, mac: u32) {
         let _ = ofd(self.raw(), PROCESS_BYTE + i64::from(mac), libc::F_WRLCK, false);
->>>>>>> refs/keep/m11
     }
 
     /// 剪贴板同一时刻只有一个程序打开（文档「OpenClipboard」）：别的底座进程开着答 false。这个进程已经开着的再叫也答 true

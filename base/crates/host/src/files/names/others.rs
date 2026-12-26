@@ -254,7 +254,7 @@ impl Table {
             }
         }
         let told = self.watched.contains_key(&fd);
-        let kept = self.live(id, fd).and_then(|live| named(live, &Through::Path(going.path.clone()), told));
+        let kept = self.live(id, fd).and_then(|live| named(live, &Through::real(going.path.clone()), told));
         let is = |kept: &Kept| matches!(kept, Kept::Named(name) if name.proof(going.steady).same(&going.name));
         if let Some((kept, (_, link))) = kept.filter(is).zip(self.link_mut(id, at)) {
             link.kept = kept;
@@ -539,7 +539,7 @@ impl Table {
             let fd = file.as_raw_fd();
             let Some(stat) = stat(fd) else { return };
             let Some((path, _)) = find(Live::from(fd, &stat, true)) else { return };
-            let through = Through::Path(path);
+            let through = Through::real(path);
             let noted = note(self.ears, fd, (&stat, now()), true, &through, true);
             let Some((id, at)) = noted.and_then(|noted| self.enter(noted, &through)) else { continue };
             // 进了账、盯上了再认一遍：找到以后、盯上以前又变了的不算
@@ -637,10 +637,8 @@ fn one_of(loan: Loan, kept: bool) -> Option<Loan> {
 
 /// 打开 `file` 这个文件（经它的哪个名字都行，只拿来认）；没有了的 None
 fn open_again(file: (u64, u64), name: &Name) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
     let open = |path: &Path| {
-        let mut options = std::fs::OpenOptions::new();
-        let there = options.read(true).custom_flags(libc::O_SYMLINK | libc::O_NONBLOCK).open(path).ok()?;
+        let there = nolinks::open_itself(path).ok()?;
         Live::of(there.as_raw_fd(), true).is_some_and(|live| live.file == file).then_some(there)
     };
     let moved = || {

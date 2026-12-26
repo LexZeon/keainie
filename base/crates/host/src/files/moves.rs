@@ -20,10 +20,13 @@
 //!    等于先换上、再打开、再动，真 Windows 上也有这种先后，没有谁看得出不是；盖掉的也一样，直接盖过去。拿走再删要多改一次名（APFS 上 40 微秒变 100，
 //!    exFAT 上 0.6 毫秒变 2.5），一个个删几千个文件的走的都是这条，不多花。只看打开了多久不行：打开的结果从一个进程传到
 //!    另一个再改完名，有不到 50 微秒的（本机量过，忙的时候 4000 回里 50 回搬走了新文件）。
-//! 6. 中间要停一下的，**停的样子不能给人当真**：盘不会一步改成「还没有的名字」（FAT32、exFAT），占住新名字的是指着原文件的链接，
+//! 6. **一路上不许有符号链接**（[`super::nolinks`]）：给的、记着的都是真正的位置，动手以前路上给人换成了链接的 Mac 答 ELOOP，
+//!    什么都没动过，从头认：自己的跟着文件找得到，要去的地方没了就是没了。
+//! 7. 中间要停一下的，**停的样子不能给人当真**：盘不会一步改成「还没有的名字」（FAT32、exFAT），占住新名字的是指着原文件的链接，
 //!    谁来读，读到的都是要改过来的那份内容（[`move_to_new`]）。
 
 use super::names::{Id, Live, Ready, Seen, Table};
+use super::nolinks::{self, Metadata};
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
@@ -183,7 +186,7 @@ struct Away {
 /// 把 `from` 上的拿走，核对是 `mine`；不是的放回去，答 None。`from` 上没有的是 ENOENT
 fn take_away(from: &Path, mine: &dyn Fn(&Path) -> bool) -> io::Result<Option<Away>> {
     let away = Away { at: unused_beside(from, true)?, from: from.to_path_buf() };
-    std::fs::rename(from, &away.at)?;
+    nolinks::rename(from, &away.at, 0)?;
     if mine(&away.at) {
         return Ok(Some(away));
     }
@@ -206,7 +209,7 @@ impl Away {
 
     /// 删掉；删不掉的放回去
     fn remove(self) -> io::Result<()> {
-        std::fs::remove_file(&self.at).inspect_err(|_| self.back())
+        nolinks::remove_file(&self.at).inspect_err(|_| self.back())
     }
 }
 
@@ -221,8 +224,9 @@ fn numbered(path: &Path, n: u32) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// 那条路上没有它了：没有这个名字，或者路上换成了链接（规矩 6）
 fn is_gone(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(libc::ENOENT)
+    matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ELOOP))
 }
 
 /// 删掉 `path` 上的文件，核对是 `mine` 才删；已经不是的答 None。拿不走的（盘满了、名字太长：搁着的名字要多占几个目录项，
@@ -231,7 +235,7 @@ fn remove_file(path: &Path, mine: &dyn Fn(&Path) -> bool) -> io::Result<Option<(
     match take_away(path, mine) {
         Ok(away) => away.map(Away::remove).transpose(),
         Err(error) if is_gone(&error) => Err(error),
-        Err(_) if mine(path) => std::fs::remove_file(path).map(Some),
+        Err(_) if mine(path) => nolinks::remove_file(path).map(Some),
         Err(_) => Ok(None),
     }
 }
@@ -247,12 +251,12 @@ pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<
         let done = if live.is_folder() {
             // 搬开一下，里面的文件那一刻都找不到了；就地删，换上来的是别人的空文件夹也没有内容可丢
             if mine(&path) {
-                std::fs::remove_dir(&path).map(Some)
+                nolinks::remove_folder(&path).map(Some)
             } else {
                 Ok(None)
             }
         } else if untold.is_some_and(Untold::still) {
-            std::fs::remove_file(&path).map(Some)
+            nolinks::remove_file(&path).map(Some)
         } else {
             remove_file(&path, &mine)
         };
@@ -268,17 +272,6 @@ pub(super) fn remove(table: &mut Table, who: (Id, usize, RawFd), untold: Option<
 /// 不在账上的（管道文件这些）：`path` 上还是 `live` 就删掉，不是的不动
 pub(super) fn remove_alone(path: &Path, live: &Live) {
     let _ = remove_file(path, &|there| live.holds(there));
-}
-
-/// `renamex_np`（`man rename`）
-fn step(from: &Path, to: &Path, flags: libc::c_uint) -> io::Result<()> {
-    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::from);
-    let (old, new) = (c(from)?, c(to)?);
-    // 安全：两个都是以 0 结尾的字符串
-    if unsafe { libc::renamex_np(old.as_ptr(), new.as_ptr(), flags) } == 0 {
-        return Ok(());
-    }
-    Err(io::Error::last_os_error())
 }
 
 fn unsupported(error: &io::Error) -> bool {
@@ -310,7 +303,7 @@ pub(crate) fn spelled(path: &Path) -> Option<std::ffi::OsString> {
 /// 改不成的还是同一个名字，不算错
 pub(super) fn spell(to: &Path) {
     if let Some(name) = spelled(to).filter(|name| Some(name.as_os_str()) != to.file_name()) {
-        let _ = std::fs::rename(to.with_file_name(name), to);
+        let _ = nolinks::rename(&to.with_file_name(name), to, 0);
     }
 }
 
@@ -339,7 +332,6 @@ pub(super) struct Mover<'a> {
 
 /// 把 `from`（账上 `who` 的名字）改成 `to`。`from` 上不是它了的、`to` 又变了样的答 None，要从头认
 pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Result<Option<()>> {
-    use std::os::unix::fs::MetadataExt;
     // 改成它自己：没有要动的，别惊动盯着它的。记着的写法是别人开的时候给的，盘上的大小写可能不一样
     if from == to {
         let mine = who.live.same(from, who.seen);
@@ -353,38 +345,39 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
     let done = match onto {
         Onto::New => move_to_new(from, to),
         // 同一项，谁也盖不着；不会 RENAME_EXCL 的盘照平常改
-        Onto::Itself => match step(from, to, libc::RENAME_EXCL) {
-            Err(error) if unsupported(&error) => std::fs::rename(from, to),
+        Onto::Itself => match nolinks::rename(from, to, libc::RENAME_EXCL) {
+            Err(error) if unsupported(&error) => nolinks::rename(from, to, 0),
             done => done,
         },
-        Onto::Folder => std::fs::rename(from, to),
+        Onto::Folder => nolinks::rename(from, to, 0),
         // 文件夹盖文件，Mac 不肯一步做完（ENOTDIR）；真 Windows 盖得过去（Server 2025）
         Onto::File(old) if who.live.folder => {
-            let mine = |there: &Path| there.symlink_metadata().is_ok_and(|there| (there.dev(), there.ino()) == old);
+            let mine = |there: &Path| Metadata::direct(there).is_ok_and(|there| there.file() == old);
             return make_way(who, from, (to, &mine), to, false);
         }
-        Onto::File(_) if blind => std::fs::rename(from, to),
+        Onto::File(_) if blind => nolinks::rename(from, to, 0),
         Onto::File(old) => {
-            under = if who.live.is_steady() { open_itself(to) } else { None };
-            let there = under.as_ref().and_then(|under| under.metadata().ok()).map(|there| (there.dev(), there.ino()));
+            under = if who.live.is_steady() { nolinks::open_itself(to).ok() } else { None };
+            let there = under.as_ref().and_then(|under| super::names::file_of(under.as_raw_fd()));
             // 开不了的（没有读的权限）、不会克隆的盘放不回去：动手前紧接着再看一眼
             if there.is_some_and(|there| there != old) || !who.live.same(from, who.seen) {
                 return Ok(None);
             }
-            std::fs::rename(from, to)
+            nolinks::rename(from, to, 0)
         }
     };
     if let Err(error) = done {
         // 没有的是 `from`，或者要盖掉的刚没了；不是要放进去的文件夹
         let over = matches!(onto, Onto::File(_) | Onto::Folder);
-        let gone = |path: &Path| path.symlink_metadata().is_err();
-        let again = is_gone(&error) && (gone(from) || over && gone(to) && to.parent().is_some_and(Path::is_dir));
+        let gone = |path: &Path| Metadata::direct(path).is_err();
+        let folder = || to.parent().is_some_and(|folder| Metadata::direct(folder).is_ok_and(|there| there.is_dir()));
+        let again = is_gone(&error) && (gone(from) || over && gone(to) && folder());
         return if again { Ok(None) } else { Err(error) };
     }
     let back = || {
         // 改不回去的留在 `to` 上，看得见、内容都在
         let _ = match onto {
-            Onto::Itself => step(to, from, libc::RENAME_EXCL).or_else(|_| std::fs::rename(to, from)),
+            Onto::Itself => nolinks::rename(to, from, libc::RENAME_EXCL).or_else(|_| nolinks::rename(to, from, 0)),
             _ => move_to_new(to, from),
         };
         if let Some(under) = &under {
@@ -405,20 +398,11 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
     Ok(Some(()))
 }
 
-/// 开着 `path` 上的这一个，是链接就是链接自己；开不了的 None
-fn open_itself(path: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_SYMLINK | libc::O_NONBLOCK).open(path).ok()
-}
-
 /// 盖错了：把盖掉的 `under`（还开着）放回 `to`，`to` 上又有了别的就叫「名字 (2)」。已经没有名字的文件照样克隆得了
 /// （`man clonefile`，内容、属性、时间都一样，本机量过）；不会克隆的盘没有办法
 fn restore(under: &std::fs::File, to: &Path) {
-    let back = |there: &Path| {
-        let Ok(there) = std::ffi::CString::new(there.as_os_str().as_bytes()) else { return false };
-        // 安全：under 是打开的，名字以 0 结尾；已经有了的 Mac 不盖（EEXIST）
-        unsafe { libc::fclonefileat(under.as_raw_fd(), libc::AT_FDCWD, there.as_ptr(), 0) == 0 }
-    };
+    // 已经有了的 Mac 不盖（EEXIST）
+    let back = |there: &Path| nolinks::clone_of(under.as_raw_fd(), there).is_ok();
     if !back(to) && !(2..100).any(|n| back(&numbered(to, n))) && crate::verbose() {
         eprintln!("盖错了又放不回去：{}", to.display());
     }
@@ -459,8 +443,8 @@ fn make_way(
     let done = rename(who, from, to, Onto::New);
     if !matches!(done, Ok(Some(()))) {
         // 原处已经又有了别的：文件还有 `from`，多出来的这个名字收掉
-        if spare && there.symlink_metadata().is_ok() && live.same(from, seen) {
-            let _ = std::fs::remove_file(&away.at);
+        if spare && Metadata::direct(there).is_ok() && live.same(from, seen) {
+            let _ = nolinks::remove_file(&away.at);
         } else {
             away.back();
         }
@@ -474,38 +458,36 @@ fn make_way(
 /// 还没有的名字直接建，建完核对，`from` 上刚换了人的收回；盖掉已经有的先在旁边建好、核对过再改名过去，中途出错原来的还在。
 /// 不都走后一条：改名 Mac 会告诉盯着这个文件的别的进程，几个名字的符号链接在那边就认不出是哪个了（[`super::names`] 的规矩 2）
 pub(super) fn link(live: &Live, from: &Path, to: &Path, replaces: bool) -> io::Result<Option<()>> {
-    use std::os::unix::fs::MetadataExt;
-    let gone = |error: io::Error| match is_gone(&error) && from.symlink_metadata().is_err() {
+    let gone = |error: io::Error| match is_gone(&error) && Metadata::direct(from).is_err() {
         true => Ok(None),
         false => Err(error),
     };
     let made = if replaces { unused_beside(to, false)? } else { to.to_path_buf() };
-    if let Err(error) = std::fs::hard_link(from, &made) {
+    if let Err(error) = nolinks::link(from, &made) {
         return gone(error);
     }
     if live.holds(&made) {
         if !replaces {
             return Ok(Some(()));
         }
-        let done = std::fs::rename(&made, to).map(Some);
+        let done = nolinks::rename(&made, to, 0).map(Some);
         // `to` 刚好成了同一个文件的，Mac 的 rename 什么都不做：多出来的也要收
-        let _ = std::fs::remove_file(&made);
+        let _ = nolinks::remove_file(&made);
         if done.is_ok() {
             spell(to);
         }
         return done;
     }
     // 建成了别人的：只收自己多建的那个，它只剩这一个名字的、又换了人的都留着
-    let Ok(wrong) = made.symlink_metadata() else { return Ok(None) };
-    let extra = |there: &Path| {
-        let there = there.symlink_metadata();
-        there.is_ok_and(|there| (there.dev(), there.ino()) == (wrong.dev(), wrong.ino()) && there.nlink() > 1)
-    };
+    let Ok(wrong) = Metadata::direct(&made) else { return Ok(None) };
+    let extra =
+        |there: &Path| Metadata::direct(there).is_ok_and(|there| there.file() == wrong.file() && there.nlink() > 1);
     let _ = remove_file(&made, &extra);
     Ok(None)
 }
 
-/// `path` 是正在改过去的新名字、底座先占住的（[`move_to_new`]）：马上就换成真的；改的那个断在了半路上的见 [`settle_holding`]
+/// `path` 是正在改过去的新名字、底座先占住的（[`move_to_new`]）：马上就换成真的；改的那个断在了半路上的见 [`settle_holding`]。
+/// 只看一眼，路上有链接也跟过去
 pub(crate) fn is_holding(path: &Path) -> bool {
     std::fs::read_link(path).is_ok_and(|to| holds_a_name(&to))
 }
@@ -517,8 +499,8 @@ fn holds_a_name(link: &Path) -> bool {
 /// `path` 给占着（[`is_holding`]）：等改的那个改完；没人在改了还占着的，是断在了半路上，收掉。原文件一直在它原来的名字上，
 /// 这个名字当还没有。答完要重新找
 pub(super) fn settle_holding(path: &Path) {
-    use std::os::unix::fs::MetadataExt;
-    let folder = path.parent().and_then(|folder| folder.metadata().ok()).map(|folder| (folder.dev(), folder.ino()));
+    let path = &nolinks::settled(path);
+    let folder = path.parent().and_then(|folder| Metadata::direct(folder).ok()).map(|folder| folder.file());
     match crate::shared::shared().and_then(|shared| shared.lock_names([folder, None])) {
         Some(_lock) => clear_holding(path),
         // 没有共用的表，或者等不到：不知道有没有人在改，不动它
@@ -528,9 +510,9 @@ pub(super) fn settle_holding(path: &Path) {
 
 /// [`settle_holding`]，那个文件夹里动名字的锁已经拿着了：还占着的就是没人管的
 pub(super) fn clear_holding(path: &Path) {
-    let Ok(link) = std::fs::read_link(path) else { return };
+    let Ok(link) = nolinks::read_link(path) else { return };
     if holds_a_name(&link) {
-        let _ = remove_file(path, &|there| std::fs::read_link(there).is_ok_and(|now| now == link));
+        let _ = remove_file(path, &|there| nolinks::read_link(there).is_ok_and(|now| now == link));
     }
 }
 
@@ -538,10 +520,9 @@ pub(super) fn clear_holding(path: &Path) {
 /// 问不出来的 None
 fn holding(from: &Path, to: &Path) -> Option<std::ffi::OsString> {
     let mut link = std::ffi::OsString::from(HOLDING);
-    let (from_folder, to_folder) = (from.parent()?, to.parent()?);
-    if from_folder != to_folder {
-        // 链接照真的文件夹往上走，不照写的路径
-        let (there, here) = (from_folder.canonicalize().ok()?, to_folder.canonicalize().ok()?);
+    let (there, here) = (from.parent()?, to.parent()?);
+    if there != here {
+        // 链接照真的文件夹往上走：两头给的都是真正的位置
         let same = there.components().zip(here.components()).take_while(|(a, b)| a == b).count();
         here.components().skip(same).for_each(|_| link.push("../"));
         for part in there.components().skip(same) {
@@ -556,7 +537,7 @@ fn holding(from: &Path, to: &Path) -> Option<std::ffi::OsString> {
 /// 改成还没有的名字，已经有了的是 EEXIST，哪怕刚刚才有。`renamex_np` 的 RENAME_EXCL 一步做完（`man rename`）；
 /// FAT32、exFAT 不会这个（答 ENOTSUP，本机量过）：先占住，再盖过去
 pub(super) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
-    match step(from, to, libc::RENAME_EXCL) {
+    match nolinks::rename(from, to, libc::RENAME_EXCL) {
         Err(error) if unsupported(&error) => hold_and_move(from, to),
         done => done,
     }
@@ -568,18 +549,18 @@ pub(super) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
 ///
 /// 占住以后别的程序照样能改名盖到 `to` 上（存盘的老办法），盖过去以前再看一眼；看完到盖过去还有几微秒，这种盘上没有更好的办法
 pub(super) fn hold_and_move(from: &Path, to: &Path) -> io::Result<()> {
-    let folder = from.symlink_metadata()?.is_dir();
+    let folder = Metadata::direct(from)?.is_dir();
     let exists = || io::Error::from_raw_os_error(libc::EEXIST);
     let link = if folder { None } else { holding(from, to) };
-    let held = match link.as_ref().map(|link| std::os::unix::fs::symlink(link, to)) {
+    let held = match link.as_ref().map(|link| nolinks::symlink(link, to)) {
         Some(Err(error)) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
         made => matches!(made, Some(Ok(()))),
     };
-    let mine = |there: &Path| std::fs::read_link(there).is_ok_and(|now| Some(now.as_os_str()) == link.as_deref());
-    if held && !mine(to) || !held && to.symlink_metadata().is_ok() {
+    let mine = |there: &Path| nolinks::read_link(there).is_ok_and(|now| Some(now.as_os_str()) == link.as_deref());
+    if held && !mine(to) || !held && Metadata::direct(to).is_ok() {
         return Err(exists());
     }
-    std::fs::rename(from, to).inspect_err(|_| {
+    nolinks::rename(from, to, 0).inspect_err(|_| {
         // 占着的收掉，别人换上来的不动
         if held {
             let _ = remove_file(to, &mine);
@@ -677,7 +658,7 @@ mod tests {
         let (from, to) = (root.join("new.txt"), root.join("doc.txt"));
         std::fs::write(&to, "old").unwrap();
         std::fs::write(&from, "new").unwrap();
-        let under = open_itself(&to).unwrap();
+        let under = nolinks::open_itself(&to).unwrap();
         std::fs::rename(&from, &to).unwrap();
         restore(&under, &to);
         std::fs::remove_file(&to).unwrap();
@@ -690,7 +671,7 @@ mod tests {
         // 盖掉的是符号链接：放回来的还是链接，不是那头的内容
         let link = root.join("link");
         std::os::unix::fs::symlink("doc.txt", &link).unwrap();
-        let under = open_itself(&link).unwrap();
+        let under = nolinks::open_itself(&link).unwrap();
         std::fs::remove_file(&link).unwrap();
         restore(&under, &link);
         assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("doc.txt"));
@@ -722,7 +703,7 @@ mod tests {
         std::os::unix::fs::symlink(&two, root.join("link")).unwrap();
         let from = one.join("a");
         std::fs::write(&from, "a").unwrap();
-        for to in [one.join("b"), two.join("c"), root.join("link/d"), root.join("disk/e")] {
+        for to in [one.join("b"), two.join("c"), nolinks::settled(&root.join("link/d")), root.join("disk/e")] {
             std::os::unix::fs::symlink(holding(&from, &to).unwrap(), &to).unwrap();
             assert!(is_holding(&to));
             assert_eq!(std::fs::read_to_string(&to).unwrap(), "a", "{}", to.display());

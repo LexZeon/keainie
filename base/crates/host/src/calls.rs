@@ -3235,13 +3235,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                             }
                             (Action::Make, _) => unreachable!("有的不会再建"),
                         },
-                        Place::Missing { folder, name, read_only, dangling } => {
+                        Place::Missing { folder, name, read_only, dangling, direct } => {
                             if dangling {
                                 file::dangling(how.open.want, how.disposition)?;
                             }
                             let (_, information) = file::decide(how.disposition, None)?;
                             let (open, attributes) = (how.open, a.get(5) as u32);
-                            match crate::files::make(&folder, &name, read_only, open, how.delete_on_close, attributes) {
+                            let folder = (folder.as_path(), direct);
+                            match crate::files::make(folder, &name, read_only, open, how.delete_on_close, attributes) {
                                 Err(Status::OBJECT_NAME_COLLISION) => {
                                     unsettled = Status::OBJECT_NAME_COLLISION;
                                     Ok(None)
@@ -3249,34 +3250,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                                 made => made.map(|file| Some((file, information))),
                             }
                         }
-<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
                     };
                     let done = crate::files::until_settled(once)?;
                     done.ok_or(unsettled)?
                 }
-=======
-                        (Action::Make, _) => unreachable!("有的不会再建"),
-                    },
-                    Place::Missing { folder, name, read_only, dangling, direct } => {
-                        if dangling {
-                            file::dangling(how.open.want, how.disposition)?;
-                        }
-                        let (_, information) = file::decide(how.disposition, None)?;
-                        let attributes = a.get(5) as u32;
-                        (
-                            crate::files::make(
-                                (&folder, direct),
-                                &name,
-                                read_only,
-                                how.open,
-                                how.delete_on_close,
-                                attributes,
-                            )?,
-                            information,
-                        )
-                    }
-                },
->>>>>>> refs/keep/m11
             };
             let flags = HandleFlags::from_attributes(name.flags);
             let handle = self.handles.insert_with(
