@@ -77,34 +77,45 @@ const _: () = assert!(PENDING + 8 <= BLOCK_SIZE);
 /// 没有当哪个 Windows 线程的（测试直接跑 Windows 代码），没人挂起它
 static NEVER: u8 = 0;
 
-/// gs 里要换的几格在哪：[`Slots`] 照这个次序
+/// gs 里要换的几格在哪：[`Slots`] 照这个次序。挨着的两格排在一起，一条指令搬两格（每次系统调用都要换两遍）
 ///
 /// 进程号、线程号也在里面：Qt 6 的 `QThread::currentThreadId` 展开成直接取 `gs:0x48`（qtbase 的 qthread.h）。那一格在 Mac 上是
 /// libdispatch 放信号量的，几条线程读到同一个数，从别的线程发来的信号就当场叫、不排队，界面和工作线程一起改同一样东西
-const SLOTS: [usize; 8] = [SELF, TLS_POINTER, PEB, CLIENT_ID, CLIENT_ID + 8, STACK_BASE, STACK_LIMIT, FIBER_DATA];
+const SLOTS: [usize; 8] = [TLS_POINTER, PEB, CLIENT_ID, CLIENT_ID + 8, STACK_BASE, STACK_LIMIT, FIBER_DATA, SELF];
 /// 从这一格起，程序会直接往 gs 里写（自己换栈、换纤程的），出来时要抄回 TEB
-const WRITTEN: usize = 5;
+const WRITTEN: usize = 4;
+/// 程序直接写的有几格
+const WRITES: usize = 3;
+/// 0x30 那一格在 [`Slots`] 里排第几：信号来时照它认在哪一侧，进去最先写、出来最后写
+const SELF_AT: usize = 7;
 type Slots = [usize; SLOTS.len()];
 
 /// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到这几格：0x60（localtime、线程退出）、0x08（errno）、
 /// 0x10（Mach 调用的回信端口）、0x20（线程的优先档）、0x40（Mach 的专用回信端口）、0x48（libdispatch 的信号量），
 /// 各是什么照 apple-oss-distributions 的 libsyscall/os/tsd.h。
-unsafe fn write_slots(values: Slots) {
+#[inline(always)]
+unsafe fn write_slots<const ENTERING: bool>(values: &Slots) {
+    // 安全：叫的人保证；从 values 里读，正好八格
     unsafe {
+        if ENTERING {
+            asm!("mov qword ptr gs:[0x30], {}", in(reg) values[SELF_AT], options(nostack, preserves_flags));
+        }
         asm!(
-            "mov qword ptr gs:[0x30], {}",
-            "mov qword ptr gs:[0x58], {}",
-            "mov qword ptr gs:[0x60], {}",
-            "mov qword ptr gs:[0x40], {}",
-            "mov qword ptr gs:[0x48], {}",
-            "mov qword ptr gs:[0x08], {}",
-            "mov qword ptr gs:[0x10], {}",
-            "mov qword ptr gs:[0x20], {}",
-            in(reg) values[0], in(reg) values[1], in(reg) values[2],
-            in(reg) values[3], in(reg) values[4], in(reg) values[5],
-            in(reg) values[6], in(reg) values[7],
+            "movups {a}, [{from}]",
+            "movups {b}, [{from} + 0x10]",
+            "movups {c}, [{from} + 0x20]",
+            "mov {d}, [{from} + 0x30]",
+            "movups gs:[0x58], {a}",
+            "movups gs:[0x40], {b}",
+            "movups gs:[0x08], {c}",
+            "mov qword ptr gs:[0x20], {d}",
+            from = in(reg) values.as_ptr(),
+            a = out(xmm_reg) _, b = out(xmm_reg) _, c = out(xmm_reg) _, d = out(reg) _,
             options(nostack, preserves_flags)
         );
+        if !ENTERING {
+            asm!("mov qword ptr gs:[0x30], {}", in(reg) values[SELF_AT], options(nostack, preserves_flags));
+        }
     }
 }
 
@@ -493,24 +504,45 @@ fn gs_base() -> u64 {
     }
 }
 
-fn read_slots() -> Slots {
-    let (a, b, c, d, e, f, g, h);
+/// 只读 [`WRITTEN`] 往后那几格：每次系统调用进来都要看一眼，别的几格这时读了没用
+#[inline(always)]
+fn read_written() -> [usize; WRITES] {
+    let (a, b, c);
     // 安全：gs 总是指着本线程的数据，只读
     unsafe {
         asm!(
-            "mov {}, qword ptr gs:[0x30]",
-            "mov {}, qword ptr gs:[0x58]",
-            "mov {}, qword ptr gs:[0x60]",
-            "mov {}, qword ptr gs:[0x40]",
-            "mov {}, qword ptr gs:[0x48]",
             "mov {}, qword ptr gs:[0x08]",
             "mov {}, qword ptr gs:[0x10]",
             "mov {}, qword ptr gs:[0x20]",
-            out(reg) a, out(reg) b, out(reg) c, out(reg) d, out(reg) e, out(reg) f, out(reg) g, out(reg) h,
+            out(reg) a, out(reg) b, out(reg) c,
             options(nostack, preserves_flags, readonly)
         );
     }
-    [a, b, c, d, e, f, g, h]
+    [a, b, c]
+}
+
+#[inline(always)]
+fn read_slots() -> Slots {
+    let mut into = [0; SLOTS.len()];
+    // 安全：gs 总是指着本线程的数据，只读；写进 into，正好八格
+    unsafe {
+        asm!(
+            "movups {a}, gs:[0x58]",
+            "movups {b}, gs:[0x40]",
+            "movups {c}, gs:[0x08]",
+            "mov {d}, qword ptr gs:[0x20]",
+            "mov {e}, qword ptr gs:[0x30]",
+            "movups [{to}], {a}",
+            "movups [{to} + 0x10], {b}",
+            "movups [{to} + 0x20], {c}",
+            "mov [{to} + 0x30], {d}",
+            "mov [{to} + 0x38], {e}",
+            to = in(reg) into.as_mut_ptr(),
+            a = out(xmm_reg) _, b = out(xmm_reg) _, c = out(xmm_reg) _, d = out(reg) _, e = out(reg) _,
+            options(nostack, preserves_flags)
+        );
+    }
+    into
 }
 
 /// 一个 Windows 进程共用的东西：PEB、启动参数（见 [`crate::blocks`]），和回答系统调用的函数。
@@ -753,7 +785,7 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
 
 /// 现在是不是在执行 Windows 代码（信号处理里用：0x30 那一格不是空的，就是在 Windows 那一侧）
 pub(crate) fn in_windows_code() -> bool {
-    read_slots()[0] != 0
+    self_slot() != 0
 }
 
 /// 正在回答的系统调用的参数从哪里起；不在回答时是 0
@@ -1206,7 +1238,7 @@ impl<'p> Thread<'p> {
     ///
     /// 安全：只能在 [`Thread::windows`] 里面、没有换回 Mac 的时候用。
     pub(crate) unsafe fn current<'a>() -> &'a Thread<'a> {
-        let teb = read_slots()[0] as *const u8;
+        let teb = self_slot() as *const u8;
         unsafe { &**teb.add(OURS).cast::<*const Thread<'a>>() }
     }
 
@@ -1692,22 +1724,31 @@ impl<'p> Thread<'p> {
         self.given.set(values);
         self.in_windows.set(true);
         // 安全：离开以前只执行 Windows 代码，见 windows 的说明
-        unsafe { write_slots(values) };
+        unsafe { write_slots::<true>(&values) };
     }
 
     fn leave(&self) {
         // 程序换栈、换纤程有两种写法：经 TEB 的地址写（下次进去照 TEB 的重新抄），或者直接写 gs（和进去时给的不一样了，抄回 TEB）
-        let (now, given) = (read_slots(), self.given.get());
-        for i in WRITTEN..SLOTS.len() {
-            if now[i] != given[i] {
+        let (now, given, mac) = (read_written(), self.given.get(), self.mac.get());
+        for i in 0..WRITES {
+            // 等于 Mac 那边的：信号来得正好，那几格换到一半，不是程序写的。0 不算，程序会把纤程那一格写成 0
+            if now[i] != given[WRITTEN + i] && (now[i] == 0 || now[i] != mac[WRITTEN + i]) {
                 // 安全：自己的 TEB，按 8 字节对齐
-                unsafe { self.teb.base().add(SLOTS[i]).cast::<usize>().write(now[i]) };
+                unsafe { self.teb.base().add(SLOTS[WRITTEN + i]).cast::<usize>().write(now[i]) };
             }
         }
         // 安全：这是进来时从同一条线程读到的原值
-        unsafe { write_slots(self.mac.get()) };
+        unsafe { write_slots::<false>(&self.mac.get()) };
         self.in_windows.set(false);
     }
+}
+
+/// 0x30 那一格
+fn self_slot() -> usize {
+    let at;
+    // 安全：gs 总是指着本线程的数据，只读
+    unsafe { asm!("mov {}, qword ptr gs:[0x30]", out(reg) at, options(nostack, preserves_flags, readonly)) };
+    at
 }
 
 /// 信号来的时候，这条线程可能在 Windows 那一侧，也可能不在。不管在哪一侧，都在 Mac 这一侧执行 `f`；在 Windows 那一侧时，
@@ -1715,7 +1756,7 @@ impl<'p> Thread<'p> {
 ///
 /// 0x30 这一格系统不用（apple-oss-distributions 的 libsyscall/os/tsd.h 把 6 号格留给 Win64），不是 0 就是我们放的。
 pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
-    if read_slots()[0] == 0 {
+    if self_slot() == 0 {
         return f(None);
     }
     // 安全：那一格不是空的，就是在 Thread::windows 里面
@@ -1723,15 +1764,16 @@ pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
     thread.here_on_mac(|| f(Some(thread)))
 }
 
-/// 进 Windows 以前 Mac 这一侧的三格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
+/// 进 Windows 以前 Mac 这一侧的那几格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
 ///
 /// 别的线程装带线程局部变量的 dll 时，ntdll.dll 把新的 TLS 指针先写进这条线程的 TEB、再照 [`GS_BASE`] 直接写进它的 gs
 /// （alloc_tls_slot）；那时这条线程可能正在 Mac 这一侧，那一格的 Mac 原值就给盖了。读到的和 TEB 里的一样就是这么来的，
 /// 原值以上一次记的为准：不还原，这条线程结束时 macOS 会把它当自己的指针去释放
+#[inline(always)]
 fn mac_slots(now: Slots, before: Slots, windows: Slots) -> Slots {
     let mut mac = now;
-    if windows[1] != 0 && now[1] == windows[1] {
-        mac[1] = before[1];
+    if windows[0] != 0 && now[0] == windows[0] {
+        mac[0] = before[0];
     }
     mac
 }
@@ -1823,10 +1865,16 @@ mod tests {
     /// 别的线程把 TLS 指针写进了 gs 那一格（和 TEB 里的一样）：Mac 的原值照上一次记的；没写过的照读到的
     #[test]
     fn a_tls_pointer_written_from_another_thread_is_not_taken_for_the_macs() {
-        let before = [1, 2, 3, 0, 0, 0];
-        assert_eq!(mac_slots([1, 0x5000, 7, 4, 5, 6], before, [9, 0x5000, 8, 0, 0, 0]), [1, 2, 7, 4, 5, 6]);
-        assert_eq!(mac_slots([1, 6, 7, 4, 5, 6], before, [9, 0x5000, 8, 0, 0, 0]), [1, 6, 7, 4, 5, 6]);
+        let before = [2, 3, 0, 0, 0, 0, 0, 0];
+        assert_eq!(
+            mac_slots([0x5000, 7, 4, 5, 6, 8, 9, 0], before, [0x5000, 8, 0, 0, 0, 0, 0, 9]),
+            [2, 7, 4, 5, 6, 8, 9, 0]
+        );
+        assert_eq!(
+            mac_slots([6, 7, 4, 5, 6, 8, 9, 0], before, [0x5000, 8, 0, 0, 0, 0, 0, 9]),
+            [6, 7, 4, 5, 6, 8, 9, 0]
+        );
         // TEB 里还没有 TLS 指针（线程刚开）：读到的就是 Mac 的
-        assert_eq!(mac_slots([1, 0, 7, 4, 5, 6], [0; 6], [9, 0, 8, 0, 0, 0]), [1, 0, 7, 4, 5, 6]);
+        assert_eq!(mac_slots([0, 7, 4, 5, 6, 8, 9, 0], [0; 8], [0, 8, 0, 0, 0, 0, 0, 9]), [0, 7, 4, 5, 6, 8, 9, 0]);
     }
 }

@@ -540,6 +540,13 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
         let data = root.join("share").join("wine");
         crate::fonts::bring_from(data.join("fonts"));
         bundled = crate::bundled::mount(drives, &c, &data);
+        // ICU 的数据，两种位数的 icu.dll 都到这里拿，真 Windows 也摆在这里（tools/nt-answers/icunames.c）
+        let icu = root.join("share").join("icu");
+        if icu.is_dir() {
+            // 上一层是真的文件夹，列得出来，同 [`crate::bundled::mount`]
+            let _ = std::fs::create_dir_all(c.join("windows").join("Globalization").join("ICU"));
+            drives.mount_read_only(b'C', r"windows\Globalization\ICU", icu);
+        }
     }
     // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
     if let Some(print) = print {
