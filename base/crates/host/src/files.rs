@@ -1641,19 +1641,27 @@ fn deletable(path: &std::path::Path, direct: bool) -> Result<(), Status> {
 }
 
 /// 把符号链接 `link`（真正的位置）换成一个空的普通文件，返回打开的（读写）。先在旁边建好再改名盖过去：中途出错链接还在，
-/// 那头从头到尾不碰。上面已经不是 `old`（设备号、inode）了的答 None，要从头找
+/// 那头从头到尾不碰。上面已经不是 `old`（设备号、inode）了的、路上给人换成了链接的答 None，要从头找
 fn empty_instead_of(link: &std::path::Path, old: (u64, u64)) -> Result<Option<OwnedFd>, Status> {
     use std::os::unix::fs::OpenOptionsExt;
     let beside = moves::unused_beside(link, false).map_err(mac_error)?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true).create_new(true).custom_flags(nolinks::when(true));
-    let file = options.open(&beside).map_err(mac_error)?;
+    let changed = |e: &io::Error| matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ELOOP));
+    let file = match options.open(&beside) {
+        Err(error) if changed(&error) => return Ok(None),
+        file => file.map_err(mac_error)?,
+    };
     let still = Metadata::direct(link).is_ok_and(|now| now.file() == old);
     let done = still.then(|| nolinks::rename(&beside, link, 0));
     if !matches!(done, Some(Ok(()))) {
         let _ = nolinks::remove_file(&beside);
     }
-    done.transpose().map(|done| done.map(|()| file.into())).map_err(mac_error)
+    match done {
+        Some(Ok(())) => Ok(Some(file.into())),
+        Some(Err(error)) if !changed(&error) => Err(mac_error(error)),
+        _ => Ok(None),
+    }
 }
 
 /// 在 `folder` 里建 `name`（ADR 0168）：要文件夹的建文件夹，别的建空文件，再照 `how` 打开。
@@ -5325,6 +5333,29 @@ mod tests {
         assert_eq!(std::fs::read(real.join("sub/soft")).unwrap(), b"");
         assert!(!real.join("sub/soft").symlink_metadata().unwrap().is_symlink());
         assert_eq!(std::fs::read(real.join("sub/more")).unwrap(), b"b");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 链接换成空文件：上面已经换了别的、路上给人换成了链接的都不动，旁边也不留东西
+    #[test]
+    fn an_empty_file_takes_only_the_place_it_was_told() {
+        let root = empty_folder("empty-place");
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let (real, soft) = (root.join("real"), root.join("real/soft"));
+        std::fs::write(real.join("file"), "x").unwrap();
+        std::os::unix::fs::symlink("file", &soft).unwrap();
+        let old = Metadata::direct(&soft).unwrap().file();
+        let same = |what: &str| {
+            assert!(soft.symlink_metadata().unwrap().is_symlink(), "{what}");
+            assert_eq!(real.read_dir().unwrap().count(), 2, "{what}");
+        };
+        assert!(empty_instead_of(&soft, (old.0, old.1 + 1)).unwrap().is_none());
+        same("换了别的");
+        assert!(empty_instead_of(&root.join("link/soft"), old).unwrap().is_none());
+        same("路上有链接");
+        assert!(empty_instead_of(&soft, old).unwrap().is_some());
+        assert!(Metadata::direct(&soft).unwrap().is_file());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

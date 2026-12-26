@@ -592,6 +592,23 @@ mod tests {
         names
     }
 
+    /// 路上换成了链接的，等于没有了：什么都不动，答的是从头认
+    #[test]
+    fn a_way_through_a_link_is_no_way() {
+        let root = empty_folder("no-way");
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let (real, link) = (root.join("real/Doc"), root.join("link/Doc"));
+        std::fs::write(&real, "x").unwrap();
+        let file = nolinks::open_itself(&real).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        assert!(matches!(super::link(&live, &link, &root.join("real/two"), false), Ok(None)));
+        assert!(remove_file(&link, &|_| true).is_err_and(|error| is_gone(&error)));
+        assert_eq!(list(&root.join("real")), ["Doc"]);
+        assert_eq!(spelled(&link.with_file_name("doc")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 底座自己起的名字才认：用户叫得像的（真 Windows Server 2025 照样报、照样列）不算
     #[test]
     fn only_names_the_base_made_are_aside() {

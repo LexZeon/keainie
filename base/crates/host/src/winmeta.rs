@@ -699,6 +699,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// 真正的位置上才读：路上换成了链接的当没有记录，也不记住「没有」，路好了读到的还是那份
+    #[test]
+    fn a_record_is_not_read_through_a_link() {
+        let root = std::env::temp_dir().join(format!("keainie-record-link-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let (real, link) = (root.join("real/doc"), root.join("link/doc"));
+        std::fs::write(&real, b"x").unwrap();
+        let stat = || crate::files::Metadata::of(&real).unwrap().0;
+        let record =
+            Record { extra: Some(4), access: None, change: None, witness: Witness::of(&Facts::of_stat(&stat())) };
+        let path = std::ffi::CString::new(real.to_str().unwrap()).unwrap();
+        // 安全：路径、名字以 0 结尾，值是自己的内存
+        assert_eq!(
+            unsafe { libc::setxattr(path.as_ptr(), NAME.as_ptr(), record.bytes().as_ptr().cast(), SIZE, 0, 0) },
+            0
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(lookup(Where::Direct(&link), Identity::of_stat(&stat())), (None, false));
+        assert_eq!(lookup(Where::Direct(&real), Identity::of_stat(&stat())).0, Some(record));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 只记 APFS 上的：别的文件系统扩展属性可能放在旁边的 `._` 文件里，不改状态改动时间
     #[test]
     fn only_apfs_is_remembered() {

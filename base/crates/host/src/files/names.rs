@@ -301,7 +301,7 @@ pub(super) fn names(mode: u32, nlink: u64) -> u64 {
 }
 
 impl Live {
-    fn of(fd: RawFd, steady: bool) -> Option<Live> {
+    pub(super) fn of(fd: RawFd, steady: bool) -> Option<Live> {
         Some(Live::from(fd, &stat(fd)?, steady))
     }
 
@@ -1585,6 +1585,20 @@ mod tests {
         let there = folder.metadata().unwrap();
         assert_eq!(seen.file, (there.dev(), there.ino()));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    /// 路上有链接的，看名字、比打开的都当没有
+    #[test]
+    fn nothing_is_seen_through_a_link() {
+        let root = folder("through-link");
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let (real, link) = (root.join("real/doc"), root.join("link/doc"));
+        std::fs::write(&real, "x").unwrap();
+        let file = std::fs::File::open(&real).unwrap();
+        assert!(look(&real).is_some() && look(&link).is_none());
+        assert_eq!((same_open(file.as_raw_fd(), &real), same_open(file.as_raw_fd(), &link)), (Some(true), None));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 名字是不是照盘上写的，看一眼就知道：文件、文件夹、链接、第二个硬链接、最长的名字都一样，别的几样照旧答得对
