@@ -692,6 +692,31 @@ struct DriveTable {
     changes: u64,
     /// 上一回因为 `spots` 里找不到重问是什么时候（[`DriveTable::ask_again`]）
     asked: Option<std::time::Instant>,
+    /// 盘符是环境给的，每个盘是哪个文件夹（[`Granted`]）
+    granted: std::collections::BTreeMap<u8, Granted>,
+}
+
+/// 用户给的是哪个文件夹。盘的文件夹也在另一个盘里面的，程序能把它挪开、换上一个指到盘外的链接（解开的压缩包里会有）：
+/// 位置变了、文件夹也不是那一个的不认，答得和盘外的一样
+#[derive(Clone)]
+struct Granted {
+    /// 盘符的链接上写着什么；换了就是用户另给了一个
+    says: std::path::PathBuf,
+    /// 真正的位置，和那时候上面是哪个文件夹
+    real: std::path::PathBuf,
+    id: Id,
+}
+
+impl Granted {
+    fn new(says: &std::path::Path, at: &std::path::Path) -> Option<Granted> {
+        let real = at.canonicalize().ok()?;
+        let id = Metadata::direct(&real).ok()?.file();
+        Some(Granted { says: says.to_path_buf(), real, id })
+    }
+    /// 现在真正的位置是 `now`，还是给的那个文件夹：没动过地方的（外接盘重插过，号会变），或者用户挪走了、原处留了个链接
+    fn covers(&self, now: &Granted) -> bool {
+        self.says != now.says || self.real == now.real || self.id == now.id
+    }
 }
 
 /// 换了、撤了的盘符，被挪走了的盘的文件夹，最多晚这么久看到
@@ -759,7 +784,7 @@ impl Drives {
     /// 盘符照 `links` 里的链接给（[`crate::dosdevices`]），以后变了也跟着变。C: 是 `c`
     pub fn give(&self, c: std::path::PathBuf, links: std::path::PathBuf) {
         let mut table = self.table();
-        table.folders.insert(b'C', c.canonicalize().unwrap_or(c));
+        table.settle(b'C', &c, &c);
         table.given = Some(Given { links, stamp: None, looked: std::time::Instant::now() });
         table.changed();
         table.look(std::time::Duration::ZERO);
@@ -811,7 +836,7 @@ impl Drives {
     /// 每个盘、每处挂着的文件夹在哪，自己的写法和真正的位置都有，从深到浅：头一个包含的就是最深的。
     /// 盘变了才再问系统，问的时候不拿着锁，别的线程照开文件
     fn spots(&self) -> std::sync::Arc<[Spot]> {
-        let (changes, own) = {
+        let (changes, own, granted) = {
             let table = self.table();
             if let Some(spots) = &table.spots {
                 return std::sync::Arc::clone(spots);
@@ -822,10 +847,14 @@ impl Drives {
                 letter: mount.drive,
                 name: mount.parts.iter().map(|part| format!("\\{}", String::from_utf16_lossy(part))).collect(),
             });
-            (table.changes, drives.chain(mounts).collect::<Vec<_>>())
+            (table.changes, drives.chain(mounts).collect::<Vec<_>>(), table.granted.clone())
         };
         let both = |spot: Spot| {
             let real = spot.at.canonicalize().ok().filter(|real| *real != spot.at);
+            // 盘自己的文件夹（挂着的是底座定的）换成了别的的不认
+            let was = granted.get(&spot.letter).filter(|_| spot.name.is_empty());
+            let same = |was: &Granted| Granted::new(&was.says, &spot.at).is_some_and(|now| was.covers(&now));
+            let real = real.filter(|_| was.is_none_or(same));
             let real = real.map(|at| Spot { at, ..spot.clone() });
             std::iter::once(spot).chain(real)
         };
@@ -938,24 +967,36 @@ impl DriveTable {
         // 先看时间再读：读的时候又变了，下回还会读
         let stamp = crate::dosdevices::stamp(&given.links);
         if stamp.is_some() && stamp == given.stamp {
-            // 那头以前没有的盘记的是链接自己（[`crate::dosdevices::read`]）：插上了不会改那个文件夹的时间，有了就换成真正的位置
-            let mut plugged = false;
-            for folder in self.folders.values_mut().filter(|folder| folder.parent() == Some(&given.links)) {
-                if let Ok(real) = folder.canonicalize() {
-                    *folder = real;
-                    plugged = true;
-                }
+            // 那头以前没有的盘记的是链接自己（[`DriveTable::settle`]）：插上了不会改那个文件夹的时间，有了就换成真正的位置
+            let waiting = |folder: &std::path::PathBuf| folder.parent() == Some(&given.links) && folder.exists();
+            if !self.folders.values().any(waiting) {
+                return;
             }
-            if plugged {
-                self.changed();
-            }
-            return;
         }
         given.stamp = stamp;
         let now = crate::dosdevices::read(&given.links);
         self.folders.retain(|&letter, _| letter == b'C');
-        self.folders.extend(now);
+        for (letter, link) in now {
+            self.settle(letter, &link.says, &link.at);
+        }
         self.changed();
+    }
+
+    /// 盘 `letter` 的文件夹在 `at`（盘符的链接，写着 `says`）：记真正的位置，那头现在没有的记链接自己。
+    /// 换成了别的文件夹的（[`Granted::covers`]）照旧记原来的位置
+    fn settle(&mut self, letter: u8, says: &std::path::Path, at: &std::path::Path) {
+        let now = Granted::new(says, at);
+        let was = self.granted.get(&letter);
+        let folder = match (now, was) {
+            (Some(now), Some(was)) if !was.covers(&now) => was.real.clone(),
+            (Some(now), _) => {
+                let real = now.real.clone();
+                self.granted.insert(letter, now);
+                real
+            }
+            (None, _) => at.to_path_buf(),
+        };
+        self.folders.insert(letter, folder);
     }
 }
 
@@ -5108,47 +5149,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 程序开着的时候，给了盘符的文件夹在 Mac 上被挪走、原处留了个链接：这个盘照样用得了、说得出名字
-    #[test]
-    fn a_drive_moved_aside_still_works() {
-        let (root, drives) = given("moved");
-        std::os::unix::fs::symlink("in", root.join("game/near")).unwrap();
-        let works = |folder: &str| {
-            for at in [r"D:\in\a.txt", r"D:\near\a.txt"] {
-                assert!(find(&drives, &dos(at)).is_ok(), "{folder} {at}");
-            }
-            let name = drives.windows_path(&root.join(folder).join("in/a.txt"));
-            assert_eq!(name.as_deref(), Some(r"D:\in\a.txt"));
-        };
-        works("game");
-        std::fs::rename(root.join("game"), root.join("moved")).unwrap();
-        std::os::unix::fs::symlink("moved", root.join("game")).unwrap();
-        works("moved");
-        // 盘外面的一直问，不会每回都把真正的位置再问一遍
-        let before = drives.spots();
-        for _ in 0..10 {
-            assert_eq!(drives.windows_path(&root.join("secret/a.txt")), None);
-        }
-        assert!(std::sync::Arc::ptr_eq(&before, &drives.spots()));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// 底座摆在 Fonts 里的链接（Mac 的字体）开得了；从给了程序的文件夹里挪进来的链接，那头还是要在程序的盘上
-    #[test]
-    fn a_link_moved_into_fonts_stays_fenced() {
-        use std::os::unix::fs::symlink;
-        let (root, drives) = given("fonts");
-        let fonts = root.join("drive_c/windows/Fonts");
-        drives.guard_links(b'C', r"windows\Fonts", fonts.clone());
-        let system = std::path::Path::new("/System/Library/Fonts");
-        let font = std::fs::read_dir(system).unwrap().flatten().find(|e| e.path().is_file()).unwrap().path();
-        symlink(&font, fonts.join("ours.ttf")).unwrap();
-        for (name, to) in [("one", "secret/a.txt"), ("all", "secret"), ("near", "game/in/a.txt")] {
-            symlink(root.join(to), root.join("game").join(name)).unwrap();
-            // 程序自己这样挪（MoveFileEx）
-            let file = find_itself(&drives, &dos(&format!(r"D:\{name}"))).unwrap();
-            let how = base_nt::file::Open {
-                access: 0x1_0000,
     /// 一边照平常存盘、改名、建硬链接、删、设属性，一边有人把路上的文件夹和指到盘外的链接对调：外面同名的文件一个不少、
     /// 一个字不变、没有多出名字、没给打上记号；里面的，成了的就是新的那份，没成的还是原来那份
     #[test]
@@ -5331,6 +5331,99 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 程序开着的时候，给了盘符的文件夹在 Mac 上被挪走、原处留了个链接：这个盘照样用得了、说得出名字
+    #[test]
+    fn a_drive_moved_aside_still_works() {
+        let (root, drives) = given("moved");
+        std::os::unix::fs::symlink("in", root.join("game/near")).unwrap();
+        let works = |folder: &str| {
+            for at in [r"D:\in\a.txt", r"D:\near\a.txt"] {
+                assert!(find(&drives, &dos(at)).is_ok(), "{folder} {at}");
+            }
+            let name = drives.windows_path(&root.join(folder).join("in/a.txt"));
+            assert_eq!(name.as_deref(), Some(r"D:\in\a.txt"));
+        };
+        works("game");
+        std::fs::rename(root.join("game"), root.join("moved")).unwrap();
+        std::os::unix::fs::symlink("moved", root.join("game")).unwrap();
+        works("moved");
+        // 盘外面的一直问，不会每回都把真正的位置再问一遍
+        let before = drives.spots();
+        for _ in 0..10 {
+            assert_eq!(drives.windows_path(&root.join("secret/a.txt")), None);
+        }
+        assert!(std::sync::Arc::ptr_eq(&before, &drives.spots()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 一个盘的文件夹在另一个盘里面：程序把它（或者它上一层）挪开、换上一个指到盘外的现成链接，过多久都走不出去；
+    /// 用户又给了别的盘、重读一遍，也不认。给回来的、另给一个的照用
+    #[test]
+    fn a_drive_swapped_for_a_link_leads_nowhere() {
+        use std::os::unix::fs::symlink;
+        let (root, drives) = given("nested");
+        let game = root.join("game");
+        for folder in ["a/sub", "deep"] {
+            std::fs::create_dir_all(game.join(folder)).unwrap();
+        }
+        std::fs::write(game.join("a/sub/s.txt"), b"").unwrap();
+        symlink(game.join("in"), root.join("dosdevices/h:")).unwrap();
+        symlink(game.join("a/sub"), root.join("dosdevices/i:")).unwrap();
+        for link in ["esc", "deep/sub"] {
+            symlink(root.join("secret"), game.join(link)).unwrap();
+        }
+        let look = |at: &str| find(&drives, &dos(at)).map(drop);
+        assert_eq!((look(r"H:\a.txt"), look(r"I:\s.txt")), (Ok(()), Ok(())));
+        let swap = |from: &str, to: &str| std::fs::rename(game.join(from), game.join(to)).unwrap();
+        for (from, to) in [("in", "was"), ("esc", "in"), ("a", "b"), ("deep", "a")] {
+            swap(from, to);
+        }
+        // 过了一秒，真正的位置又问一遍；后来用户另给了一个盘，盘符都重读
+        let later = |given: bool| {
+            if given {
+                symlink(root.join("game"), root.join("dosdevices/k:")).unwrap();
+            }
+            let mut table = drives.table();
+            table.look(std::time::Duration::ZERO);
+            table.asked = None;
+        };
+        for given in [false, false, true, false] {
+            later(given);
+            for at in [r"D:\in\a.txt", r"H:\a.txt", r"H:\none.txt", r"H:\", r"D:\a\sub\a.txt", r"I:\a.txt", r"I:\"] {
+                assert_eq!(look(at), Err(Status::OBJECT_PATH_NOT_FOUND), "{at}");
+            }
+            assert_eq!(drives.windows_path(&root.join("secret/a.txt")), None);
+            assert_eq!(look(r"D:\was\a.txt"), Ok(()), "挪走的在外层的盘上照样有");
+        }
+        // 挪回来
+        std::fs::remove_file(game.join("in")).unwrap();
+        swap("was", "in");
+        later(false);
+        assert_eq!(look(r"H:\a.txt"), Ok(()));
+        // 用户自己把 I: 给到那边去
+        std::fs::remove_file(root.join("dosdevices/i:")).unwrap();
+        symlink(root.join("secret"), root.join("dosdevices/i:")).unwrap();
+        later(false);
+        assert_eq!(look(r"I:\a.txt"), Ok(()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 底座摆在 Fonts 里的链接（Mac 的字体）开得了；从给了程序的文件夹里挪进来的链接，那头还是要在程序的盘上
+    #[test]
+    fn a_link_moved_into_fonts_stays_fenced() {
+        use std::os::unix::fs::symlink;
+        let (root, drives) = given("fonts");
+        let fonts = root.join("drive_c/windows/Fonts");
+        drives.guard_links(b'C', r"windows\Fonts", fonts.clone());
+        let system = std::path::Path::new("/System/Library/Fonts");
+        let font = std::fs::read_dir(system).unwrap().flatten().find(|e| e.path().is_file()).unwrap().path();
+        symlink(&font, fonts.join("ours.ttf")).unwrap();
+        for (name, to) in [("one", "secret/a.txt"), ("all", "secret"), ("near", "game/in/a.txt")] {
+            symlink(root.join(to), root.join("game").join(name)).unwrap();
+            // 程序自己这样挪（MoveFileEx）
+            let file = find_itself(&drives, &dos(&format!(r"D:\{name}"))).unwrap();
+            let how = base_nt::file::Open {
+                access: 0x1_0000,
                 keeps_position: true,
                 want: base_nt::file::Want::Either,
                 share: 7,

@@ -18,17 +18,23 @@ pub(crate) fn folder_in(base: &Path) -> Option<PathBuf> {
     Some(base.join(FOLDER)).filter(|folder| folder.is_dir())
 }
 
-/// 除 C: 以外的盘，盘符大写。那头现在没有的（外接盘拔了）也算，路径留着链接自己的：接上了还是它。
-/// C: 总是底座文件夹里的 `drive_c`，这里不管
-pub(crate) fn read(folder: &Path) -> BTreeMap<u8, PathBuf> {
+/// 一个盘符：链接在哪、上面写着什么（不是链接的就是它自己）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Link {
+    pub at: PathBuf,
+    pub says: PathBuf,
+}
+
+/// 除 C: 以外的盘，盘符大写。那头现在没有的（外接盘拔了）也算。C: 总是底座文件夹里的 `drive_c`，这里不管
+pub(crate) fn read(folder: &Path) -> BTreeMap<u8, Link> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let drive = |entry: std::fs::DirEntry| {
         let name = entry.file_name();
         // `d::` 这样的是设备，不是盘
         let [letter, b':'] = name.as_encoded_bytes() else { return None };
         let letter = Some(letter.to_ascii_uppercase()).filter(|l| l.is_ascii_uppercase() && *l != b'C')?;
-        let path = entry.path();
-        Some((letter, path.canonicalize().unwrap_or(path)))
+        let at = entry.path();
+        Some((letter, Link { says: std::fs::read_link(&at).unwrap_or_else(|_| at.clone()), at }))
     };
     entries.filter_map(drive).collect()
 }
@@ -58,8 +64,8 @@ mod tests {
         link("d::", "/dev/disk9");
         link("com1", "/dev/null");
         link("1:", "../here");
-        let here = base.join("here").canonicalize().unwrap();
-        assert_eq!(read(&folder), BTreeMap::from([(b'D', here.clone()), (b'G', folder.join("G:"))]));
+        let link = |name: &str, says: &str| Link { at: folder.join(name), says: says.into() };
+        assert_eq!(read(&folder), BTreeMap::from([(b'D', link("d:", "../here")), (b'G', link("G:", "../unplugged"))]));
         let before = stamp(&folder);
         std::fs::create_dir_all(base.join("unplugged")).unwrap();
         assert_eq!(stamp(&folder), before);
