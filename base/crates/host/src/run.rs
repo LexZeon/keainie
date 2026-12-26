@@ -593,8 +593,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_image(start.image);
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
-    let weak = Arc::downgrade(&calls);
-    crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
+    crate::calls::stage::start(&calls);
     let inherited = place_inherited(&calls, parent.inherited, parent.fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;

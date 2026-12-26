@@ -1155,6 +1155,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserSetForegroundWindow" => Self::set_foreground_call,
             front::NAME => Self::front_event,
+            stage::NAME => Self::stage_here,
             "NtUserSetFocus" => Self::set_focus_call,
             "NtUserSetActiveWindow" => Self::set_active_window,
             "NtUserAttachThreadInput" => Self::attach_thread_input,

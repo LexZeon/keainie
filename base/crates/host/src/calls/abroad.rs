@@ -166,7 +166,7 @@ pub(super) fn looks_abroad(name: &str) -> bool {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(super) fn known(name: &str) -> bool {
     looks_abroad(name)
-        || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | front::NAME)
+        || matches!(name, REGISTER | POST_THREAD | GUI_THREAD | idle::NAME | front::NAME | stage::NAME)
         || matches!(name, shape::SET_RECTS | shape::GET_RECTS)
 }
 
@@ -202,6 +202,7 @@ pub(super) fn arrives(name: &str, a: &Arguments) -> Option<Vec<Kind>> {
         GUI_THREAD => GUI_THREAD_SHAPE,
         idle::NAME => idle::SHAPE,
         front::NAME => front::SHAPE,
+        stage::NAME => stage::SHAPE,
         shape::SET_RECTS => shape::SET_SHAPE,
         shape::GET_RECTS => shape::GET_SHAPE,
         _ => match way(name, a)? {
@@ -642,6 +643,7 @@ mod tests {
         assert_eq!((long(0), long(GWL_STYLE), long(GWLP_WNDPROC)), (Some(vec![Value; 3]), None, None));
         assert_eq!((arrives(QUERY, &[9, 5]), arrives(QUERY, &[9, 2])), (Some(vec![Value; 2]), None));
         assert_eq!(arrives(front::NAME, &[]).as_deref(), Some(front::SHAPE));
+        assert_eq!(arrives(stage::NAME, &[]).as_deref(), Some(stage::SHAPE));
         // 真 Windows 不许的、这边不交的
         assert_eq!(arrives("NtUserDestroyWindow", &[9]), None);
         // 区域的句柄不过去，矩形过去

@@ -13,13 +13,15 @@
 //!   （程序坞的图标跳几下），别的程序不理
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，照结束会话的规矩问程序
 //!
-//! 子进程和它的父进程用同一个文件夹，一条命令几个进程都看得见：没有看得见的窗口的子进程不理也不答；
-//! 有的话，子进程的 `shot` 存成 `<文件>.<进程号>.bmp`，不盖掉父进程的。
+//! 子进程和它的父进程用同一个文件夹。键盘鼠标只给一个进程，和 Mac 上一样（[`lead`]）；别的命令每个进程都做。头一个进程、有看得见的
+//! 窗口的子进程每条都答；没有看得见的窗口的子进程不答。子进程的 `shot` 存成 `<文件>.<进程号>.bmp`，不盖掉父进程的。
 //!
 //! 键鼠走真的那条路（[`crate::mac_input::deliver`]）。只在不开窗口时管用：开着窗口的用 `KEAINIE_BASE_FAKE_INPUT`。
 //! 程序看到的是一台 1920×1080 的显示器
 
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+
+mod lead;
 
 use std::io::Write;
 use std::time::Duration;
@@ -29,6 +31,9 @@ use crate::mac_input::{deliver, key as key_of_code, MacInput};
 use base_nt::input::Button;
 use base_nt::metrics::Rect;
 use base_nt::window::WS_VISIBLE;
+#[cfg_attr(not(target_arch = "x86_64"), allow(unused_imports))]
+pub(crate) use lead::start;
+pub(super) use lead::{NAME, SHAPE};
 
 /// 虚拟键对应的 Mac 键码；VK_SHIFT、VK_CONTROL、VK_MENU 不分左右的按左边那个
 fn code_of(vk: u8) -> Option<u16> {
@@ -70,9 +75,6 @@ fn click(button: Button, x: i32, y: i32) {
     }
 }
 
-/// 隔多久看一次 `in`
-const LOOK_EVERY: Duration = Duration::from_millis(40);
-
 /// 给了文件夹、不开窗口
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -85,24 +87,6 @@ fn give(out: &mut impl Write, line: &str, answer: &str) -> std::io::Result<()> {
     out.write_all(format!("> {line}\n{answer}.\n").as_bytes())
 }
 
-/// 照环境变量开始盯，一行命令交给 `answer`（答 None 的不写进 `out`）；没给、开着窗口的什么也不做
-pub(crate) fn start(answer: impl Fn(&str) -> Option<String> + Send + 'static) {
-    let Some(folder) = std::env::var_os("KEAINIE_BASE_STAGE").filter(|_| on()) else { return };
-    let folder = std::path::PathBuf::from(folder);
-    let mut commands = Commands::new(folder.join("in"), crate::child::is_child());
-    // 每看一次都先歇一下，读不出来的也歇：不歇的话每个带着台子的进程白占大半个核，拿它量的快慢、处理器占用都不准
-    let _ = std::thread::Builder::new().name("keainie-stage".into()).spawn(move || loop {
-        std::thread::sleep(LOOK_EVERY);
-        for line in commands.more() {
-            let Some(answer) = answer(&line) else { continue };
-            let out = std::fs::OpenOptions::new().append(true).create(true).open(folder.join("out"));
-            if let Ok(mut out) = out {
-                let _ = give(&mut out, &line, &answer);
-            }
-        }
-    });
-}
-
 /// 命令文件
 struct Commands {
     path: std::path::PathBuf,
@@ -112,17 +96,23 @@ struct Commands {
 }
 
 impl Commands {
-    /// `late`：这一刻以前写的不做。子进程用的是同一个文件夹，它起来以前的命令不是给它的
-    fn new(path: std::path::PathBuf, late: bool) -> Commands {
-        let mut commands = Commands { path, watched: None, script: Script::default() };
-        if late {
-            commands.more();
-        }
-        commands
+    fn new(path: std::path::PathBuf) -> Commands {
+        Commands { path, watched: None, script: Script::default() }
     }
 
-    /// 又多了哪几行；重写了的、删掉再建的、换成另一份的从头算
-    fn more(&mut self) -> Vec<String> {
+    /// 接着上一个带头的：`done` 是它做过的原文。没留下的，这一刻以前写的整行不做，不是给这个进程的
+    fn after(path: std::path::PathBuf, done: Option<Vec<u8>>) -> Commands {
+        let watched = Watched::open(&path).ok();
+        let text = done.unwrap_or_else(|| {
+            let mut text = std::fs::read(&path).unwrap_or_default();
+            text.truncate(whole_lines(&text));
+            text
+        });
+        Commands { path, watched, script: Script { done: text.len(), text } }
+    }
+
+    /// 又多了哪几行，每行到第几个字节为止；重写了的、删掉再建的、换成另一份的从头算
+    fn more(&mut self) -> Vec<(String, usize)> {
         if self.watched.is_none() {
             self.script = Script::default();
             self.watched = Watched::open(&self.path).ok();
@@ -224,34 +214,30 @@ struct Script {
     done: usize,
 }
 
+/// 整行到第几个字节为止
+fn whole_lines(text: &[u8]) -> usize {
+    text.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1)
+}
+
 impl Script {
-    /// 又读到一份：还没做的整行。接着上一回往后写的只做新的，开头变了的从头做。最后一行没有换行的等写完
-    fn fresh(&mut self, text: Vec<u8>) -> Vec<String> {
+    /// 又读到一份：还没做的整行，和每行到第几个字节为止。接着上一回往后写的只做新的，开头变了的从头做。最后一行没有换行的等写完
+    fn fresh(&mut self, text: Vec<u8>) -> Vec<(String, usize)> {
         if !text.starts_with(&self.text) {
             self.done = 0;
         }
-        let end = text.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
-        let lines = String::from_utf8_lossy(&text[self.done..end]).lines().map(str::to_owned).collect();
+        let end = whole_lines(&text);
+        let mut at = self.done;
+        let lines = text[at..end].split_inclusive(|&b| b == b'\n').map(|line| {
+            at += line.len();
+            (String::from_utf8_lossy(line).trim_end_matches(['\r', '\n']).to_owned(), at)
+        });
+        let lines = lines.collect();
         *self = Script { text, done: end };
         lines
     }
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 一行命令：没有看得见的窗口的子进程不理，别的做了、答写进 `out` 的
-    pub(crate) fn stage_answer(&self, line: &str) -> Option<String> {
-        if !crate::child::is_child() {
-            return Some(self.stage_line(line));
-        }
-        if !self.windows.desktop_children(None).into_iter().any(|top| self.visible(u64::from(top))) {
-            return None;
-        }
-        Some(match line.trim_end().strip_prefix("shot ") {
-            Some(path) => self.stage_line(&format!("shot {path}.{}.bmp", std::process::id())),
-            None => self.stage_line(line),
-        })
-    }
-
     fn stage_line(&self, line: &str) -> String {
         self.stage_words(line).unwrap_or_else(|| "不认识\n".into())
     }
@@ -294,6 +280,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     "right" => Button::Right,
                     _ => Button::Middle,
                 };
+                // 光标刚从别的程序上面过来：Mac 先说挪，再说按
+                if self.pointer_out.load(Ordering::Relaxed) {
+                    deliver(MacInput::Move { x, y });
+                }
                 deliver(MacInput::Button { button, up: *state == "up", x, y });
                 String::new()
             }
@@ -414,7 +404,8 @@ mod tests {
     #[test]
     fn script_reads_on_or_starts_over() {
         let mut s = Script::default();
-        let mut read = |text: &str| s.fresh(text.into()).join("|");
+        let words = |lines: Vec<(String, usize)>| lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>();
+        let mut read = |text: &str| words(s.fresh(text.into())).join("|");
         assert_eq!(read(""), "");
         assert_eq!(read("a\nb\n"), "a|b");
         assert_eq!(read("a\nb\n"), "");
@@ -427,7 +418,7 @@ mod tests {
         // 半个汉字
         let half = "x\ny\nz\n中\n".as_bytes();
         assert!(s.fresh(half[..8].to_vec()).is_empty());
-        assert_eq!(s.fresh(half.to_vec()), ["中"]);
+        assert_eq!(s.fresh(half.to_vec()), [("中".to_owned(), 10)]);
     }
 
     /// 重写的内容正好以旧的整份开头、一字不差，删掉马上再建，换成另一份：都从头做；接着写的只做新的
@@ -436,7 +427,7 @@ mod tests {
         use std::fs::{remove_file, rename, write, OpenOptions};
         let path = std::env::temp_dir().join(format!("keainie-stage-{}", std::process::id()));
         let _ = remove_file(&path);
-        let mut commands = Commands::new(path.clone(), false);
+        let mut commands = Lines(Commands::new(path.clone()));
         assert!(commands.more().is_empty());
         write(&path, "a\n").unwrap();
         assert_eq!(commands.more(), ["a"]);
@@ -462,20 +453,30 @@ mod tests {
         assert!(commands.more().is_empty() && commands.more().is_empty());
     }
 
-    /// 子进程起来以前的命令不是给它的，以后接着写的、重写的才是
+    /// 只看行，不看到第几个字节
+    struct Lines(Commands);
+    impl Lines {
+        fn more(&mut self) -> Vec<String> {
+            self.0.more().into_iter().map(|(line, _)| line).collect()
+        }
+    }
+
+    /// 接着带头的：上一个做过的不再做；没留下做到哪的，它来以前写的整行不做。以后接着写的、重写的才做
     #[test]
-    fn a_child_skips_what_was_there_before_it() {
+    fn who_comes_later_skips_what_was_done() {
         use std::fs::{remove_file, write, OpenOptions};
         let path = std::env::temp_dir().join(format!("keainie-stage-child-{}", std::process::id()));
         write(&path, "a\nb\nc").unwrap();
-        let mut commands = Commands::new(path.clone(), true);
+        assert_eq!(Lines(Commands::after(path.clone(), Some(b"a\n".to_vec()))).more(), ["b"]);
+        assert_eq!(Lines(Commands::after(path.clone(), Some(b"x\n".to_vec()))).more(), ["a", "b"]);
+        let mut commands = Lines(Commands::after(path.clone(), None));
         assert!(commands.more().is_empty());
         OpenOptions::new().append(true).open(&path).unwrap().write_all(b"d\ne\n").unwrap();
         assert_eq!(commands.more(), ["cd", "e"]);
         write(&path, "a\n").unwrap();
         assert_eq!(commands.more(), ["a"]);
         remove_file(&path).unwrap();
-        assert_eq!(Commands::new(path.clone(), true).more(), [""; 0]);
+        assert!(Commands::after(path.clone(), None).more().is_empty());
     }
 
     /// 记着分几次写的
