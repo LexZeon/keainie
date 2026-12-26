@@ -488,6 +488,12 @@ impl Name {
         let only = |_: &Path, seen: &Seen| seen.names <= 1;
         let me = self.proof(live.steady);
         let mine = |path: &Path, seen: &Seen| seen.proof(path, live.steady).same(&me);
+        // 文件夹没有第二个名字：它现在在哪，名字就在哪。上层改了名、没盯着它的，HFS+ 上别的凭据都对不上
+        if live.folder {
+            if let Some(found) = fd_path(live.fd).ok().and_then(|path| on(path, &only)) {
+                return Some(found);
+            }
+        }
         // 号。APFS 上文件只剩一个名字时路径上问到的号换成了 inode，原来的号还认得到，直到它再改名；刚没了的那一刻，Mac 偶尔把
         // 剩下的另一个名字答过来（本机量过：旁边一直删、建的时候，二十万回里一百多回），所以找到了还要对上凭据
         if let Some(own) = self.own {
