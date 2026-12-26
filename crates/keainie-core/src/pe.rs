@@ -118,6 +118,8 @@ pub struct PeInfo {
     pub dll: bool,
     /// 子系统：2 是窗口程序，3 是命令行程序。
     pub subsystem: u16,
+    /// 最后一节的内容都在文件里。不是的话真 Windows 也不开（问过，底座的 image_cut_* 各题；前面几节缺了的它当 0）：没下完、拷坏了
+    pub complete: bool,
     /// 有 .NET 的 CLR 头（要 Mono）。
     pub dotnet: bool,
     /// 导入的 DLL（包括延迟加载的），小写，去重排好序。
@@ -387,6 +389,11 @@ fn parse(src: &dyn Src) -> std::result::Result<Exe, PeError> {
         arch,
         dll: characteristics & 0x2000 != 0,
         subsystem,
+        complete: img.sections.last().is_none_or(|s| {
+            // 从 512 的整数倍开始算，写的不是整数倍就往下取
+            let end = u64::from(s.raw_ptr & !511) + u64::from(s.raw_size);
+            s.raw_size == 0 || end <= src.size()
+        }),
         dotnet: dir(14).is_some(),
         imports: imports(img, dir(1), dir(13)),
         version: dir(2)
@@ -462,8 +469,19 @@ fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>, limit: usi
     img.read(rva, size.min(limit))
 }
 
-/// 程序的图标：资源里第一个图标组中最大、颜色最多的那一张，包成只有这一张图的 .ico 文件（图可能是 PNG 或位图）。
-/// 没有图标、不是 PE 时返回 None。给 Mac 上的启动器做图标用（B50d，ADR 0055）。
+/// 类型 `kind` 下面每一份叫什么，照文件里的次序：编号，或者名字的位置（最高位是 1）。[`resource`] 按它找
+fn resource_names(img: &Image, root_rva: u32, kind: u32) -> Vec<u32> {
+    let list = |rel: u32| -> Option<Vec<(u32, u32)>> {
+        let hdr = img.read(root_rva.checked_add(rel)?, 16)?;
+        let n = (usize::from(le16(&hdr, 12)?) + usize::from(le16(&hdr, 14)?)).min(MAX_RES_ENTRIES);
+        let raw = img.read(root_rva.checked_add(rel)?.checked_add(16)?, n * 8)?;
+        Some(raw.as_chunks::<8>().0.iter().map(|e| (le32(e, 0).unwrap_or(0), le32(e, 4).unwrap_or(0))).collect())
+    };
+    let kinds = list(0).unwrap_or_default();
+    let names = kinds.into_iter().find(|(id, to)| *id == kind && to >> 31 == 1).and_then(|(_, to)| list(to << 1 >> 1));
+    names.unwrap_or_default().into_iter().map(|(id, _)| id).collect()
+}
+
 /// 程序导出了叫 `name` 的函数没有。照 PE 规范，导出名字表按字节排好序，二分找：
 /// 只读文件头、导出目录、名字指针表和十几个名字，几百 MB 的程序也只读几十 KB。读不了、不是 PE、没有导出表都答 false。
 pub fn exports(path: &Path, name: &str) -> bool {
@@ -494,41 +512,75 @@ fn exports_in(src: &dyn Src, name: &str) -> Option<bool> {
     Some(false)
 }
 
+/// 程序的图标：资源里第一个图标组中最大、颜色最多的那一张，包成只有这一张图的 .ico 文件（图可能是 PNG 或位图）。
+/// 没有图标、不是 PE 时返回 None。给 Mac 上的启动器做图标用（B50d，ADR 0055）。
 pub fn icon(path: &Path) -> Result<Option<Vec<u8>>> {
+    icon_at(path, 0)
+}
+
+/// 快捷方式的图标（文档「IShellLink::SetIconLocation」「ExtractIcon」）：`path` 是 .ico 或者带资源的程序，`index` 是第几个图标组
+/// （从 0 起），负的是资源编号。没有那一个时用第一个，和资源管理器画得出来的一样总有图。
+pub fn icon_at(path: &Path, index: i32) -> Result<Option<Vec<u8>>> {
     let (f, len) = open(path)?;
-    Ok(icon_from(&FileSrc { f, len })?)
+    let src = FileSrc { f, len };
+    if src.at(0, 4).is_some_and(|b| b == [0, 0, 1, 0]) {
+        return Ok(ico_best(&src));
+    }
+    Ok(icon_from(&src, index)?)
 }
 
 pub fn icon_bytes(b: &[u8]) -> Result<Option<Vec<u8>>> {
-    Ok(icon_from(&b)?)
+    Ok(icon_from(&b, 0)?)
 }
 
-fn icon_from(src: &dyn Src) -> std::result::Result<Option<Vec<u8>>, PeError> {
+/// .ico 文件里最大、颜色最多的那一张，包成只有它的 .ico。每张 16 字节：前 8 个和资源里的一样，接着字节数、在文件的哪里。
+fn ico_best(src: &dyn Src) -> Option<Vec<u8>> {
+    let count = usize::from(le16(&src.at(4, 2)?, 0)?);
+    let entries = src.at(6, 16 * count.min(256))?;
+    let best = entries.as_chunks::<16>().0.iter().max_by_key(|e| icon_rank(*e))?;
+    let (size, at) = (le32(best, 8)? as usize, le32(best, 12)?);
+    let data = (8..=MAX_ICON_BYTES).contains(&size).then(|| src.at(at.into(), size))??;
+    Some(one_icon(&best[..8], &data))
+}
+
+/// 图标组里的一张有多好：先比大小，再比颜色
+fn icon_rank(e: &[u8]) -> (u32, u16) {
+    let size = |v: u8| if v == 0 { 256 } else { u32::from(v) };
+    (size(e[0]) * size(e[1]), le16(e, 6).unwrap_or(0))
+}
+
+/// ICONDIR + 一个 ICONDIRENTRY（16 字节，最后是数据的偏移 22），然后是图
+fn one_icon(entry: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut ico = vec![0, 0, 1, 0, 1, 0];
+    ico.extend_from_slice(entry);
+    ico.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend(data);
+    ico
+}
+
+fn icon_from(src: &dyn Src, index: i32) -> std::result::Result<Option<Vec<u8>>, PeError> {
     let Ok(h) = headers(src)? else { return Ok(None) };
     let Some((root, _)) = h.dir(2) else { return Ok(None) };
-    let Some(group) = resource(&h.img, root, RT_GROUP_ICON, None, 64 * 1024) else { return Ok(None) };
+    let groups = resource_names(&h.img, root, RT_GROUP_ICON);
+    let asked = match usize::try_from(index) {
+        Ok(nth) => groups.get(nth).copied(),
+        Err(_) => Some(index.unsigned_abs()).filter(|id| groups.contains(id)),
+    };
+    let Some(group) = resource(&h.img, root, RT_GROUP_ICON, asked, 64 * 1024) else { return Ok(None) };
     // GRPICONDIR：保留（0）、类型（1）、张数，后面每张 14 字节：宽、高、颜色数、保留、平面数、位数、字节数、RT_ICON 的 ID
     if le16(&group, 2) != Some(1) {
         return Ok(None);
     }
     let count = usize::from(le16(&group, 4).unwrap_or(0));
-    let best = (0..count).filter_map(|i| group.get(6 + 14 * i..6 + 14 * (i + 1))).max_by_key(|e| {
-        let size = |v: u8| if v == 0 { 256 } else { u32::from(v) };
-        (size(e[0]) * size(e[1]), le16(e, 6).unwrap_or(0))
-    });
+    let best = (0..count).filter_map(|i| group.get(6 + 14 * i..6 + 14 * (i + 1))).max_by_key(|e| icon_rank(e));
     let Some(e) = best else { return Ok(None) };
     let id = u32::from(le16(e, 12).unwrap_or(0));
     let Some(data) = resource(&h.img, root, RT_ICON, Some(id), MAX_ICON_BYTES) else { return Ok(None) };
     if data.len() < 8 {
         return Ok(None);
     }
-    // ICONDIR + 一个 ICONDIRENTRY（16 字节，最后是数据的偏移 22），然后是图
-    let mut ico = vec![0, 0, 1, 0, 1, 0];
-    ico.extend_from_slice(&e[..8]);
-    ico.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    ico.extend_from_slice(&22u32.to_le_bytes());
-    ico.extend(data);
-    Ok(Some(ico))
+    Ok(Some(one_icon(&e[..8], &data)))
 }
 
 /// 版本资源里的一块：`wLength`、`wValueLength`、`wType`、以 0 结尾的 UTF-16 键名，按 4 字节对齐后是值，再后面是子块。
@@ -646,7 +698,8 @@ pub struct Inspection {
     /// exe 所在文件夹里认出来的光盘防拷贝（SafeDisc、SecuROM……）：只用来提示，见 [`copy_protection`]。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub copy_protection: Vec<&'static str>,
-    /// 从文件名看像安装程序（setup、install）。文件头里认出来的安装包格式在 `installer`。
+    /// 从文件名、版本信息看像安装程序（写着 setup、install）。文件头里认出来的安装包格式在 `installer`。看的是微软文档
+    /// 「User Account Control architecture」的 Installer detection technology 里列的那几处
     pub named_like_installer: bool,
     /// 从文件名看是卸载程序（uninstall、uninst、Inno 的 unins000）。卸载程序常和安装程序是同一种格式
     /// （Steam 的 uninstall.exe 也是 NSIS），这时不算安装程序。
@@ -666,11 +719,35 @@ impl Inspection {
     pub fn installer(&self) -> bool {
         !self.uninstaller && (self.pe().is_some_and(|p| p.installer.is_some()) || self.named_like_installer)
     }
+
+    /// 装完多出来的程序里，这一个是不是安装包（带来的运行库、更新包），不是主程序。只看格式和文件名，不看版本信息：
+    /// 做安装包的软件，说明里也写着 Setup
+    pub fn installer_among_programs(&self) -> bool {
+        self.installer() && (self.pe().is_some_and(|p| p.installer.is_some()) || sounds_like_setup(&stem(&self.path)))
+    }
+}
+
+/// 小写的文件名，不带扩展名
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// 小写的 `text` 里写着 setup、install
+fn sounds_like_setup(text: &str) -> bool {
+    ["setup", "install"].iter().any(|word| text.contains(word))
+}
+
+/// 版本信息说自己是安装程序：7-Zip 的安装包是自己写的格式，文件名是 7z2606-x64.exe，说明里写着 7-Zip Installer
+fn described_as_setup(exe: &Exe) -> bool {
+    let Exe::Pe(pe) = exe else { return false };
+    let said = ["FileDescription", "ProductName", "OriginalFilename", "InternalName"].map(|name| pe.version.get(name));
+    let said: Vec<String> = said.into_iter().flatten().map(|text| text.to_ascii_lowercase()).collect();
+    said.iter().any(|text| sounds_like_setup(text)) && !said.iter().any(|text| text.contains("uninst"))
 }
 
 pub fn inspect(path: &Path) -> Result<Inspection> {
     let exe = read(path)?;
-    let stem = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let stem = stem(path);
     let graphics_apis = match &exe {
         Exe::Pe(p) => p.graphics_apis(),
         _ => Vec::new(),
@@ -681,7 +758,7 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
         anti_cheat: anti_cheat(path),
         anti_cheat_remind: path.parent().map(anti_cheat_remind).unwrap_or_default(),
         copy_protection: path.parent().map(|d| copy_protection(d, 0)).unwrap_or_default(),
-        named_like_installer: !uninstaller && ["setup", "install"].iter().any(|w| stem.contains(w)),
+        named_like_installer: !uninstaller && (sounds_like_setup(&stem) || described_as_setup(&exe)),
         uninstaller,
         graphics_apis,
         exe,
@@ -1231,6 +1308,25 @@ mod tests {
         assert_eq!(le32(&ico, 14), Some(png.len() as u32));
         assert_eq!(le32(&ico, 18), Some(22));
         assert_eq!(&ico[22..], &png[..]);
+        // 快捷方式说的第几个、哪个编号；没有那一个的用第一个
+        let at = |index| icon_from(&&b[..], index).unwrap().unwrap()[6];
+        assert_eq!([at(0), at(1), at(-200), at(-100), at(9), at(-9)], [0, 16, 16, 0, 0, 0]);
+        // 从 .ico 里挑最大的一张，图还是那张图
+        let mut file = vec![0, 0, 1, 0, 2, 0];
+        for (side, size, at) in [(16u8, 8u32, 38u32), (0, png.len() as u32, 46)] {
+            file.extend([side, side, 0, 0, 1, 0, 32, 0]);
+            file.extend(size.to_le_bytes());
+            file.extend(at.to_le_bytes());
+        }
+        file.extend([1; 8]);
+        file.extend(&png);
+        let best = ico_best(&&file[..]).unwrap();
+        assert_eq!((best[6], &best[22..]), (0, &png[..]));
+        for cut in 0..file.len() {
+            let _ = ico_best(&&file[..cut]);
+        }
+        file[38 - 8..38 - 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(ico_best(&&file[..]), None);
         // 没有图标资源、不是 PE
         assert_eq!(icon_bytes(&Fake::default().build()).unwrap(), None);
         let mut dos = vec![0u8; 64];
@@ -1451,6 +1547,15 @@ mod tests {
         std::fs::write(&setup, Fake::default().build()).unwrap();
         let i = inspect(&setup).unwrap();
         assert!(i.named_like_installer && i.installer() && !i.uninstaller && i.anti_cheat.is_empty());
+        // 只有说明里写着的：用户双击的那一个算，装出来的程序里不算
+        for (name, said) in [("7z2606-x64.exe", "7-Zip Installer"), ("Compiler.exe", "Foo Setup Studio")] {
+            let exe = root.join("Other").join(name);
+            std::fs::write(&exe, Fake { version: vec![("FileDescription", said)], ..Default::default() }.build())
+                .unwrap();
+            let i = inspect(&exe).unwrap();
+            assert!(i.named_like_installer && i.installer() && !i.installer_among_programs(), "{name}");
+        }
+        assert!(i.installer_among_programs());
         // 卸载程序不算安装程序，哪怕文件头是安装包格式（Steam 的 uninstall.exe 是 NSIS）
         let mut overlay = vec![0u8; 1024];
         overlay[4..20].copy_from_slice(b"\xef\xbe\xad\xdeNullsoftInst");

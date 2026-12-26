@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! `keainie-base` 这个命令做的事（ADR 0246）：`keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]`。
+//! 程序可以写 Mac 的路径、这个环境里的 Windows 路径（`C:\…`），或者系统自带的名字（`cmd`，[`crate::run::Places::program`]）。
 //!
 //! 可执行文件（src/main.rs）只占住低地址、打开 `libbase_host.dylib`、叫 [`keainie_base_main`]。底座的代码都在 dylib 里：
 //! 可执行文件里有占住前面 8 GB 的空段，Rosetta 不预先翻译它，里面的代码每走到一段新的都要现翻；dylib 是预先翻译的。
 
 use base_nt::start::{command_line, Start, Startup};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// 可执行文件叫的入口：照命令行跑。跑起程序以后不返回（程序结束时整个进程退出）；没能运行时说为什么，返回 126
 /// （和 shell 的习惯一样：找到了但不能执行），panic 时返回 101（和 Rust 程序 panic 的退出码一样，说明 panic 自己打过了）。
@@ -17,6 +20,90 @@ pub extern "C" fn keainie_base_main() -> i32 {
     };
     eprintln!("没能运行：{error}");
     126
+}
+
+/// 管一个环境的三个开关（ADR 0320）；环境是 [`crate::run::base_folder`] 说的那个，只看得到、碰得到它的程序。
+/// - `--list`：还开着的，一行一个：Mac 的进程号、制表符、程序的 Windows 路径；
+/// - `--wait [秒]`：等到一个都没有。到点还有，退出码 1；
+/// - `--stop`：先请有窗口的走，它们问用户「存不存」时一直等；都答应了才一起走，再收没有窗口的。有不走的就作罢，一个也不强行结束，
+///   一行一个写出来：`refused`（用户说了不走）或 `silent`（不理人）、进程号、名字，制表符隔开，退出码 2；
+/// - `--stop <秒>`：硬停，到点还不走的强行结束。真有收不掉的，退出码 1。
+///
+/// `--adopt`：这个环境换给这个底座了，留在程序坞里的图标跟着换（[`crate::shells::adopt`]）。
+/// `--shell <程序>…`：刚建好图标的程序，把程序坞的壳先摆好（[`crate::shells::warm`]）。
+///
+/// 还有一个不管环境的：`--prepare <ntdll.dll>`，刚装好、刚选用的运行时先备一遍（[`crate::runtime_registry::prepare`]）。
+///
+/// 答退出码；不是这几个的 None
+fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::Error>> {
+    if let [what] = arguments {
+        if what == "--adopt" {
+            crate::shells::adopt(&crate::run::base_folder()?)?;
+            return Ok(Some(0));
+        }
+    }
+    if let Some(("--shell", programs @ [_, ..])) = arguments.split_first().map(|(what, rest)| (what.as_str(), rest)) {
+        crate::shells::warm(programs)?;
+        return Ok(Some(0));
+    }
+    if let [what, ntdll] = arguments {
+        if what == "--prepare" {
+            crate::runtime_registry::prepare(&std::path::absolute(ntdll)?)?;
+            return Ok(Some(0));
+        }
+    }
+    let Some(what @ ("--list" | "--wait" | "--stop")) = arguments.first().map(String::as_str) else { return Ok(None) };
+    let within = match &arguments[1..] {
+        [] => None,
+        [seconds] if what != "--list" => {
+            let seconds = seconds.parse::<f64>().ok().and_then(|s| Duration::try_from_secs_f64(s).ok());
+            Some(seconds.ok_or("要写几秒")?)
+        }
+        _ => return Err("用法：keainie-base --list | --wait [秒] | --stop [秒]".into()),
+    };
+    let folder = crate::run::base_folder()?;
+    let until = |within: Duration| Instant::now().checked_add(within);
+    let done = match what {
+        "--list" => {
+            let all = crate::peer::running(&folder);
+            let images = crate::peer::images(&all.iter().collect::<Vec<_>>());
+            for (one, image) in all.iter().zip(images) {
+                println!("{}\t{}", one.mac, image.unwrap_or_default());
+            }
+            true
+        }
+        "--wait" => wait(&folder, within.and_then(until)),
+        _ => return Ok(Some(stop(&folder, within))),
+    };
+    Ok(Some(i32::from(!done)))
+}
+
+/// 等到一个都没有。一个个等它结束，不隔一阵看一眼：等着的时候不费电，最后一个一走马上知道
+fn wait(folder: &Path, until: Option<Instant>) -> bool {
+    loop {
+        let Some(one) = crate::peer::running(folder).pop() else { return true };
+        if !one.wait(until) {
+            return false;
+        }
+    }
+}
+
+/// 停环境（[`crate::leaving`]）。说了几秒的是硬停：到点还不走的强行结束。没说的只收走了的、没有窗口的：
+/// 有不走的就停在这儿，写出是谁，退出码 2
+fn stop(folder: &Path, within: Option<Duration>) -> i32 {
+    let until = within.map(|within| Instant::now().checked_add(within).unwrap_or_else(Instant::now));
+    let left = match crate::leaving::stop(folder, None, until) {
+        Ok(left) if left.is_empty() => return 0,
+        Ok(left) => left,
+        Err(_) => return 1,
+    };
+    let images = crate::peer::images(&left.iter().map(|(one, _)| one).collect::<Vec<_>>());
+    for ((one, how), image) in left.iter().zip(images) {
+        let how = if *how == base_nt::session::Leaving::Refused { "refused" } else { "silent" };
+        let file = image.and_then(|image| image.rsplit('\\').next().map(str::to_string));
+        println!("{how}\t{}\t{}", one.mac, one.shell().or(file).unwrap_or_default());
+    }
+    2
 }
 
 fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
@@ -54,6 +141,21 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         crate::child::report_failure(crate::child::status_of(&error));
         return Err(error.into());
     }
+    if arguments.is_empty() {
+        // 用户在程序坞里点了留着的那个（[`crate::shells`]）：开的是它
+        if let Some(opened) = crate::shells::pinned() {
+            let (home, [ntdll, program]) = opened?;
+            std::env::set_var("KEAINIE_BASE_HOME", home);
+            if let Some(folder) = program.parent() {
+                std::env::set_current_dir(folder)?;
+            }
+            let text = |path: std::path::PathBuf| path.into_os_string().into_string().map_err(|p| format!("{p:?}"));
+            arguments = vec!["--ntdll-start".into(), text(ntdll)?, text(program)?];
+        }
+    }
+    if let Some(done) = environment(&arguments)? {
+        std::process::exit(done);
+    }
     let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
     if in_ntdll {
         arguments.remove(0);
@@ -61,13 +163,20 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     let [ntdll, exe, rest @ ..] = &arguments[..] else {
         return Err("用法：keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]".into());
     };
-    let windows = |path: std::path::PathBuf| {
-        let name = crate::run::windows_name(&path);
-        name.ok_or_else(|| format!("路径里有 Windows 不许用的字：{}", path.display()))
+    let places = crate::run::Places::of(ntdll.as_ref())?;
+    let nameless = |path: &std::path::Path| match crate::run::windows_name(path) {
+        None => format!("路径里有 Windows 不许用的字：{}", path.display()),
+        Some(_) => format!("这个环境没有哪个盘够得着 {}", path.display()),
     };
     // 找不到文件时在这里就说清楚（以前先读文件，说的是「读不了」）
-    let image = windows(std::fs::canonicalize(exe).map_err(|e| format!("读不了 {exe}：{e}"))?)?;
-    let mut directory = windows(std::env::current_dir()?)?;
+    let exe = &places.program(exe).map_err(|e| format!("读不了 {exe}：{e}"))?;
+    if in_ntdll {
+        let program = exe.to_str().ok_or_else(|| nameless(exe))?.to_string();
+        crate::shells::move_in(exe, ["--ntdll-start".to_string(), ntdll.clone(), program].iter().chain(rest));
+    }
+    let image = places.name(exe).ok_or_else(|| nameless(exe))?;
+    let here = std::env::current_dir()?;
+    let mut directory = places.directory(&here).ok_or_else(|| nameless(&here))?;
     if !directory.ends_with('\\') {
         directory.push('\\');
     }

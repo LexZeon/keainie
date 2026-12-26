@@ -449,10 +449,40 @@ pub fn print(facts: &Facts) -> String {
     format!("{facts:?} {PRINT:016x}")
 }
 
+/// 同 [`print`]，不算每个环境自己的（电脑名、机器号）：几个环境能共用的那一份认它
+pub fn shared_print(facts: &Facts) -> String {
+    print(&Facts { computer: "", guid: "", ..*facts })
+}
+
+/// [`steps`] 里跟着电脑名、机器号变的那几步：几个环境共用的那一份换掉它们，就是这个环境的
+pub fn own_steps(facts: &Facts) -> Vec<Step> {
+    let shared = steps(&Facts { computer: "", guid: "", ..*facts });
+    steps(facts).into_iter().zip(shared).filter(|(own, shared)| own != shared).map(|(own, _)| own).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::registry::Registry;
+
+    /// 别的环境的那一份换掉电脑名、机器号，和这个环境自己从头摆的一个字节不差
+    #[test]
+    fn another_environments_keys_become_ours() {
+        let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
+        let ours = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 1, computer: COMPUTER, guid: GUID };
+        let theirs = Facts { computer: "DESKTOP-OTHER", guid: "ffffffff-0000-4000-8000-0123456789ab", ..ours };
+        assert_eq!(shared_print(&ours), shared_print(&theirs));
+        assert_ne!(shared_print(&ours), shared_print(&Facts { mhz: 2, ..ours }));
+        let made = |facts: &Facts| {
+            let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
+            tree.register(&steps(facts));
+            tree
+        };
+        let mut taken = made(&theirs);
+        taken.register(&own_steps(&ours));
+        assert_eq!(taken.to_bytes(), made(&ours).to_bytes());
+        assert!(own_steps(&ours).len() < 20, "只换跟着变的：{}", own_steps(&ours).len());
+    }
 
     #[test]
     fn the_print_is_the_one_of_this_version() {

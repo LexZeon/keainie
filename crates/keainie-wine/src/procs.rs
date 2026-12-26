@@ -108,7 +108,12 @@ pub fn instances(prefix: &Path, program: &str) -> Vec<u32> {
 /// 以前启动前先扫一遍所有进程，记下已经开着的，要 7 毫秒左右；现在启动前什么都不用做，只在非零退出时看开始的时间。
 /// 开始的时间和 `since` 用的是同一个钟（墙上时间）：这期间时钟往回拨了，接手的进程可能认不出来，和以前一样报退出码。
 pub fn instances_since(prefix: &Path, program: &str, since: std::time::SystemTime) -> Vec<u32> {
-    instances(prefix, program).into_iter().filter(|pid| sys::start_time(*pid).is_some_and(|t| t >= since)).collect()
+    instances(prefix, program).into_iter().filter(|pid| started_since(*pid, since)).collect()
+}
+
+/// 这个进程是 `since` 以后才开始的。已经没了的不算
+pub(crate) fn started_since(pid: u32, since: std::time::SystemTime) -> bool {
+    sys::start_time(pid).is_some_and(|t| t >= since)
 }
 
 /// `KERN_PROC_PID` 给的 kinfo_proc 开头就是开始的时间（公开头文件 sys/sysctl.h、sys/proc.h：
@@ -297,6 +302,29 @@ pub fn session(prefix: &Path) -> Session {
             sighting(data.as_deref(), image.as_deref(), prefix)
         }),
     )
+}
+
+/// 环境里开着的用户程序叫什么（exe 的文件名，不重复）。桌面、控制台窗口、`start` 这些 Wine 自己开的不算；
+/// 它们在 `C:\windows` 里（`start` 在里面的 `command`），用户自己的程序也叫这几个名字的要算
+pub fn programs(prefix: &Path) -> Vec<String> {
+    let me = std::process::id();
+    let mine = sys::all_pids().into_iter().filter(|pid| *pid != me);
+    let mut names: Vec<String> = mine.filter_map(|pid| program_name(&sys::procargs(pid)?, prefix)).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn program_name(data: &[u8], prefix: &Path) -> Option<String> {
+    const OWN: [&str; 3] = ["explorer.exe", "conhost.exe", "start.exe"];
+    if sighting(Some(data), None, prefix) != Sighting::Is(Role::Program) {
+        return None;
+    }
+    let (argv, _) = parse_procargs(data)?;
+    let path = argv.first()?.to_ascii_lowercase().replace('/', r"\");
+    let name = argv.first()?.rsplit(['\\', '/']).next()?.to_string();
+    let own = path.starts_with(r"c:\windows\") && OWN.contains(&name.to_ascii_lowercase().as_str());
+    (!name.is_empty() && !own).then_some(name)
 }
 
 /// 连续几次看到空着才停（ADR 0212）：交接时旧程序刚走、新的还没读到，只会空一下（Codex T-221）。每次之间等 0.1 秒，约 0.2 秒
@@ -687,6 +715,17 @@ mod tests {
         assert_eq!(sighting(None, Some(Path::new("/usr/sbin/cfprefsd")), prefix), Sighting::Other);
         // 连映像都看不到（已经退出、不是这个用户的）：不算
         assert_eq!(sighting(None, None, prefix), Sighting::Other);
+        // 说给用户听的名字：只有用户的程序有
+        let desktop = args("/rt/bin/wine-preloader", &[r"C:\windows\system32\Explorer.exe", "/desktop"], &[here]);
+        let names = [&game, &service, &server, &elsewhere, &shell, &desktop].map(|data| program_name(data, prefix));
+        assert_eq!(names, [Some("game.exe".to_string()), None, None, None, None, None]);
+        let name_of = |path: &str| program_name(&args("/rt/bin/wine-preloader", &[path], &[here]), prefix);
+        for own in [r"C:\windows\explorer.exe", r"C:\windows\command\start.exe", r"C:/Windows/System32/conhost.exe"] {
+            assert_eq!(name_of(own), None, "{own}");
+        }
+        for (path, name) in [(r"C:\game\Start.exe", "Start.exe"), (r"D:\windows\explorer.exe", "explorer.exe")] {
+            assert_eq!(name_of(path).as_deref(), Some(name));
+        }
     }
 
     #[test]

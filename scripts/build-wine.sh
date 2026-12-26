@@ -5,6 +5,7 @@
 #   工作目录：放源码、中间文件和产物，要几 GB 空间。
 #   依赖库来源：一份 Gcenx 构建（社区维护的 x86_64 上游 Wine，Gcenx/macOS_Wine_builds）的 wine 目录，从它的 lib/ 里取
 #               freetype、gnutls、SDL2、MoltenVK 等 x86_64 动态库来链接和打包。原型阶段的做法，以后换成从源码构建依赖。
+# KEAINIE_BASE=1：再打上 base/wine-patches/ 里的补丁，编的是给自己写的底座（base/）借用的那一份，不给默认运行时用。
 #
 # 需要：Xcode 命令行工具；Homebrew 的 bison、pkgconf、mingw-w64，以及 gnutls、sdl2-compat（只用它们的头文件）；
 # GStreamer 的官方 macOS 安装包（脚本自己下载，只用来链接 winegstreamer，不打包进运行时，ADR 0027）；
@@ -54,7 +55,9 @@ if [ ! -f "$src/wine/configure" ]; then
 fi
 
 # Keainie 的补丁（patches/wine/，LGPL-2.1-or-later），已经打过的跳过
-for p in "$(dirname "$0")"/../patches/wine/*.patch; do
+patches=("$(dirname "$0")"/../patches/wine/*.patch)
+[ -z "${KEAINIE_BASE:-}" ] || patches+=("$(dirname "$0")"/../base/wine-patches/*.patch)
+for p in "${patches[@]}"; do
     if patch -d "$src/wine" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then
         echo "已应用：$(basename "$p")"
     else
@@ -162,11 +165,12 @@ cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
 for addon in mono gecko; do
     if [ -d "$deps_from/share/wine/$addon" ]; then cp -cR "$deps_from/share/wine/$addon" "$prefix/share/wine/"; fi
 done
-# mingw 默认带 DWARF 调试段，去掉能省下一大半体积（只去调试信息，不动符号和代码）
+# 调试段和符号表都去掉：装进内存的每一节、每一张表一字不变（1579 个 dll 逐节比过），两种位数的 dll 又少三分之一
+# （底座那份 566 → 360 MB，压缩后 103 → 64 MB，2026-12-25）。要对崩溃地址就自己编一份留着符号的
 find "$prefix/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
-    -exec x86_64-w64-mingw32-strip --strip-debug {} +
+    -exec x86_64-w64-mingw32-strip --strip-all {} +
 find "$prefix/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
-    -exec i686-w64-mingw32-strip --strip-debug {} +
+    -exec i686-w64-mingw32-strip --strip-all {} +
 
 # 音视频解码：没编出 winegstreamer 就说明 GStreamer 没配上，宁可在这里停下
 test -f "$prefix/lib/wine/x86_64-unix/winegstreamer.so" || { echo "没有 winegstreamer.so"; exit 1; }

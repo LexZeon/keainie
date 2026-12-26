@@ -1,0 +1,4 @@
+/* 底座自己给用户看的话：英文。说明见 zh-Hans.lproj 那份 */
+
+"shell.open_again" = "It couldn't be opened. Open it from Keainie once, and this icon will work again.";
+"shell.program_gone" = "This program is no longer there. It may have been uninstalled. You can remove its icon from the Dock.";

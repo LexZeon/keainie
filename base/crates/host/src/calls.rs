@@ -215,6 +215,7 @@ mod objects;
 mod ownmenu;
 mod paint;
 mod params;
+mod parting;
 mod pipe;
 mod system;
 mod timer;
@@ -293,6 +294,8 @@ fn rect_from(b: &[u8]) -> Option<base_nt::metrics::Rect> {
 /// 一次结束会话（ADR 0279，[`Calls::end_session`]）
 #[derive(Default)]
 struct EndSession {
+    /// 现在是哪一步（起的时刻）：作罢了的上一步后来才做、才做完，不能当成这一步的
+    step: u64,
     /// 这一步在等哪些线程答
     round: base_nt::session::Round,
     /// 强制：照样问，不管答什么都结束；线程里一个窗口不答应也接着问下一个
@@ -300,6 +303,9 @@ struct EndSession {
     /// 每条线程问过 WM_QUERYENDSESSION 的窗口（WM_ENDSESSION 发给它们）
     asked: std::collections::HashMap<u64, Vec<u32>>,
 }
+
+/// 窗口收起来多久以内，算可能还在收尾，和真 Windows 给在存盘的一样久
+const JUST_OUT: std::time::Duration = std::time::Duration::from_nanos(base_nt::session::SAVING_WITHIN * 100);
 
 /// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
 /// （`EndSession/stay_force`）是 0
@@ -437,6 +443,11 @@ pub struct Calls<H: Host, P> {
     session_changed: std::sync::Condvar,
     /// 只关这个程序的结束会话上次被程序拒绝的时刻（[`counter`]）：这之后 [`FORCE_AFTER_REFUSAL`] 以内再要退出就强制（ADR 0279 后来）
     quit_refused: std::sync::Mutex<Option<u64>>,
+    /// 环境要停、请这个进程走（[`Calls::leave`]），现在怎么样：[`base_nt::session::Leaving`]
+    parting: std::sync::Mutex<parting::Parting>,
+    parting_changed: std::sync::Condvar,
+    /// 用户最后一次在这个程序里按键、点鼠标（[`counter`]，[`crate::mac_input::MacInput::is_a_new_press`]）
+    touched: AtomicU64,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
     /// 送出去的原始输入（WM_INPUT 的句柄 → 整条，[`calls::raw`]）
@@ -729,6 +740,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             app_id: std::sync::Mutex::new(Vec::new()),
             session_changed: std::sync::Condvar::new(),
             quit_refused: std::sync::Mutex::new(None),
+            parting: std::sync::Mutex::default(),
+            parting_changed: std::sync::Condvar::new(),
+            touched: AtomicU64::new(0),
         }
     }
 
@@ -2021,6 +2035,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     /// 句柄有哪几种权限只记着，拿它当起点找、建都不看（NtCreateDirectoryObject/handle_with_only_*）
     fn open_directory(&self, a: &Arguments) -> Status {
+        self.look_at_drives();
         self.open_named(a, Kind::Directory, a.get(1) as u32)
     }
     fn open_section(&self, a: &Arguments) -> Status {
@@ -2041,7 +2056,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
     fn open_symbolic_link(&self, a: &Arguments) -> Status {
+        self.look_at_drives();
         self.open_named(a, Kind::Link, a.get(1) as u32)
+    }
+    /// 盘符会变的环境（[`crate::files::Drives::give`]）：`\GLOBAL??` 里的照现在有的盘摆好再让程序看
+    fn look_at_drives(&self) {
+        if self.drives.are_given() {
+            self.names.set_drives(&self.drives.letters());
+        }
     }
     /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
     fn query_symbolic_link(&self, a: &Arguments) -> Status {
@@ -2067,6 +2089,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::ACCESS_VIOLATION;
         }
         let from = if restart { 0 } else { u32::from_le_bytes(context) as usize };
+        if from == 0 {
+            self.look_at_drives();
+        }
         let all = self.names.list(&directory);
         let Some(rest) = all.get(from..).filter(|rest| !rest.is_empty()) else { return Status::NO_MORE_ENTRIES };
         let batch = directory::fill(rest, single, buffer, length as usize);
@@ -3110,6 +3135,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         query().unwrap_or_else(|status| status)
     }
 
+    /// 打开文件的几个调用怎么拆名字：[`base_nt::dos::parse`]，它不知道有哪些盘。光一个盘符的，有这个盘是 C000000D（/drive_only），
+    /// 没有是 C0000034（Drives/nt_missing_bare）
+    fn target_named(&self, name: &Name) -> Result<base_nt::dos::Target, Status> {
+        base_nt::dos::parse(name).map_err(|status| match status {
+            Status::INVALID_PARAMETER if base_nt::dos::drive_alone(name).is_some_and(|d| !self.drives.has(d)) => {
+                Status::OBJECT_NAME_NOT_FOUND
+            }
+            status => status,
+        })
+    }
+
     /// 文档「NtOpenFile」的 6 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、选项（ADR 0158）。
     /// 选项里有 FILE_OPEN_REPARSE_POINT 的，路径最后是符号链接时开的是链接自己（[`crate::files::locate_itself`]）。
     /// 选项和 `NtCreateFile` 的一样（文档「NtOpenFile」），带 FILE_DELETE_ON_CLOSE 的关掉时也删。
@@ -3126,7 +3162,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let file::Create { open: how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
             let name = Name::read(&self.memory, a.get(2))?;
-            let file = match base_nt::dos::parse(&name)? {
+            let file = match self.target_named(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
                 base_nt::dos::Target::Socket => crate::files::open_socket()?,
                 base_nt::dos::Target::Network => crate::files::open_network(how)?,
@@ -3135,8 +3171,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::PipeRoot => crate::files::open_pipe_root(how)?,
                 base_nt::dos::Target::File(path) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-                    let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
-                    crate::files::open_existing(&found, how, false, delete_on_close)?
+                    let once = || {
+                        let found = crate::files::find_to_open(&self.drives, &path, how, itself)?;
+                        crate::files::open_existing(&found, how, false, delete_on_close)
+                    };
+                    crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?
                 }
             };
             let flags = HandleFlags::from_attributes(name.flags);
@@ -3167,7 +3206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
             let locate = if itself { crate::files::locate_itself } else { crate::files::locate };
             let name = Name::read(&self.memory, a.get(2))?;
-            let (file, information) = match base_nt::dos::parse(&name)? {
+            let (file, information) = match self.target_named(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
@@ -3175,25 +3214,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::PipeRoot => (crate::files::open_pipe_root(how.open)?, file::FILE_OPENED),
-                base_nt::dos::Target::File(path) => match locate(&self.drives, &path)? {
-                    Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
-                        (Action::Open { empty }, information) => {
-                            (crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?, information)
+                base_nt::dos::Target::File(path) => {
+                    // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
+                    // （两条线程同时「没有就建」，后到的那条要开到先到的建的）
+                    let mut unsettled = Status::OBJECT_NAME_NOT_FOUND;
+                    let once = || match locate(&self.drives, &path)? {
+                        Place::Found(found) => match file::decide(how.disposition, Some(found.folder))? {
+                            (Action::Open { empty }, information) => {
+                                let file = crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?;
+                                Ok(file.map(|file| (file, information)))
+                            }
+                            (Action::Make, _) => unreachable!("有的不会再建"),
+                        },
+                        Place::Missing { folder, name, read_only, dangling, direct } => {
+                            if dangling {
+                                file::dangling(how.open.want, how.disposition)?;
+                            }
+                            let (_, information) = file::decide(how.disposition, None)?;
+                            let (open, attributes) = (how.open, a.get(5) as u32);
+                            let folder = (folder.as_path(), direct);
+                            match crate::files::make(folder, &name, read_only, open, how.delete_on_close, attributes) {
+                                Err(Status::OBJECT_NAME_COLLISION) => {
+                                    unsettled = Status::OBJECT_NAME_COLLISION;
+                                    Ok(None)
+                                }
+                                made => made.map(|file| Some((file, information))),
+                            }
                         }
-                        (Action::Make, _) => unreachable!("有的不会再建"),
-                    },
-                    Place::Missing { folder, name, read_only, dangling } => {
-                        if dangling {
-                            file::dangling(how.open.want, how.disposition)?;
-                        }
-                        let (_, information) = file::decide(how.disposition, None)?;
-                        let attributes = a.get(5) as u32;
-                        (
-                            crate::files::make(&folder, &name, read_only, how.open, how.delete_on_close, attributes)?,
-                            information,
-                        )
-                    }
-                },
+                    };
+                    let done = crate::files::until_settled(once)?;
+                    done.ok_or(unsettled)?
+                }
             };
             let flags = HandleFlags::from_attributes(name.flags);
             let handle = self.handles.insert_with(
@@ -3275,7 +3326,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （文档「GetFileAttributesW」的 Symbolic link behavior；真 Windows Server 2025）
     fn attributes_by_name(&self, a: &Arguments, answer: impl Fn(&crate::files::Found) -> Vec<u8>) -> Status {
         let query = || {
-            let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
+            let found = match self.target_named(&Name::read(&self.memory, a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
                 // 管道、网络的两个设备答什么还没问过
@@ -4541,7 +4592,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let start = std::time::Instant::now();
         let until = (timeout != INFINITE).then(|| start + std::time::Duration::from_millis(u64::from(timeout)));
-        let look = base_nt::queue::Look::of_mask(mask);
+        let look = base_nt::queue::Look::of_mask(mask).and(count);
         let mut first = true;
         let answer = loop {
             let seen = wait::generation();
@@ -4671,6 +4722,230 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 请它走以前要先问（[`Calls::leave`]）：有看得见的顶层窗口，或者已经在问了、正在退：好些程序先藏了窗口、关了窗口再存盘。
+    /// 都没有的不许挡（文档「Application Shutdown Changes in Windows Vista」表 1），等有窗口的都走了再收
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn asks_before_leaving(&self) -> bool {
+        let going = |parting: &parting::Parting| parting.busy() || parting.quitting > 0;
+        going(&self.parting()) || self.windows.any_seen()
+    }
+
+    fn parting(&self) -> std::sync::MutexGuard<'_, parting::Parting> {
+        self.parting.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 环境要停了（ADR 0320）：照注销问一遍（在自己的线程上）。都答应了不马上走，等叫停的人说大家都答应了（[`Calls::go_ahead`]）。
+    /// 答这个叫停的是几号，它的连接断开时交回来（[`Calls::call_off`]）：叫停的都走了就是作罢，照文档「WM_QUERYENDSESSION」给问过的发
+    /// WM_ENDSESSION(FALSE)，以后再停从头问。不走的记下为什么（[`Calls::leaving`]）。
+    /// `hard` 是叫停的人已经定了要停：没响应的、不答应的都照真 Windows 强制关机那样接着往下走（同一篇的表 2），不等别人。
+    ///
+    /// `last` 是停环境的最后一步，收没有看得见的窗口的，不用等谁：两条消息照发，答不走的不算，处理完就走。那篇文档的表 1 关机时最多
+    /// 给它 5 秒，这里不是关机，是用户在 App 里点了停、卸：丢了文件比多问一句坏得多，所以到了 5 秒不拦腰结束，照实说它怎么样，
+    /// 由叫停的人定。一个顶层窗口也没有、又没有在收尾的（[`Calls::finishing`]），已经照 `hard` 问过又到了点的，马上结束
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64
+    where
+        Self: Send + Sync + 'static,
+    {
+        let nothing_to_do =
+            || self.windows.top_level_threads().is_empty() && self.finishing(std::time::Instant::now(), None).is_none();
+        let mut parting = self.parting();
+        if last && if parting.busy() { hard && parting.hard() } else { nothing_to_do() } {
+            drop(parting);
+            self.this.exit(END_SESSION_EXIT);
+        }
+        let (caller, round) = parting.join(hard, last);
+        if let Some(round) = round {
+            let calls = Arc::clone(&self);
+            if std::thread::Builder::new().name("keainie-leaving".into()).spawn(move || calls.part(round)).is_err() {
+                parting.over(round, base_nt::session::Leaving::Silent);
+            }
+        }
+        drop(parting);
+        self.parting_changed.notify_all();
+        caller
+    }
+
+    /// [`Calls::leave`] 的那条线程，办第 `round` 回。走了就不回来；叫停的都走了（[`parting::Parting::is`]）就收手
+    fn part(&self, round: u64) {
+        use base_nt::session::{Leaving, Reason, HUNG_AFTER};
+        use std::cell::Cell;
+        use std::time::{Duration, Instant};
+        const HUNG: Duration = Duration::from_nanos(HUNG_AFTER * 100);
+        let flags = Reason::LogOut.flags();
+        let began = Instant::now();
+        let gone = || !self.parting().is(round);
+        let hard = || self.parting().hard();
+        // 等着的时候又开出来一扇窗口；是对话框，问过了
+        let (mut opened, mut asked_boxes) = (false, false);
+        loop {
+            // 用户自己点了「退出」的，等那一趟完，不再问一遍：走了就不回来了，没走成的才轮到这边
+            let mut parting = self.parting();
+            while parting.quitting > 0 && parting.is(round) {
+                parting = self.parting_changed.wait(parting).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            if !parting.is(round) {
+                return;
+            }
+            drop(parting);
+            // 没有看得见的窗口的，弹出框来就和有窗口的一样：一直等，用户点了取消就不走。没有框、5 秒还没做完的，取着消息也算不理人
+            let unseen = !self.windows.any_seen();
+            let (boxed, alone_since) = (Cell::new(false), Cell::new(Instant::now()));
+            let look = |hung: bool| {
+                if unseen && self.windows.any_seen() {
+                    boxed.set(true);
+                    alone_since.set(Instant::now());
+                }
+                let late = unseen && alone_since.get().elapsed() >= HUNG;
+                self.parting().say(round, if hung || late { Leaving::Silent } else { Leaving::Asking });
+            };
+            let no_matter = || hard() || unseen && !boxed.get();
+            // 等着的时候才开出来的可能是「正在保存」，没响应也不当它答应：等它来答，带着秒数的到点为止
+            let hung_agrees = || hard() && !opened;
+            let Some((mut why, threads)) = self.ask_everyone(Reason::LogOut, hung_agrees, no_matter, gone, look) else {
+                // 刚好这时候点了「退出」，或者上一回的还没收完
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            };
+            let agreed = counter();
+            if why == Leaving::Agreed && !self.told_to_go(round) {
+                why = Leaving::NotAsked;
+            }
+            // 答应以后等别的程序的时候，用户又在这里按过键、点过：可能又有没存的，重新问
+            let mut again = why == Leaving::Agreed && !hard() && self.touched.load(Ordering::Acquire) > agreed;
+            if why == Leaving::Agreed && !again {
+                // 在存盘的不拦腰结束：久了还不取消息，告诉叫停的人它不理人，由他定
+                look(false);
+                self.tell_everyone(&threads, true, flags, u64::MAX, gone, look);
+                let last = self.finishing(began, None);
+                let main = |w: &base_nt::window::Seen, open: Duration| {
+                    !asked_boxes && if w.dialog { open >= HUNG } else { self.takes_messages(w.thread, open) }
+                };
+                let wait = last.is_some() || asked_boxes;
+                match wait.then(|| self.finish_up(began, last, gone, main, look)).flatten() {
+                    None => {
+                        let parting = self.parting();
+                        if parting.is(round) {
+                            drop(parting);
+                            self.clipboard_leave();
+                            self.this.exit(END_SESSION_EXIT);
+                        }
+                        return;
+                    }
+                    Some(w) if !w.dialog => (again, opened) = (true, true),
+                    // 它还开着，可能有没存的，由叫停的人定。带着秒数的问过它再等，到点为止
+                    Some(_) => (why, asked_boxes) = (Leaving::Refused, true),
+                }
+            } else {
+                self.tell_everyone(&threads, false, flags, HUNG_AFTER, || false, |_| {});
+            }
+            let mut parting = self.parting();
+            // 刚定了不走，带着秒数的来了：照它的再来一遍
+            if !again && !parting.hard() {
+                return parting.over(round, why);
+            }
+            parting.say(round, Leaving::Asking);
+        }
+    }
+
+    /// 窗口都关了、藏了，还在收尾的线程，多半在存盘：好些程序点了关闭先收起窗口，在 WM_CLOSE 里、离开消息循环以后才存。从外面看和
+    /// 留在后台的一样是没有窗口，分得开的是它收起了最后一扇看得见的窗口、又没睡着等消息。它自己没了的，看主线程
+    /// （[`base_nt::window::Windows::thread_gone`]）。还有藏着的窗口的问过它：没来拿问话的是在忙；答了的，刚收起不久才接着看，
+    /// 从 `began` 往前 [`JUST_OUT`] 以内，或者以后，早就进了托盘的答应了就走。
+    /// 还有看得见的窗口时没有这一样：开着窗口的程序里，主线程开过启动画面、别的线程弹过框，现在睡着等别的，太平常了。
+    /// 看不出来的：它还在取消息、由别的线程存盘的，和留在后台的一个样
+    ///
+    /// 答哪一条、问没问过它。`known` 是上回答的：那时一扇也没有的，后来建了一扇还没显示（框、主窗口都是先建好再显示），也没问过它
+    fn finishing(&self, began: std::time::Instant, known: Option<(u64, bool)>) -> Option<(u64, bool)> {
+        let out = self.windows.out_of_sight()?;
+        base_nt::thread::Thread::by_id(out.thread)?;
+        let asked = known.filter(|known| known.0 == out.thread).map_or(out.hidden, |known| known.1);
+        let just_out = began.saturating_duration_since(out.since) < JUST_OUT;
+        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let busy = match queues.get(&out.thread) {
+            Some(queue) if asked && !just_out => queue.left_unasked(),
+            Some(queue) => !queue.only_waits(),
+            None => true,
+        };
+        busy.then_some((out.thread, asked))
+    }
+
+    /// 等 [`Calls::finishing`]（`last` 是头一回答的）和又开出来的窗口都完了，或者 `enough` 了，答 None。等的时候又开出来的，`main` 说是
+    /// 主窗口（登录完开出来的，给它的是开了多久）就答出来，要先问它；不是的（「正在保存」）接着等。对话框外面分不出是问「存不存」
+    /// 还是主窗口，先等用户答。5 秒还没做完的由 `look` 说一声
+    fn finish_up(
+        &self,
+        began: std::time::Instant,
+        mut last: Option<(u64, bool)>,
+        enough: impl Fn() -> bool,
+        main: impl Fn(&base_nt::window::Seen, std::time::Duration) -> bool,
+        look: impl Fn(bool),
+    ) -> Option<base_nt::window::Seen> {
+        use std::time::{Duration, Instant};
+        let mut since = Instant::now();
+        let mut shown = std::collections::HashMap::new();
+        while !enough() {
+            let (now, seen) = (self.finishing(began, last), self.windows.seen());
+            if now.is_none() && seen.is_empty() {
+                break;
+            }
+            shown = seen.iter().map(|w| (w.hwnd, *shown.get(&w.hwnd).unwrap_or(&Instant::now()))).collect();
+            if let Some(w) = seen.iter().find(|w| main(w, shown[&w.hwnd].elapsed())) {
+                return Some(*w);
+            }
+            if !seen.is_empty() && seen.iter().all(|w| w.dialog) {
+                since = Instant::now();
+            }
+            last = now.or(last);
+            look(since.elapsed() >= Duration::from_nanos(base_nt::session::HUNG_AFTER * 100));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
+
+    /// 线程 `thread` 睡着只等消息（[`base_nt::queue::Queue::only_waits`]）
+    fn only_waits(&self, thread: u64) -> bool {
+        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        queues.get(&thread).is_some_and(base_nt::queue::Queue::only_waits)
+    }
+
+    /// 线程 `thread` 在取消息：睡着等着，或者近 1 秒取过。窗口才看见 `open` 这么久，以前取的是别的窗口的，不算
+    fn takes_messages(&self, thread: u64, open: std::time::Duration) -> bool {
+        let within = open.min(std::time::Duration::from_secs(1)).as_nanos() as u64 / 100;
+        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        queues.get(&thread).is_some_and(|queue| queue.quiet(counter()) < within)
+    }
+
+    /// 都答应了，等叫停的人说走。答走不走
+    fn told_to_go(&self, round: u64) -> bool {
+        let mut parting = self.parting();
+        parting.say(round, base_nt::session::Leaving::Agreed);
+        while parting.is(round) && !parting.goes() {
+            parting = self.parting_changed.wait(parting).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        parting.is(round)
+    }
+
+    /// 大家都答应了，走吧
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn go_ahead(&self, caller: u64) {
+        self.parting().go(caller);
+        self.parting_changed.notify_all();
+    }
+
+    /// 一个叫停的走了：拿到了答复，别的程序不走，或者他自己没了
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn call_off(&self, caller: u64) {
+        self.parting().leave(caller);
+        self.parting_changed.notify_all();
+    }
+
+    /// 请它走以后怎么样了
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn leaving(&self) -> base_nt::session::Leaving {
+        self.parting().how()
+    }
+
     /// Mac 窗口里的一次输入（ADR 0272，在输入线程上，[`crate::mac_input`]）：和程序的 SendInput 走同一条路。
     /// 鼠标键先把光标挪到按下的那一点（AppKit 的按键事件自己带着位置，前面不一定有挪的事件）
     pub fn mac_input(self: &Arc<Self>, input: crate::mac_input::MacInput)
@@ -4678,6 +4953,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Self: Send + Sync + 'static,
     {
         use crate::mac_input::MacInput;
+        if input.is_a_new_press(&self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys) {
+            self.touched.store(counter(), Ordering::Release);
+        }
         match input {
             MacInput::Key { code, up } => {
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
@@ -4728,6 +5006,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let calls = Arc::clone(self);
                 let _ = std::thread::Builder::new().name("keainie-endsession".into()).spawn(move || {
                     use base_nt::session::Reason;
+                    calls.parting().quitting += 1;
                     match calls.end_session(reason) {
                         Some(true) => {
                             // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
@@ -4740,8 +5019,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         }
                         // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
                         Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
-                        _ => {}
+                        // 停环境正问着它（[`Calls::leave`]）：答应了就走，不等别的程序
+                        None => calls.parting().quits(),
+                        Some(false) => {}
                     }
+                    calls.parting().quitting -= 1;
+                    calls.parting_changed.notify_all();
                 });
             }
         }
@@ -4753,77 +5036,145 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 等它们处理完。没响应的不等，当它答应。只关这个程序的、程序刚拒绝过（[`FORCE_AFTER_REFUSAL`] 以内）就强制：
     /// 照样问完，不管答什么都结束。答结束不结束；已经在结束的答 None
     pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
-        use base_nt::session::Outcome;
-        let flags = reason.flags();
-        let quit = reason == base_nt::session::Reason::Quit;
-        let force = quit
-            && self
-                .quit_refused
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
+        use base_nt::session::{Leaving, Reason, HUNG_AFTER, SAVING_WITHIN};
+        let refused = || self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let quit = reason == Reason::Quit;
+        let force = quit && refused().is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
+        let began = std::time::Instant::now();
+        let (why, threads) = self.ask_everyone(reason, || true, || force, || false, |_| {})?;
+        let agreed = why == Leaving::Agreed;
+        // 窗口藏着的也给这么久，道理同 [`Calls::leave`]
+        let patience = if agreed { SAVING_WITHIN } else { HUNG_AFTER };
+        self.tell_everyone(&threads, agreed, reason.flags(), patience, || false, |_| {});
+        if quit {
+            *refused() = (!agreed).then(counter);
+        } else if agreed {
+            // 注销时窗口关了、藏了还在存盘的也给这么久。只关这个程序的由叫的人等
+            let until = std::time::Instant::now() + std::time::Duration::from_nanos(SAVING_WITHIN * 100);
+            if let last @ Some(_) = self.finishing(began, None) {
+                let main = |w: &base_nt::window::Seen, _| !w.dialog && self.only_waits(w.thread);
+                self.finish_up(began, last, || std::time::Instant::now() >= until, main, |_| {});
+            }
+        }
+        Some(agreed)
+    }
+
+    /// 结束会话的头一步，一条条线程问。`hung_agrees`：没响应的当它答应；不然它就是不走的那个，也不往下问。`force`：不答应的也算答应
+    /// （一开始看一回，有不答应的再看一回）。两样都用到时才问：问到一半可能变（[`Calls::part`]）。`gone`、`hung` 见 [`Calls::session_round`]。
+    /// 答怎么样（Agreed、Refused、Silent）、问过还有响应的线程，接着一定要 [`Calls::tell_everyone`]；已经在问了的答 None
+    fn ask_everyone(
+        &self,
+        reason: base_nt::session::Reason,
+        hung_agrees: impl Fn() -> bool,
+        force: impl Fn() -> bool,
+        gone: impl Fn() -> bool + Copy,
+        hung: impl Fn(bool) + Copy,
+    ) -> Option<(base_nt::session::Leaving, Vec<u64>)> {
+        use base_nt::session::{Leaving, Outcome, HUNG_AFTER};
+        let (flags, forced) = (reason.flags(), force());
         {
             let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if session.is_some() {
                 return None;
             }
-            *session = Some(EndSession { force, ..EndSession::default() });
+            *session = Some(EndSession { force: forced, ..EndSession::default() });
         }
         let mut asked = Vec::new();
-        let mut agreed = true;
+        let mut why = Leaving::Agreed;
         for thread in self.windows.top_level_threads() {
-            match self.session_round(&[thread], None, flags) {
-                Outcome::Agreed { hung } => {
-                    if hung.is_empty() {
-                        asked.push(thread);
-                    }
+            if gone() {
+                break;
+            }
+            match self.session_round(&[thread], None, flags, HUNG_AFTER, gone, hung) {
+                Outcome::Agreed { hung } if hung.is_empty() => asked.push(thread),
+                Outcome::Agreed { .. } if hung_agrees() => {}
+                Outcome::Agreed { .. } => {
+                    why = Leaving::Silent;
+                    break;
                 }
                 Outcome::Refused => {
                     asked.push(thread);
-                    if !force {
-                        agreed = false;
+                    if !force() {
+                        why = Leaving::Refused;
                         break;
                     }
                 }
             }
         }
-        let _ = self.session_round(&asked, Some(agreed), flags);
-        *self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        if quit {
-            *self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (!agreed).then(counter);
-        }
-        Some(agreed)
+        Some((why, asked))
     }
 
-    /// 给 `threads` 每条放一件结束会话的事，等到都答了、或者没答的都没响应了（[`base_nt::session::Round::outcome`]）。
-    /// 多久没响应从放事的那一刻算起：在 GetMessage 里等的线程马上醒来答，不会被当成没响应
-    fn session_round(&self, threads: &[u64], ending: Option<bool>, flags: u32) -> base_nt::session::Outcome {
+    /// 第二步：告诉问过的线程结束不结束，等它们处理完，最多等到一直不取消息 `patience` 这么久。`gone`、`hung` 见 [`Calls::session_round`]
+    fn tell_everyone(
+        &self,
+        threads: &[u64],
+        ending: bool,
+        flags: u32,
+        patience: u64,
+        gone: impl Fn() -> bool,
+        hung: impl Fn(bool),
+    ) {
+        let _ = self.session_round(threads, Some(ending), flags, patience, gone, hung);
+        // 没响应的后来醒了，不再拿这一回的事来做
+        self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values_mut().for_each(|queue| {
+            queue.unask();
+        });
+        *self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// 给 `threads` 每条放一件结束会话的事，等到都答了、或者没答的都 `patience` 没响应了（[`base_nt::session::Round::outcome`]）。
+    /// 多久没响应从放事的那一刻算起：在 GetMessage 里等的线程马上醒来答，不会被当成没响应。等的时候隔一会儿说一声有没有 5 秒没响应的
+    /// （`hung`）。叫停的走了（`gone`）就收手，还没来拿的不用做了
+    fn session_round(
+        &self,
+        threads: &[u64],
+        ending: Option<bool>,
+        flags: u32,
+        patience: u64,
+        gone: impl Fn() -> bool,
+        hung: impl Fn(bool),
+    ) -> base_nt::session::Outcome {
         let start = counter();
         if let Some(session) = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
-            session.round = base_nt::session::Round::new(threads.iter().copied());
+            (session.step, session.round) = (start, base_nt::session::Round::new(threads.iter().copied()));
         }
         for &thread in threads {
-            self.push_event(thread, base_nt::queue::Event::EndSession { ending, flags });
+            self.push_event(thread, base_nt::queue::Event::EndSession { step: start, ending, flags });
         }
+        let mut unasked = std::collections::HashSet::<u64>::new();
         loop {
             let waiting: Vec<u64> =
                 match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
                     Some(session) => session.round.waiting().collect(),
                     None => return base_nt::session::Outcome::Refused,
                 };
-            // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿
-            let seen: std::collections::HashMap<u64, u64> = {
+            // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿。
+            // 没有队列的是线程已经没了（建过窗口的都有，线程走的时候才收）：没有什么可等的，算它答完了
+            let seen: std::collections::HashMap<u64, Option<u64>> = {
                 let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let seen = |q: &base_nt::queue::Queue| if q.asks_user() { u64::MAX } else { q.seen() };
-                waiting.iter().map(|&t| (t, queues.get(&t).map_or(0, seen))).collect()
+                waiting.iter().map(|&t| (t, queues.get(&t).map(seen))).collect()
             };
+            // 叫停的走了：说了结束的不等了；还没来拿问话的撤掉，拿走了的等它答完（可能正弹着框），好告诉它不结束了
+            if gone() {
+                if ending == Some(true) {
+                    return base_nt::session::Outcome::Agreed { hung: waiting };
+                }
+                let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                unasked.extend(waiting.iter().filter(|t| queues.get_mut(t).is_some_and(base_nt::queue::Queue::unask)));
+            }
             let now = counter();
-            let session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(round) = session.as_ref().map(|s| &s.round) else { return base_nt::session::Outcome::Refused };
-            let quiet = |t: u64| now.saturating_sub(seen.get(&t).copied().unwrap_or(0).max(start));
-            if let Some(outcome) = round.outcome(quiet) {
+            let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(round) = session.as_mut().map(|s| &mut s.round) else { return base_nt::session::Outcome::Refused };
+            seen.iter().filter(|(_, seen)| seen.is_none()).for_each(|(&thread, _)| round.answer(thread, true));
+            let quiet = |t: u64| match seen.get(&t).copied().flatten() {
+                _ if unasked.contains(&t) => u64::MAX,
+                at => now.saturating_sub(at.unwrap_or(0).max(start)),
+            };
+            if let Some(outcome) = round.outcome(quiet, patience) {
                 return outcome;
             }
+            hung(round.waiting().any(|thread| quiet(thread) >= base_nt::session::HUNG_AFTER));
             let _ = self
                 .session_changed
                 .wait_timeout(session, std::time::Duration::from_millis(100))
@@ -4847,16 +5198,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在这条线程上做结束会话的一步（[`Calls::end_session`]）：`ending` 是 None 时照 Z 序问这条线程的顶层窗口（看不见的也问）
     /// WM_QUERYENDSESSION，一个答 0 就不往下问；是 Some 时照同样的次序给问过的窗口发 WM_ENDSESSION（不答应的那个也发），
     /// 只关这个程序的再发 WM_CLOSE。次序照真 Windows 2022、2025 的 `EndSession/*`（`tools/nt-answers/endsession/`）。
-    /// 这一轮不等这条线程了（过时的事）就不做
-    fn end_session_here(&self, ending: Option<bool>, flags: u32) {
+    /// 已经不是第 `step` 步了、不等这条线程了（过时的事）就不做
+    fn end_session_here(&self, step: u64, ending: Option<bool>, flags: u32) {
         use base_nt::session::{WM_ENDSESSION, WM_QUERYENDSESSION};
         let me = Self::thread_id();
-        let (before, force) = match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-            Some(session) if session.round.waits_for(me) => {
+        let session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (before, force) = match session.as_ref() {
+            Some(session) if session.step == step && session.round.waits_for(me) => {
                 (session.asked.get(&me).cloned().unwrap_or_default(), session.force)
             }
             _ => return,
         };
+        drop(session);
         let (answer, asked) = match ending {
             None => {
                 let mut asked = Vec::new();
@@ -4886,12 +5239,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 (true, None)
             }
         };
-        if let Some(session) = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(session) = session.as_mut().filter(|session| session.step == step) {
             if let Some(asked) = asked {
                 session.asked.insert(me, asked);
             }
             session.round.answer(me, answer);
         }
+        drop(session);
         self.session_changed.notify_all();
     }
 
@@ -8274,7 +8629,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE, false);
                 }
                 Some(Event::Deactivate { to }) => self.lose_foreground(to),
-                Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
+                Some(Event::EndSession { step, ending, flags }) => self.end_session_here(step, ending, flags),
                 Some(Event::Sent(letter)) => self.handle(letter, filter.is_none_or(|filter| filter.leaves_front())),
                 Some(Event::Replied { callback, hwnd, message, data, result }) => {
                     Self::send_answered(callback, hwnd, message, data, result);
@@ -8850,8 +9205,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             returned_at: a.get(4),
         };
         if call.class == OBJECT_NAME_INFORMATION {
-            if let Some(name) = self.file_object_name(call.handle) {
-                return self.object_name(call, &name);
+            match self.file_object_name(call.handle) {
+                Some(Ok(name)) => return self.object_name(call, &name),
+                Some(Err(status)) => return status,
+                None => {}
             }
         }
         base_nt::object::query(&self.handles, &self.memory, call)
@@ -8860,13 +9217,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 盘上的文件、文件夹的对象名：`\??\Z:\…`。真 Windows 答的是 `\Device\HarddiskVolume…` 那样的设备路径，
     /// 这里照借来的 kernelbase（Wine）的约定答：它的 GetFinalPathNameByHandleW 只认 `\??\` 开头的，
     /// 程序看到的 GetFinalPathNameByHandleW 才和真 Windows 一样（`\\?\Z:\…`；Python 启动时就问自己在哪）。
-    /// 直接问 NtQueryObject 的程序看到的写法和真 Windows 不一样，这一点记在手册里
-    fn file_object_name(&self, handle: base_nt::handles::Handle) -> Option<String> {
+    /// 直接问 NtQueryObject 的程序看到的写法和真 Windows 不一样，这一点记在手册里。
+    /// 不在哪个盘上的（Mac 那边开好交进来的日志文件）答 C000003A：文档「GetFinalPathNameByHandleW」说没有盘符的卷上的文件
+    /// 是 ERROR_PATH_NOT_FOUND。不是盘上的东西是 None
+    fn file_object_name(&self, handle: base_nt::handles::Handle) -> Option<Result<String, Status>> {
         let Ok(base_nt::handles::Opened { object: Object::File(file), .. }) = self.handles.get(handle) else {
             return None;
         };
         let mac = file.storage().mac_path().ok()?;
-        self.drives.windows_path(&mac).map(|path| format!("\\??\\{path}"))
+        let name = self.drives.windows_path(&mac).map(|path| format!("\\??\\{path}"));
+        Some(name.ok_or(Status::OBJECT_PATH_NOT_FOUND))
     }
 
     /// 写 OBJECT_NAME_INFORMATION（文档「OBJECT_NAME_INFORMATION」：一个 UNICODE_STRING，名字接在后面、以 0 结尾）。
@@ -8943,8 +9303,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let target = file.storage().symlink_target()?;
         let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
         let whole = if target.is_absolute() {
-            // Z: 是 Mac 的根，总换得出来
-            let Some(path) = self.drives.windows_path(&target) else { return Some(Status::NOT_IMPLEMENTED) };
+            // 指着没有盘符的地方：不说是哪儿（ADR 0320）。真 Windows 没有这样的，自己定的
+            let Some(path) = self.drives.windows_path(&target) else { return Some(Status::ACCESS_DENIED) };
             control::symlink_data(&wide(&format!(r"\??\{path}")), &wide(&path), false)
         } else {
             let path = wide(&target.to_string_lossy().replace('/', r"\"));
@@ -9903,12 +10263,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         status
     }
 
-    /// 第 9、18 类里的名字：盘上的文件是不带盘符的路径，命名管道的两头是管道的名字（Pipe/name_server、name_client、all）
+    /// 第 9、18 类里的名字：盘上的文件是不带盘符的路径，命名管道的两头是管道的名字（Pipe/name_server、name_client、all）。
+    /// 不在哪个盘上的（见 [`Calls::file_object_name`]）只说文件名，不说在 Mac 的哪里
     fn file_name(&self, file: &crate::files::MacFile) -> Result<String, Status> {
         if let Some(end) = file.pipe() {
             return Ok(String::from_utf16_lossy(&end.name()));
         }
-        self.drives.windows_name(&file.mac_path()?).ok_or(Status::NOT_IMPLEMENTED)
+        let mac = file.mac_path()?;
+        let last = || mac.file_name().map(|name| format!("\\{}", name.to_string_lossy()));
+        self.drives.windows_name(&mac).or_else(last).ok_or(Status::NOT_IMPLEMENTED)
     }
 
     /// 查名字（第 9 类，ADR 0254）：经哪个名字开的答哪个（几个名字的见 [`crate::files::MacFile::mac_path`]），不带盘符
@@ -9961,7 +10324,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 改名、建链接的目标在哪（ADR 0241、0254）：只有一段、不带反斜杠的在 `opened` 现在所在的文件夹里（/rename_simple_name）；
     /// 别的照打开文件的规矩找（从一个打开的文件夹算起的还没做），只能是盘上的文件。
-    /// 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）。
+    /// 目标正在删的也找给 [`crate::files::rename`]、[`crate::files::link`]：是同一个文件的另一个名字时不碍事，别的在那边拦。
     /// 只有一段的，经 `opened` 开的名字已经没了、文件还有别的名字：没有文件夹可放，C000000D（真 Windows Server 2025）
     fn target_of(
         &self,
@@ -9971,20 +10334,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
             let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
             let mac = opened.storage();
-            if mac.own_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
+            if mac.some_name().is_none() && crate::files::any_name(mac.raw()).is_some() {
                 return Err(Status::INVALID_PARAMETER);
             }
-            return crate::files::beside(opened, &name);
+            return crate::files::beside(&self.drives, opened, &name);
         }
         let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
         let path = match base_nt::dos::parse(&name)? {
             base_nt::dos::Target::File(path) => path,
             _ => return Err(Status::ACCESS_DENIED),
         };
-        match crate::files::locate_itself(&self.drives, &path) {
-            Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
-            other => other,
-        }
+        crate::files::locate_target(&self.drives, &path)
     }
 
     /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]，从一个打开的文件夹算起的还没做），
@@ -9999,7 +10359,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let find = || {
             if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
                 let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
-                return Ok((crate::files::beside(&opened, &name)?, to.name.clone()));
+                return Ok((crate::files::beside(&self.drives, &opened, &name)?, to.name.clone()));
             }
             let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
             let path = match base_nt::dos::parse(&name)? {
@@ -10007,11 +10367,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 _ => return Err(Status::ACCESS_DENIED),
             };
             let last = path.parts.last().cloned().unwrap_or_default();
-            // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
-            match crate::files::locate_itself(&self.drives, &path) {
-                Err(status) if status == Status::DELETE_PENDING && !how.replace => Err(Status::OBJECT_NAME_COLLISION),
-                other => other.map(|place| (place, last)),
-            }
+            crate::files::locate_target(&self.drives, &path).map(|place| (place, last))
         };
         let done = match find() {
             Err(status) if status != Status::DELETE_PENDING && status != Status::OBJECT_NAME_COLLISION => {

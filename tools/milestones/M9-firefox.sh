@@ -10,10 +10,10 @@
 #   https://releases.mozilla.org/pub/firefox/releases/162.0.2/win64/en-US/ 下，
 #   sha256 5c5920bc40f1bc130adfefa1a97ccf39153f9fac7ebcacbb40788f605a7d7b93（往上两层的 SHA256SUMS 里也写着）。不进仓库。
 #
-# 运行时要带 base/wine-patches 的 0008（ntdll.dll）、0009（kernelbase.dll）、0010（dwrite.so）：缺头一个子进程一开头就崩，
-# 缺第二个键盘鼠标不理、关不掉，缺第三个偶尔崩。同意以后的还要 0011（kernelbase、userenv、advapi32）、0012（dwmapi）：
+# 运行时要带 patches/wine 的 0020（ntdll.dll）、0017（dwrite.so）和 base/wine-patches 的 0009（kernelbase.dll）：缺 0020 子进程一开头就崩，
+# 缺 0009 键盘鼠标不理、关不掉，缺 0017 偶尔崩。同意以后的还要 base/wine-patches 的 0011（kernelbase、userenv、advapi32）、0012（dwmapi）：
 # 缺前一个放带声音的 mp4 时整个崩掉，缺后一个菜单四周是黑的；0013（dbghelp）：崩溃报告里的转储不是空的；
-# 0014（ntdll）：缺它偶尔卡死。放 H.264 要、带声音的 mp4 要把 base/media/build.sh 编的几个文件也放进运行时。
+# patches/wine/0018（ntdll）：缺它偶尔卡死。放 H.264 要、带声音的 mp4 要把 base/media/build.sh 编的几个文件也放进运行时。
 #
 # 条款页上的「Continue」就是同意 Mozilla 的使用条款和隐私声明，要人自己点头。平常这里不点，不按会替它按下去的回车、空格，
 # 也不拿企业策略绕过去。带上 FIREFOX_TERMS=agreed，就是跑脚本的人自己说：我同意 Firefox 的使用条款和隐私声明。

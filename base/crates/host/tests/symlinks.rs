@@ -1148,3 +1148,607 @@ fn a_folder_made_again_is_another_one() {
         assert_eq!(drive.is("moved"), if class == 10 && !removed { "文件夹" } else { "没有" });
     }
 }
+
+impl Drive {
+    /// 一个空文件夹当盘 `D:`
+    fn on(root: PathBuf) -> Drive {
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let calls = calls();
+        calls.drives.set(b'D', root.clone());
+        Drive { calls, root }
+    }
+
+    /// 同 [`Drive::on`]，在临时文件夹里；放好写着 old 的 `first`，`more` 是它别的名字
+    fn with(tag: &str, first: &str, more: &[&str]) -> Drive {
+        let drive = Drive::on(std::env::temp_dir().join(format!("keainie-names-{tag}-{}", std::process::id())));
+        std::fs::write(drive.root.join(first), "old").unwrap();
+        for name in more {
+            drive.also(first, name);
+        }
+        drive
+    }
+
+    /// 在外面（别的程序、Mac 上）给 `from` 加一个名字
+    fn also(&self, from: &str, to: &str) {
+        std::fs::hard_link(self.root.join(from), self.root.join(to)).unwrap();
+        // Mac 从此当这个文件叫 `to`（F_GETPATH 答最近查过的名字）
+        assert!(self.root.join(to).symlink_metadata().is_ok());
+    }
+
+    /// 在外面改名、删
+    fn mv(&self, from: &str, to: &str) {
+        std::fs::rename(self.root.join(from), self.root.join(to)).unwrap();
+    }
+    fn rm(&self, name: &str) {
+        std::fs::remove_file(self.root.join(name)).unwrap();
+    }
+
+    /// 文件夹里都叫什么，照写的样子
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(&self.root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        // Mac 自己在 FAT32、exFAT 上放的
+        names.retain(|name| !name.starts_with("._") && name != ".fseventsd");
+        names.sort();
+        names
+    }
+
+    /// 第 9 类：叫什么
+    fn name_of(&self, handle: u64) -> String {
+        let bytes = self.query(handle, 9, 256);
+        let text = bytes[4..4 + word(&bytes, 0) as usize].chunks(2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        String::from_utf16_lossy(&text.collect::<Vec<_>>())
+    }
+
+    /// 第 5 类：几个链接、待删没有
+    fn links(&self, handle: u64) -> (u32, bool) {
+        let standard = self.query(handle, 5, 24);
+        (word(&standard, 16), standard[20] != 0)
+    }
+
+    fn delete(&self, handle: u64) -> u32 {
+        self.set(handle, 13, &[1])
+    }
+
+    /// 写在开头（要 [`READ_WRITE`]）
+    fn write(&self, handle: u64, text: &str) {
+        let (mut io, at) = ([0u64; 2], 0u64);
+        let to =
+            [handle, 0, 0, 0, io.as_mut_ptr() as u64, text.as_ptr() as u64, text.len() as u64, &raw const at as u64];
+        assert_eq!(self.call("NtWriteFile", &to), 0);
+    }
+}
+
+const DELETED: u32 = 0xC000_0123;
+
+/// 改成文件自己的另一个名字，那个名字正给别的句柄开着、设了删除（或者没设）：答 0，剩下的就是程序写的那个，替不替换都一样；
+/// 两个句柄从此是同一个名字，设过的删除不算了，关了不会没。以后哪个设删除都算数（真 Windows Server 2025，Drive 是 D:）
+#[test]
+fn renaming_to_a_name_that_is_going_keeps_the_file() {
+    for (to, replace, going) in [
+        ("k", true, true),
+        ("K", true, true),
+        ("k", false, true),
+        ("K", false, true),
+        ("k", true, false),
+        ("K", false, false),
+    ] {
+        let what = format!("{to} 替换 {replace} 正在删 {going}");
+        let drive = Drive::with("going", "s", &["k"]);
+        let k = drive.open("k", DELETE, ITSELF).unwrap();
+        let s = drive.open("s", DELETE, ITSELF).unwrap();
+        if going {
+            assert_eq!(drive.delete(k), 0);
+        }
+        assert_eq!(drive.set(s, 10, &name_bytes(to, replace)), 0, "{what}");
+        assert_eq!((drive.names(), drive.is(to)), (vec![to.to_string()], "=old".into()), "{what}");
+        for handle in [s, k] {
+            assert_eq!((drive.name_of(handle), drive.links(handle)), (format!(r"\{to}"), (1, false)), "{what}");
+        }
+        assert_eq!((drive.delete(k), drive.links(s)), (0, (0, true)), "{what}");
+        assert_eq!(drive.set(k, 13, &[0]), 0, "{what}");
+        drive.close(k);
+        assert_eq!(drive.names(), [to], "{what}");
+        assert_eq!(drive.delete(s), 0, "{what}");
+        drive.close(s);
+        assert_eq!(drive.names(), Vec::<String>::new(), "{what}");
+    }
+    // 建硬链接换掉自己正在删的名字：什么都不变，删还是照删
+    let drive = Drive::with("going-link", "s", &["k"]);
+    let k = drive.open("k", DELETE, ITSELF).unwrap();
+    assert_eq!(drive.delete(k), 0);
+    assert_eq!(drive.hard_link("s", "k", ITSELF, true), 0);
+    assert_eq!(drive.hard_link("s", "k", ITSELF, false), EXISTS);
+    drive.close(k);
+    assert_eq!((drive.names(), drive.is("s")), (vec!["s".to_string()], "=old".into()));
+    // 别的文件正在删的名字还是不行
+    std::fs::write(drive.root.join("o"), "other").unwrap();
+    let other = drive.open("o", DELETE, ITSELF).unwrap();
+    assert_eq!(drive.delete(other), 0);
+    assert_eq!((drive.rename("s", "o", ITSELF, true), drive.rename("s", "o", ITSELF, false)), (PENDING, EXISTS));
+    assert_eq!((drive.hard_link("s", "o", ITSELF, true), drive.hard_link("s", "o", ITSELF, false)), (PENDING, EXISTS));
+    drive.close(other);
+}
+
+/// 同上，设删除的是另一个底座进程，这边看不见：它关了以后文件还在（真 Windows Server 2025 上两个进程也是这个答案）。
+/// 那边是把这个测试程序自己再开一份，开着 k 等在那里
+#[test]
+fn a_deletion_set_by_another_process_never_takes_the_last_name() {
+    use std::io::{BufRead, Write};
+    const THERE_AT: &str = "KEAINIE_TEST_NAMES_AT";
+    const ME: &str = "a_deletion_set_by_another_process_never_takes_the_last_name";
+    let mut line = String::new();
+    if let Ok(root) = std::env::var(THERE_AT) {
+        // 另一个进程那边。文件夹是这边的，不归它删
+        let drive = std::mem::ManuallyDrop::new(Drive { calls: calls(), root: root.into() });
+        drive.calls.drives.set(b'D', drive.root.clone());
+        let on_close = drive.root.join("on-close").exists();
+        let k = drive.open("k", DELETE, ITSELF | if on_close { ON_CLOSE } else { 0 }).unwrap();
+        assert!(on_close || drive.delete(k) == 0);
+        println!("\nready");
+        std::io::stdin().read_line(&mut line).unwrap();
+        drive.close(k);
+        return;
+    }
+    for on_close in [false, true] {
+        for (first, to) in [(true, "k"), (true, "K"), (false, "k")] {
+            // k 也可能是那边开着以后才有第二个名字的
+            let drive = Drive::with("elsewhere", if first { "s" } else { "k" }, if first { &["k"] } else { &[] });
+            if on_close {
+                std::fs::create_dir(drive.root.join("on-close")).unwrap();
+            }
+            let mut there = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", ME, "--nocapture"])
+                .env(THERE_AT, &drive.root)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut said = std::io::BufReader::new(there.stdout.take().unwrap()).lines();
+            assert!(said.by_ref().any(|line| line.unwrap() == "ready"), "那边没开成");
+            if !first {
+                drive.also("k", "s");
+            }
+            let s = drive.open("s", DELETE, ITSELF).unwrap();
+            assert_eq!(drive.set(s, 10, &name_bytes(to, true)), 0);
+            assert_eq!((drive.is("s"), drive.is(to)), ("没有".into(), "=old".into()));
+            assert_eq!(drive.links(s), (1, false), "那边设的已经不算了");
+            there.stdin.take().unwrap().write_all(b"\n").unwrap();
+            assert!(there.wait().unwrap().success());
+            assert_eq!(drive.is(to), "=old", "{to} 先有 {first} 关时删 {on_close}");
+            assert_eq!((drive.name_of(s), drive.links(s)), (format!(r"\{to}"), (1, false)));
+            assert_eq!(drive.delete(s), 0);
+            drive.close(s);
+            assert_eq!(drive.is(to), "没有");
+        }
+    }
+}
+
+/// 两个名字都开着，换成一个以后别的名字不受影响；符号链接自己有几个名字的也一样（Mac 分不出是哪个）
+#[test]
+fn other_names_stay_known_when_one_is_changed() {
+    for link in [false, true] {
+        let drive = Drive::on(std::env::temp_dir().join(format!("keainie-names-three-{}", std::process::id())));
+        let old = if link { "->f" } else { "=old" };
+        if link {
+            symlink("f", drive.root.join("a")).unwrap();
+        } else {
+            std::fs::write(drive.root.join("a"), "old").unwrap();
+        }
+        drive.also("a", "b");
+        drive.also("a", "c");
+        let [a, b, c] = ["a", "b", "c"].map(|name| drive.open(name, DELETE, ITSELF).unwrap());
+        // 改名、改成另一个名字、经它建新的、删掉一个，每一样过后别的还认得
+        assert_eq!(drive.set(a, 10, &name_bytes("a2", false)), 0, "链接 {link}");
+        assert_eq!(drive.set(a, 10, &name_bytes("b", false)), 0, "链接 {link}");
+        assert_eq!(drive.names(), ["b", "c"], "链接 {link}");
+        assert_eq!(drive.set(a, 11, &name_bytes("e", false)), 0, "链接 {link}");
+        assert_eq!(drive.set(c, 10, &name_bytes("c2", false)), 0, "链接 {link}");
+        assert_eq!((drive.name_of(a), drive.name_of(b), drive.name_of(c)), (r"\b".into(), r"\b".into(), r"\c2".into()));
+        assert_eq!(drive.delete(a), 0, "链接 {link}");
+        drive.close(a);
+        drive.close(b);
+        assert_eq!(drive.names(), ["c2", "e"], "链接 {link}");
+        assert_eq!((drive.name_of(c), drive.delete(c)), (r"\c2".into(), 0), "链接 {link}");
+        drive.close(c);
+        assert_eq!((drive.names(), drive.is("e")), (vec!["e".to_string()], old.into()), "链接 {link}");
+    }
+}
+
+/// 开的时候有两个名字，别的在外面删了，剩下的就是经它开的：再改名、只改大小写都跟着（真 Windows Server 2025）
+#[test]
+fn the_last_name_left_is_followed() {
+    for to in ["z", "S"] {
+        let drive = Drive::with("left", "s", &["k"]);
+        let handle = drive.open("s", DELETE, ITSELF).unwrap();
+        drive.rm("k");
+        drive.mv("s", to);
+        assert_eq!((drive.name_of(handle), drive.links(handle)), (format!(r"\{to}"), (1, false)));
+        assert_eq!(drive.set(handle, 10, &name_bytes("n", false)), 0, "{to}");
+        assert_eq!(drive.names(), ["n"], "{to}");
+        assert_eq!(drive.delete(handle), 0, "{to}");
+        drive.close(handle);
+        assert_eq!(drive.names(), Vec::<String>::new(), "{to}");
+    }
+}
+
+/// 在外面改了名，原来的地方又放上同一个文件的另一个名字：跟着改了名的那个，后来放上的不碰。只有一个名字时开的、开的时候就有两个的都是
+/// （真 Windows Server 2025）
+#[test]
+fn another_name_put_in_its_place_is_not_it() {
+    for more in [&["k"][..], &[]] {
+        for what in ["删", "改名"] {
+            let drive = Drive::with("place", "s", more);
+            let handle = drive.open("s", DELETE, ITSELF).unwrap();
+            drive.mv("s", "z");
+            drive.also("z", "s");
+            assert_eq!(drive.name_of(handle), r"\z", "{more:?} {what}");
+            if what == "删" {
+                assert_eq!(drive.delete(handle), 0, "{more:?}");
+            } else {
+                assert_eq!(drive.set(handle, 10, &name_bytes("n", false)), 0, "{more:?}");
+                assert_eq!(drive.is("n"), "=old", "{more:?}");
+            }
+            drive.close(handle);
+            assert_eq!((drive.is("z"), drive.is("s")), ("没有".into(), "=old".into()), "{more:?} {what}");
+            assert_eq!(drive.is("k"), if more.is_empty() { "没有" } else { "=old" }, "{more:?} {what}");
+        }
+    }
+}
+
+/// 只有一个名字时开的 s，外面加了 k、删了 s（k 又改叫 s 也一样）：剩下的那个不是它，删、改名都不成，k 留着（真 Windows Server 2025）
+#[test]
+fn the_name_left_behind_is_not_it() {
+    for back in [false, true] {
+        for on_close in [false, true] {
+            let drive = Drive::with("behind", "s", &[]);
+            let handle = drive.open("s", DELETE, ITSELF | if on_close { ON_CLOSE } else { 0 }).unwrap();
+            drive.also("s", "k");
+            drive.rm("s");
+            if back {
+                drive.mv("k", "s");
+            }
+            let left = if back { "s" } else { "k" };
+            assert_eq!(drive.delete(handle), DELETED, "{left}");
+            assert_eq!(drive.set(handle, 10, &name_bytes("n", false)), DENIED, "{left}");
+            drive.close(handle);
+            assert_eq!((drive.names(), drive.is(left)), (vec![left.to_string()], "=old".into()));
+        }
+    }
+}
+
+/// 经 s 开着，s 在外面删了，再经剩下的 k 开（不要 DELETE 的也是）：是 k，不是 s。k 设了删除，经 k 开的都看得到，最后一个关了 k 才没；
+/// 经 s 开的不碍事（真 Windows Server 2025）
+#[test]
+fn opening_the_name_left_is_another_name() {
+    for access in [DELETE, WRITE_ATTRIBUTES] {
+        let drive = Drive::with("remain", "s", &["k"]);
+        let s = drive.open("s", DELETE, ITSELF).unwrap();
+        drive.rm("s");
+        let plain = drive.open("k", access, ITSELF).unwrap();
+        assert_eq!((drive.name_of(plain), drive.links(plain)), (r"\k".into(), (1, false)));
+        let k = drive.open("k", DELETE, ITSELF).unwrap();
+        assert_eq!(drive.delete(k), 0);
+        assert_eq!((drive.links(plain), drive.links(k)), ((0, true), (0, true)));
+        drive.close(k);
+        assert_eq!(drive.is("k"), "=old");
+        assert_eq!(drive.open("k", READ, ITSELF), Err(PENDING));
+        drive.close(plain);
+        assert_eq!(drive.is("k"), "没有", "经 s 开的还开着，不碍事");
+        drive.close(s);
+    }
+}
+
+/// 只有 s 一个名字时开着它（没要 DELETE，不记名字），外面加了 k：经 k 开的是另一个名字，设了删除、关了 k 就没，不等 s 的，
+/// s 还在（删除挂在名字上：真 Windows 的 /dispose2_link_a、_b）
+#[test]
+fn an_open_without_delete_does_not_hold_a_name_added_later() {
+    let drive = Drive::with("later", "s", &[]);
+    let s = drive.open("s", READ, ITSELF).unwrap();
+    drive.also("s", "k");
+    let k = drive.open("k", DELETE, ITSELF).unwrap();
+    assert_eq!(drive.delete(k), 0);
+    assert!(drive.open("s", READ, ITSELF).map(|again| drive.close(again)).is_ok());
+    assert_eq!(drive.open("k", READ, ITSELF), Err(PENDING));
+    drive.close(k);
+    assert_eq!(drive.names(), ["s"]);
+    drive.close(s);
+    assert_eq!(drive.is("s"), "=old");
+}
+
+/// 给文件加硬链接、把名字改成它自己，不惊动别的打开：几个名字的符号链接，别的打开照样认得出自己的名字，删得掉
+#[test]
+fn linking_and_renaming_to_itself_disturb_nobody() {
+    let drive = Drive::with("undisturbed", "s", &[]);
+    drive.rm("s");
+    symlink("nowhere", drive.root.join("s")).unwrap();
+    drive.also("s", "k");
+    let s = drive.open("s", DELETE, ITSELF).unwrap();
+    let k = drive.open("k", DELETE, ITSELF).unwrap();
+    // 开了一会儿的，不是刚打开就动手
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    assert_eq!(drive.set(k, 10, &name_bytes("k", false)), 0);
+    assert_eq!(drive.set(k, 11, &name_bytes("z", false)), 0);
+    assert_eq!((drive.delete(s), drive.name_of(k)), (0, r"\k".into()));
+    drive.close(s);
+    drive.close(k);
+    assert_eq!(drive.names(), ["k", "z"]);
+}
+
+/// 没要 DELETE 的打开不记名字，问它叫什么照样要答得出：外面给文件加了个名字、把原来那个删了，还有名字就答还有的那个
+/// （真 Windows Server 2025 上问名字没有不成的，这时答一个内部的名字）
+#[test]
+fn a_name_is_answered_while_any_is_left() {
+    let drive = Drive::with("answered", "s", &[]);
+    let s = drive.open("s", READ, ITSELF).unwrap();
+    drive.also("s", "k");
+    drive.rm("s");
+    assert_eq!((drive.name_of(s), drive.links(s)), (r"\k".into(), (1, false)));
+    drive.close(s);
+    assert_eq!(drive.is("k"), "=old");
+}
+
+/// 带 DELETE 打开的当口，Mac 上别的程序把名字改走、把文件的另一个名字删了：开成了的都认得出自己的名字，删得掉；改走在先的开不成。
+/// 真 Windows Server 2025 上改名 4000 回、删另一个名字 2000 回，开成了的没有一回删不掉、改不了
+#[test]
+fn opening_while_the_names_change() {
+    for (what, rounds) in [("改走", 1500u64), ("删另一个", 1000)] {
+        let drive = Drive::with("meanwhile", "s", &[]);
+        let _ = std::fs::remove_file(drive.root.join("s"));
+        let mut both = 0;
+        for turn in 0..rounds {
+            put(&drive, "s", "old");
+            if what != "改走" {
+                drive.also("s", "k");
+            }
+            let opened = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 137 % 60_000);
+                    while std::time::Instant::now() < until {}
+                    if what == "改走" {
+                        drive.mv("s", "z");
+                    } else {
+                        drive.rm("k");
+                    }
+                });
+                drive.open("s", DELETE, ITSELF)
+            });
+            match opened {
+                Ok(s) => {
+                    both += 1;
+                    assert_eq!(drive.delete(s), 0, "{what} 第 {turn} 回");
+                    drive.close(s);
+                }
+                Err(error) => {
+                    assert_eq!((what, error), ("改走", NOT_FOUND), "第 {turn} 回");
+                    drive.rm("z");
+                }
+            }
+            assert_eq!(drive.names(), [""; 0], "{what} 第 {turn} 回");
+        }
+        assert!(both > rounds / 20, "{what} 只开成 {both} 回");
+    }
+}
+
+/// 没有固定文件号的盘（FAT32、exFAT）：建一个 40 MB 的映像，挂在临时文件夹里，跑完卸掉
+struct Volume {
+    folder: PathBuf,
+}
+
+impl Volume {
+    fn new(kind: &str) -> Volume {
+        let folder =
+            std::env::temp_dir().join(format!("keainie-volume-{}-{}", kind.replace(' ', "-"), std::process::id()));
+        std::fs::create_dir_all(folder.join("mnt")).unwrap();
+        let volume = Volume { folder };
+        let image = volume.folder.join("image.dmg");
+        volume.hdiutil(&["create", "-quiet", "-size", "40m", "-fs", kind, "-volname", "KN", image.to_str().unwrap()]);
+        let mount = volume.mount();
+        volume.hdiutil(&[
+            "attach",
+            "-quiet",
+            "-nobrowse",
+            "-mountpoint",
+            mount.to_str().unwrap(),
+            image.to_str().unwrap(),
+        ]);
+        volume
+    }
+    fn mount(&self) -> PathBuf {
+        self.folder.join("mnt")
+    }
+    fn hdiutil(&self, arguments: &[&str]) {
+        let done = std::process::Command::new("/usr/bin/hdiutil").args(arguments).status().unwrap();
+        assert!(done.success(), "hdiutil {arguments:?}");
+    }
+}
+
+impl Drop for Volume {
+    fn drop(&mut self) {
+        let mount = self.mount();
+        let detach = ["detach", "-quiet", "-force", mount.to_str().unwrap()];
+        let done = std::process::Command::new("/usr/bin/hdiutil").args(detach).status();
+        // 没卸掉就别删：文件夹里还是那个盘
+        if done.is_ok_and(|done| done.success()) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+}
+
+/// FAT32、exFAT 上文件号跟着内容放在哪走，清空了、写头一个字节都会变，空出来的马上给别的文件：删的、改名的还是经它开的那个，
+/// 开着没有、共享方式、正在删都认得出来是不是同一个。改名到还没有的名字也改得成（这种盘不会 RENAME_EXCL），已经有了的照样拦。
+/// 要建映像、挂上，平常不跑：`cargo test -p base-host --test symlinks -- --ignored`
+#[test]
+#[ignore = "要建两个小映像、挂上，手动跑"]
+fn on_a_disk_without_lasting_file_numbers() {
+    for kind in ["MS-DOS FAT32", "ExFAT"] {
+        let volume = Volume::new(kind);
+        let drive = Drive::on(volume.mount().join("t"));
+        numbers_given_to_another(&drive, kind);
+        moved_and_taken(&drive, kind);
+        renamed_there(&drive, kind);
+        a_folder_with_a_used_number(&drive, kind);
+        new_names_are_never_empty(&drive, kind);
+    }
+}
+
+/// 开着的文件夹给外面改名、删了，原来的号给了新建的文件夹（FAT32 上每次都这样）：新的不是它，不能搬走、删掉
+/// （真 Windows Server 2025：改名答 C0000022，设删除答 C0000123，新的都在）
+fn a_folder_with_a_used_number(drive: &Drive, kind: &str) {
+    let number = |name: &str| drive.root.join(name).metadata().unwrap().ino();
+    for renames in [true, false] {
+        std::fs::create_dir(drive.root.join("s")).unwrap();
+        let was = number("s");
+        let s = drive.open("s", DELETE | 0x80, FOLDER).unwrap();
+        drive.mv("s", "t");
+        std::fs::remove_dir(drive.root.join("t")).unwrap();
+        std::fs::create_dir(drive.root.join("t")).unwrap();
+        assert!(kind == "ExFAT" || number("t") == was, "{kind}：没撞上同一个号");
+        if renames {
+            put(drive, "t/new", "NEW");
+            assert_eq!(drive.set(s, 10, &name_bytes("q", false)), DENIED, "{kind}");
+        } else {
+            assert_eq!(drive.delete(s), DELETED, "{kind}");
+        }
+        drive.close(s);
+        assert_eq!(drive.names(), ["E", "t"], "{kind}");
+        std::fs::remove_dir_all(drive.root.join("t")).unwrap();
+    }
+}
+
+/// 改成还没有的名字，这种盘不会一步做完，要先占住：等着它出现就读的，读到的都是改过来的那份（真 Windows Server 2025 上 400 回没有一回空的）；
+/// 占住以后没改成的（原来那个刚给外面删了），占着的收掉
+fn new_names_are_never_empty(drive: &Drive, kind: &str) {
+    let z = drive.root.join("z");
+    for turn in 0..60u64 {
+        put(drive, "s", "whole");
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| loop {
+                if let Ok(text) = std::fs::read_to_string(&z) {
+                    break text;
+                }
+            });
+            assert_eq!(drive.rename("s", "z", ITSELF, false), 0, "{kind} 第 {turn} 回");
+            assert_eq!(reader.join().unwrap(), "whole", "{kind} 第 {turn} 回");
+        });
+        assert_eq!((drive.names(), drive.is("z")), (vec!["E".into(), "z".into()], "=whole".into()), "{kind}");
+        drive.rm("z");
+    }
+    for turn in 0..60u64 {
+        put(drive, "s", "whole");
+        let s = drive.open("s", DELETE, 0).unwrap();
+        let done = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_micros(turn * 50));
+                let _ = std::fs::remove_file(drive.root.join("s"));
+            });
+            drive.set(s, 10, &name_bytes("z", false))
+        });
+        drive.close(s);
+        let left: &[&str] = if done == 0 { &["E", "z"] } else { &["E"] };
+        assert_eq!(drive.names(), left, "{kind} 第 {turn} 回答 {done:08x}");
+        if done == 0 {
+            assert_eq!(drive.is("z"), "=whole", "{kind} 第 {turn} 回");
+            drive.rm("z");
+        }
+    }
+}
+
+fn put(drive: &Drive, name: &str, text: &str) {
+    std::fs::write(drive.root.join(name), text).unwrap();
+}
+
+/// x 清空了、号给了 y：各是各的
+fn numbers_given_to_another(drive: &Drive, kind: &str) {
+    let number = |name: &str| drive.root.join(name).symlink_metadata().unwrap().ino();
+    put(drive, "y", "");
+    put(drive, "x", "XXXX");
+    let was = number("x");
+    let (x, _) = drive.create("x", READ_WRITE, 5, 0).unwrap();
+    // 分到同一处要试几次：exFAT 一格一格往后分，转一圈才回来
+    let hit = (0..20_000).any(|_| {
+        put(drive, "y", "YYYY");
+        number("y") == was || {
+            put(drive, "y", "");
+            false
+        }
+    });
+    assert!(hit, "{kind}：没撞上同一个号");
+    drive.write(x, "more");
+    let y = drive.open("y", DELETE | 0x80, 0).unwrap();
+    assert_eq!((drive.name_of(x), drive.name_of(y)), (r"\x".into(), r"\y".into()), "{kind}");
+    assert_eq!(drive.delete(y), 0, "{kind}");
+    assert_eq!((drive.links(x), drive.links(y)), ((1, false), (0, true)), "{kind}");
+    drive.close(y);
+    assert_eq!((drive.is("x"), drive.is("y")), ("=more".into(), "没有".into()), "{kind}");
+    drive.close(x);
+    assert_eq!(drive.names(), ["x"], "{kind}");
+    drive.rm("x");
+}
+
+/// 开着的时候号变了、在外面改了名、删了又放上新的
+fn moved_and_taken(drive: &Drive, kind: &str) {
+    // 建的时候是空的，写了东西号就换了：再开还是它
+    let (made, _) = drive.create("a", READ_WRITE | DELETE, NEW, 0).unwrap();
+    drive.write(made, "old");
+    let again = drive.open("A", DELETE | 0x80, 0).unwrap();
+    assert_eq!(drive.delete(again), 0, "{kind}");
+    assert_eq!((drive.links(made), drive.open("a", READ, 0)), ((0, true), Err(PENDING)), "{kind}");
+    assert_eq!(drive.set(made, 13, &[0]), 0, "{kind}");
+    drive.close(again);
+    // 换了条路径也认得
+    for to in ["b", "B"] {
+        let from = drive.names().pop().unwrap();
+        drive.mv(&from, to);
+        let again = drive.open(to, DELETE | 0x80, 0).unwrap();
+        assert_eq!((drive.name_of(made), drive.name_of(again)), (format!(r"\{to}"), format!(r"\{to}")), "{kind}");
+        assert_eq!((drive.delete(again), drive.links(made).1), (0, true), "{kind}");
+        assert_eq!(drive.set(made, 13, &[0]), 0, "{kind}");
+        drive.close(again);
+    }
+    // 开着的盖不掉
+    put(drive, "c", "c");
+    assert_eq!(drive.rename("c", "b", 0, true), DENIED, "{kind}");
+    assert_eq!(drive.delete(made), 0, "{kind}");
+    drive.close(made);
+    assert_eq!(drive.names(), ["c"], "{kind}");
+    // 删了又放上新的：不是它。这种盘上删了的文件链接数还是 1
+    let c = drive.open("c", DELETE | 0x80, ON_CLOSE).unwrap();
+    drive.rm("c");
+    put(drive, "c", "new");
+    assert_eq!((drive.links(c), drive.delete(c)), ((0, true), DELETED), "{kind}");
+    assert_eq!(drive.set(c, 10, &name_bytes("n", false)), DENIED, "{kind}");
+    let new = drive.open("c", DELETE | 0x80, 0).unwrap();
+    assert_eq!(drive.links(new), (1, false), "{kind}");
+    drive.close(c);
+    drive.close(new);
+    assert_eq!((drive.names(), drive.is("c")), (vec!["c".to_string()], "=new".into()), "{kind}");
+    drive.rm("c");
+}
+
+/// 改名：文件、文件夹，改成还没有的、已经有了的、只改大小写
+fn renamed_there(drive: &Drive, kind: &str) {
+    put(drive, "a", "old");
+    put(drive, "b", "other");
+    std::fs::create_dir(drive.root.join("d")).unwrap();
+    put(drive, "d/in", "in");
+    let all = [("a", "n"), ("n", "N"), ("N", "n2"), ("n2", "N"), ("d", "e"), ("e", "E"), ("E", "e2"), ("e2", "E")];
+    for (i, (from, to)) in all.into_iter().enumerate() {
+        assert_eq!(drive.rename(from, to, 0, i % 3 == 0), 0, "{kind} {from} 改成 {to}");
+        assert!(drive.names().iter().any(|name| name == to), "{kind} {to}");
+    }
+    assert_eq!(drive.names(), ["E", "N", "b"], "{kind}");
+    assert_eq!((drive.is("N"), drive.is("E/in")), ("=old".into(), "=in".into()), "{kind}");
+    assert_eq!((drive.rename("N", "b", 0, false), drive.rename("N", "E", 0, true)), (EXISTS, DENIED), "{kind}");
+    assert_eq!((drive.rename("E", "b", 0, false), drive.is("b")), (EXISTS, "=other".into()), "{kind}");
+    // 挪进别的文件夹、挪进自己里面
+    assert_eq!(drive.rename("N", r"E\N", 0, false), 0, "{kind}");
+    assert_ne!(drive.rename("E", r"E\x", 0, false), 0, "{kind}");
+    assert_eq!(
+        (drive.names(), drive.is("E/N"), drive.is("E/x")),
+        (vec!["E".into(), "b".into()], "=old".into(), "没有".into())
+    );
+    assert_eq!(drive.rename("b", r"E\N", 0, true), 0, "{kind}");
+    assert_eq!(drive.is("E/N"), "=other", "{kind}");
+}

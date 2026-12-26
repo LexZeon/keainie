@@ -57,7 +57,7 @@ fn utf16(text: &str) -> Vec<u8> {
 }
 
 /// 版本资源里的一项（文档「String structure」：名字、0、对齐到 4 字节、内容、0）。没有的是空的
-fn field(version: &[u8], name: &str) -> String {
+pub fn field(version: &[u8], name: &str) -> String {
     let name = utf16(&format!("{name}\0"));
     let Some(at) = version.windows(name.len()).position(|w| w == name) else { return String::new() };
     let from = (at + name.len()).next_multiple_of(4);

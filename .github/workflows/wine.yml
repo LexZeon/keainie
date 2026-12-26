@@ -6,6 +6,15 @@ name: wine
 
 on:
   workflow_dispatch:
+    inputs:
+      base:
+        description: 编给底座（base/）借用的那一份：再打上 base/wine-patches
+        type: boolean
+        default: false
+      wine_run:
+        description: 只重拼底座的运行时：编好的 Wine 从这个编号的运行里拿，不重编（配合上面那个）
+        type: string
+        default: ""
   push:
     tags: ["wine-cx*"]
 
@@ -16,9 +25,11 @@ env:
   # 依赖库的来源：钉死的 Gcenx 构建（社区维护的 x86_64 上游 Wine；和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
   DEPS_URL: https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz
   DEPS_SHA256: b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388
+  KEAINIE_BASE: ${{ inputs.base && '1' || '' }}
 
 jobs:
   build:
+    if: inputs.wine_run == ''
     runs-on: macos-15
     timeout-minutes: 240
     outputs:
@@ -73,6 +84,10 @@ jobs:
           mkdir -p "$doc/patches"
           cp "$work/src/wine/COPYING.LIB" "$work/src/wine/LICENSE" "$work/src/wine/AUTHORS" "$doc/"
           cp "$GITHUB_WORKSPACE"/patches/wine/*.patch "$GITHUB_WORKSPACE/patches/wine/README.md" "$doc/patches/"
+          if [ -n "$KEAINIE_BASE" ]; then
+            mkdir -p "$doc/base-patches"
+            cp "$GITHUB_WORKSPACE"/base/wine-patches/*.patch "$doc/base-patches/"
+          fi
           eval "$(grep -E '^CX_(VERSION|SHA256|URL)=' "$GITHUB_WORKSPACE/scripts/build-wine.sh")"
           {
             echo "Keainie Wine：从 CodeWeavers 公开的 CrossOver LGPL 源码构建，加上 patches/ 里的补丁。"
@@ -84,9 +99,10 @@ jobs:
           } > "$doc/SOURCE.txt"
           case "$GITHUB_REF" in
             refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
-            *) asset="$name-dev" ;;
+            *) asset="$name${KEAINIE_BASE:+-base}-dev" ;;
           esac
-          tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
+          # 级别 9 比缺省的 6 小 14%（底座那份 67.6 → 58.2 MB），多压十来秒，解开一样快
+          tar -c --xz --options xz:compression-level=9 -f "$RUNNER_TEMP/$asset.tar.xz" "$name"
           # 对应源码：构建时用的 CrossOver 源码包，和运行时放在一起上传
           ln -f "$work"/crossover-sources-*.tar.gz "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" | tee "$asset.tar.xz.sha256"
@@ -102,6 +118,91 @@ jobs:
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz.sha256
             ${{ runner.temp }}/crossover-sources-*.tar.gz
+
+  # 底座的运行时：编好的 Wine、从源码编的依赖库（base/deps.sh）、DXMT、底座，拼成 App 装上就能用的一包。只上传构建产物，不发布
+  base:
+    needs: build
+    if: inputs.base && !cancelled() && (needs.build.result == 'success' || inputs.wine_run != '')
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 编译工具
+        run: |
+          rustup toolchain install && rustup target add x86_64-apple-darwin
+          brew install -q mingw-w64 pkgconf
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-base-dev"
+          merge-multiple: true
+          path: ${{ runner.temp }}/wine
+          run-id: ${{ inputs.wine_run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: 编好的 Wine
+        run: |
+          cd "$RUNNER_TEMP/wine"
+          shasum -a 256 -c ./*.sha256
+          tar -xJf ./*-base-dev.tar.xz
+          echo "WINE_FROM=$(dirname "$(find "$PWD" -maxdepth 2 -type d -name lib)")" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: deps
+        with:
+          path: |
+            ${{ runner.temp }}/deps
+            ${{ runner.temp }}/deps-src
+          key: base-deps-${{ hashFiles('base/deps.sh') }}
+
+      - name: 依赖库
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: base/deps.sh "$RUNNER_TEMP/deps-src" "$RUNNER_TEMP/deps"
+
+      - name: DXMT（钉死的版本和摘要在 crates/keainie-wine/src/components.rs）
+        run: KEAINIE_HOME="$RUNNER_TEMP/k" cargo run -q -p keainie -- component install dxmt
+
+      - name: 拼包
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          base/pack.sh "$WINE_FROM" "$RUNNER_TEMP/deps" "$(echo "$RUNNER_TEMP"/k/components/keainie-dxmt-*)" "$RUNNER_TEMP/out"
+
+      # 拼得出来不算数，两种位数各开一个程序
+      - name: 开得了程序
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '#include <windows.h>\n#include <stdio.h>\nint main(void) { printf("%%d %%d\\n", (int)sizeof(void *), IsWindow(GetDesktopWindow())); return 0; }\n' > hello.c
+          runtime=$(echo "$RUNNER_TEMP"/out/keainie-base-*)
+          for bits in x86_64:8 i686:4; do
+            "${bits%:*}-w64-mingw32-gcc" -o hello.exe hello.c -luser32
+            said=$(KEAINIE_HOME="$RUNNER_TEMP/home-${bits#*:}" KEAINIE_BASE_HEADLESS=1 "$runtime/bin/keainie-base" --ntdll-start "$runtime/lib/wine/x86_64-windows/ntdll.dll" hello.exe | tr -d '\r')
+            echo "$bits 答 $said"
+            [ "$said" = "${bits#*:} 1" ]
+          done
+
+      - name: 压缩
+        run: |
+          cd "$RUNNER_TEMP/out"
+          name=$(ls)
+          tar -c --xz --options xz:compression-level=9 -f "$name.tar.xz" "$name"
+          shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256"
+          stat -f '%z %N' "$name.tar.xz"
+
+      # 依赖库的源码包一起放：LGPL 要求给得出对应的源码
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keainie-base-runtime
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/out/*.tar.xz
+            ${{ runner.temp }}/out/*.sha256
+            ${{ runner.temp }}/deps-src/*.tar.*
 
   # 只有推送 wine-cx* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
   release:

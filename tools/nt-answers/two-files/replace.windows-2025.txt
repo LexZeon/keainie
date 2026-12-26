@@ -1,0 +1,140 @@
+==== ntfs
+RP/del_own_r7 0 look=2 again=0 doc=NEW
+RP/del_far_r7 0 look=2 again=0 doc=NEW
+RP/del_own_r5 0 look=2 again=0 doc=NEW
+RP/del_far_r5 0 look=2 again=0 doc=NEW
+RP/del_own_r3 32 look=0 again=80 doc=old
+RP/del_far_r3 32 look=0 again=80 doc=old
+RP/del_own_r1 32 look=0 again=80 doc=old
+RP/del_far_r1 32 look=0 again=80 doc=old
+RP/del_own_rw7 0 look=2 again=0 doc=NEW
+RP/del_far_rw7 0 look=2 again=0 doc=NEW
+RP/del_own_rd7 0 look=2 again=0 doc=NEW
+RP/del_far_rd7 0 look=2 again=0 doc=NEW
+RP/del_own_r0 32 look=0 again=80 doc=old
+RP/del_far_r0 32 look=0 again=80 doc=old
+RP/del_own_a0 0 look=2 again=0 doc=NEW
+RP/del_far_a0 0 look=2 again=0 doc=NEW
+RP/del_then_move 0 0 doc=new
+RP/del_read_only 5 doc=old new=new
+RP/del_folder 5 attr=10
+RP/del_missing 2 3
+RP/del_mapped 0 again=0 still=old doc=NEW new=new
+RP/del_pending 5 undo=0 doc=old new=new
+RP/del_other_name_open 0 again=0 doc=NEW new=new other=old
+RP/del_other_name_no_delete 0 new=new other=old
+RP/no 0 doc=new
+RP/no_doc_own_r7 0 then=0 doc=AGAIN
+RP/no_new_own_r7 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_r7 0 then=0 doc=AGAIN
+RP/no_new_far_r7 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_r5 0 then=0 doc=AGAIN
+RP/no_new_own_r5 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_r5 0 then=0 doc=AGAIN
+RP/no_new_far_r5 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_r3 32 then=0 doc=AGAIN new=new
+RP/no_new_own_r3 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_r3 32 then=0 doc=AGAIN new=new
+RP/no_new_far_r3 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_r1 32 then=32 doc=old new=new
+RP/no_new_own_r1 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_r1 32 then=32 doc=old new=new
+RP/no_new_far_r1 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_rw7 0 then=0 doc=AGAIN
+RP/no_new_own_rw7 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_rw7 0 then=0 doc=AGAIN
+RP/no_new_far_rw7 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_rd7 0 then=0 doc=AGAIN
+RP/no_new_own_rd7 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_rd7 0 then=0 doc=AGAIN
+RP/no_new_far_rd7 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_r0 32 then=32 doc=old new=new
+RP/no_new_own_r0 32 then=0 doc=AGAIN new=new
+RP/no_doc_far_r0 32 then=32 doc=old new=new
+RP/no_new_far_r0 32 then=0 doc=AGAIN new=new
+RP/no_doc_own_a0 0 then=0 doc=AGAIN
+RP/no_new_own_a0 0 then=0 doc=AGAIN
+RP/no_doc_far_a0 0 then=0 doc=AGAIN
+RP/no_new_far_a0 0 then=0 doc=AGAIN
+RP/no_same 32 doc=old new=new
+RP/no_same_case 32 doc=old new=new
+RP/no_doc_missing 2 new=new
+RP/no_new_missing 2 doc=old
+RP/no_doc_read_only 5 doc=old new=new
+RP/no_new_read_only 5 attr=0 doc=old new=new
+RP/no_doc_folder 5 new=new
+RP/no_new_folder 5 doc=old
+RP/no_doc_has_link 0 doc=new other=old
+RP/no_new_is_link_of_doc 32 doc=old new=old
+RP/no_keeps 0 attr=6 made=? written=new doc=new
+RP/no_from_temp 0 far=e2 doc=new
+RP/bak 0 doc=new bak=old
+RP/bak_doc_own_r7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_own_r7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_r7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_far_r7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_r5 0 then=0 doc=AGAIN bak=old
+RP/bak_new_own_r5 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_r5 0 then=0 doc=AGAIN bak=old
+RP/bak_new_far_r5 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_r3 32 then=0 doc=AGAIN new=new
+RP/bak_new_own_r3 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_r3 32 then=0 doc=AGAIN new=new
+RP/bak_new_far_r3 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_r1 32 then=32 doc=old new=new
+RP/bak_new_own_r1 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_r1 32 then=32 doc=old new=new
+RP/bak_new_far_r1 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_rw7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_own_rw7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_rw7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_far_rw7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_rd7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_own_rd7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_rd7 0 then=0 doc=AGAIN bak=old
+RP/bak_new_far_rd7 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_r0 32 then=32 doc=old new=new
+RP/bak_new_own_r0 32 then=0 doc=AGAIN new=new
+RP/bak_doc_far_r0 32 then=32 doc=old new=new
+RP/bak_new_far_r0 32 then=0 doc=AGAIN new=new
+RP/bak_doc_own_a0 0 then=0 doc=AGAIN bak=old
+RP/bak_new_own_a0 0 then=0 doc=AGAIN bak=old
+RP/bak_doc_far_a0 0 then=0 doc=AGAIN bak=old
+RP/bak_new_far_a0 0 then=0 doc=AGAIN bak=old
+RP/bak_same 32 doc=old new=new
+RP/bak_same_case 32 doc=old new=new
+RP/bak_doc_missing 2 new=new
+RP/bak_new_missing 2 doc=old
+RP/bak_doc_read_only 5 doc=old new=new
+RP/bak_new_read_only 5 attr=0 doc=old new=new
+RP/bak_doc_folder 5 new=new
+RP/bak_new_folder 5 doc=old
+RP/bak_doc_has_link 0 doc=new bak=old other=old
+RP/bak_new_is_link_of_doc 32 doc=old new=old
+RP/bak_keeps 0 attr=6 made=? written=new doc=new bak=old
+RP/bak_from_temp 0 far=e2 doc=new bak=old
+RP/bak_there 0 doc=new bak=old
+RP/bak_read_only 1175 doc=old new=new bak=BAK
+RP/bak_own_r7 1175 doc=old new=new bak=BAK
+RP/bak_far_r7 1175 doc=old new=new bak=BAK
+RP/bak_own_r5 1175 doc=old new=new bak=BAK
+RP/bak_far_r5 1175 doc=old new=new bak=BAK
+RP/bak_own_r3 1175 doc=old new=new bak=BAK
+RP/bak_far_r3 1175 doc=old new=new bak=BAK
+RP/bak_own_r1 1175 doc=old new=new bak=BAK
+RP/bak_far_r1 1175 doc=old new=new bak=BAK
+RP/bak_own_rw7 1175 doc=old new=new bak=BAK
+RP/bak_far_rw7 1175 doc=old new=new bak=BAK
+RP/bak_own_rd7 1175 doc=old new=new bak=BAK
+RP/bak_far_rd7 1175 doc=old new=new bak=BAK
+RP/bak_own_r0 1175 doc=old new=new bak=BAK
+RP/bak_far_r0 1175 doc=old new=new bak=BAK
+RP/bak_own_a0 1175 doc=old new=new bak=BAK
+RP/bak_far_a0 1175 doc=old new=new bak=BAK
+RP/bak_folder 1175 doc=old new=new
+RP/bak_is_doc 1176 doc=old new=new
+RP/bak_is_doc_case 1176 doc=old new=new
+RP/bak_is_new 1175 doc=old new=new
+RP/bak_no_folder 1175 doc=old new=new
+RP/bak_is_link_of_doc 0 doc=new bak=old other=old
+RP/bak_is_link_of_new 0 doc=new bak=old

@@ -50,7 +50,7 @@ chromium/toks.c	chromium/toks.windows-2025.txt	214	-lntdll -ladvapi32
 chromium/toksec.c	chromium/toksec.windows-2025.txt	24	-lntdll -ladvapi32
 chromium/xdraw.c	chromium/xdraw.windows-2025.txt	24	-lgdi32 -luser32
 chromium/xdup.c	chromium/xdup.windows-2025.txt	51	-lntdll -ladvapi32
-chromium/xgone.c	chromium/xgone.windows-2025.txt	16	-
+chromium/xgone.c	chromium/xgone.windows-2025.txt	22	-
 chromium/xmsg.c	chromium/xmsg.windows-2025.txt	114	-luser32
 chromium/zeroread.c	chromium/zeroread.windows-2025.txt	39	-
 pipewait.c	pipewait/windows-2025.tsv	36	-ladvapi32
@@ -110,7 +110,7 @@ chromium/toks.c	small32/toks.windows-2025.txt	211	-m32 -lntdll -ladvapi32
 chromium/toksec.c	small32/toksec.windows-2025.txt	26	-m32 -lntdll -ladvapi32
 chromium/xdraw.c	small32/xdraw.windows-2025.txt	24	-m32 -lgdi32 -luser32
 chromium/xdup.c	small32/xdup.windows-2025.txt	51	-m32 -lntdll -ladvapi32
-chromium/xgone.c	small32/xgone.windows-2025.txt	15	-m32
+chromium/xgone.c	small32/xgone.windows-2025.txt	22	-m32
 chromium/xmsg.c	small32/xmsg.windows-2025.txt	70	-m32 -luser32
 chromium/zeroread.c	small32/zeroread.windows-2025.txt	39	-m32
 pipewait.c	small32/pipewait.windows-2025.txt	36	-m32 -ladvapi32
@@ -223,3 +223,13 @@ wgl.c	small32/wgl.windows-2025.txt	51	-m32 -lopengl32 -lgdi32 -luser32
 zerobits.c	zerobits/windows-2025.tsv	244	-lntdll
 zerobits.c	zerobits/windows-2025.tsv	175	-m32 -lntdll
 notconn.c	notconn/windows-2025.tsv	77	-lws2_32
+two-files/handed.c	two-files/handed.windows-2025.txt	9	-
+two-files/posix.c	two-files/posix.windows-2025.txt	50	-lntdll -lshell32
+two-files/race.c	two-files/race.windows-2025.txt	8	-
+two-files/random.c	two-files/random.windows-2025.txt	319	-municode
+two-files/replace.c	two-files/replace.windows-2025.txt	139	-
+two-files/save.c	two-files/save.windows-2025.txt	45	-municode
+two-files/watched.c	two-files/watched.windows-2025.txt	27	-
+two-files/corners.c	two-files/corners.windows-2025.txt	8	-
+crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
+crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32

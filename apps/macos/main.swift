@@ -53,7 +53,7 @@ struct JobOutput {
     }
 
     enum Action: Equatable {
-        case show(String), launched, launcherCreated(String), waitForEOF, finish(Int32)
+        case show(String), launched, launchersCreated([String]), waitForEOF, finish(Int32)
     }
 
     private var pending: PendingOutputLine
@@ -112,9 +112,11 @@ struct JobOutput {
             shown += tr("run.clipped") + line.text + "\n"
         } else if let event = event(line.text) {
             if event["event"] as? String == "launched" { actions.append(.launched) }
-            // 安装包装好后建了 Mac 启动器（ADR 0103）：位置得是绝对路径才认
-            if event["event"] as? String == "launcher_created", let app = event["app"] as? String, app.hasPrefix("/") {
-                actions.append(.launcherCreated(app))
+            // 安装包装好后建了 Mac 启动器（ADR 0103）：几个一起报，位置得是绝对路径才认
+            if event["event"] as? String == "launcher_created" {
+                let apps = event["apps"] as? [String] ?? [event["app"] as? String].compactMap { $0 }
+                let whole = apps.filter { $0.hasPrefix("/") }
+                if !whole.isEmpty { actions.append(.launchersCreated(whole)) }
             }
         } else {
             shown += line.text + "\n"
@@ -202,13 +204,20 @@ final class Job: NSObject, NSWindowDelegate {
     private var output = JobOutput()
     var launched = false
     var failed = false
+    /// 程序的窗口出来过
+    private var appeared = false
+    /// 给它装的程序建了图标
+    private var created = false
+    /// 认得出是安装包
+    private let installer: Bool
     /// 加在 `keainie open <文件>` 后面的参数（.reg 的 --yes --env）。
     let extra: [String]
     /// 成功后窗口不收起（导入 .reg 这类没有程序窗口的，留着结果给人看）。
     let keepOpen: Bool
 
-    init(url: URL, app: AppDelegate, extra: [String] = [], keepOpen: Bool = false) {
+    init(url: URL, app: AppDelegate, extra: [String] = [], keepOpen: Bool = false, installer: Bool = false) {
         self.url = url
+        self.installer = installer
         self.app = app
         self.extra = extra
         self.keepOpen = keepOpen
@@ -261,6 +270,8 @@ final class Job: NSObject, NSWindowDelegate {
     }
 
     func start() {
+        before = windowOwners()
+        append(tr("open.opening", url.lastPathComponent) + "\n")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         process.executableURL = cliURL()
@@ -298,8 +309,9 @@ final class Job: NSObject, NSWindowDelegate {
                 append(message)
             case .launched:
                 programLaunched()
-            case .launcherCreated(let path):
-                app?.launcherCreated(URL(fileURLWithPath: path))
+            case .launchersCreated(let paths):
+                created = true
+                app?.launchersCreated(paths.map { URL(fileURLWithPath: $0) })
             case .waitForEOF:
                 // 子进程可能仍持有写端。只在 CLI 退出后限时等，正常 EOF 不延迟。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -312,15 +324,25 @@ final class Job: NSObject, NSWindowDelegate {
         }
     }
 
+    /// 开始以前屏幕上就有窗口的进程
+    private var before: Set<pid_t> = []
+
     func programLaunched() {
         if !launched {
             launched = true
-            // 程序的窗口出来了，进度窗口收起来；出错时会再弹出来
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                guard let self, !self.failed else { return }
-                self.window.orderOut(nil)
-                self.app?.checkQuit()
-            }
+            // 程序的窗口出来了，进度窗口才收起来：中间不留一段什么都看不到的。一直没有窗口的（命令行程序）过一阵也收。
+            // 出错时会再弹出来
+            hideWhenShown(until: Date().addingTimeInterval(20))
+        }
+    }
+
+    private func hideWhenShown(until: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, !self.failed, self.window.isVisible else { return }
+            self.appeared = !windowOwners().isSubset(of: self.before)
+            guard self.appeared || Date() > until else { return self.hideWhenShown(until: until) }
+            self.window.orderOut(nil)
+            self.app?.checkQuit()
         }
     }
 
@@ -329,6 +351,14 @@ final class Job: NSObject, NSWindowDelegate {
             if !keepOpen {
                 window.orderOut(nil)
             }
+        } else if created {
+            // 图标都建好了，刚说过「装好了」：别接着说没成
+            window.orderOut(nil)
+        } else if appeared, installer {
+            // 安装包开得了、中途关了：多半是用户自己点的取消，别拿一窗日志吓人。认不出是安装包的不能这么说，那可能是游戏崩了
+            failed = true
+            window.orderOut(nil)
+            app?.alert(tr("run.installer_closed", url.lastPathComponent), tr("run.installer_closed_info"), offerDiagnose: true)
         } else {
             failed = true
             append("\n" + tr("run.failed", "\(status)") + "\n")
@@ -473,6 +503,12 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
                 let rt = (rts as? [[String: Any]])?.first(where: { $0["id"] as? String == cfg["runtime"] as? String })
                 self.shellSupported = (rt?["features"] as? [String: Any])?["shell_taskbar"] as? Bool ?? false
                 self.show(cfg)
+                // Keainie 自己写的运行时还不认这些设置：变灰，写明白（ADR 0320）
+                if rt?["kind"] as? String == "base" {
+                    let all: [NSControl] = [self.clarity, self.scale, self.graphics, self.shell, self.gamepad, self.optionAlt, self.commandCtrl]
+                    all.forEach { $0.isEnabled = false }
+                    self.note.stringValue = tr("settings.note_base", self.launcher.env)
+                }
             }
         }
     }
@@ -573,11 +609,23 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     }
 }
 
+/// 屏幕上有平常窗口的进程，不算自己。只看是谁的、多大，不用录屏的授权
+func windowOwners() -> Set<pid_t> {
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return Set(all.compactMap { window in
+        guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, owner != getpid(),
+              window[kCGWindowLayer as String] as? Int == 0 else { return nil }
+        return owner
+    })
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var jobs: [Job] = []
     var pending = 0
     var gotFiles = false
     var welcome: NSWindow?
+    var installed: InstalledWindow?
+    var runtimeChoice: RuntimeChoice?
     var settings: [LauncherSettings] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -650,7 +698,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         // 安装包：装好后为新装的程序建 Mac 启动器（只在能认出唯一一个新窗口程序时建，ADR 0103）
-        let job = Job(url: url, app: self, extra: plan["installer"] as? Bool == true ? ["--create-launcher"] : [])
+        let job = Job(
+            url: url, app: self, extra: plan["installer"] as? Bool == true ? ["--create-launcher"] : [],
+            installer: plan["recognized_installer"] as? Bool == true)
         jobs.append(job)
         job.start()
     }
@@ -759,20 +809,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// 安装包装好、建了 Mac 启动器：告诉用户在哪（ADR 0103）
-    func launcherCreated(_ app: URL) {
+    func launchersCreated(_ apps: [URL]) {
         pending += 1
         defer {
             pending -= 1
             DispatchQueue.main.async { self.checkQuit() }
         }
         let a = NSAlert()
-        a.messageText = tr("installed.title", app.deletingPathExtension().lastPathComponent)
-        a.informativeText = tr("installed.info", app.deletingLastPathComponent().path)
+        let names = apps.map { $0.deletingPathExtension().lastPathComponent }
+        a.messageText = tr("installed.title", names.joined(separator: tr("open.list_separator")))
+        a.informativeText = tr("installed.info", apps[0].deletingLastPathComponent().path)
+        if apps.count == 1 {
+            a.icon = NSWorkspace.shared.icon(forFile: apps[0].path)
+        }
         a.addButton(withTitle: tr("installed.show"))
         a.addButton(withTitle: tr("common.ok"))
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.activateFileViewerSelecting([app])
+            NSWorkspace.shared.activateFileViewerSelecting(apps)
         }
     }
 
@@ -845,7 +899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWelcome() {
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 310), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 350), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         w.title = "Keainie"
         w.isReleasedWhenClosed = false
@@ -859,7 +913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             s += tr("welcome.default_is", current?.deletingPathExtension().lastPathComponent ?? tr("welcome.no_program"))
         }
         label.stringValue = s
-        label.frame = NSRect(x: 20, y: 110, width: 500, height: 180)
+        label.frame = NSRect(x: 20, y: 150, width: 500, height: 180)
         let pick = NSButton(title: tr("welcome.pick"), target: self, action: #selector(pickFile))
         pick.frame = NSRect(x: 20, y: 20, width: 140, height: 32)
         pick.keyEquivalent = "\r"
@@ -878,6 +932,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let with = NSButton(title: tr("welcome.open_with"), target: self, action: #selector(pickOpenWith))
         with.frame = NSRect(x: 20, y: 60, width: 220, height: 32)
         w.contentView!.addSubview(with)
+        let programs = NSButton(title: tr("welcome.installed"), target: self, action: #selector(showInstalled))
+        programs.frame = NSRect(x: 250, y: 60, width: 160, height: 32)
+        w.contentView!.addSubview(programs)
+        let choice = RuntimeChoice(owner: self)
+        choice.label.frame = NSRect(x: 26, y: 110, width: 150, height: 20)
+        choice.popup.frame = NSRect(x: 180, y: 104, width: 340, height: 28)
+        w.contentView!.addSubview(choice.label)
+        w.contentView!.addSubview(choice.popup)
+        runtimeChoice = choice
         w.delegate = self
         w.center()
         w.makeKeyAndOrderFront(nil)
@@ -887,6 +950,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         DispatchQueue.main.async { self.checkQuit() }
+    }
+
+    @objc func showInstalled() {
+        if let installed, installed.window.isVisible {
+            installed.window.makeKeyAndOrderFront(nil)
+            installed.reload()
+        } else {
+            installed = InstalledWindow(owner: self)
+        }
     }
 
     @objc func pickFile() {
@@ -978,5 +1050,6 @@ let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
+AppScript.start()
 app.run()
 #endif

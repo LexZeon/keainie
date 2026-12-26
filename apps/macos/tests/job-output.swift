@@ -59,7 +59,7 @@ func testJobOutput() {
     var installed = JobOutput()
     let created = "{\"event\":\"launcher_created\",\"app\":\"/Users/a/Applications/Keainie/记事本 \\\"Pro\\\".app\"}\n"
     precondition(installed.receive(.data(Data(created.utf8)))
-                 == [.launcherCreated("/Users/a/Applications/Keainie/记事本 \"Pro\".app")])
+                 == [.launchersCreated(["/Users/a/Applications/Keainie/记事本 \"Pro\".app"])])
     // 没带位置、位置不是绝对路径的不认，也不显示
     var bad = JobOutput()
     precondition(bad.receive(.data(Data("{\"event\":\"launcher_created\"}\n".utf8))).isEmpty)

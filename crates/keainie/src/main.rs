@@ -5,6 +5,7 @@
 #[macro_use]
 mod texts;
 mod archive;
+mod choice;
 mod diagnose;
 mod disc;
 mod doctor;
@@ -12,12 +13,15 @@ mod launcher;
 mod mcp;
 mod open;
 mod post_install;
+mod shortcuts;
 mod steam;
 
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use anyhow::{bail, Context, Result};
-use keainie_core::{env, EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime};
+use keainie_core::runtime::{Staying, StillOpen};
+use keainie_core::{env, EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime, RuntimeKind};
 
 /// `keainie help` 打的用法：按次序拼起来的几段（ADR 0213 第十三轮：一段一个键，译文可以各段换行不同）
 fn help() -> String {
@@ -29,6 +33,7 @@ fn help() -> String {
         tr!("cli.help.runtime.list"),
         tr!("cli.help.runtime.available"),
         tr!("cli.help.runtime.install"),
+        tr!("cli.help.runtime.use"),
         tr!("cli.help.runtime.remove"),
         tr!("cli.help.component.available"),
         tr!("cli.help.component.install"),
@@ -244,6 +249,32 @@ fn real_main() -> Result<ExitCode> {
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
+        ["runtime", "use", rest @ ..] => {
+            match rest {
+                [] => {}
+                ["default"] => choice::choose(&home, None)?,
+                [id] => {
+                    choice::choose(&home, Some(id))?;
+                    let runtime = pick_runtime(&home, Some(id))?;
+                    if !json && runtime.info().kind == RuntimeKind::Base {
+                        println!("{}", tr!("cli.cmd.runtime_preparing"));
+                    }
+                    // 没备成也选上了，只是头一回打开慢
+                    if let Err(error) = runtime.prepare() {
+                        eprintln!("{}", tr!("cli.cmd.runtime_not_prepared", format!("{error:#}")));
+                    }
+                }
+                [_, more, ..] => bail!(tr!("cli.cmd.unknown_command", more)),
+            }
+            let default = keainie_wine::pins::DEFAULT;
+            let chosen = choice::chosen(&home);
+            if json {
+                println!("{}", serde_json::json!({ "runtime": chosen, "default": default }));
+            } else {
+                println!("{}", tr!("cli.cmd.runtime_in_use", chosen.as_deref().unwrap_or(default)));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         ["runtime", "remove", id, rest @ ..] => {
             let opts = Options::parse(rest, &[], &["--force"])?;
             let dir = keainie_wine::install::remove_with(&home, id, opts.has("--force"), &texts::wine_words())?;
@@ -310,6 +341,10 @@ fn real_main() -> Result<ExitCode> {
             };
             changes.runtime = runtime.as_deref();
             let want = changes;
+            // 换了运行时的上面已经看过它在不在；没换的，运行时没装也照旧能改设置
+            if let Ok(rt) = pick_runtime(&home, Some(runtime.as_deref().unwrap_or(&cfg.runtime))) {
+                check_settings(&rt, &cfg, &want)?;
+            }
             // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
             // - 换运行时：这时启动的程序会连到旧的服务端（实测同一个 Wine 慢约 3%；版本不同时直接报协议不匹配）。
             // - 换 AVX：IsProcessorFeaturePresent 和异常时保存哪些寄存器（XState）由会话里第一个进程填写，
@@ -338,6 +373,10 @@ fn real_main() -> Result<ExitCode> {
             }
             if !changed.is_empty() {
                 cfg.save_with(&dir, &crate::texts::env_words())?;
+            }
+            if changed.contains(&"runtime") {
+                // 没告诉成也不要紧：从 Keainie 里开一回，它自己会改过来
+                let _ = pick_runtime(&home, Some(&cfg.runtime)).and_then(|rt| rt.adopt(&home, &cfg));
             }
             if json {
                 println!(
@@ -411,10 +450,27 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["env", "delete", name, rest @ ..] => {
-            let opts = Options::parse(rest, &[], &["--force"])?;
-            let state = env_delete(&home, name, opts.has("--force"))?;
+            let opts = Options::parse(rest, &[], &["--force", "--launchers"])?;
+            let state = match env_delete(&home, name, opts.has("--force")) {
+                // App 认这个退出码：问用户要不要强行结束（ADR 0320）。用户在程序里点了「取消」的也说得出这条路：有的程序怎么问都不走
+                Err(e) if e.is::<StillOpen>() => {
+                    eprintln!("{}", tr!("cli.cmd.error", still_open(&e)));
+                    println!("{}", tr!("cli.action.delete.force_hint"));
+                    return Ok(ExitCode::from(CAN_FORCE));
+                }
+                done => done?,
+            };
+            // 环境没了，它的图标点了也开不了：--launchers 一起收走（ADR 0320）
+            let mut launchers = Vec::new();
+            if opts.has("--launchers") {
+                let folder = launcher::dir()?;
+                for l in launcher::list(&folder).into_iter().filter(|l| l.env == *name) {
+                    launcher::delete(&folder, &l.name)?;
+                    launchers.push(l.name);
+                }
+            }
             if json {
-                println!("{}", serde_json::json!({ "name": name, "state": state }));
+                println!("{}", serde_json::json!({ "name": name, "state": state, "launchers": launchers }));
             } else if state == "absent" {
                 println!("{}", tr!("cli.cmd.env_delete_absent", name));
             } else {
@@ -460,21 +516,41 @@ fn real_main() -> Result<ExitCode> {
             env_create(&home, name, rest)?;
             Ok(ExitCode::SUCCESS)
         }
-        ["run", name, program, rest @ ..] => {
-            let all: Vec<&str> = rest.iter().chain(&passthrough).copied().collect();
+        // 启动器脚本用：参数、从哪个文件夹开始可能是安装包写的，只用环境已有的盘，参数原样交给程序。文件夹没了、不在盘上的
+        // 从程序自己的文件夹开始
+        ["run", "--from-icon", rest @ ..] => {
+            let (folder, rest) = match rest {
+                ["--in", folder, rest @ ..] => (Some(*folder), rest),
+                _ => (None, rest),
+            };
+            let [name, program, rest @ ..] = rest else { bail!(tr!("cli.cmd.unknown_command", "--from-icon")) };
+            let args = rest.iter().chain(&passthrough).map(|arg| arg.to_string()).collect();
+            let prefix = EnvConfig::prefix_dir(&home.env_dir(name)?);
+            let folder = folder.and_then(|folder| keainie_core::winpath::to_mac(&prefix, folder));
+            let cwd = folder.filter(|folder| folder.is_dir());
             run_program(
                 &home,
                 name,
-                &absolute_program(std::env::current_dir().ok().as_deref(), program),
-                &all,
+                LaunchRequest { program: program.to_string(), args, cwd, ..Default::default() },
                 events,
             )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        ["run", name, program, rest @ ..] => {
+            let program = absolute_program(std::env::current_dir().ok().as_deref(), program);
+            let args = rest.iter().chain(&passthrough).map(|arg| arg.to_string()).collect();
+            run_program(&home, name, LaunchRequest { program, args, typed: true, ..Default::default() }, events)?;
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
             let name = Options::parse(rest, &["--name"], &[])?.value("--name");
             let keainie = std::env::current_exe()?.canonicalize()?;
             let program = absolute_program(std::env::current_dir().ok().as_deref(), program);
+            // 写的是 Mac 路径：那个文件夹是用户现在给的，点图标的时候不再配
+            let mac = std::path::Path::new(&program);
+            if let Some(folder) = mac.parent().filter(|_| mac.is_file()) {
+                keainie_core::winpath::map_folder(&EnvConfig::prefix_dir(&home.env_dir(env)?), folder)?;
+            }
             let l =
                 launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, &program), name, &keainie)?;
             if json {
@@ -590,6 +666,10 @@ fn real_main() -> Result<ExitCode> {
             if json && !dry_run && !no_launch && !(is_reg && yes) {
                 bail!(tr!("cli.cmd.open_json_mode"));
             }
+            // 现在的运行时都是 x64 的。没有 Rosetta 时说清楚要用户做什么，别去下载运行时、建环境，再报一个看不懂的错
+            if !keainie_core::host::rosetta_installed() {
+                bail!(tr!("open.no_rosetta"));
+            }
             let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
             if let Some(doc) = document {
                 let user =
@@ -627,10 +707,19 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else if !dry_run && !no_launch {
-                post_install::launch(&home, &plan, create_launcher, events, |command| {
-                    let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-                    run_program_in(&home, &plan.env, &command.program, &args, command.cwd, events)
-                })?;
+                let install = |command: open::Launch| {
+                    let open::Launch { program, args, cwd, share } = command;
+                    run_program(
+                        &home,
+                        &plan.env,
+                        LaunchRequest { program, args, cwd, share, ..Default::default() },
+                        events,
+                    )
+                };
+                // Wine 的环境先不照快捷方式建：还没拿够真安装包证明不变坏（ADR 0320）
+                let base = on_base(&home, &plan.env).then_some(|| uninstall_strings(&home, &plan.env));
+                let made = post_install::launch(&home, &plan, create_launcher, events, install, base)?;
+                warm(&home, &plan.env, &made);
             } else if no_launch {
                 let with = plan.document.as_ref().map(|d| format!("'{}' --with ", d.display())).unwrap_or_default();
                 println!("{}", tr!("cli.cmd.open_prepared", plan.env, with, plan.program.display()));
@@ -720,12 +809,34 @@ fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
     Ok(())
 }
 
+/// 环境用底座时，`changes` 里有没有它不认的设置（ADR 0320）：那些都是写进 Wine 的登记项、换 Wine 的 dll 用的，存下来也不会生效。
+/// 设成新环境本来的样子的不算
+fn check_settings(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, changes: &EnvChanges) -> Result<()> {
+    if rt.info().kind != RuntimeKind::Base {
+        return Ok(());
+    }
+    let changes = EnvChanges { runtime: None, linger: None, ..*changes };
+    let ignored = apply_env_set(&mut EnvConfig::new(&cfg.name, &rt.info().id)?, &changes);
+    if !ignored.is_empty() {
+        bail!(tr!("cli.action.runtime.base_settings", rt.info().id, ignored.join(&tr!("cli.cmd.list_separator"))));
+    }
+    Ok(())
+}
+
 /// 要换成的运行时。换到 Wine 版本更低的要 `--force`：新旧两个都要真跑一次 `wine --version` 比版本（ADR 0155），
 /// 只看说明文件比不了，会放行。
 fn switch_runtime(home: &Home, cfg: &EnvConfig, id: &str, force: bool) -> Result<keainie_wine::WineRuntime> {
     let rt = pick_runtime_with(home, Some(id), true)?;
     if id != cfg.runtime {
         let old = pick_runtime_with(home, Some(&cfg.runtime), true).ok();
+        // 原来的运行时没装的，看 C 盘是谁建的
+        let made = old.as_ref().map(|o| o.info().kind).or_else(|| {
+            let dir = home.env_dir(&cfg.name).ok()?;
+            keainie_wine::base::made_by(&EnvConfig::prefix_dir(&dir))
+        });
+        if made.is_some_and(|kind| kind != rt.info().kind) {
+            bail!(tr!("cli.action.runtime.other_kind", cfg.name, cfg.runtime, id));
+        }
         if let Some(note) = check_downgrade(cfg, old.as_ref().map(|o| o.info()), rt.info(), force)? {
             eprintln!("{}", tr!("cli.warning", note));
         }
@@ -779,7 +890,7 @@ fn check_profile(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, prefix: &std::
 }
 
 /// `env set` 要改的项；`None` 是不改。
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct EnvChanges<'a> {
     graphics: Option<GraphicsBackend>,
     runtime: Option<&'a str>,
@@ -965,11 +1076,16 @@ fn create_env(
         }
         return Ok(None);
     }
-    let rt = pick_runtime(home, changes.runtime)?;
+    // 没说用哪个的，用选过的那个（ADR 0320）
+    let chosen = changes.runtime.is_none().then(|| choice::usable(home)).flatten();
+    let rt = pick_runtime(home, changes.runtime.or(chosen.as_ref().map(|(id, _)| id.as_str())))?;
     let mut cfg = EnvConfig::new(name, &rt.info().id)?;
     cfg.opened_from = opened_from;
-    // Retina 和 DPI 按主屏定（ADR 0036）；用户给了的照用户的。
-    (cfg.retina, cfg.dpi) = keainie_core::display::new_env_defaults(keainie_core::display::main_display_scale());
+    check_settings(&rt, &cfg, &changes)?;
+    // Retina 和 DPI 按主屏定（ADR 0036）；用户给了的照用户的。底座自己照屏幕画，用不着
+    if rt.info().kind == RuntimeKind::Wine {
+        (cfg.retina, cfg.dpi) = keainie_core::display::new_env_defaults(keainie_core::display::main_display_scale());
+    }
     let changes = EnvChanges { runtime: None, ..changes };
     apply_env_set(&mut cfg, &changes);
     check_shell(&rt, &cfg)?;
@@ -984,7 +1100,27 @@ fn create_env(
     Ok(Some(rt.info().id.clone()))
 }
 
+/// `env delete` 的退出码：有程序不走（用户在里面点了「取消」、不理人、没法请），什么都没动；加 `--force` 强行结束它们再删
+const CAN_FORCE: u8 = 3;
+
+/// 有程序没走，说给用户听
+fn still_open(error: &anyhow::Error) -> String {
+    let Some(open) = error.downcast_ref::<StillOpen>() else { return crate::texts::error_text(error) };
+    // 说不出名字的（停住了、又没在程序坞里的）
+    let who = if open.programs.is_empty() {
+        tr!("cli.action.delete.some_program")
+    } else {
+        open.programs.join(&tr!("open.list_separator"))
+    };
+    match open.why {
+        Staying::Refused => tr!("cli.action.delete.refused", who),
+        Staying::Silent => tr!("cli.action.delete.silent", who),
+        Staying::Open => tr!("cli.action.delete.open", who),
+    }
+}
+
 /// 删除环境：先停掉环境里的程序，再把整个环境目录移到废纸篓（不直接删，装在里面的游戏可以找回来）。
+/// 有程序不走的什么都不动，答 [`StillOpen`]；`force` 时强行结束它们。
 /// 返回 "absent"（本来就没有）或 "trashed"。
 fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     let dir = home.env_dir(name)?;
@@ -1002,12 +1138,16 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     if config.as_ref().is_ok_and(|cfg| cfg.name != name) {
         bail!(tr!("cli.action.delete.name_mismatch", name));
     }
-    let stopped = config.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
+    let stopped = config.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg, force));
     if let Err(e) = stopped {
+        if e.is::<StillOpen>() {
+            return Err(e);
+        }
         if !force {
             bail!(tr!("cli.action.delete.stop_failed", name, crate::texts::error_text(&e)));
         }
     }
+    launcher::forget_shells(&EnvConfig::prefix_dir(&dir));
     let status = Command::new("/usr/bin/trash")
         .arg(&dir)
         .stdin(std::process::Stdio::null())
@@ -1019,19 +1159,9 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     Ok("trashed")
 }
 
-fn run_program(home: &Home, name: &str, program: &str, args: &[&str], events: bool) -> Result<()> {
-    run_program_in(home, name, program, args, None, events)
-}
-
-/// `cwd` 为 None 时，当前目录是程序所在的文件夹。
-fn run_program_in(
-    home: &Home,
-    name: &str,
-    program: &str,
-    args: &[&str],
-    cwd: Option<std::path::PathBuf>,
-    events: bool,
-) -> Result<()> {
+/// 在环境 `name` 里开 `req`，等它结束。没写从哪个文件夹开始的，从程序所在的文件夹开始；日志由这里定
+fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Result<()> {
+    let program = &*req.program.clone();
     let dir = home.env_dir(name)?;
     let lock = lock_env(home, name)?;
     let mut cfg =
@@ -1044,11 +1174,10 @@ fn run_program_in(
     let log = run_log(home, name, unix_millis(), std::process::id());
     let prefix = EnvConfig::prefix_dir(&dir);
     let req = LaunchRequest {
-        program: program.to_string(),
-        args: args.iter().map(|s| s.to_string()).collect(),
-        cwd: cwd.or_else(|| program_dir(&prefix, program)),
+        cwd: req.cwd.or_else(|| program_dir(&prefix, program)),
         log: Some(log.clone()),
         log_words: texts::log_words(),
+        ..req
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
     // 环境里还没有会话时先起服务端，程序都退出后让它再留 cfg.linger 秒：这期间再启动快约 1 秒（ADR 0210）。
@@ -1071,10 +1200,10 @@ fn run_program_in(
     let steam_sync = is_steam_client(program).then(|| watch_steam(home, name, &prefix)).flatten();
     // wineserver 意外退出时程序会卡着不退出，独占全屏的游戏还会一直占着显示器：后台看着（ADR 0081）
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let guard = keainie_wine::procs::guard_server(prefix.clone(), child.id(), done.clone());
+    let guard = rt.guard_server(&prefix, child.id(), done.clone());
     let status = complete_wait(child.wait(), &done, &log, started)?;
     // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
-    if status.code().is_none() && guard.join().unwrap_or(false) {
+    if status.code().is_none() && guard.is_some_and(|g| g.join().unwrap_or(false)) {
         end_log(&log, &tr!("cli.action.log.server_exit"), started);
         bail!(tr!("cli.action.run.server_exit", name, log.display()));
     }
@@ -1083,7 +1212,7 @@ fn run_program_in(
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
         // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
         let new_instances = || -> Vec<u32> {
-            let mut v = keainie_wine::procs::instances_since(&prefix, program, launched_at);
+            let mut v = rt.instances_since(&prefix, program, launched_at);
             v.retain(|p| *p != child.id());
             v
         };
@@ -1095,7 +1224,8 @@ fn run_program_in(
         }
         if next.is_empty() {
             end_log(&log, &tr!("cli.action.log.exit_code", code), started);
-            bail!(tr!("cli.action.run.failed", code, log.display()));
+            let said = tr!("cli.action.run.failed", code, log.display());
+            return Err(post_install::Exited { code: status.code(), said }.into());
         }
         let pids = next.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(&tr!("cli.cmd.list_separator"));
         println!("{}", tr!("cli.action.run.restarted", code, pids));
@@ -1239,9 +1369,9 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         let req = LaunchRequest {
             program: "reg".into(),
             args: vec!["import".into(), win],
-            cwd: None,
             log: Some(log.clone()),
             log_words: texts::log_words(),
+            ..Default::default()
         };
         let mut child = rt.launch(home, &cfg, &req)?;
         drop(lock);
@@ -1262,6 +1392,57 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         println!("{}", tr!("cli.action.registry.imported", plan.env));
     }
     Ok(())
+}
+
+/// 刚给环境里的程序建了图标 `made`：头一回点也不用等（[`keainie_wine::WineRuntime::warm`]）。没成不要紧，只是头一回点的时候等一下
+fn warm(home: &Home, env: &str, made: &[PathBuf]) {
+    let (Ok(folder), Ok(dir)) = (launcher::dir(), home.env_dir(env)) else { return };
+    let prefix = EnvConfig::prefix_dir(&dir);
+    let new = launcher::list(&folder).into_iter().filter(|launcher| made.contains(&launcher.app));
+    let programs: Vec<_> =
+        new.filter_map(|launcher| keainie_core::winpath::to_mac(&prefix, &launcher.program)).collect();
+    let runtime = EnvConfig::load(&dir).and_then(|cfg| pick_runtime(home, Some(&cfg.runtime)));
+    if let (false, Ok(runtime)) = (programs.is_empty(), runtime) {
+        let _ = runtime.warm(&prefix, &programs);
+    }
+}
+
+/// 这个环境是不是底座的
+fn on_base(home: &Home, name: &str) -> bool {
+    let runtime = home.env_dir(name).ok().and_then(|dir| EnvConfig::load(&dir).ok());
+    let runtime = runtime.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime)).ok());
+    runtime.is_some_and(|rt| rt.info().kind == RuntimeKind::Base)
+}
+
+/// 环境的登记项里每个程序写的卸载命令（文档「Uninstall Registry Key」的 UninstallString），64 位、32 位和这个用户的三处。
+/// 用 Windows 自带的 reg.exe 导出来看；读不到的当没有
+fn uninstall_strings(home: &Home, name: &str) -> Vec<String> {
+    const KEYS: [&str; 3] = [
+        r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+    ];
+    let export = |key: &str| -> Result<Vec<String>> {
+        let dir = home.env_dir(name)?;
+        let _lock = lock_env(home, name)?;
+        let cfg = EnvConfig::load(&dir)?;
+        let temp = EnvConfig::prefix_dir(&dir).join("drive_c/windows/temp");
+        keainie_core::paths::check_managed_path(home.root(), &temp)?;
+        std::fs::create_dir_all(&temp)?;
+        let file = format!("uninstall-{}-{}.reg", std::process::id(), unix_millis());
+        let req = LaunchRequest {
+            program: "reg".into(),
+            args: ["export", key, &format!(r"C:\windows\temp\{file}"), "/y"].map(String::from).to_vec(),
+            log: Some(run_log(home, name, unix_millis(), std::process::id())),
+            log_words: texts::log_words(),
+            ..Default::default()
+        };
+        pick_runtime(home, Some(&cfg.runtime))?.launch(home, &cfg, &req)?.wait()?;
+        let exported = std::fs::read(temp.join(&file))?;
+        std::fs::remove_file(temp.join(&file))?;
+        Ok(shortcuts::uninstall_strings(&exported))
+    };
+    KEYS.iter().flat_map(|key| export(key).unwrap_or_default()).collect()
 }
 
 /// 程序所在的文件夹，作为启动时的当前目录：和在 Windows 里双击一样，游戏常按相对路径读自己的数据（ADR 0047）。
@@ -1553,6 +1734,51 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Wine 和底座的环境互相换不了（ADR 0320）；原来的运行时没装，也从 C 盘认得出是谁建的。底座不认的设置说出来
+    #[test]
+    fn wine_and_base_environments_do_not_mix() {
+        let root = std::env::temp_dir().join(format!("keainie-kinds-{}", std::process::id()));
+        let home = Home::at(&root);
+        for (id, kind) in [("wine", "wine"), ("own", "base"), ("own2", "base")] {
+            let dir = home.runtimes().join(id);
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            let manifest = serde_json::json!({ "id": id, "kind": kind, "version": "1",
+                "source": "https://example.invalid/", "sha256": "0", "entry": "bin/it" });
+            std::fs::write(dir.join(keainie_core::runtime::MANIFEST_FILE), manifest.to_string()).unwrap();
+            std::fs::write(dir.join("bin/it"), "#!/bin/sh\necho wine-11.0\n").unwrap();
+            let dlls = dir.join("lib/wine/x86_64-windows");
+            std::fs::create_dir_all(&dlls).unwrap();
+            std::fs::write(dlls.join("ntdll.dll"), b"MZ").unwrap();
+        }
+        let kind = |cfg: &EnvConfig, id: &str| match switch_runtime(&home, cfg, id, true) {
+            Ok(rt) => Ok(rt.info().kind),
+            Err(e) => Err(e.to_string()),
+        };
+        let (wine, own) = (EnvConfig::new("w", "wine").unwrap(), EnvConfig::new("o", "own").unwrap());
+        for (cfg, id) in [(&wine, "own"), (&own, "wine")] {
+            let e = kind(cfg, id).unwrap_err();
+            assert!(e.contains(&cfg.runtime) && e.contains(&format!("--runtime {id}")), "{e}");
+        }
+        assert_eq!(kind(&own, "own2"), Ok(RuntimeKind::Base));
+        let gone = EnvConfig::new("g", "gone").unwrap();
+        assert_eq!(kind(&gone, "own"), Ok(RuntimeKind::Base));
+        let prefix = EnvConfig::prefix_dir(&home.env_dir("g").unwrap());
+        std::fs::create_dir_all(&prefix).unwrap();
+        std::fs::write(prefix.join("system.reg"), "").unwrap();
+        assert!(kind(&gone, "own").is_err());
+        assert_eq!(kind(&gone, "wine"), Ok(RuntimeKind::Wine));
+
+        let set = |id: &str, words: &[&str]| {
+            let rt = pick_runtime(&home, Some(id)).unwrap();
+            check_settings(&rt, &own, &EnvArgs::parse(words, false).unwrap().changes).map_err(|e| e.to_string())
+        };
+        let e = set("own", &["--dpi", "144", "--graphics", "dxmt", "--option-alt", "on"]).unwrap_err();
+        assert!(e.contains("own") && e.contains("graphics") && e.contains("dpi") && e.contains("option_alt"), "{e}");
+        assert_eq!(set("own", &["--graphics", "auto", "--shell", "off", "--linger", "5"]), Ok(()));
+        assert_eq!(set("wine", &["--dpi", "144"]), Ok(()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn relative_mac_paths_become_absolute() {
         let tmp = std::env::temp_dir().join(format!("keainie-relprog-{}", std::process::id()));
@@ -1591,6 +1817,22 @@ mod tests {
             assert_eq!(program_dir(&prefix, p), None, "{p}");
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 有程序没走：说得出是谁，也说强行结束会怎样；说不出名字的也有话说
+    #[test]
+    fn programs_that_stay_are_named() {
+        let said = |why, programs: &[&str]| {
+            still_open(&StillOpen { why, programs: programs.iter().map(|p| p.to_string()).collect() }.into())
+        };
+        let refused = said(Staying::Refused, &["记事本"]);
+        assert!(refused.contains("「记事本」") && refused.contains("存好、关掉它再来一次"), "{refused}");
+        for why in [Staying::Refused, Staying::Silent, Staying::Open] {
+            let one = said(why, &["a.exe", "b.exe"]);
+            assert!(one.contains("a.exe") && one.contains("b.exe") && one.contains("强行结束"), "{one}");
+            assert!(one.contains("什么都没删"), "{one}");
+        }
+        assert!(!said(Staying::Silent, &[]).contains("「」"));
     }
 
     #[test]

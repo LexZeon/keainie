@@ -29,7 +29,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15 \
     -o "$app/Contents/MacOS/Keainie" "$root/apps/macos/main.swift" "$root/apps/macos/LauncherScale.swift" \
     "$root/apps/macos/ProgressText.swift" "$root/apps/macos/SettingsChoice.swift" "$root/apps/macos/DiagnoseReport.swift" \
-    "$root/apps/macos/OpenWith.swift" "$root/apps/macos/Texts.swift"
+    "$root/apps/macos/OpenWith.swift" "$root/apps/macos/Installed.swift" "$root/apps/macos/AppScript.swift" "$root/apps/macos/Texts.swift"
 # 界面文字：每种语言一个 .lproj（ADR 0213）
 cp -R "$root"/locales/*.lproj "$app/Contents/Resources/"
 # 图标：先画成 iconset，再打包成 icns
@@ -68,6 +68,12 @@ fi
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 sh "$root/scripts/third-party-licenses.sh" >"$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 sed "s/@VERSION@/$version/g" "$root/apps/macos/Info.plist" > "$app/Contents/Info.plist"
+# 验收用的那一份换个包 ID，和用户装着的互不相干（tools/milestones/M11-app.sh）
+if [ -n "${KEAINIE_BUNDLE_ID:-}" ]; then
+    plutil -replace CFBundleIdentifier -string "$KEAINIE_BUNDLE_ID" "$app/Contents/Info.plist"
+    # 能打开的文件都排在最后（Alternate）：登记了也不会变成用户双击 exe 时的默认程序。一样都不声明的话系统不让它开 exe
+    sed -i '' -E 's#<string>(Owner|Default)</string>#<string>Alternate</string>#' "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist" > /dev/null
 sign "$app/Contents/Helpers/keainie"
 sign "$app"

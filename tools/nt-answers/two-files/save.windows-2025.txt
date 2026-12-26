@@ -1,0 +1,45 @@
+SV/writing_0_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_1_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_3_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_7_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_0_ReplaceFile	32 wrote=1 doc=later new=new
+SV/writing_1_ReplaceFile	32 wrote=1 doc=later new=new
+SV/writing_3_ReplaceFile	32 wrote=1 doc=later new=new
+SV/writing_7_ReplaceFile	0 wrote=1 doc=new
+SV/writing_0_posix	32 wrote=1 doc=later new=new
+SV/writing_1_posix	32 wrote=1 doc=later new=new
+SV/writing_3_posix	32 wrote=1 doc=later new=new
+SV/writing_7_posix	0 wrote=1 doc=new
+SV/writing_0_DeleteFile	32 wrote=1 doc=later new=new
+SV/writing_1_DeleteFile	32 wrote=1 doc=later new=new
+SV/writing_3_DeleteFile	32 wrote=1 doc=later new=new
+SV/writing_7_DeleteFile	0 wrote=1 new=new
+SV/read_7_to_bak	0,0 doc=new bak=old closed doc=new bak=old
+SV/read_5_to_bak	0,0 doc=new bak=old closed doc=new bak=old
+SV/read_delete_7_to_bak	0,0 doc=new bak=old closed doc=new bak=old
+SV/read_7_delete_write	0,0 doc=new closed doc=new
+SV/read_5_delete_write	0,0 doc=new closed doc=new
+SV/read_delete_7_delete_write	0,0 doc=new closed doc=new
+SV/read_7_replace_bak	0,0 doc=new2 bak=old closed doc=new2 bak=old
+SV/read_5_replace_bak	0,0 doc=new2 bak=old closed doc=new2 bak=old
+SV/read_delete_7_replace_bak	0,0 doc=new2 bak=old closed doc=new2 bak=old
+SV/on_close_link_move_back	0,0 a=x
+SV/on_close_other_name_over	0 a=x
+SV/marked_moved	5
+SV/marked_closed_other_open_moved	5
+SV/marked_undone_elsewhere	5
+SV/own_on_close_link	0 b=x
+SV/own_on_close_link_move_back	0,0 a=x
+SV/own_on_close_link_over	0,0 a=x
+SV/own_on_close_link_back_moved	0,0,0 c=x
+SV/two_names_other_moved_over	0 a=x
+SV/two_names_itself_to_other	0
+SV/two_names_handle_over_plain	0 a=x
+SV/two_names_handle_over_posix	0 a=x
+SV/two_names_on_close_closed_first	0 a=x closed a=x
+SV/two_names_marked_other_moved_over	0 a=x
+SV/own_open_deleted_made_again	0,0,80 a=new
+SV/own_open_deleted_other_moved_in	0,0 a=y
+SV/other_open_name_covered	0 a=new b=x
+SV/that_open_name_covered	5 a=x b=x c=new
+SV/folder_empty	1

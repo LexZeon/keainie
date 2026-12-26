@@ -1,0 +1,8 @@
+CN/into_itself move=87 deep=5 empty=87 replace=87 over=87 self=0
+CN/into_itself_nt 10=c000000d 65=c000000d posix=c000000d []
+CN/link_own_case none=c0000035 [case.txt ] replace=00000000 [CASE.txt ] posix=00000000 [Case.TXT ]
+CN/link_two make=00000000 replace=00000000 [Case.TXT TWO.txt ]
+CN/on_close_full open=1,0 there=0 [a ]
+CN/on_close_full_held open=1 after=0 del=0 emptied=0 there=0
+CN/on_close_empty_held after=5 make=5 there=2 [3]
+CN/into_marked mark=0 make=5 open=5 deeper=5 attributes=5 folder=5 move=5 link=5 nt=c0000056,c0000056 there=2 [3]

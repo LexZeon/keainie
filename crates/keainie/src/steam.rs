@@ -451,7 +451,14 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
             continue;
         }
         let args = vec![format!("steam://rungameid/{}", g.appid)];
-        let t = Target { env, program: &steam_win, args: &args, icon_from: g.exe.as_deref(), steam_app: Some(g.appid) };
+        let t = Target {
+            env,
+            program: &steam_win,
+            args: &args,
+            icon_from: g.exe.as_deref(),
+            steam_app: Some(g.appid),
+            ..Target::program(env, &steam_win)
+        };
         match launcher::create(home, folder, &t, Some(&name), keainie) {
             Ok(l) => {
                 record.insert(g.appid);

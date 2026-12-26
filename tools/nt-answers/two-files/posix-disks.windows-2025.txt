@@ -1,0 +1,153 @@
+==== ntfs
+PX/volume NTFS posix=1 links=1
+PX/del_0 00000000 set_closed=a all_closed=a
+PX/del_1 00000000 set_closed=e5 all_closed=e2
+PX/del_2 00000000 set_closed=a all_closed=a
+PX/del_3 00000000 set_closed=e2 all_closed=e2
+PX/del_5 00000000 set_closed=e5 all_closed=e2
+PX/del_7 00000000 set_closed=e2 all_closed=e2
+PX/del_11 00000000 set_closed=e5 all_closed=e2
+PX/del_13 00000000 set_closed=e2 all_closed=e2
+PX/del_8 00000000 set_closed=a all_closed=a
+PX/del_9 c00000bb set_closed=a all_closed=a
+PX/ren_0_closed c0000035 a=a b=b then b=b
+PX/ren_0_open7 c0000035 a=a b=b then b=b
+PX/ren_0_open3 c0000035 a=a b=b then b=b
+PX/ren_0_readonly c0000035 a=a b=b then b=b
+PX/ren_1_closed 00000000 a=e2 b=a then b=a
+PX/ren_1_open7 c0000022 a=a b=b then b=b
+PX/ren_1_open3 c0000022 a=a b=b then b=b
+PX/ren_1_readonly c0000022 a=a b=b then b=b
+PX/ren_2_closed c0000035 a=a b=b then b=b
+PX/ren_2_open7 c0000035 a=a b=b then b=b
+PX/ren_2_open3 c0000035 a=a b=b then b=b
+PX/ren_2_readonly c0000035 a=a b=b then b=b
+PX/ren_3_closed 00000000 a=e2 b=a then b=a
+PX/ren_3_open7 00000000 a=e2 b=a then b=a
+PX/ren_3_open3 c0000043 a=a b=b then b=b
+PX/ren_3_readonly c0000022 a=a b=b then b=b
+PX/ren_40_closed c0000035 a=a b=b then b=b
+PX/ren_40_open7 c0000035 a=a b=b then b=b
+PX/ren_40_open3 c0000035 a=a b=b then b=b
+PX/ren_40_readonly c0000035 a=a b=b then b=b
+PX/ren_41_closed 00000000 a=e2 b=a then b=a
+PX/ren_41_open7 c0000022 a=a b=b then b=b
+PX/ren_41_open3 c0000022 a=a b=b then b=b
+PX/ren_41_readonly 00000000 a=e2 b=a then b=a
+PX/ren_43_closed 00000000 a=e2 b=a then b=a
+PX/ren_43_open7 00000000 a=e2 b=a then b=a
+PX/ren_43_open3 c0000043 a=a b=b then b=b
+PX/ren_43_readonly 00000000 a=e2 b=a then b=a
+PX/case_no 0 DOC
+PX/case_bak 0 Bak DOC
+PX/case_move 0 DOC
+PX/case_handle 0 DOC
+PX/case_posix 0 DOC
+PX/case_link 0 DOC new
+PX/case_folder 0 DOC
+PX/folder_open7 0 there=2 again=0 inside=0 removed=0
+PX/folder_open3 32 there=0 again=183 inside=0 removed=0
+PX/folder_marked 5 there=5 again=5 inside=5 removed=2
+PX/folder_full 145 there=0 again=183 inside=0 removed=0
+==== exfat
+PX/volume exFAT posix=0 links=0
+PX/del_0 c000000d set_closed=a all_closed=a
+PX/del_1 c000000d set_closed=a all_closed=a
+PX/del_2 c000000d set_closed=a all_closed=a
+PX/del_3 c000000d set_closed=a all_closed=a
+PX/del_5 c000000d set_closed=a all_closed=a
+PX/del_7 c000000d set_closed=a all_closed=a
+PX/del_11 c000000d set_closed=a all_closed=a
+PX/del_13 c000000d set_closed=a all_closed=a
+PX/del_8 c000000d set_closed=a all_closed=a
+PX/del_9 c000000d set_closed=a all_closed=a
+PX/ren_0_closed c000000d a=a b=b then b=b
+PX/ren_0_open7 c000000d a=a b=b then b=b
+PX/ren_0_open3 c000000d a=a b=b then b=b
+PX/ren_0_readonly c000000d a=a b=b then b=b
+PX/ren_1_closed c000000d a=a b=b then b=b
+PX/ren_1_open7 c000000d a=a b=b then b=b
+PX/ren_1_open3 c000000d a=a b=b then b=b
+PX/ren_1_readonly c000000d a=a b=b then b=b
+PX/ren_2_closed c000000d a=a b=b then b=b
+PX/ren_2_open7 c000000d a=a b=b then b=b
+PX/ren_2_open3 c000000d a=a b=b then b=b
+PX/ren_2_readonly c000000d a=a b=b then b=b
+PX/ren_3_closed c000000d a=a b=b then b=b
+PX/ren_3_open7 c000000d a=a b=b then b=b
+PX/ren_3_open3 c000000d a=a b=b then b=b
+PX/ren_3_readonly c000000d a=a b=b then b=b
+PX/ren_40_closed c000000d a=a b=b then b=b
+PX/ren_40_open7 c000000d a=a b=b then b=b
+PX/ren_40_open3 c000000d a=a b=b then b=b
+PX/ren_40_readonly c000000d a=a b=b then b=b
+PX/ren_41_closed c000000d a=a b=b then b=b
+PX/ren_41_open7 c000000d a=a b=b then b=b
+PX/ren_41_open3 c000000d a=a b=b then b=b
+PX/ren_41_readonly c000000d a=a b=b then b=b
+PX/ren_43_closed c000000d a=a b=b then b=b
+PX/ren_43_open7 c000000d a=a b=b then b=b
+PX/ren_43_open3 c000000d a=a b=b then b=b
+PX/ren_43_readonly c000000d a=a b=b then b=b
+PX/case_no 0 DOC
+PX/case_bak 0 Bak DOC
+PX/case_move 0 doc
+PX/case_handle 0 doc
+PX/case_posix c000000d doc new
+PX/case_link c0000010 doc new
+PX/case_folder c000000d doc new
+PX/folder_open7 0 there=5 again=5 inside=5 removed=2
+PX/folder_open3 32 there=0 again=183 inside=0 removed=0
+PX/folder_marked 5 there=5 again=5 inside=5 removed=2
+PX/folder_full 145 there=0 again=183 inside=0 removed=0
+==== fat32
+PX/volume FAT32 posix=0 links=0
+PX/del_0 c000000d set_closed=a all_closed=a
+PX/del_1 c000000d set_closed=a all_closed=a
+PX/del_2 c000000d set_closed=a all_closed=a
+PX/del_3 c000000d set_closed=a all_closed=a
+PX/del_5 c000000d set_closed=a all_closed=a
+PX/del_7 c000000d set_closed=a all_closed=a
+PX/del_11 c000000d set_closed=a all_closed=a
+PX/del_13 c000000d set_closed=a all_closed=a
+PX/del_8 c000000d set_closed=a all_closed=a
+PX/del_9 c000000d set_closed=a all_closed=a
+PX/ren_0_closed c000000d a=a b=b then b=b
+PX/ren_0_open7 c000000d a=a b=b then b=b
+PX/ren_0_open3 c000000d a=a b=b then b=b
+PX/ren_0_readonly c000000d a=a b=b then b=b
+PX/ren_1_closed c000000d a=a b=b then b=b
+PX/ren_1_open7 c000000d a=a b=b then b=b
+PX/ren_1_open3 c000000d a=a b=b then b=b
+PX/ren_1_readonly c000000d a=a b=b then b=b
+PX/ren_2_closed c000000d a=a b=b then b=b
+PX/ren_2_open7 c000000d a=a b=b then b=b
+PX/ren_2_open3 c000000d a=a b=b then b=b
+PX/ren_2_readonly c000000d a=a b=b then b=b
+PX/ren_3_closed c000000d a=a b=b then b=b
+PX/ren_3_open7 c000000d a=a b=b then b=b
+PX/ren_3_open3 c000000d a=a b=b then b=b
+PX/ren_3_readonly c000000d a=a b=b then b=b
+PX/ren_40_closed c000000d a=a b=b then b=b
+PX/ren_40_open7 c000000d a=a b=b then b=b
+PX/ren_40_open3 c000000d a=a b=b then b=b
+PX/ren_40_readonly c000000d a=a b=b then b=b
+PX/ren_41_closed c000000d a=a b=b then b=b
+PX/ren_41_open7 c000000d a=a b=b then b=b
+PX/ren_41_open3 c000000d a=a b=b then b=b
+PX/ren_41_readonly c000000d a=a b=b then b=b
+PX/ren_43_closed c000000d a=a b=b then b=b
+PX/ren_43_open7 c000000d a=a b=b then b=b
+PX/ren_43_open3 c000000d a=a b=b then b=b
+PX/ren_43_readonly c000000d a=a b=b then b=b
+PX/case_no 0 DOC
+PX/case_bak 0 DOC Bak
+PX/case_move 0 doc
+PX/case_handle 0 doc
+PX/case_posix c000000d doc new
+PX/case_link c0000010 doc new
+PX/case_folder c000000d doc new
+PX/folder_open7 0 there=5 again=5 inside=5 removed=2
+PX/folder_open3 32 there=0 again=183 inside=0 removed=0
+PX/folder_marked 5 there=5 again=5 inside=5 removed=2
+PX/folder_full 145 there=0 again=183 inside=0 removed=0

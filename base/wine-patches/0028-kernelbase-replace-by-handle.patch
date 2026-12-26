@@ -1,0 +1,289 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Never leave a name missing in ReplaceFileW.
+
+ReplaceFileW() without a backup name moved the old file to a temporary name,
+deleted it, and only then moved the new one in. Whatever refuses that last
+step loses the document: replacing a file with itself, or with one on another
+volume, returned ERROR_UNABLE_TO_MOVE_REPLACEMENT with the old file already
+deleted. It also succeeded in cases Windows refuses before touching anything.
+
+On Windows Server 2025 (tools/nt-answers/two-files/replace.c, 139 lines on
+NTFS, 131 each on exFAT and FAT32):
+
+- the old file is opened first and may be open elsewhere as long as that
+  sharing mode allows deleting; the new file must not be open at all, which
+  is also why replacing a file with itself is refused;
+- a read-only old file gives ERROR_ACCESS_DENIED, a new file on another
+  volume ERROR_UNABLE_TO_MOVE_REPLACEMENT, a backup name that cannot be
+  taken ERROR_UNABLE_TO_REMOVE_REPLACED, all before any name changed;
+- without a backup the name never goes missing, and it can be created again
+  right away even if the old file is still open elsewhere;
+- the attributes and the creation time of the old file go to the new one.
+
+So both files are opened first and then renamed through their handles:
+without a backup in one step (FileRenameInformationEx with POSIX semantics),
+with one the old contents always have either the old or the backup's name,
+and go back when the second rename fails. File systems that do not know the
+Ex class move the old file to a temporary name and delete it only once the
+new one is in place.
+
+Not done, the same as before: named streams and the security descriptor of
+the old file are not merged into the new one.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -2714,9 +2714,77 @@
+     if (wcschr( name, '\\' )) return TRUE;
+     /* check the existence of the variable, not value */
+     return !GetEnvironmentVariableW( L"NoDefaultCurrentDirectoryInExePath", &env_val, 1 );
++}
++
++
++/* the file system does not know the Ex variant of an information class */
++static BOOL is_unsupported_status( NTSTATUS status )
++{
++    return (status == STATUS_INVALID_PARAMETER || status == STATUS_NOT_SUPPORTED ||
++            status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_IMPLEMENTED ||
++            status == STATUS_INVALID_DEVICE_REQUEST);
+ }
++
++
++/* rename an open file */
++static NTSTATUS rename_open_file( HANDLE file, const WCHAR *path, ULONG flags, FILE_INFORMATION_CLASS class )
++{
++    FILE_RENAME_INFORMATION *info;
++    UNICODE_STRING nt_name;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    ULONG size;
+ 
++    if (!RtlDosPathNameToNtPathName_U( path, &nt_name, NULL, NULL )) return STATUS_OBJECT_PATH_NOT_FOUND;
+ 
++    size = offsetof( FILE_RENAME_INFORMATION, FileName ) + nt_name.Length;
++    if ((info = HeapAlloc( GetProcessHeap(), 0, max( size, sizeof(*info) ))))
++    {
++        info->Flags = flags;
++        info->RootDirectory = NULL;
++        info->FileNameLength = nt_name.Length;
++        memcpy( info->FileName, nt_name.Buffer, nt_name.Length );
++        status = NtSetInformationFile( file, &io, info, max( size, sizeof(*info) ), class );
++        HeapFree( GetProcessHeap(), 0, info );
++    }
++    else status = STATUS_NO_MEMORY;
++    RtlFreeUnicodeString( &nt_name );
++    return status;
++}
++
++
++/* open one of the files of ReplaceFileW */
++static NTSTATUS open_to_replace( const WCHAR *path, ACCESS_MASK access, ULONG sharing, HANDLE *file )
++{
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING nt_name;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++
++    if (!RtlDosPathNameToNtPathName_U( path, &nt_name, NULL, NULL )) return STATUS_OBJECT_PATH_NOT_FOUND;
++    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtOpenFile( file, access | SYNCHRONIZE, &attr, &io, sharing,
++                         FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT );
++    RtlFreeUnicodeString( &nt_name );
++    return status;
++}
++
++
++static BOOL on_same_volume( HANDLE file1, HANDLE file2 )
++{
++    char buffer1[sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
++    char buffer2[sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
++    FILE_FS_VOLUME_INFORMATION *info1 = (FILE_FS_VOLUME_INFORMATION *)buffer1;
++    FILE_FS_VOLUME_INFORMATION *info2 = (FILE_FS_VOLUME_INFORMATION *)buffer2;
++    IO_STATUS_BLOCK io;
++
++    /* if we can't tell, let the rename decide */
++    if (NtQueryVolumeInformationFile( file1, &io, info1, sizeof(buffer1), FileFsVolumeInformation )) return TRUE;
++    if (NtQueryVolumeInformationFile( file2, &io, info2, sizeof(buffer2), FileFsVolumeInformation )) return TRUE;
++    return info1->VolumeSerialNumber == info2->VolumeSerialNumber;
++}
++
++
+ /***********************************************************************
+  *	ReplaceFileW   (kernelbase.@)
+  */
+@@ -2724,12 +2792,11 @@
+                                             const WCHAR *backup, DWORD flags,
+                                             void *exclude, void *reserved )
+ {
+-    UNICODE_STRING nt_replaced_name, nt_replacement_name;
+-    HANDLE hReplacement = NULL;
+-    NTSTATUS status;
+-    IO_STATUS_BLOCK io;
+-    OBJECT_ATTRIBUTES attr;
++    HANDLE replaced_file = 0, replacement_file = 0;
+     FILE_BASIC_INFORMATION info;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    DWORD error = 0;
+ 
+     TRACE( "%s %s %s 0x%08lx %p %p\n", debugstr_w(replaced), debugstr_w(replacement), debugstr_w(backup),
+            flags, exclude, reserved );
+@@ -2743,82 +2810,95 @@
+         return FALSE;
+     }
+ 
+-    /* Open the "replaced" file for reading */
+-    if (!RtlDosPathNameToNtPathName_U( replaced, &nt_replaced_name, NULL, NULL ))
++    /* Everything that can be refused is checked before any name changes. Both files stay open:
++     * the replaced one may be open elsewhere if that sharing mode allows deleting it, the
++     * replacement may not be open at all, which also refuses replacing a file with itself. */
++    status = open_to_replace( replaced, GENERIC_READ | DELETE,
++                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &replaced_file );
++    if (!status) status = NtQueryInformationFile( replaced_file, &io, &info, sizeof(info), FileBasicInformation );
++    if (!status && (info.FileAttributes & FILE_ATTRIBUTE_READONLY)) status = STATUS_ACCESS_DENIED;
++    if (!status) status = open_to_replace( replacement, GENERIC_READ | GENERIC_WRITE | DELETE | WRITE_DAC,
++                                           0, &replacement_file );
++    if (status)
+     {
+-        SetLastError( ERROR_PATH_NOT_FOUND );
+-        return FALSE;
++        error = RtlNtStatusToDosError( status );
++        goto done;
+     }
+-    InitializeObjectAttributes( &attr, &nt_replaced_name, OBJ_CASE_INSENSITIVE, 0, NULL );
+-
+-    /* Replacement should fail if replaced is READ_ONLY */
+-    status = NtQueryAttributesFile(&attr, &info);
+-    RtlFreeUnicodeString(&nt_replaced_name);
+-    if (!set_ntstatus( status )) return FALSE;
+-
+-    if (info.FileAttributes & FILE_ATTRIBUTE_READONLY)
+-    {
+-        SetLastError( ERROR_ACCESS_DENIED );
+-        return FALSE;
+-    }
+-
+-    /*
+-     * Open the replacement file for reading, writing, and deleting
+-     * (writing and deleting are needed when finished)
+-     */
+-    if (!RtlDosPathNameToNtPathName_U( replacement, &nt_replacement_name, NULL, NULL ))
++    if (!on_same_volume( replaced_file, replacement_file ))
+     {
+-        SetLastError( ERROR_PATH_NOT_FOUND );
+-        return FALSE;
++        error = ERROR_UNABLE_TO_MOVE_REPLACEMENT;
++        goto done;
+     }
+-    attr.ObjectName = &nt_replacement_name;
+-    status = NtOpenFile( &hReplacement, GENERIC_READ | GENERIC_WRITE | DELETE | WRITE_DAC | SYNCHRONIZE,
+-                         &attr, &io, 0, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT );
+-    RtlFreeUnicodeString(&nt_replacement_name);
+-    if (!set_ntstatus( status )) return FALSE;
+-    NtClose( hReplacement );
+ 
+-    /* If the user wants a backup then that needs to be performed first */
+     if (backup)
+     {
+-        if (!MoveFileExW( replaced, backup, MOVEFILE_REPLACE_EXISTING )) return FALSE;
++        /* the old contents always have a name: first the backup's, then the new file takes the old name */
++        status = rename_open_file( replaced_file, backup, FILE_RENAME_REPLACE_IF_EXISTS, FileRenameInformation );
++        if (status)
++        {
++            error = ERROR_UNABLE_TO_REMOVE_REPLACED;
++            goto done;
++        }
++        status = rename_open_file( replacement_file, replaced, 0, FileRenameInformation );
++        if (status)
++        {
++            /* on failure we need to indicate whether the old file kept its name */
++            status = rename_open_file( replaced_file, replaced, 0, FileRenameInformation );
++            error = status ? ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 : ERROR_UNABLE_TO_MOVE_REPLACEMENT;
++            goto done;
++        }
+     }
+     else
+     {
+-        /* ReplaceFile() can replace an open target. To do this, we need to move
+-         * it out of the way first. */
+-        WCHAR temp_path[MAX_PATH], temp_file[MAX_PATH];
+-        WCHAR* filePart;
+-        DWORD cnt = GetFullPathNameW(replaced, ARRAY_SIZE( temp_path ), temp_path, &filePart);
+-        if (!cnt) return FALSE;
+-        if (cnt >= ARRAY_SIZE( temp_path ) || !filePart)
++        /* in one step, so that the name is never missing; the target may be open */
++        status = rename_open_file( replacement_file, replaced,
++                                   FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS,
++                                   FileRenameInformationEx );
++        if (is_unsupported_status( status ))
+         {
+-            SetLastError( ERROR_PATH_NOT_FOUND );
+-            return FALSE;
+-        }
+-        *filePart = 0;
+-
+-        if (!GetTempFileNameW( temp_path, L"rf", 0, temp_file ) ||
+-            !MoveFileExW( replaced, temp_file, MOVEFILE_REPLACE_EXISTING ))
+-            return FALSE;
++            /* move the old file out of the way, and only delete it once the new one is in place */
++            FILE_DISPOSITION_INFORMATION delete_info = { TRUE };
++            WCHAR path[MAX_PATH], temp_file[MAX_PATH], *file_part;
++            DWORD len = GetFullPathNameW( replaced, ARRAY_SIZE(path), path, &file_part );
+ 
+-        DeleteFileW( temp_file );
++            status = STATUS_OBJECT_PATH_NOT_FOUND;
++            if (len && len < ARRAY_SIZE(path) && file_part)
++            {
++                *file_part = 0;
++                if (GetTempFileNameW( path, L"rf", 0, temp_file ))
++                {
++                    status = rename_open_file( replaced_file, temp_file, FILE_RENAME_REPLACE_IF_EXISTS,
++                                               FileRenameInformation );
++                    if (status) DeleteFileW( temp_file );
++                }
++            }
++            if (status)
++            {
++                error = ERROR_UNABLE_TO_REMOVE_REPLACED;
++                goto done;
++            }
++            status = rename_open_file( replacement_file, replaced, 0, FileRenameInformation );
++            if (status) rename_open_file( replaced_file, replaced, 0, FileRenameInformation );
++            else NtSetInformationFile( replaced_file, &io, &delete_info, sizeof(delete_info),
++                                       FileDispositionInformation );
++        }
++        if (status)
++        {
++            error = ERROR_UNABLE_TO_MOVE_REPLACEMENT;
++            goto done;
++        }
+     }
+ 
+-    /*
+-     * Now that the backup has been performed (if requested), copy the replacement
+-     * into place
+-     */
+-    if (!MoveFileExW( replacement, replaced, 0 ))
+-    {
+-        /* on failure we need to indicate whether a backup was made */
+-        if (!backup)
+-            SetLastError( ERROR_UNABLE_TO_MOVE_REPLACEMENT );
+-        else
+-            SetLastError( ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 );
+-        return FALSE;
+-    }
+-    return TRUE;
++    /* the new file takes over the attributes and the creation time of the old one, not the other times */
++    info.LastAccessTime.QuadPart = info.LastWriteTime.QuadPart = info.ChangeTime.QuadPart = 0;
++    if (!info.FileAttributes) info.FileAttributes = FILE_ATTRIBUTE_NORMAL;
++    NtSetInformationFile( replacement_file, &io, &info, sizeof(info), FileBasicInformation );
++
++done:
++    if (replacement_file) NtClose( replacement_file );
++    if (replaced_file) NtClose( replaced_file );
++    if (error) SetLastError( error );
++    return !error;
+ }
+ 
+ 

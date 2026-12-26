@@ -79,6 +79,16 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
     Ok(Target::File(FilePath { drive, parts, must_be_folder }))
 }
 
+/// 只写了盘、后面什么都没有的（`\??\C:`、`\Device\HarddiskVolume3`，[`parse`] 答 C000000D）：是哪个盘
+pub fn drive_alone(name: &Name) -> Option<u8> {
+    let text = name.text.as_deref().filter(|text| text.last() != Some(&BACKSLASH))?;
+    let text = text.iter().copied().chain([BACKSLASH]).collect();
+    match parse(&Name { root: name.root, text: Some(text), flags: name.flags }) {
+        Ok(Target::File(path)) if path.parts.is_empty() => Some(path.drive),
+        _ => None,
+    }
+}
+
 /// 名字从哪儿写起
 enum Root<'a> {
     /// 盘上的：盘符、从盘里哪个文件夹起、后面还有什么（反斜杠开头）
@@ -202,6 +212,9 @@ mod tests {
         for bad in [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\.\b", r"\??\C:\a\..", r"\??\C:\a*", r"\??\C:\a\\"] {
             assert_eq!(parse_str(bad), Err(Status::OBJECT_NAME_INVALID), "{bad}");
         }
+        let alone = |text: &str| drive_alone(&Name::absolute(text, 0x40));
+        assert_eq!((alone(r"\??\q:"), alone(r"\??\GLOBALROOT\Device\HarddiskVolume4")), (Some(b'Q'), Some(b'D')));
+        assert_eq!((alone(r"\??\C:\"), alone(r"\??\C:\a"), alone(r"\??\nul"), alone("")), (None, None, None, None));
         assert_eq!(parse_str("a.txt"), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse_str(""), Err(Status::OBJECT_PATH_SYNTAX_BAD));
         assert_eq!(parse(&Name { root: 0, text: None, flags: 0 }), Err(Status::OBJECT_PATH_SYNTAX_BAD));

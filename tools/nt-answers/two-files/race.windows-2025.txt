@@ -1,0 +1,8 @@
+RC/saving_together_MoveFileEx	gone=0 torn=0 left=1
+RC/saving_together_handle	gone=0 torn=0 left=1
+RC/renaming_back	whole=1 others=0
+RC/opened_while_replaced	unnamed=0 other=0
+RC/opened_while_deleted	unnamed=0 other=0
+RC/killed_while_saving	gone=0 torn=0
+RC/killed_while_renaming	lost=0 twice=0
+RC/folder_empty	1

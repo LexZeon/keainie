@@ -105,21 +105,6 @@ impl Facts {
         }
     }
 
-    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Facts {
-        use std::os::macos::fs::MetadataExt;
-        Facts {
-            symlink: None,
-            mode: m.st_mode(),
-            flags: m.st_flags(),
-            size: m.st_size(),
-            links: m.st_nlink(),
-            birth: (m.st_birthtime(), m.st_birthtime_nsec()),
-            access: (m.st_atime(), m.st_atime_nsec()),
-            write: (m.st_mtime(), m.st_mtime_nsec()),
-            change: (m.st_ctime(), m.st_ctime_nsec()),
-        }
-    }
-
     /// 问到的是符号链接自己的，`symlink` 是它指着什么
     pub(crate) fn pointing(self, symlink: Option<Points>) -> Facts {
         Facts { symlink, ..self }
@@ -215,31 +200,38 @@ impl Record {
 }
 
 /// 从哪儿读记录：开着的文件，或者 Mac 上的路径（跟着链接走，和 `std::fs::metadata` 一样）、符号链接自己（不跟，`man getxattr` 的
-/// XATTR_NOFOLLOW）
+/// XATTR_NOFOLLOW）、真正的位置（路上不许有链接，有就当没有记录；最后一段是链接的是它自己，ADR 0320）
 #[derive(Clone, Copy)]
 pub(crate) enum Where<'a> {
     Fd(RawFd),
     Path(&'a std::path::Path),
     Link(&'a std::path::Path),
+    Direct(&'a std::path::Path),
 }
+
+/// 一路上不许有符号链接，有就答 ELOOP（`man 2 getxattr`）。libc 没列，数值照 `sys/xattr.h`
+const XATTR_NOFOLLOW_ANY: libc::c_int = 0x40;
 
 /// 读开着的文件上记的
 pub(crate) fn read_fd(fd: RawFd) -> Option<Record> {
-    load(Where::Fd(fd)).0
+    load(Where::Fd(fd)).and_then(|(record, _)| record)
 }
 
 /// 记录和「里面有存过记录的」记号（[`CHILDREN`]），一次列名字问完。
-/// 先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
-fn load(at: Where) -> (Option<Record>, bool) {
+/// 问不出来的（没了、路上换成了链接）None。先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
+fn load(at: Where) -> Option<(Option<Record>, bool)> {
     use std::os::unix::ffi::OsStrExt;
     #[cfg(test)]
     tests::LOADS.with(|n| n.set(n.get() + 1));
-    let options = if matches!(at, Where::Link(_)) { libc::XATTR_NOFOLLOW } else { 0 };
+    let options = match at {
+        Where::Link(_) => libc::XATTR_NOFOLLOW,
+        Where::Direct(_) => XATTR_NOFOLLOW_ANY,
+        Where::Fd(_) | Where::Path(_) => 0,
+    };
     let path = match at {
-        Where::Path(path) | Where::Link(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
-            Ok(path) => Some(path),
-            Err(_) => return (None, false),
-        },
+        Where::Path(path) | Where::Link(path) | Where::Direct(path) => {
+            Some(std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?)
+        }
         Where::Fd(_) => None,
     };
     let mut names = [0u8; 256];
@@ -248,12 +240,15 @@ fn load(at: Where) -> (Option<Record>, bool) {
         match (&at, &path) {
             (Where::Fd(fd), _) => libc::flistxattr(*fd, names.as_mut_ptr().cast(), names.len(), 0),
             (_, Some(path)) => libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), options),
-            _ => return (None, false),
+            _ => return None,
         }
     };
+    if listed < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ERANGE) {
+        return None;
+    }
     let children = listed_has(&names, listed, CHILDREN);
     if !listed_has(&names, listed, NAME) {
-        return (None, children);
+        return Some((None, children));
     }
     let mut bytes = [0u8; SIZE];
     // 安全：同上，名字以 0 结尾，bytes 是自己的内存
@@ -263,16 +258,16 @@ fn load(at: Where) -> (Option<Record>, bool) {
             (_, Some(path)) => {
                 libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, options)
             }
-            _ => return (None, children),
+            _ => return None,
         }
     };
-    ((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children)
+    Some(((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children))
 }
 
 /// 列出来的名字里有没有 `wanted`；名字太多放不下（-1、ERANGE）就当可能有，照样去取
 fn listed_has(names: &[u8], listed: isize, wanted: &std::ffi::CStr) -> bool {
     if listed < 0 {
-        return io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE);
+        return true;
     }
     let wanted = wanted.to_bytes_with_nul();
     names[..listed as usize].split_inclusive(|&b| b == 0).any(|name| name == wanted)
@@ -316,11 +311,6 @@ impl Identity {
     pub(crate) fn of_stat(stat: &libc::stat) -> Identity {
         Identity { dev: stat.st_dev as u64, ino: stat.st_ino, change: (stat.st_ctime, stat.st_ctime_nsec) }
     }
-
-    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Identity {
-        use std::os::macos::fs::MetadataExt;
-        Identity { dev: m.st_dev(), ino: m.st_ino(), change: (m.st_ctime(), m.st_ctime_nsec()) }
-    }
 }
 
 /// 读 `at` 的记录和记号（[`load`]），`who` 是调用的人刚问过的 `stat`：记过、状态改动时间没变就不再问 Mac（ADR 0255）
@@ -331,7 +321,7 @@ pub(crate) fn lookup(at: Where, who: Identity) -> (Option<Record>, bool) {
             return (seen.record, seen.children);
         }
     }
-    let (record, children) = load(at);
+    let Some((record, children)) = load(at) else { return (None, false) };
     if settled(who.change) {
         let mut memo = memo();
         let memo = memo.get_or_insert_with(Memo::default);
@@ -361,7 +351,9 @@ fn on_apfs(at: Where) -> bool {
     let ok = match at {
         Where::Fd(fd) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
         // `statfs` 跟着链接走：链接自己所在的盘看它在的文件夹
-        Where::Link(path) => return path.parent().is_some_and(|folder| on_apfs(Where::Path(folder))),
+        Where::Link(path) | Where::Direct(path) => {
+            return path.parent().is_some_and(|folder| on_apfs(Where::Path(folder)))
+        }
         Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
             Ok(path) => unsafe { libc::statfs(path.as_ptr(), &mut fs) == 0 },
             Err(_) => false,
@@ -375,21 +367,24 @@ fn is_apfs(name: &std::ffi::CStr) -> bool {
     name.to_bytes() == b"apfs"
 }
 
-/// 给文件夹打上「里面有存过记录的」记号（已经有就不动）。存记录、把有记录的挪进来之前先打：有记录的文件，它在的文件夹一定有记号
+/// 给文件夹打上「里面有存过记录的」记号（已经有就不动）。存记录、把有记录的挪进来之前先打：有记录的文件，它在的文件夹一定有记号。
+/// `dir` 是真正的位置，路上给人换成了链接的答 C000003A，不打到那头去（ADR 0320）
 pub(crate) fn mark_folder(dir: &std::path::Path) -> Result<(), Status> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|_| Status::OBJECT_NAME_INVALID)?;
     let mut names = [0u8; 256];
     // 安全：路径以 0 结尾，names 是自己的内存
-    let listed = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0) };
+    let listed = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), XATTR_NOFOLLOW_ANY) };
     if listed >= 0 && listed_has(&names, listed, CHILDREN) {
         return Ok(());
     }
     // 安全：路径、名字以 0 结尾，值是一个字节
-    if unsafe { libc::setxattr(path.as_ptr(), CHILDREN.as_ptr(), b"1".as_ptr().cast(), 1, 0, 0) } != 0 {
-        return Err(last_error());
+    let value = b"1".as_ptr().cast();
+    match unsafe { libc::setxattr(path.as_ptr(), CHILDREN.as_ptr(), value, 1, 0, XATTR_NOFOLLOW_ANY) } {
+        0 => Ok(()),
+        _ if io::Error::last_os_error().raw_os_error() == Some(libc::ELOOP) => Err(Status::OBJECT_PATH_NOT_FOUND),
+        _ => Err(last_error()),
     }
-    Ok(())
 }
 
 /// 有记录的文件（或文件夹）挪到 `to` 以前：给要去的文件夹打上记号
@@ -403,10 +398,13 @@ pub(crate) fn before_moving(fd: RawFd, to: &std::path::Path) -> Result<(), Statu
 /// 经 fd 找到它在的文件夹（[`crate::files::any_name`]），打上记号。一个名字都没有了的不用打：谁也列不到它，
 /// 属性、时间照样设得上（真 Windows Server 2025）
 fn mark_parent_of(fd: RawFd) -> Result<(), Status> {
-    match crate::files::any_name(fd).as_deref().and_then(std::path::Path::parent) {
+    let mark = || match crate::files::any_name(fd).as_deref().and_then(std::path::Path::parent) {
         Some(dir) => mark_folder(dir),
         None => Ok(()),
-    }
+    };
+    // 问完名字，路上给人换成了链接：文件跟着搬走了，再问一次就是新的位置
+    let gone = |marked: &Result<(), Status>| *marked == Err(Status::OBJECT_PATH_NOT_FOUND);
+    Some(mark()).filter(|marked| !gone(marked)).unwrap_or_else(mark)
 }
 
 /// Windows 看到的 4 个时间（FILETIME）和属性。`root` 是盘的根：0x16（隐藏、系统、文件夹，/drive_root）
@@ -671,14 +669,14 @@ mod tests {
         let path = dir.join("f.dat");
         std::fs::write(&path, b"x").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(150));
-        let who = |path: &std::path::Path| Identity::of_metadata(&std::fs::metadata(path).unwrap());
+        let who = |path: &std::path::Path| Identity::of_stat(&crate::files::Metadata::of(path).unwrap().0);
         let before = loads();
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(loads() - before, 1, "第二次是记住的");
 
         // 别的进程（这里直接 setxattr）存了记录：状态改动时间变了，马上重读
-        let facts = Facts::of_metadata(&std::fs::metadata(&path).unwrap());
+        let facts = Facts::of_stat(&crate::files::Metadata::of(&path).unwrap().0);
         let record = Record { extra: Some(4), access: None, change: None, witness: Witness::of(&facts) };
         let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
         let bytes = record.bytes();
@@ -699,6 +697,30 @@ mod tests {
         assert_eq!(lookup(Where::Fd(file.as_raw_fd()), Identity::of_stat(&stat)).0, Some(record), "经 fd 问的也认");
         assert_eq!(loads() - before, 1, "过了 100 毫秒记住了");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 真正的位置上才读：路上换成了链接的当没有记录，也不记住「没有」，路好了读到的还是那份
+    #[test]
+    fn a_record_is_not_read_through_a_link() {
+        let root = std::env::temp_dir().join(format!("keainie-record-link-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let (real, link) = (root.join("real/doc"), root.join("link/doc"));
+        std::fs::write(&real, b"x").unwrap();
+        let stat = || crate::files::Metadata::of(&real).unwrap().0;
+        let record =
+            Record { extra: Some(4), access: None, change: None, witness: Witness::of(&Facts::of_stat(&stat())) };
+        let path = std::ffi::CString::new(real.to_str().unwrap()).unwrap();
+        // 安全：路径、名字以 0 结尾，值是自己的内存
+        assert_eq!(
+            unsafe { libc::setxattr(path.as_ptr(), NAME.as_ptr(), record.bytes().as_ptr().cast(), SIZE, 0, 0) },
+            0
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(lookup(Where::Direct(&link), Identity::of_stat(&stat())), (None, false));
+        assert_eq!(lookup(Where::Direct(&real), Identity::of_stat(&stat())).0, Some(record));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 只记 APFS 上的：别的文件系统扩展属性可能放在旁边的 `._` 文件里，不改状态改动时间

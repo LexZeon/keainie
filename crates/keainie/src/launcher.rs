@@ -26,6 +26,12 @@ pub struct Launcher {
     /// Steam 游戏的 appid：`steam sync` 建的才有（ADR 0069）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steam_app: Option<u32>,
+    /// 从哪个快捷方式建的（环境里的 Windows 路径，ADR 0320）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    /// 快捷方式写的「起始位置」，没写的从程序自己的文件夹开始
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub app: PathBuf,
     pub icon: bool,
 }
@@ -36,14 +42,27 @@ pub struct Target<'a> {
     /// 程序的 Windows 路径（也可以是环境里的 Mac 路径）。
     pub program: &'a str,
     pub args: &'a [String],
-    /// 图标从哪个程序取（Mac 路径）；None 时用程序自己的。
+    /// 图标从哪个程序、哪个 .ico 取（Mac 路径）；None 时用程序自己的。
     pub icon_from: Option<&'a Path>,
+    /// 那个文件里的第几个图标，负的是资源编号
+    pub icon_index: i32,
     pub steam_app: Option<u32>,
+    pub shortcut: Option<&'a str>,
+    pub folder: Option<&'a str>,
 }
 
 impl<'a> Target<'a> {
     pub fn program(env: &'a str, program: &'a str) -> Self {
-        Target { env, program, args: &[], icon_from: None, steam_app: None }
+        Target {
+            env,
+            program,
+            args: &[],
+            icon_from: None,
+            icon_index: 0,
+            steam_app: None,
+            shortcut: None,
+            folder: None,
+        }
     }
 }
 
@@ -80,10 +99,13 @@ fn create_bundle(
         bail!(tr!("launcher.program_not_found", env, program));
     }
     let name = match name {
-        Some(n) => n.trim().to_string(),
-        None => default_name(&mac),
+        Some(n) if update && is_there(folder, n) => n.to_string(),
+        name => {
+            let name = name.map_or_else(|| default_name(&mac), |n| n.trim().to_string());
+            check_name(&name)?;
+            name
+        }
     };
-    check_name(&name)?;
     let app = folder.join(format!("{name}.app"));
     keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if std::fs::symlink_metadata(&app).is_ok() {
@@ -103,7 +125,12 @@ fn create_bundle(
         let contents = staging.join("Contents");
         std::fs::create_dir_all(contents.join("MacOS"))?;
         std::fs::create_dir_all(contents.join("Resources"))?;
-        let icon = make_icon(t.icon_from.unwrap_or(&mac), &contents.join("Resources")).is_ok();
+        let icon = {
+            let resources = contents.join("Resources");
+            // 快捷方式说的图标取不出来（文件没了、格式不认得）就用程序自己的
+            t.icon_from.is_some_and(|from| make_icon(from, t.icon_index, &resources).is_ok())
+                || make_icon(&mac, 0, &resources).is_ok()
+        };
         std::fs::write(contents.join("Info.plist"), info_plist(&name, t, icon))?;
         let script = contents.join("MacOS/launch");
         std::fs::write(&script, launch_script(home, t, keainie))?;
@@ -139,6 +166,8 @@ fn create_bundle(
         program: program.to_string(),
         args: t.args.to_vec(),
         steam_app: t.steam_app,
+        shortcut: t.shortcut.map(str::to_string),
+        folder: t.folder.map(str::to_string),
         app,
         icon,
     })
@@ -155,7 +184,17 @@ pub fn list(folder: &Path) -> Vec<Launcher> {
             let m = read_marker(&app)?;
             let name = app.file_stem()?.to_string_lossy().into_owned();
             let icon = app.join("Contents/Resources/icon.icns").is_file();
-            Some(Launcher { name, env: m.env, program: m.program, args: m.args, steam_app: m.steam_app, app, icon })
+            Some(Launcher {
+                name,
+                env: m.env,
+                program: m.program,
+                args: m.args,
+                steam_app: m.steam_app,
+                shortcut: m.shortcut,
+                folder: m.folder,
+                app,
+                icon,
+            })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -172,7 +211,8 @@ pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>>
         if keainie_core::paths::validate_name(&l.env).is_err() {
             continue;
         }
-        let t = Target { env: &l.env, program: &l.program, args: &l.args, icon_from: None, steam_app: l.steam_app };
+        let folder = l.folder.as_deref();
+        let t = Target { args: &l.args, steam_app: l.steam_app, folder, ..Target::program(&l.env, &l.program) };
         let script = l.app.join("Contents/MacOS/launch");
         // 先写到旁边再换上去，写到一半出错不会留下半个脚本
         let tmp = l.app.join("Contents/MacOS/.launch.new");
@@ -188,7 +228,9 @@ pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>>
 /// 用系统自带的 `/usr/bin/trash`（和 `env delete` 一样，ADR 0024）：重名由系统处理，访达里能「放回原处」；
 /// 没有「完全磁盘访问权限」时也能用（实测，ADR 0056）。
 pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
-    check_name(name)?;
+    if !is_there(folder, name) {
+        check_name(name)?;
+    }
     let app = folder.join(format!("{name}.app"));
     keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if !app.exists() {
@@ -215,6 +257,21 @@ pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     let home = std::env::var_os("HOME").with_context(|| tr!("launcher.no_home"))?;
     Ok(trash_dest(&String::from_utf8_lossy(&out.stdout))
         .unwrap_or_else(|| PathBuf::from(home).join(".Trash").join(format!("{name}.app"))))
+}
+
+/// 环境要移走了：它里面程序坞的壳（底座摆的，`dock-1/<程序>/<名字>.app`）也从系统的登记里撤掉，
+/// 不然「打开方式」、聚焦搜索里会留着点不开的。要在移走以前，移走以后原来的路径认不出来
+pub fn forget_shells(prefix: &Path) {
+    let shells = shells_in(prefix);
+    if !shells.is_empty() {
+        let _ = Command::new(LSREGISTER).arg("-u").args(shells).output();
+    }
+}
+
+fn shells_in(prefix: &Path) -> Vec<PathBuf> {
+    let inside = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    let shells = inside(prefix.join("dock-1")).flat_map(inside);
+    shells.filter(|path| path.extension().is_some_and(|kind| kind == "app") && path.is_dir()).collect()
 }
 
 /// `trash -v` 的输出 `# Moved "<原路径>" to "<废纸篓里的路径>"` 里的后一个路径。
@@ -249,6 +306,11 @@ pub fn safe_name(s: &str) -> String {
     }
 }
 
+/// 文件夹里有我们建的叫这个的：用户在访达里改成了什么名字都认（访达里写的斜杠，盘上是冒号，[`check_name`] 不让新起的名字里有）
+fn is_there(folder: &Path, name: &str) -> bool {
+    list(folder).iter().any(|launcher| launcher.name == name)
+}
+
 /// 名字会变成文件名：不能有 / 和 :，不能以 . 开头，不能太长，不能有控制字符。
 pub fn check_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -266,6 +328,8 @@ struct Marker {
     program: String,
     args: Vec<String>,
     steam_app: Option<u32>,
+    shortcut: Option<String>,
+    folder: Option<String>,
 }
 
 /// Info.plist 里的环境、程序和参数（我们建的启动器才有）。
@@ -285,6 +349,8 @@ fn read_marker(app: &Path) -> Option<Marker> {
         program: value("KeainieProgram")?,
         args,
         steam_app: value("KeainieSteamApp").and_then(|v| v.parse().ok()),
+        shortcut: value("KeainieShortcut"),
+        folder: value("KeainieFolder"),
     })
 }
 
@@ -317,6 +383,11 @@ fn info_plist(name: &str, t: &Target, icon: bool) -> String {
     }
     if let Some(id) = t.steam_app {
         extra.push_str(&format!("\t<key>KeainieSteamApp</key>\n\t<string>{id}</string>\n"));
+    }
+    for (key, value) in [("KeainieShortcut", t.shortcut), ("KeainieFolder", t.folder)] {
+        if let Some(value) = value {
+            extra.push_str(&format!("\t<key>{key}</key>\n\t<string>{}</string>\n", xml_escape(value)));
+        }
     }
     // 访达「显示简介」里的说明：生成、更新时用当时的语言，换语言不重写已有的
     let about = if t.steam_app.is_some() { tr!("launcher.info_steam", env) } else { tr!("launcher.info", env) };
@@ -405,7 +476,7 @@ mkdir -p "$KEAINIE_HOME/logs"
 log={log}
 # 后台作业单独一个进程组：这个脚本退出以后，程序不跟着被结束
 set -m
-( "$K" run {env_q} {program_q}{args} >"$log" 2>&1 || alert {launch_failed} "$(tail -n 2 "$log")
+( "$K" run --from-icon{folder} {env_q} {program_q}{args} >"$log" 2>&1 || alert {launch_failed} "$(tail -n 2 "$log")
 
 "{log_before}"$log"{log_after} ) </dev/null >/dev/null 2>&1 &
 exit 0
@@ -413,6 +484,7 @@ exit 0
         home = sh_quote(&home.root().to_string_lossy()),
         keainie = sh_quote(&keainie.to_string_lossy()),
         log = sh_quote(&log.to_string_lossy()),
+        folder = t.folder.map(|f| format!(" --in {}", sh_quote(f))).unwrap_or_default(),
         env_q = sh_quote(env),
         program_q = sh_quote(program),
         cli_missing = sh_quote(&tr!("launcher.cli_missing")),
@@ -423,9 +495,9 @@ exit 0
     )
 }
 
-/// 程序的图标做成 `icon.icns`：从 exe 里取 .ico，用系统自带的 sips 转成 256×256 的 PNG，再转成 icns。
-fn make_icon(program: &Path, resources: &Path) -> Result<()> {
-    let ico = keainie_core::pe::icon(program)?.with_context(|| tr!("launcher.no_icon"))?;
+/// `program`（exe、dll、.ico）的第 `index` 个图标做成 `icon.icns`：从里面取 .ico，用系统自带的 sips 转成 256×256 的 PNG，再转成 icns。
+fn make_icon(program: &Path, index: i32, resources: &Path) -> Result<()> {
+    let ico = keainie_core::pe::icon_at(program, index)?.with_context(|| tr!("launcher.no_icon"))?;
     let (ico_path, png, icns) = (resources.join("icon.ico"), resources.join("icon.png"), resources.join("icon.icns"));
     std::fs::write(&ico_path, ico)?;
     // sips 出错时退出码有时也是 0：每一步都看输出文件在不在
@@ -455,6 +527,19 @@ fn fnv1a(b: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_shells_of_an_environment_are_found() {
+        let prefix = std::env::temp_dir().join(format!("keainie-shells-in-{}", std::process::id()));
+        assert!(shells_in(&prefix).is_empty(), "没有壳的环境");
+        let shell = prefix.join("dock-1/0123456789abcdef/PuTTY.app");
+        std::fs::create_dir_all(shell.join("Contents")).unwrap();
+        std::fs::create_dir_all(prefix.join("dock-1/0123456789abcdef/1-2-3/PuTTY.app")).unwrap();
+        std::fs::write(prefix.join("dock-1/lock"), b"").unwrap();
+        std::os::unix::fs::symlink("/nowhere", prefix.join("dock-1/runtime")).unwrap();
+        assert_eq!(shells_in(&prefix), [shell]);
+        std::fs::remove_dir_all(&prefix).unwrap();
+    }
 
     #[test]
     fn names_and_quoting() {
@@ -548,7 +633,7 @@ printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
             std::thread::sleep(Duration::from_millis(10));
         }
         let bytes = std::fs::read(result).unwrap();
-        let mut expected = vec![home.root().to_str().unwrap(), "run", target.env, target.program, "--"];
+        let mut expected = vec![home.root().to_str().unwrap(), "run", "--from-icon", target.env, target.program, "--"];
         expected.extend(args.iter().map(String::as_str));
         assert_eq!(bytes, (expected.join("\0") + "\0").as_bytes());
         std::fs::remove_dir_all(&tmp).unwrap();
@@ -619,7 +704,7 @@ printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
         assert!(!l.icon);
         assert_eq!(std::fs::read(existing.join("keep")).unwrap(), b"keep");
         let script = std::fs::read_to_string(l.app.join("Contents/MacOS/launch")).unwrap();
-        assert!(script.contains(r#""$K" run 'game' 'C:\G & G\game.exe'"#), "{script}");
+        assert!(script.contains(r#""$K" run --from-icon 'game' 'C:\G & G\game.exe'"#), "{script}");
         assert!(script.contains("K='/opt/keainie'"));
         // 按住 Option 双击：先请 Keainie.app 打开启动设置（ADR 0077）；旧版 keainie 没有这个命令就照常启动
         assert!(script.contains(r#"if "$K" launcher option-held 2>/dev/null; then"#), "{script}");
@@ -639,7 +724,7 @@ printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
         let s = create(&home, &folder, &steam, Some("Half-Life"), k).unwrap();
         let script = std::fs::read_to_string(s.app.join("Contents/MacOS/launch")).unwrap();
         assert!(
-            script.contains(r#""$K" run 'game' 'C:\G & G\game.exe' -- 'steam://rungameid/70' 'it'\''s' >"#),
+            script.contains(r#""$K" run --from-icon 'game' 'C:\G & G\game.exe' -- 'steam://rungameid/70' 'it'\''s' >"#),
             "{script}"
         );
         let found = list(&folder);

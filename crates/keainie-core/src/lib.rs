@@ -12,6 +12,7 @@ pub mod host;
 pub mod keyboard;
 pub mod lnk;
 pub mod macho;
+pub mod msi;
 pub mod paths;
 pub mod pe;
 pub mod regfile;

@@ -21,6 +21,7 @@
 //!
 //! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量、section、程序建的目录和链接的名字和状态，几个进程共用。
 //! - **窗口句柄的段**（[`ranges`]）：窗口句柄整个桌面一份，每个进程一段一段地占。
+//! - **开着的文件、等着删的名字**（[`opens`]）：谁经哪个名字开着什么，哪些名字设了删除。
 //!
 //! 打不开、文件不对：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
 //! 一个用户同时开着的底座进程超过 512 个、槽满了时，多出来的进程的锁、section 别人看不到（记在 ADR 0244），也开不了窗口
@@ -32,9 +33,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod named;
+mod opens;
 mod ranges;
+mod turn;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use named::{sleep_on, wake_all, Named};
+#[cfg(test)]
+pub(crate) use opens::FULL;
+pub(crate) use opens::{Going, Mark, Moving, Proof};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ranges::{claim as claim_windows, thread_ids};
 
@@ -49,6 +55,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE03");
 /// 文件里各部分从哪开始：头（魔数，每个槽写过哪几页）、桶、文件记录的种类、文件记录别的（设备号、inode、掩码）。
 /// 种类挨在一起放：占槽时要把每一项看一遍（[`Shared::sweep`]），大多数项没用过，只看这 32 页就够
 const PAGES_AT: usize = 1024;
+/// 动名字的锁（[`Shared::lock_names`]，每个文件夹散到其中一个）和 [`opens`] 那一段的锁（[`GOINGS_TURN`]）：
+/// 各是一个字（[`turn`]），在头里、页图前面
+const NAMES_AT: usize = 128;
+const GOINGS_TURN: u64 = NAMES_BYTES;
+const _: () = assert!(NAMES_AT + (GOINGS_TURN as usize + 1) * 8 <= PAGES_AT);
 const BUCKET_AT: usize = 8 * 4096;
 const KIND_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
 const ENTRY_AT: usize = KIND_AT + ENTRIES * 8;
@@ -59,11 +70,13 @@ const MASK: usize = 2;
 const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
 /// 窗口句柄的段、线程号归谁（[`ranges`]）：三页加 64 页
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
-pub(crate) const SIZE: usize = RANGES_AT + ranges::ROOM;
+/// 开着的文件、等着删的名字（[`opens`]）
+const OPENS_AT: usize = RANGES_AT + ranges::ROOM;
+pub(crate) const SIZE: usize = OPENS_AT + opens::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
-// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页），都不记页图，新占到槽的人一项项看
+// 有名字的对象接在后面（12288 + 1024 × 1192，301 页），再后面是窗口句柄的段（3 页）、线程号归谁（64 页）、开着的文件，都不记页图，新占到槽的人一项项看
 const _: () = assert!(
     NAMED_AT.is_multiple_of(4096)
         && NAMED_AT == 1_736_704
@@ -71,7 +84,7 @@ const _: () = assert!(
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
         && SIZE.is_multiple_of(4096)
         && RANGES_AT == 2_969_600
-        && SIZE == 3_244_032
+        && OPENS_AT == 3_244_032
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -81,6 +94,19 @@ const SLOT_BYTE: i64 = TABLE_BYTE + 1;
 const CLIPBOARD_BYTE: i64 = SLOT_BYTE + SLOTS as i64;
 /// 剪贴板的主人是这个进程的窗口（[`Shared::own_clipboard`]）
 const CLIPBOARD_OWNER_BYTE: i64 = CLIPBOARD_BYTE + 1;
+/// 动名字的（[`Shared::lock_names`]）：文件夹散到这么多个字节上，离上面的远一点，两边再加也碰不上
+const NAMES_BYTE: i64 = TABLE_BYTE + 4096;
+const NAMES_BYTES: u64 = 64;
+/// 等别的进程动完名字最多等这么久：动一次几十微秒，慢盘几毫秒；拿着锁的进程给人停住了的，不能跟着停住
+const NAMES_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// 从这里起，Mac 进程号是几的底座进程自己锁着第几个字节（[`Shared::here`]），进程没了 Mac 自己放。锁着就是那个进程还在：
+/// 进程号后来给了别的程序的，没人锁
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+const PROCESS_BYTE: i64 = 1 << 41;
+/// 几段各锁各的：槽、剪贴板在动名字的前面，动名字的 [`NAMES_BYTES`] 个和 [`GOINGS_TURN`] 那一个在进程的前面
+const _: () = assert!(
+    CLIPBOARD_OWNER_BYTE < NAMES_BYTE && GOINGS_TURN >= NAMES_BYTES && NAMES_BYTE + (GOINGS_TURN as i64) < PROCESS_BYTE
+);
 
 /// 文件记录的种类
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -118,6 +144,22 @@ pub(crate) struct Shared {
     hints: Mutex<Vec<u32>>,
     /// 有名字的链接指着谁（[`named`]），一个一份文件，放在表旁边的 `<表的文件名>-links`：号是这张表数的，不和别的表混在一起
     links: std::path::PathBuf,
+    /// 进程里的那一半「动名字」的锁
+    names: Mutex<()>,
+    /// 进程里的那一半 [`Shared::opens_locked`]
+    goings: Mutex<()>,
+    /// 开着的文件那一段里（[`opens`]）用过又空了的
+    free: Mutex<Vec<usize>>,
+    /// 等过、没等到动完的（[`Shared::moves_over`]）：是哪个槽的哪一次
+    stuck: AtomicU64,
+    /// 动名字的锁各等过、没等到的是哪一次（字里写着的）：拿着的给人停住了，同一次不再等第二回
+    waited: [AtomicU64; NAMES_BYTES as usize],
+}
+
+/// 拿着的「动名字」的锁（[`Shared::lock_names`]），丢掉就放：先放进程之间的，再放进程里的
+pub(crate) struct NameLock<'a> {
+    _turns: [Option<turn::Turn<'a>>; 2],
+    _here: std::sync::MutexGuard<'a, ()>,
 }
 
 // 安全：base 是一直映射着的共享内存，只用原子操作碰；别的都是 Sync 的
@@ -132,10 +174,10 @@ impl Drop for Shared {
 }
 
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
-/// 第 4 版多了目录、链接两种，旧的底座不认得）。名字里带上有几页：改了样子忘了换版本号、
+/// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
-fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-4-{}", SIZE / 4096))
+pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
+    folder.join(format!("shared-table-7-{}", SIZE / 4096))
 }
 
 /// 这个用户的那张表；第一次用的时候打开
@@ -158,6 +200,39 @@ pub(crate) fn shared() -> Option<&'static Shared> {
                 .ok()
         })
         .as_ref()
+}
+
+/// 从外面看家在 `folder` 的哪些进程还在（[`crate::peer::running`]）：只看锁，不用那个进程答，停住了的也看得出来
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) struct Present(Option<std::fs::File>);
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+impl Present {
+    /// 还没有表的不建
+    pub(crate) fn at(folder: &std::path::Path) -> Present {
+        Present(std::fs::File::open(table_in(folder)).ok())
+    }
+
+    /// Mac 进程号是 `mac` 的底座进程还在
+    pub(crate) fn has(&self, mac: u32) -> bool {
+        let held =
+            |file: &std::fs::File| held_elsewhere(file.as_raw_fd(), PROCESS_BYTE + i64::from(mac), 1, libc::F_WRLCK);
+        self.0.as_ref().is_some_and(|file| held(file).unwrap_or(false))
+    }
+
+    /// 还在的那些的 Mac 进程号，从小到大。正在开门、还没开始听的也在里面
+    pub(crate) fn everyone(&self) -> Vec<u32> {
+        let Some(file) = &self.0 else { return Vec::new() };
+        let mut all = Vec::new();
+        let mut at = PROCESS_BYTE;
+        // 每回答的是最靠前的一段：从它后面接着问
+        while let Ok(Some((start, length))) = first_held(file.as_raw_fd(), at, 0, libc::F_WRLCK) {
+            let next = start.saturating_add(length.max(1));
+            all.extend((start.max(at)..next).filter_map(|byte| u32::try_from(byte - PROCESS_BYTE).ok()));
+            at = next;
+        }
+        all
+    }
 }
 
 /// 几个进程共用的有名字的对象（ADR 0288）：表打不开就没有
@@ -187,8 +262,28 @@ pub(crate) fn ofd(fd: RawFd, at: i64, kind: libc::c_short, wait: bool) -> io::Re
     }
 }
 
+/// 拿 `fd` 上 `at` 那一个字节，最多等 [`NAMES_WAIT`]
+fn wait_for(fd: RawFd, at: i64) -> Option<()> {
+    let mut started = None;
+    for turn in 0u32.. {
+        match ofd(fd, at, libc::F_WRLCK, false) {
+            Ok(()) => return Some(()),
+            Err(error) if !matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)) => return None,
+            _ if started.get_or_insert_with(std::time::Instant::now).elapsed() > NAMES_WAIT => return None,
+            _ if turn < 20 => std::thread::yield_now(),
+            _ => std::thread::sleep(std::time::Duration::from_micros(20)),
+        }
+    }
+    None
+}
+
 /// 别的打开（别的进程，或者这个进程里别的 fd）在 `fd` 的文件 `[at, at + length)` 上有没有和 `kind`（F_RDLCK、F_WRLCK）冲突的 OFD 锁
 pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<bool> {
+    first_held(fd, at, length, kind).map(|held| held.is_some())
+}
+
+/// 冲突的那些里最靠前的一段：从哪里起、多长。`length` 是 0 的一直看到最后
+fn first_held(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<Option<(i64, i64)>> {
     // 安全：flock 是自己的内存，全填 0 再设要的几项
     let mut range: libc::flock = unsafe { std::mem::zeroed() };
     range.l_type = kind;
@@ -199,11 +294,11 @@ pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_shor
     if unsafe { libc::fcntl(fd, libc::F_OFD_GETLK, &mut range) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(range.l_type != libc::F_UNLCK)
+    Ok((range.l_type != libc::F_UNLCK).then_some((range.l_start, range.l_len)))
 }
 
 /// 文件身份散列成一个 64 位数：桶取高 12 位，记录从高 14 位开始找。几个进程用的是同一个算法
-fn mix(id: (u64, u64)) -> u64 {
+pub(crate) fn mix(id: (u64, u64)) -> u64 {
     (id.0.rotate_left(32) ^ id.1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 fn bucket_of(id: (u64, u64)) -> usize {
@@ -250,11 +345,47 @@ impl Shared {
             slot: OnceLock::new(),
             hints: Mutex::new(vec![0; BUCKETS]),
             links: links.into(),
+            names: Mutex::new(()),
+            goings: Mutex::new(()),
+            free: Mutex::new(Vec::new()),
+            stuck: AtomicU64::new(0),
+            waited: [const { AtomicU64::new(0) }; NAMES_BYTES as usize],
         })
     }
 
     fn raw(&self) -> RawFd {
         self.file.as_raw_fd()
+    }
+
+    /// 要动 `folders`（设备号、inode）里的名字了：删、改名都要先认准名字在哪再动手，两步中间不许别的底座进程也动
+    /// （Mac 没有「是这个文件才删」的调用）。真 Windows 一次改名、一次删除是一步。Mac 上别的程序不认这把锁，
+    /// 那一头见 [`crate::files`] 的 moves.rs。等不到（[`NAMES_WAIT`]，同一次只等一回）的 None，照没有这把锁那样接着做
+    pub(crate) fn lock_names(&self, folders: [Option<(u64, u64)>; 2]) -> Option<NameLock<'_>> {
+        let mut which = folders.map(|folder| folder.map(|id| (mix(id) >> 32) % NAMES_BYTES));
+        // 都照从小到大拿：两个进程要同样两个，不会各拿一个互相等
+        which.sort();
+        if which[0] == which[1] {
+            which[0] = None;
+        }
+        self.slot();
+        let here = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = NameLock { _turns: [None, None], _here: here };
+        for (held, which) in held._turns.iter_mut().zip(which) {
+            let Some(which) = which else { continue };
+            *held = Some(self.turn(which, NAMES_WAIT)?);
+        }
+        Some(held)
+    }
+
+    /// 说这个进程在（[`Present`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn here(&self) {
+        self.here_as(std::process::id());
+    }
+
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn here_as(&self, mac: u32) {
+        let _ = ofd(self.raw(), PROCESS_BYTE + i64::from(mac), libc::F_WRLCK, false);
     }
 
     /// 剪贴板同一时刻只有一个程序打开（文档「OpenClipboard」）：别的底座进程开着答 false。这个进程已经开着的再叫也答 true
@@ -284,7 +415,7 @@ impl Shared {
 
     /// 测试里装作这个进程没了：放开槽的锁
     #[cfg(test)]
-    fn die(&self) {
+    pub(crate) fn die(&self) {
         if let Some(&Some(slot)) = self.slot.get() {
             let _ = ofd(self.raw(), SLOT_BYTE + slot as i64, libc::F_UNLCK, false);
         }
@@ -320,7 +451,8 @@ impl Shared {
         (0..WORDS).any(|w| self.field(entry, MASK + w).load(Ordering::Acquire) != 0)
     }
 
-    /// 拿着表锁做 `f`
+    /// 拿着表锁做 `f`。不像动名字的那样用表里的一个字（[`turn`]）：试过，三四个进程各开各的文件反而慢三成（本机量的）。
+    /// 锁自己只等 0.2 微秒，慢的是 Mac 同时开文件；这一把进内核排一下队，它就堵不起来
     fn locked<R>(&self, f: impl FnOnce() -> R) -> R {
         let _inside = self.table.lock().unwrap_or_else(PoisonError::into_inner);
         let held = ofd(self.raw(), TABLE_BYTE, libc::F_WRLCK, true).is_ok();
@@ -331,16 +463,28 @@ impl Shared {
         out
     }
 
+    /// 拿着 [`opens`] 那一段的锁做 `f`。和表锁分开：删一个文件要拿四回，表锁进内核，每回 0.75 微秒。
+    /// 两把都要的先拿表锁
+    fn opens_locked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _inside = self.goings.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = self.turn(GOINGS_TURN, std::time::Duration::MAX);
+        f()
+    }
+
     /// 这个进程的槽：第一次要的时候拿着表锁一个一个试着占。占到的槽以前的人记过东西（它已经没了），先替它清掉。
-    /// 占槽都在表锁里：别人拿着表锁看「某个槽的锁没了」的时候，没人能同时占它
+    /// 占槽时两把锁都拿着：别人拿着哪一把看「某个槽的锁没了」的时候，都没人能同时占它
     fn slot(&self) -> Option<usize> {
         *self.slot.get_or_init(|| {
-            let slot = self.locked(|| {
+            let claim = || {
                 let slot = (0..SLOTS).find(|&s| ofd(self.raw(), SLOT_BYTE + s as i64, libc::F_WRLCK, false).is_ok())?;
                 self.forget(slot);
                 self.sweep();
                 Some(slot)
-            });
+            };
+            let slot = self.locked(|| self.opens_locked(claim));
+            if slot.is_some() && self.going_any() {
+                self.forget_left();
+            }
             if slot.is_none() && crate::verbose() {
                 eprintln!("几个进程共用的表：{SLOTS} 个槽都有人，这个进程的锁和 section 别的进程看不到，也开不了窗口");
             }
@@ -350,6 +494,16 @@ impl Shared {
 
     /// 槽 `slot` 以前的人写过的那几页里，它的位在桶和记录里全擦掉，页图清空（在表锁里）
     fn forget(&self, slot: usize) {
+        // 这个槽以前拿着什么，下面擦掉以前要看
+        self.forget_opens(slot);
+        self.forget_marks(slot);
+        self.forget_named(slot);
+        self.forget_ranges(slot);
+        self.forget_turns(slot);
+    }
+
+    /// [`Self::forget`] 的桶和文件记录
+    fn forget_marks(&self, slot: usize) {
         let (word, bit) = (slot / 64, 1u64 << (slot % 64));
         for w in 0..PAGE_WORDS {
             let mut pages = self.pages(slot, w).swap(0, Ordering::AcqRel);
@@ -381,8 +535,6 @@ impl Shared {
                 }
             }
         }
-        self.forget_named(slot);
-        self.forget_ranges(slot);
     }
 
     /// 在表锁里：用过又空了的项能改回没用过的都改回去。表在盘上、几个进程一直用着，[`Self::tidy`] 只收拾后面挨着没用过的项，
@@ -498,20 +650,20 @@ impl Shared {
         }
     }
 
-    /// 这个进程有了 `id` 这一种的东西（第一个）
-    pub(crate) fn record_add(&self, id: (u64, u64), kind: Kind) {
-        let Some(slot) = self.slot() else { return };
-        self.locked(|| self.put(id, kind, slot));
+    /// 这个进程有了 `id` 这一种的东西（第一个）。没有槽、项都满了记不上的 false：别的进程看不到
+    pub(crate) fn record_add(&self, id: (u64, u64), kind: Kind) -> bool {
+        let Some(slot) = self.slot() else { return false };
+        self.locked(|| self.put(id, kind, slot))
     }
 
-    /// 在表锁里：槽 `slot` 在 `id` 这一种上点上位
-    fn put(&self, id: (u64, u64), kind: Kind, slot: usize) {
+    /// 在表锁里：槽 `slot` 在 `id` 这一种上点上位；记不上的 false
+    fn put(&self, id: (u64, u64), kind: Kind, slot: usize) -> bool {
         let (found, free) = self.find(id, kind);
         let Some(e) = found.or(free) else {
             if crate::verbose() {
                 eprintln!("几个进程共用的表：{ENTRIES} 项都满了，这个文件的 {kind:?} 别的进程看不到");
             }
-            return;
+            return false;
         };
         if found.is_none() {
             self.field(e, 0).store(id.0, Ordering::Release);
@@ -520,6 +672,12 @@ impl Shared {
         }
         self.mark(slot, Self::field_at(e, MASK + slot / 64));
         self.field(e, MASK + slot / 64).fetch_or(1 << (slot % 64), Ordering::AcqRel);
+        true
+    }
+
+    /// 第 `entry` 项上有槽 `slot` 的位
+    fn has(&self, entry: usize, slot: usize) -> bool {
+        self.field(entry, MASK + slot / 64).load(Ordering::Acquire) & 1 << (slot % 64) != 0
     }
 
     /// 这个进程 `id` 这一种的东西都没了（最后一个）
@@ -702,6 +860,43 @@ mod tests {
         assert!(!b.others_may_lock(FILE));
         a.record_remove(FILE, Kind::Section);
         assert!(!b.others_have(FILE, Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 动名字的锁：别的进程动同一个文件夹时等着，动不相干的不等；两个文件夹散到一处、只要一个的都拿得到；拿着的丢掉就放
+    #[test]
+    fn names_in_one_folder_change_one_at_a_time() {
+        let (path, a) = table("names");
+        let b = Shared::open(&path).unwrap();
+        let (here, there) = ((1, 100), (1, 200));
+        let apart =
+            (1, (300..).find(|&n| (mix((1, n)) >> 32) % NAMES_BYTES != (mix(here) >> 32) % NAMES_BYTES).unwrap());
+        let busy = std::sync::atomic::AtomicBool::new(false);
+        let inside = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            // 两边说的次序反着来，也不会互相等死
+            for (shared, folders) in [(&a, [Some(here), Some(there)]), (&b, [Some(there), Some(here)])] {
+                let (busy, inside) = (&busy, &inside);
+                scope.spawn(move || {
+                    for _ in 0..300 {
+                        let _held = shared.lock_names(folders).unwrap();
+                        assert!(!busy.swap(true, Ordering::SeqCst));
+                        inside.fetch_add(1, Ordering::SeqCst);
+                        std::hint::spin_loop();
+                        busy.store(false, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(inside.load(Ordering::SeqCst), 600);
+        let held = a.lock_names([Some(here), Some(here)]).unwrap();
+        assert!(b.lock_names([Some(apart), None]).is_some());
+        // 对面一直不放（给人停住了）的不等到底
+        let started = std::time::Instant::now();
+        assert!(b.lock_names([None, Some(here)]).is_none());
+        assert!((NAMES_WAIT..NAMES_WAIT * 5).contains(&started.elapsed()));
+        drop(held);
+        assert!(b.lock_names([None, Some(here)]).is_some());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -970,6 +1165,7 @@ mod tests {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "shared::tests::child_holds", "--nocapture", "--test-threads=1"])
             .env("KEAINIE_SHARED_TEST_TABLE", &path)
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -977,8 +1173,15 @@ mod tests {
         assert!(lines.any(|line| line.is_ok_and(|l| l.contains("记好了"))));
         assert!(parent.others_have(FILE, Kind::Section));
         assert!(parent.others_may_lock(FILE));
+        // 表锁、动名字的锁都拿上，拿着的时候给结束
+        drop(child.stdin.take());
+        assert!(lines.any(|line| line.is_ok_and(|l| l.contains("拿着了"))));
+        assert!(ofd(parent.raw(), TABLE_BYTE, libc::F_WRLCK, false).is_err(), "那边拿着表锁");
         child.kill().unwrap(); // SIGKILL
         child.wait().unwrap();
+        // 拿着两把锁没的：Mac 放了一把，另一把接得过来，不用等到 [`NAMES_WAIT`]
+        let started = std::time::Instant::now();
+        assert!(parent.lock_names([None, Some(FILE)]).is_some() && started.elapsed() < NAMES_WAIT);
         assert!(!parent.others_have(FILE, Kind::Section));
         let next = Shared::open(&path).unwrap();
         next.hint_add((5, 5));
@@ -995,6 +1198,11 @@ mod tests {
         table.record_add(FILE, Kind::Section);
         table.hint_add(FILE);
         println!("记好了");
-        std::thread::sleep(std::time::Duration::from_secs(60));
+        let _ = io::stdin().read_line(&mut String::new());
+        let _names = table.lock_names([Some(FILE), None]).unwrap();
+        table.locked(|| {
+            println!("拿着了");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        });
     }
 }
