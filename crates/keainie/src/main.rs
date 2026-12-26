@@ -246,7 +246,7 @@ fn real_main() -> Result<ExitCode> {
             if !json && !present {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::install::install_with(&home, pin, json, &texts::wine_words())?;
+            let outcome = keainie_wine::install::install_with(&home, pin, json, &waits(json), &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
             addons_later(&home, pin.id);
             Ok(ExitCode::SUCCESS)
@@ -259,12 +259,7 @@ fn real_main() -> Result<ExitCode> {
                     println!("{}", tr!("cli.cmd.addon_download", id, addon.name, addon.pin.size_bytes >> 20));
                 }
             }
-            let waits = || {
-                if !json {
-                    println!("{}", tr!("cli.cmd.addon_waits"));
-                }
-            };
-            let added = keainie_wine::addons::add(&home, id, None, json, waits, &w)?;
+            let added = keainie_wine::addons::add(&home, id, None, json, &waits(json), &w)?;
             if json {
                 println!("{}", serde_json::json!({ "id": id, "added": added }));
             } else {
@@ -339,7 +334,7 @@ fn real_main() -> Result<ExitCode> {
             if !json && keainie_wine::components::installed(&home, pin).is_none() {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::components::install_with(&home, pin, json, &texts::wine_words())?;
+            let outcome = keainie_wine::components::install_with(&home, pin, json, &waits(json), &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
@@ -502,13 +497,21 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["cache", "clean"] => {
-            let (removed, freed) = keainie_wine::install::clean_cache_with(&home, &texts::wine_words())?;
+            let done = keainie_wine::download::clean_cache_with(&home, &texts::wine_words())?;
             if json {
-                println!("{}", serde_json::json!({ "removed": removed, "freed_bytes": freed }));
-            } else if removed.is_empty() {
+                let rows = serde_json::json!({
+                    "removed": done.removed, "freed_bytes": done.freed, "in_use": done.in_use,
+                });
+                println!("{rows}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            if !done.removed.is_empty() {
+                println!("{}", tr!("cli.cmd.cache_removed", done.removed.len(), done.freed >> 20));
+            } else if done.in_use.is_empty() {
                 println!("{}", tr!("cli.cmd.cache_empty"));
-            } else {
-                println!("{}", tr!("cli.cmd.cache_removed", removed.len(), freed >> 20));
+            }
+            if !done.in_use.is_empty() {
+                println!("{}", tr!("cli.cmd.cache_in_use", done.in_use.join(" ")));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -754,6 +757,15 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         _ => bail!(tr!("cli.cmd.unknown_command", pos.join(" "))),
+    }
+}
+
+/// 别的 Keainie 正在下、正在装，要等它的时候说一声。`quiet` 时不说（给 --json 用）
+pub(crate) fn waits(quiet: bool) -> impl Fn() {
+    move || {
+        if !quiet {
+            println!("{}", tr!("cli.cmd.addon_waits"));
+        }
     }
 }
 
@@ -1199,8 +1211,7 @@ fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<(
         return Ok(());
     }
     println!("{}", tr!("cli.cmd.addon_download", cfg.runtime, addon.name, addon.pin.size_bytes >> 20));
-    let waits = || println!("{}", tr!("cli.cmd.addon_waits"));
-    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, waits, &w)
+    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, &waits(false), &w)
         .with_context(|| tr!("cli.action.run.dotnet_missing"))?;
     Ok(())
 }

@@ -572,7 +572,7 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.runtime", id, keainie_wine::pins::download_bytes(pin) >> 20));
         }
-        keainie_wine::install::install_with(home, pin, quiet, &crate::texts::wine_words())?;
+        keainie_wine::install::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
         super::addons_later(home, pin.id);
         plan.install_runtime = None;
     }
@@ -582,7 +582,7 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.dxmt", pin.size_bytes >> 20));
         }
-        keainie_wine::components::install_with(home, pin, quiet, &crate::texts::wine_words())?;
+        keainie_wine::components::install_with(home, pin, quiet, &super::waits(quiet), &crate::texts::wine_words())?;
         plan.install_dxmt = false;
     }
     if plan.env_state == "create" {
