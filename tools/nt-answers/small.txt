@@ -384,3 +384,9 @@ gsid.c	gsid/windows-2025.txt	1	-luser32
 gsid.c	gsid/windows-2025.txt	1	-m32 -luser32
 d3dkmt.c	d3dkmt/windows-2025.txt	13	-lgdi32
 d3dkmt.c	d3dkmt/windows-2025.txt	13	-m32 -lgdi32
+gsrace.c	gsrace/windows-2025.txt	3	
+gsrace.c	gsrace/windows-2025.txt	3	-m32
+icu.c	icu/icu.windows-2025.txt	92	
+icu.c	icu/icu.windows-2025.txt	92	-m32
+texlimit.c	texlimit/windows-2025.txt	25	-ld3d11 -ldxgi
+texlimit.c	texlimit/windows-2025.txt	25	-m32 -ld3d11 -ldxgi
