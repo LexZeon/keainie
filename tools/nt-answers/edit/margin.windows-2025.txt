@@ -1,0 +1,534 @@
+v5 Courier New(Courier New) -8 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v5 Courier New(Courier New) -11 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v5 Courier New(Courier New) -12 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v5 Courier New(Courier New) -13 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v5 Courier New(Courier New) -16 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v5 Courier New(Courier New) -24 cs1 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Courier New(Courier New) -48 cs1 W 0 w600 | new 0,0 font 6,4 use 6,4 again 6,4
+v5 Courier New(Courier New) -96 cs1 W 0 w600 | new 0,0 font 12,8 use 12,8 again 12,8
+v5 Courier New(Courier New) 20 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v5 Arial(Arial) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Arial(Arial) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Arial(Arial) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Arial(Arial) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Arial(Arial) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -24 cs1 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Arial(Arial) -48 cs1 W 0 w600 | new 0,0 font 14,14 use 14,14 again 14,14
+v5 Arial(Arial) -96 cs1 W 0 w600 | new 0,0 font 28,28 use 28,28 again 28,28
+v5 Arial(Arial) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Tahoma(Tahoma) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Tahoma(Tahoma) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Tahoma(Tahoma) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Tahoma(Tahoma) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Tahoma(Tahoma) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Tahoma(Tahoma) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Tahoma(Tahoma) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v5 Tahoma(Tahoma) -96 cs1 W 0 w600 | new 0,0 font 26,26 use 26,26 again 26,26
+v5 Tahoma(Tahoma) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Segoe UI(Segoe UI) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Segoe UI(Segoe UI) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Segoe UI(Segoe UI) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Segoe UI(Segoe UI) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Segoe UI(Segoe UI) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Segoe UI(Segoe UI) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Segoe UI(Segoe UI) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v5 Segoe UI(Segoe UI) -96 cs1 W 0 w600 | new 0,0 font 26,26 use 26,26 again 26,26
+v5 Segoe UI(Segoe UI) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 MS Shell Dlg(MS Shell Dlg) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Times New Roman(Times New Roman) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Times New Roman(Times New Roman) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Times New Roman(Times New Roman) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Times New Roman(Times New Roman) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Times New Roman(Times New Roman) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Times New Roman(Times New Roman) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Times New Roman(Times New Roman) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v5 Times New Roman(Times New Roman) -96 cs1 W 0 w600 | new 0,0 font 27,27 use 27,27 again 27,27
+v5 Times New Roman(Times New Roman) 20 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v5 MS Sans Serif(MS Sans Serif) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 SimSun(SimSun) -8 cs1 W 0 w600 | new 0,0 font 1,0 use 0,0 again 1,0
+v5 SimSun(SimSun) -11 cs1 W 0 w600 | new 0,0 font 1,0 use 0,0 again 1,0
+v5 SimSun(SimSun) -12 cs1 W 0 w600 | new 0,0 font 0,1 use 0,0 again 0,1
+v5 SimSun(SimSun) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 SimSun(SimSun) -16 cs1 W 0 w600 | new 0,0 font 1,0 use 0,1 again 1,0
+v5 SimSun(SimSun) -24 cs1 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v5 SimSun(SimSun) -48 cs1 W 0 w600 | new 0,0 font 2,0 use 0,2 again 2,0
+v5 SimSun(SimSun) -96 cs1 W 0 w600 | new 0,0 font 3,1 use 1,3 again 3,1
+v5 SimSun(SimSun) 20 cs1 W 0 w600 | new 0,0 font 1,0 use 0,1 again 1,0
+v5 Symbol(Symbol) -8 cs1 W 0 w600 | new 0,0 font 1,2 use 1,2 again 1,2
+v5 Symbol(Symbol) -11 cs1 W 0 w600 | new 0,0 font 2,3 use 2,3 again 2,3
+v5 Symbol(Symbol) -12 cs1 W 0 w600 | new 0,0 font 2,3 use 2,3 again 2,3
+v5 Symbol(Symbol) -13 cs1 W 0 w600 | new 0,0 font 2,4 use 2,4 again 2,4
+v5 Symbol(Symbol) -16 cs1 W 0 w600 | new 0,0 font 3,5 use 3,5 again 3,5
+v5 Symbol(Symbol) -24 cs1 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Symbol(Symbol) -48 cs1 W 0 w600 | new 0,0 font 8,14 use 8,14 again 8,14
+v5 Symbol(Symbol) -96 cs1 W 0 w600 | new 0,0 font 16,29 use 16,29 again 16,29
+v5 Symbol(Symbol) 20 cs1 W 0 w600 | new 0,0 font 3,5 use 3,5 again 3,5
+v5 Consolas(Consolas) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Consolas(Consolas) -11 cs1 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Consolas(Consolas) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Consolas(Consolas) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Consolas(Consolas) -16 cs1 W 0 w600 | new 0,0 font 4,3 use 4,3 again 4,3
+v5 Consolas(Consolas) -24 cs1 W 0 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v5 Consolas(Consolas) -48 cs1 W 0 w600 | new 0,0 font 13,10 use 13,10 again 13,10
+v5 Consolas(Consolas) -96 cs1 W 0 w600 | new 0,0 font 26,20 use 26,20 again 26,20
+v5 Consolas(Consolas) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Verdana(Verdana) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Verdana(Verdana) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Verdana(Verdana) -12 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Verdana(Verdana) -13 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Verdana(Verdana) -16 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v5 Verdana(Verdana) -24 cs1 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Verdana(Verdana) -48 cs1 W 0 w600 | new 0,0 font 15,15 use 15,15 again 15,15
+v5 Verdana(Verdana) -96 cs1 W 0 w600 | new 0,0 font 30,30 use 30,30 again 30,30
+v5 Verdana(Verdana) 20 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Georgia(Georgia) -8 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v5 Georgia(Georgia) -11 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Georgia(Georgia) -12 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Georgia(Georgia) -13 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Georgia(Georgia) -16 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Georgia(Georgia) -24 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Georgia(Georgia) -48 cs1 W 0 w600 | new 0,0 font 8,8 use 8,8 again 8,8
+v5 Georgia(Georgia) -96 cs1 W 0 w600 | new 0,0 font 17,17 use 17,17 again 17,17
+v5 Georgia(Georgia) 20 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 MS Gothic(MS Gothic) -8 cs1 W 0 w600 | new 0,0 font 1,0 use 2,1 again 1,0
+v5 MS Gothic(MS Gothic) -11 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v5 MS Gothic(MS Gothic) -12 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v5 MS Gothic(MS Gothic) -13 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v5 MS Gothic(MS Gothic) -16 cs1 W 0 w600 | new 0,0 font 1,0 use 4,2 again 1,0
+v5 MS Gothic(MS Gothic) -24 cs1 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v5 MS Gothic(MS Gothic) -48 cs1 W 0 w600 | new 0,0 font 1,0 use 12,5 again 1,0
+v5 MS Gothic(MS Gothic) -96 cs1 W 0 w600 | new 0,0 font 1,0 use 24,10 again 1,0
+v5 MS Gothic(MS Gothic) 20 cs1 W 0 w600 | new 0,0 font 1,0 use 5,2 again 1,0
+v5 Courier New(Courier New) -13 cs1 A 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v5 Courier New(Courier New) -24 cs1 A 4 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Courier New(Courier New) -24 cs1 W 4 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Courier New(Courier New) -24 cs0 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Courier New(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Courier New(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 Arial(Arial) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Arial(Arial) -24 cs1 A 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Arial(Arial) -24 cs1 W 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Arial(Arial) -24 cs0 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Arial(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Arial(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 Tahoma(Tahoma) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Tahoma(Tahoma) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Tahoma(Tahoma) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Tahoma(Tahoma) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Tahoma(Tahoma) -24 cs128 W 0 w600 | new 0,0 font 2,1 use 6,6 again 2,1
+v5 Tahoma(Tahoma) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 6,6 again 1,1
+v5 Segoe UI(Segoe UI) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Segoe UI(Segoe UI) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Segoe UI(Segoe UI) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Segoe UI(Segoe UI) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Segoe UI(Segoe UI) -24 cs128 W 0 w600 | new 0,0 font 1,2 use 6,6 again 1,2
+v5 Segoe UI(Segoe UI) -24 cs134 A 0 w600 | new 0,0 font 1,2 use 6,6 again 1,2
+v5 MS Shell Dlg(MS Shell Dlg) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v5 MS Shell Dlg(MS Shell Dlg) -24 cs134 A 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 Times New Roman(Times New Roman) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Times New Roman(Times New Roman) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Times New Roman(Times New Roman) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Times New Roman(Times New Roman) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v5 Times New Roman(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Times New Roman(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 MS Sans Serif(MS Sans Serif) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS Sans Serif) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 MS Sans Serif(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 MS Sans Serif(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 SimSun(SimSun) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 SimSun(SimSun) -24 cs1 A 4 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 SimSun(SimSun) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,1 again 5,6
+v5 SimSun(SimSun) -24 cs0 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v5 SimSun(SimSun) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v5 SimSun(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 Symbol(Symbol) -13 cs1 A 0 w600 | new 0,0 font 2,4 use 2,4 again 2,4
+v5 Symbol(Symbol) -24 cs1 A 4 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Symbol(Symbol) -24 cs1 W 4 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Symbol(Symbol) -24 cs0 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Symbol(Symbol) -24 cs128 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Symbol(Symbol) -24 cs134 A 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v5 Consolas(Consolas) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v5 Consolas(Consolas) -24 cs1 A 4 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v5 Consolas(Consolas) -24 cs1 W 4 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v5 Consolas(Consolas) -24 cs0 W 0 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v5 Consolas(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Consolas(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 Verdana(Verdana) -13 cs1 A 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Verdana(Verdana) -24 cs1 A 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Verdana(Verdana) -24 cs1 W 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Verdana(Verdana) -24 cs0 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v5 Verdana(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Verdana(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v5 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs134 A 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v5 Georgia(Georgia) -13 cs1 A 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v5 Georgia(Georgia) -24 cs1 A 4 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Georgia(Georgia) -24 cs1 W 4 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Georgia(Georgia) -24 cs0 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Georgia(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v5 Georgia(SimSun) -24 cs134 A 0 w600 | new 0,0 font 0,1 use 0,1 again 0,1
+v5 MS Gothic(MS Gothic) -13 cs1 A 0 w600 | new 0,0 font 3,1 use 3,1 again 3,1
+v5 MS Gothic(MS Gothic) -24 cs1 A 4 w600 | new 0,0 font 6,3 use 6,3 again 6,3
+v5 MS Gothic(MS Gothic) -24 cs1 W 4 w600 | new 0,0 font 6,3 use 6,3 again 6,3
+v5 MS Gothic(MS Gothic) -24 cs0 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v5 MS Gothic(MS Gothic) -24 cs128 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v5 MS Gothic(MS Gothic) -24 cs134 A 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v5 Arial(Arial) -16 cs1 W 0 w0 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w0 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w0 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 4 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Courier New(Courier New) -24 cs1 W 0 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 4 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Courier New(Courier New) -24 cs1 W 0 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 4 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Courier New(Courier New) -24 cs1 W 0 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 4 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Courier New(Courier New) -24 cs1 W 0 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 4 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Courier New(Courier New) -24 cs1 W 0 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w30 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w30 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w30 | new 0,0 font 0,0 use 5,6 again 5,6
+v5 Arial(Arial) -16 cs1 W 0 w35 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w35 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w35 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w40 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w40 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w40 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w45 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w45 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w45 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w50 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w50 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w50 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w55 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w55 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w55 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w60 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w60 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w60 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w70 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w70 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w70 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w80 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w80 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w80 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w90 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w90 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w90 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w100 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w100 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w100 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w110 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w110 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w110 | new 0,0 font 3,2 use 3,2 again 3,2
+v5 Arial(Arial) -16 cs1 W 0 w120 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Arial(Arial) -16 cs1 W 4 w120 | new 0,0 font 4,4 use 4,4 again 4,4
+v5 Courier New(Courier New) -24 cs1 W 0 w120 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Courier New(Courier New) -8 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v6 Courier New(Courier New) -11 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v6 Courier New(Courier New) -12 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v6 Courier New(Courier New) -13 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v6 Courier New(Courier New) -16 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v6 Courier New(Courier New) -24 cs1 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Courier New(Courier New) -48 cs1 W 0 w600 | new 0,0 font 6,4 use 6,4 again 6,4
+v6 Courier New(Courier New) -96 cs1 W 0 w600 | new 0,0 font 12,8 use 12,8 again 12,8
+v6 Courier New(Courier New) 20 cs1 W 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v6 Arial(Arial) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Arial(Arial) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Arial(Arial) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Arial(Arial) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Arial(Arial) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -24 cs1 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Arial(Arial) -48 cs1 W 0 w600 | new 0,0 font 14,14 use 14,14 again 14,14
+v6 Arial(Arial) -96 cs1 W 0 w600 | new 0,0 font 28,28 use 28,28 again 28,28
+v6 Arial(Arial) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Tahoma(Tahoma) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Tahoma(Tahoma) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Tahoma(Tahoma) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Tahoma(Tahoma) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Tahoma(Tahoma) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Tahoma(Tahoma) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Tahoma(Tahoma) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v6 Tahoma(Tahoma) -96 cs1 W 0 w600 | new 0,0 font 26,26 use 26,26 again 26,26
+v6 Tahoma(Tahoma) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Segoe UI(Segoe UI) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Segoe UI(Segoe UI) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Segoe UI(Segoe UI) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Segoe UI(Segoe UI) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Segoe UI(Segoe UI) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Segoe UI(Segoe UI) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Segoe UI(Segoe UI) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v6 Segoe UI(Segoe UI) -96 cs1 W 0 w600 | new 0,0 font 26,26 use 26,26 again 26,26
+v6 Segoe UI(Segoe UI) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 MS Shell Dlg(MS Shell Dlg) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Times New Roman(Times New Roman) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Times New Roman(Times New Roman) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Times New Roman(Times New Roman) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Times New Roman(Times New Roman) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Times New Roman(Times New Roman) -16 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Times New Roman(Times New Roman) -24 cs1 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Times New Roman(Times New Roman) -48 cs1 W 0 w600 | new 0,0 font 13,13 use 13,13 again 13,13
+v6 Times New Roman(Times New Roman) -96 cs1 W 0 w600 | new 0,0 font 27,27 use 27,27 again 27,27
+v6 Times New Roman(Times New Roman) 20 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v6 MS Sans Serif(MS Sans Serif) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 SimSun(SimSun) -8 cs1 W 0 w600 | new 0,0 font 1,0 use 0,0 again 1,0
+v6 SimSun(SimSun) -11 cs1 W 0 w600 | new 0,0 font 1,0 use 0,0 again 1,0
+v6 SimSun(SimSun) -12 cs1 W 0 w600 | new 0,0 font 0,1 use 0,0 again 0,1
+v6 SimSun(SimSun) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 SimSun(SimSun) -16 cs1 W 0 w600 | new 0,0 font 1,0 use 0,1 again 1,0
+v6 SimSun(SimSun) -24 cs1 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 SimSun(SimSun) -48 cs1 W 0 w600 | new 0,0 font 2,0 use 0,2 again 2,0
+v6 SimSun(SimSun) -96 cs1 W 0 w600 | new 0,0 font 3,1 use 1,3 again 3,1
+v6 SimSun(SimSun) 20 cs1 W 0 w600 | new 0,0 font 1,0 use 0,1 again 1,0
+v6 Symbol(Symbol) -8 cs1 W 0 w600 | new 0,0 font 1,2 use 1,2 again 1,2
+v6 Symbol(Symbol) -11 cs1 W 0 w600 | new 0,0 font 2,3 use 2,3 again 2,3
+v6 Symbol(Symbol) -12 cs1 W 0 w600 | new 0,0 font 2,3 use 2,3 again 2,3
+v6 Symbol(Symbol) -13 cs1 W 0 w600 | new 0,0 font 2,4 use 2,4 again 2,4
+v6 Symbol(Symbol) -16 cs1 W 0 w600 | new 0,0 font 3,5 use 3,5 again 3,5
+v6 Symbol(Symbol) -24 cs1 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Symbol(Symbol) -48 cs1 W 0 w600 | new 0,0 font 8,14 use 8,14 again 8,14
+v6 Symbol(Symbol) -96 cs1 W 0 w600 | new 0,0 font 16,29 use 16,29 again 16,29
+v6 Symbol(Symbol) 20 cs1 W 0 w600 | new 0,0 font 3,5 use 3,5 again 3,5
+v6 Consolas(Consolas) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Consolas(Consolas) -11 cs1 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Consolas(Consolas) -12 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Consolas(Consolas) -13 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Consolas(Consolas) -16 cs1 W 0 w600 | new 0,0 font 4,3 use 4,3 again 4,3
+v6 Consolas(Consolas) -24 cs1 W 0 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v6 Consolas(Consolas) -48 cs1 W 0 w600 | new 0,0 font 13,10 use 13,10 again 13,10
+v6 Consolas(Consolas) -96 cs1 W 0 w600 | new 0,0 font 26,20 use 26,20 again 26,20
+v6 Consolas(Consolas) 20 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Verdana(Verdana) -8 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Verdana(Verdana) -11 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Verdana(Verdana) -12 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Verdana(Verdana) -13 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Verdana(Verdana) -16 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v6 Verdana(Verdana) -24 cs1 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Verdana(Verdana) -48 cs1 W 0 w600 | new 0,0 font 15,15 use 15,15 again 15,15
+v6 Verdana(Verdana) -96 cs1 W 0 w600 | new 0,0 font 30,30 use 30,30 again 30,30
+v6 Verdana(Verdana) 20 cs1 W 0 w600 | new 0,0 font 5,5 use 5,5 again 5,5
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -8 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -11 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -12 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -13 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -16 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -48 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -96 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) 20 cs1 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Georgia(Georgia) -8 cs1 W 0 w600 | new 0,0 font 1,1 use 1,1 again 1,1
+v6 Georgia(Georgia) -11 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Georgia(Georgia) -12 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Georgia(Georgia) -13 cs1 W 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Georgia(Georgia) -16 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Georgia(Georgia) -24 cs1 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Georgia(Georgia) -48 cs1 W 0 w600 | new 0,0 font 8,8 use 8,8 again 8,8
+v6 Georgia(Georgia) -96 cs1 W 0 w600 | new 0,0 font 17,17 use 17,17 again 17,17
+v6 Georgia(Georgia) 20 cs1 W 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 MS Gothic(MS Gothic) -8 cs1 W 0 w600 | new 0,0 font 1,0 use 2,1 again 1,0
+v6 MS Gothic(MS Gothic) -11 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v6 MS Gothic(MS Gothic) -12 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v6 MS Gothic(MS Gothic) -13 cs1 W 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v6 MS Gothic(MS Gothic) -16 cs1 W 0 w600 | new 0,0 font 1,0 use 4,2 again 1,0
+v6 MS Gothic(MS Gothic) -24 cs1 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v6 MS Gothic(MS Gothic) -48 cs1 W 0 w600 | new 0,0 font 1,0 use 12,5 again 1,0
+v6 MS Gothic(MS Gothic) -96 cs1 W 0 w600 | new 0,0 font 1,0 use 24,10 again 1,0
+v6 MS Gothic(MS Gothic) 20 cs1 W 0 w600 | new 0,0 font 1,0 use 5,2 again 1,0
+v6 Courier New(Courier New) -13 cs1 A 0 w600 | new 0,0 font 2,1 use 2,1 again 2,1
+v6 Courier New(Courier New) -24 cs1 A 4 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Courier New(Courier New) -24 cs1 W 4 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Courier New(Courier New) -24 cs0 W 0 w600 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Courier New(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Courier New(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 Arial(Arial) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Arial(Arial) -24 cs1 A 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Arial(Arial) -24 cs1 W 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Arial(Arial) -24 cs0 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Arial(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Arial(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 Tahoma(Tahoma) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Tahoma(Tahoma) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Tahoma(Tahoma) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Tahoma(Tahoma) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Tahoma(Tahoma) -24 cs128 W 0 w600 | new 0,0 font 2,1 use 6,6 again 2,1
+v6 Tahoma(Tahoma) -24 cs134 A 0 w600 | new 0,0 font 2,1 use 6,6 again 2,1
+v6 Segoe UI(Segoe UI) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Segoe UI(Segoe UI) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Segoe UI(Segoe UI) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Segoe UI(Segoe UI) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Segoe UI(Segoe UI) -24 cs128 W 0 w600 | new 0,0 font 1,2 use 6,6 again 1,2
+v6 Segoe UI(Segoe UI) -24 cs134 A 0 w600 | new 0,0 font 1,2 use 6,6 again 1,2
+v6 MS Shell Dlg(MS Shell Dlg) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v6 MS Shell Dlg(MS Shell Dlg) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v6 Times New Roman(Times New Roman) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Times New Roman(Times New Roman) -24 cs1 A 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Times New Roman(Times New Roman) -24 cs1 W 4 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Times New Roman(Times New Roman) -24 cs0 W 0 w600 | new 0,0 font 6,6 use 6,6 again 6,6
+v6 Times New Roman(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Times New Roman(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 MS Sans Serif(MS Sans Serif) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS Sans Serif) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 MS Sans Serif(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 MS Sans Serif(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 SimSun(SimSun) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 5,6
+v6 SimSun(SimSun) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,1 again 5,6
+v6 SimSun(SimSun) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,1 again 5,6
+v6 SimSun(SimSun) -24 cs0 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 SimSun(SimSun) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 SimSun(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 Symbol(Symbol) -13 cs1 A 0 w600 | new 0,0 font 2,4 use 2,4 again 2,4
+v6 Symbol(Symbol) -24 cs1 A 4 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Symbol(Symbol) -24 cs1 W 4 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Symbol(Symbol) -24 cs0 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Symbol(Symbol) -24 cs128 W 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Symbol(Symbol) -24 cs134 A 0 w600 | new 0,0 font 4,7 use 4,7 again 4,7
+v6 Consolas(Consolas) -13 cs1 A 0 w600 | new 0,0 font 3,3 use 3,3 again 3,3
+v6 Consolas(Consolas) -24 cs1 A 4 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v6 Consolas(Consolas) -24 cs1 W 4 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v6 Consolas(Consolas) -24 cs0 W 0 w600 | new 0,0 font 6,5 use 6,5 again 6,5
+v6 Consolas(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Consolas(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 Verdana(Verdana) -13 cs1 A 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Verdana(Verdana) -24 cs1 A 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Verdana(Verdana) -24 cs1 W 4 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Verdana(Verdana) -24 cs0 W 0 w600 | new 0,0 font 7,7 use 7,7 again 7,7
+v6 Verdana(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Verdana(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -13 cs1 A 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 A 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs1 W 4 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs0 W 0 w600 | new 0,0 font 0,0 use 0,0 again 0,0
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs128 W 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v6 Microsoft Sans Serif(Microsoft Sans Serif) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,0 again 1,1
+v6 Georgia(Georgia) -13 cs1 A 0 w600 | new 0,0 font 2,2 use 2,2 again 2,2
+v6 Georgia(Georgia) -24 cs1 A 4 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Georgia(Georgia) -24 cs1 W 4 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Georgia(Georgia) -24 cs0 W 0 w600 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Georgia(MS PGothic) -24 cs128 W 0 w600 | new 0,0 font 1,3 use 6,3 again 1,3
+v6 Georgia(SimSun) -24 cs134 A 0 w600 | new 0,0 font 1,1 use 0,1 again 1,1
+v6 MS Gothic(MS Gothic) -13 cs1 A 0 w600 | new 0,0 font 1,0 use 3,1 again 1,0
+v6 MS Gothic(MS Gothic) -24 cs1 A 4 w600 | new 0,0 font 6,3 use 6,3 again 6,3
+v6 MS Gothic(MS Gothic) -24 cs1 W 4 w600 | new 0,0 font 6,3 use 6,3 again 6,3
+v6 MS Gothic(MS Gothic) -24 cs0 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v6 MS Gothic(MS Gothic) -24 cs128 W 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v6 MS Gothic(MS Gothic) -24 cs134 A 0 w600 | new 0,0 font 1,0 use 6,3 again 1,0
+v6 Arial(Arial) -16 cs1 W 0 w0 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w0 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w0 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 4 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Courier New(Courier New) -24 cs1 W 0 w5 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 4 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Courier New(Courier New) -24 cs1 W 0 w10 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 4 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Courier New(Courier New) -24 cs1 W 0 w15 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 4 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Courier New(Courier New) -24 cs1 W 0 w20 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 4 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Courier New(Courier New) -24 cs1 W 0 w25 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w30 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w30 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w30 | new 0,0 font 0,0 use 5,6 again 5,6
+v6 Arial(Arial) -16 cs1 W 0 w35 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w35 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w35 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w40 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w40 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w40 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w45 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w45 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w45 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w50 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w50 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w50 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w55 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w55 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w55 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w60 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w60 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w60 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w70 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w70 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w70 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w80 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w80 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w80 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w90 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w90 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w90 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w100 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w100 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w100 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w110 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w110 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w110 | new 0,0 font 3,2 use 3,2 again 3,2
+v6 Arial(Arial) -16 cs1 W 0 w120 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Arial(Arial) -16 cs1 W 4 w120 | new 0,0 font 4,4 use 4,4 again 4,4
+v6 Courier New(Courier New) -24 cs1 W 0 w120 | new 0,0 font 3,2 use 3,2 again 3,2

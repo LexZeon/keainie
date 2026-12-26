@@ -117,6 +117,7 @@ pub mod wic;
 pub mod widen;
 pub mod win_event;
 pub mod window;
+pub mod winproc;
 pub mod winstation;
 pub mod wow;
 pub mod xform;
