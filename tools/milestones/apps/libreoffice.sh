@@ -35,14 +35,21 @@ app_drive() {
     chord 11 53
     sleep 4
     chord 11 41
-    type_ 'C:\w\page.docx'
+    type_ 'C:\w\page'
+    # 类型那一格：打 W 选到头一个 Word 的（.docx）。不选就存成 .odt
+    key 09
+    key 57
+    sleep 1
+    shot 1
     key 0D
     sleep 3
-    key 0D
+    # 再问一句用 Word 格式还是 ODF：点 Word 那个钮（回车不算，光标停在「不再问」的勾上）
+    shot 1b
+    do_ "click 1082 642"
     sleep 5
-    shot 1
     step 导出PDF
-    do_ "key 12 down" "key 46" "key 12 up" "wait 1500" "key 44" "wait 3000"
+    do_ "click 153 60"
+    sleep 4
     shot 2
     chord 11 41
     type_ 'C:\w\page.pdf'
