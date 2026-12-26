@@ -246,5 +246,7 @@ crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
 crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
 relopen.c	relopen/windows-2025.tsv	100	-
 relopen.c	relopen32/windows-2025.tsv	100	-m32
+placement.c	placement/windows-2025.tsv	24	-luser32
+placement.c	placement32/windows-2025.tsv	24	-m32 -luser32
 conopen.c	conopen/windows-2025.tsv	97	-
 conopen.c	conopen32/windows-2025.tsv	97	-m32

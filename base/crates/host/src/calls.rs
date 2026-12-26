@@ -8390,7 +8390,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `NtUserGetWindowPlacement(窗口, WINDOWPLACEMENT 在哪)`（文档「GetWindowPlacement」「WINDOWPLACEMENT」，ADR 0280）：
     /// 显示的样子、最小化最大化摆在哪、平常的位置（工作区坐标；最大化、最小化着的是以前的，`Window/zm_max`）、
-    /// 还原时回不回到最大化（最大化着的、最大化着最小化的，`zm_max_min` 的 flags=2）。不看也不写 length（`Window/placement_length`）。窗口不在答 FALSE、错误码 1400
+    /// 还原时回不回到最大化（最大化着的、最大化着最小化的，`zm_max_min` 的 flags=2）。length 不看、写成 44：
+    /// 有的程序不填，拿到的改一改原样交给 SetWindowPlacement（`tools/nt-answers/placement.c`）。窗口不在答 FALSE、错误码 1400，什么都不写
     fn get_window_placement(&self, a: &Arguments) -> Status {
         use base_nt::long::*;
         use base_nt::window::*;
@@ -8423,11 +8424,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: window.right - dx,
             bottom: window.bottom - dy,
         };
-        // length 不写（`Window/placement_length`：程序给 0 也答 TRUE，length 还是 0）
         let max = self.max_position(hwnd as u32);
         let flags = if restore_max || show == SW_SHOWMAXIMIZED { base_nt::zoom::WPF_RESTORETOMAXIMIZED } else { 0 };
-        let placement = Placement { length: 0, flags, show, min, max, normal };
-        Status(u32::from(self.memory.write(a.get(1) + 4, &placement.to_bytes()[4..])))
+        let placement = Placement { length: PLACEMENT_SIZE as u32, flags, show, min, max, normal };
+        Status(u32::from(self.memory.write(a.get(1), &placement.to_bytes())))
     }
 
     /// `NtUserSetWindowPlacement(窗口, WINDOWPLACEMENT 在哪)`（文档「SetWindowPlacement」，ADR 0280）：length 要是
