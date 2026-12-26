@@ -616,6 +616,8 @@ pub struct Picked {
     index: usize,
     /// 字宽要跑微调程序才知道的（[`Face::asks_program`]），头一回问字宽时挑好；None 是照表
     asked: OnceLock<Option<(Arc<Hinter>, Arc<Tuned>)>>,
+    /// 字宽差到一个像素的字形怎么拉（[`Self::fitted`]），算过的
+    fits: Mutex<HashMap<u16, Option<(f64, f64)>>>,
 }
 
 impl Picked {
@@ -630,6 +632,33 @@ impl Picked {
         let own = asked.as_ref().filter(|_| !self.face.is_linear(&self.sized, glyph));
         let own = own.and_then(|(hinter, tuned)| hinter.advance(tuned, glyph));
         own.map_or_else(|| self.face.advance(&self.sized, glyph), |w| w + i32::from(self.sized.bold))
+    }
+
+    /// 画字形 `glyph`（字宽 `width`）时横着拉多少、往右挪几个像素；None 是照原样，多数字都是。字宽是微调程序挪过点的，
+    /// CoreText 画的却是没微调的轮廓：两边的宽差到一个像素的（11 像素的 Microsoft Sans Serif，反斜杠本来 3 个、微调成 5 个），
+    /// 左右边照微调过的摆，不然后面空出一块（考题 edit/slash.c）
+    pub fn fitted(&self, glyph: u16, width: i32) -> Option<(f64, f64)> {
+        let sized = &self.sized;
+        let plain_wide = self.face.linear_advance(sized, glyph, f64::from(sized.ppem));
+        if sized.width != 0 || self.pictures || (f64::from(width) - plain_wide).abs() < 1.0 {
+            return None;
+        }
+        let mut fits = self.fits.lock().unwrap_or_else(PoisonError::into_inner);
+        *fits.entry(glyph).or_insert_with(|| self.fit_sides(glyph))
+    }
+
+    /// 没微调的轮廓横着拉多少、再挪几个像素，左右边就到了微调过的地方；没有微调程序、什么也不画的答 None
+    fn fit_sides(&self, glyph: u16) -> Option<(f64, f64)> {
+        let upright = Sized { slant: false, bold: false, ..self.sized };
+        let size = self.face.fit(&upright, &Matrix::SAME, outline::GGO_METRICS).size;
+        let hinter = hinter(self.index)?;
+        let sides = |plain: bool| {
+            let steps = hinter.glyph(&hinter.tuned(size, plain, self.face.glyphs), glyph)?.steps();
+            outline::sides(&steps).filter(|(left, right)| left < right)
+        };
+        let ((from, to), (left, right)) = (sides(true)?, sides(false)?);
+        let stretch = (right - left) / (to - from);
+        Some((stretch, left - from * stretch))
     }
 
     /// 字形 `glyph` 照程序给的 `matrix` 变过、照 `format`（GetGlyphOutlineW 的，带着 GGO_UNHINTED）调好的样子
@@ -717,6 +746,7 @@ impl Picked {
             slant: false,
             bold: false,
             stretch: 1.0,
+            shift: 0.0,
             pictures: true,
             glyphs: &[(glyph, 0)],
         };
@@ -764,7 +794,7 @@ fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
     // 从字节建的画的是轮廓（[`glyphs::Data`]）
     let pictures = matches!(source, glyphs::Source::Installed(_)) && of.directory.find(b"sbix").is_some();
     let own = matches!(of, Of::Own(_));
-    Some(Picked { source, face, sized, pictures, own, index: i, asked: OnceLock::new() })
+    Some(Picked { source, face, sized, pictures, own, index: i, asked: OnceLock::new(), fits: Mutex::default() })
 }
 
 /// 程序要的字体在 Mac 上是哪个
@@ -1573,6 +1603,7 @@ mod tests {
                 slant: false,
                 bold: false,
                 stretch: 1.0,
+                shift: 0.0,
                 pictures: picked.pictures,
                 glyphs: &[(glyph, 0)],
             };

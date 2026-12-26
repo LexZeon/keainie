@@ -254,11 +254,12 @@ ansimap.c	ansimap/windows-2025.tsv	264	-lgdi32
 ansimap.c	small32/ansimap.windows-2025.txt	260	-m32 -lgdi32
 ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
 ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
-ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
+ansilayer.c	ansilayer/windows-2025.tsv	289	-lgdi32
 ansilayer.c	ansilayer/windows-2025.tsv	289	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
+# 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十九个路径下是 4835 到 4841，底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4841	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4835	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
@@ -278,7 +279,11 @@ langtype.c	langtype/answers.tsv	156	lang=ko-KR -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-lusp10 -lgdi32
+shapemarks.c	shapemarks/windows-2025.txt	66	-m32 -lusp10 -lgdi32
 # edit/：编辑框、下拉框、列表框，两版公共控件各问一遍；剩下不一样的是哪几类写在 edit/known
+edit/around.c	edit/around.windows-2025.txt	651	-lgdi32
+edit/around.c	edit/around.windows-2025-32.txt	650	-m32 -lgdi32
 edit/break.c	edit/break.windows-2025.txt	144	-lgdi32
 edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-lgdi32
 edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-m32 -lgdi32
@@ -287,6 +292,8 @@ edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-lgdi32
 edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-m32 -lgdi32
 edit/breakwalk.c	edit/breakwalk.windows-2025.txt	70	-lgdi32
 edit/caret.c	edit/caret.windows-2025.txt	40	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-m32 -lgdi32
 edit/comboheight.c	edit/comboheight.windows-2025.txt	12	-lgdi32
 edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-lgdi32
 edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-m32 -lgdi32
@@ -306,6 +313,19 @@ edit/listcreate.c	edit/listcreate.windows-2025.txt	18	-lgdi32
 edit/margin.c	edit/margin.windows-2025.txt	282	-lgdi32
 edit/marginfont.c	edit/marginfont.windows-2025.txt	28	-lgdi32
 edit/marks.c	edit/marks.windows-2025.txt	97	-lgdi32 -lusp10
+edit/nested.c	edit/nested.windows-2025.txt	2302	-DPART=1 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2277	-DPART=2 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2310	-DPART=3 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2272	-DPART=4 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2302	-m32 -DPART=1 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2277	-m32 -DPART=2 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2310	-m32 -DPART=3 -lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	2272	-m32 -DPART=4 -lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025.txt	19	-lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-lgdi32
 edit/pairs.c	edit/pairs.windows-2025.txt	237	-lusp10 -lgdi32
 edit/rect.c	edit/rect.windows-2025.txt	112	-lgdi32
 edit/rect.c	edit/rect.windows-2025.txt	112	-m32 -lgdi32
@@ -317,6 +337,7 @@ edit/sequence.c	edit/sequence.windows-2025.txt	188	-lgdi32
 edit/sequence.c	edit/sequence.windows-2025-32.txt	191	-m32 -lgdi32
 edit/size.c	edit/size.windows-2025.txt	80	-lgdi32
 edit/size.c	edit/size.windows-2025.txt	80	-m32 -lgdi32
+edit/slash.c	edit/slash.windows-2025.txt	1472	-lgdi32
 edit/softbreaks.c	edit/softbreaks.windows-2025.txt	178	-lusp10 -lgdi32
 edit/top.c	edit/top.windows-2025.txt	1022	-lgdi32
 edit/top.c	edit/top.windows-2025.txt	1022	-m32 -lgdi32

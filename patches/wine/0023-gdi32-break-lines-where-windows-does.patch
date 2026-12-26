@@ -30,7 +30,15 @@ ScriptStringAnalyse with SSA_TAB and no SCRIPT_TABDEF read through a null pointe
 at the first tab. The documentation says that tabs are eight average characters
 apart then.
 
-tools/nt-answers/edit: pairs.c, softbreaks.c, items.c, marks.c.
+Shaping wrote outside of its arrays, which spoilt the heap or crashed at once: before
+the first glyph when Thai text starts with a vowel sign or a tone mark, and behind
+the glyphs when there is no room for the dotted circle between marks that do not go
+together (Hebrew, Arabic, Syriac, Thaana, Thai, Lao): ScriptStringAnalyse makes room
+for half as much again. A cluster of more than twenty characters would have written
+behind an array on the stack (not seen happening). A joiner next to a space was looked
+for outside of the text.
+
+tools/nt-answers/edit: pairs.c, softbreaks.c, items.c, marks.c; tools/nt-answers: shapemarks.c.
 
 License: LGPL-2.1-or-later, the same as the files it changes.
 
@@ -576,6 +584,182 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    free(break_before);
 -    free(break_class);
  }
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -895,8 +895,8 @@
+ static void insert_glyph(WORD *pwGlyphs, INT *pcGlyphs, INT cChars, INT write_dir, WORD glyph, INT index, WORD *pwLogClust)
+ {
+     int i;
+-    for (i = *pcGlyphs; i>=index; i--)
+-        pwGlyphs[i+1] = pwGlyphs[i];
++    for (i = *pcGlyphs; i > index; i--)
++        pwGlyphs[i] = pwGlyphs[i-1];
+     pwGlyphs[index] = glyph;
+     *pcGlyphs = *pcGlyphs+1;
+     if (write_dir < 0)
+@@ -905,7 +905,7 @@
+         UpdateClusters(index, 1, write_dir, cChars, pwLogClust);
+ }
+ 
+-static void mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cChars, WORD *pwGlyphs, INT *pcGlyphs, INT write_dir, WORD *pwLogClust, combining_lexical_function lex)
++static void mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cChars, WORD *pwGlyphs, INT *pcGlyphs, INT cMaxGlyphs, INT write_dir, WORD *pwLogClust, combining_lexical_function lex)
+ {
+     CHAR *context_type;
+     int i,g;
+@@ -921,7 +921,8 @@
+     NtGdiGetGlyphIndicesW(hdc, &invalid, 1, &invalid_glyph, 0);
+     for (i = 1, g=1; i < cChars - 1; i++, g++)
+     {
+-        if (context_type[i] != 0 && context_type[i+write_dir]==context_type[i])
++        /* what there is no room for stays without its circle */
++        if (context_type[i] != 0 && context_type[i+write_dir]==context_type[i] && *pcGlyphs < cMaxGlyphs)
+         {
+             insert_glyph(pwGlyphs, pcGlyphs, cChars, write_dir, invalid_glyph, g, pwLogClust);
+             g++;
+@@ -1176,7 +1177,7 @@
+     free(context_shape);
+     free(context_type);
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Arabic);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Arabic);
+ }
+ 
+ static int combining_lexical_Hebrew(WCHAR c)
+@@ -1251,7 +1252,7 @@
+     else
+         dirL = 1;
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Hebrew);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Hebrew);
+ }
+ 
+ /*
+@@ -1424,7 +1425,7 @@
+     free(context_shape);
+     free(context_type);
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Syriac);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Syriac);
+ }
+ 
+ static int combining_lexical_Thaana(WCHAR c)
+@@ -1462,7 +1463,7 @@
+     else
+         dirL = 1;
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Thaana);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Thaana);
+ }
+ 
+ /*
+@@ -1605,7 +1606,7 @@
+     else
+         dirL = 1;
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Thai);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Thai);
+ }
+ 
+ static int combining_lexical_Lao(WCHAR c)
+@@ -1649,7 +1650,7 @@
+     else
+         dirL = 1;
+ 
+-    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Lao);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Lao);
+ }
+ 
+ static void ReplaceInsertChars(HDC hdc, INT cWalk, INT* pcChars, WCHAR *pwOutChars, const WCHAR *replacements)
+@@ -2919,7 +2920,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3009,7 +3011,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3087,7 +3090,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3133,7 +3137,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3158,7 +3163,8 @@
+     /* Do not allow justification between marks and their base */
+     for (i = 0; i < cGlyphs; i++)
+     {
+-        if (!pGlyphProp[i].sva.fClusterStart)
++        /* a run may start with a mark, that has no base */
++        if (!pGlyphProp[i].sva.fClusterStart && i - dirL >= 0 && i - dirL < cGlyphs)
+             pGlyphProp[i-dirL].sva.uJustification = SCRIPT_JUSTIFY_NONE;
+     }
+ }
+@@ -3175,7 +3181,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3206,7 +3213,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3248,7 +3256,8 @@
+         k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
+         if (k>=0)
+         {
+-            for (; k < cChars && pwLogClust[k] == i; k++)
++            /* a cluster may have any number of marks; only what its first few characters are matters here */
++            for (; k < cChars && pwLogClust[k] == i && char_count < ARRAY_SIZE(char_index); k++)
+                 char_index[char_count++] = k;
+         }
+ 
+@@ -3287,7 +3296,8 @@
+                 case lex_ZWJ:
+                 case lex_ZWNJ:
+                     /* check for dangling joiners */
+-                    if (pwcChars[char_index[k]-1] == 0x0020 || pwcChars[char_index[k]+1] == 0x0020)
++                    if ((char_index[k] && pwcChars[char_index[k]-1] == 0x0020) ||
++                        (char_index[k] + 1 < cChars && pwcChars[char_index[k]+1] == 0x0020))
+                         pGlyphProp[i].sva.fClusterStart = 1;
+                     else
+                         k = char_count;
 --- a/dlls/gdi32/uniscribe/usp10.c
 +++ b/dlls/gdi32/uniscribe/usp10.c
 @@ -1277,7 +1277,8 @@

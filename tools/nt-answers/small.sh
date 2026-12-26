@@ -33,7 +33,8 @@ one() { # 源文件 答案 底 库
     case ${libraries[0]:-} in lang=*) lang=${libraries[0]#lang=} name+=-$lang libraries=("${libraries[@]:1}") ;; esac
     if [ "${libraries[0]:-}" = -m32 ]; then name+=-32 compiler=i686-w64-mingw32-gcc libraries=("${libraries[@]:1}"); fi
     # 同一份题换几种编法各跑一遍的，后面几份名字后头加上编法：同时跑，用同一个名字会互相删文件夹、盖掉程序
-    case " ${libraries[*]-} " in *" -Wl,"*) name+=$(printf '%s' " ${libraries[*]}" | tr -c 'A-Za-z0-9\n' -) ;; esac
+    case " ${libraries[*]-} " in *" -Wl,"* | *" -D"*) name+=$(printf '%s' " ${libraries[*]}" | tr -c 'A-Za-z0-9\n' -) ;; esac
+    case $name:$2 in *-32:*) ;; *-32.*) name+=-to-32 ;; esac # 64 位的另拿 32 位的答案比一遍，也是同时跑
     if ! "$compiler" -O1 -static -o "$work/$name.exe" "$here/$1" ${libraries[@]+"${libraries[@]}"} 2> "$work/$name.build"; then
         printf '%s\t编不过\t%s\n' "$1" "$3"
         return
