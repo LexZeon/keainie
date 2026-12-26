@@ -1141,6 +1141,7 @@
 "wine.note.keainie-wine-cx26.3.0-k6" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k5 的基础上：Chromium 程序按 exe 旁边的特征文件认，命令行里有 \" -- \" 时也不黑屏；带上游 Wine 移植来的 23 个内核接口（驱动用；还残留 CrossOver 字样，k7 去掉）";
 "wine.note.keainie-wine-cx26.3.0-k7" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k6 的基础上：看得见的地方不再有 CrossOver 字样；驱动查内核模块列表时拿到真实的列表，能取到进程和线程的令牌对象";
 "wine.note.keainie-wine-cx26.3.0-k8" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k7 的基础上：窗口等第一张画面真上了屏才露出来，Steam 顶上的菜单划过时不再闪黑；程序所在的 Mac 文件夹不在任何盘上时也开得起来";
+"wine.note.keainie-wine-cx26.3.0-k9" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k8 的基础上：删文件夹、改名碰到 Mac 的链接时和真 Windows 一样只动链接本身；全新环境里头一次开火狐不再没反应，火狐里打得进字；多线程用字体、查模块不再崩";
 "wine.note.keainie-dxmt-v0.81-k3" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）";
 "wine.note.keainie-dxmt-v0.81-k1" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版上一版（没有转向、32 位提速的补丁）";
 "wine.note.dxmt-v0.81" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），官方版（窗口里有帧延迟的 bug，见 patches/dxmt/）";
