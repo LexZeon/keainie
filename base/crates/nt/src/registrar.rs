@@ -402,6 +402,25 @@ impl Tree {
         Tree { root, user: user.to_string() }
     }
 
+    /// 从摆好的种子（[`crate::seed`]）接着；读不懂的 None
+    pub fn from_seed(user: &str, bytes: &[u8]) -> Option<Tree> {
+        fn load(bytes: &[u8], at: usize) -> Option<Node> {
+            let read = seed::read(bytes, at)?;
+            let text = |name: &[u16]| String::from_utf16(name).ok();
+            let values = read.values.iter().map(|(name, kind, data)| Some((text(name)?, *kind, data.to_vec())));
+            let children = read.children.iter().map(|at| {
+                let child = load(bytes, *at)?;
+                Some((child.name.to_uppercase(), child))
+            });
+            Some(Node {
+                name: text(&read.name)?,
+                values: values.collect::<Option<_>>()?,
+                children: children.collect::<Option<_>>()?,
+            })
+        }
+        Some(Tree { root: load(bytes, 0)?, user: user.to_string() })
+    }
+
     /// 照「登记」的意思跑一段脚本拆出来的步
     pub fn register(&mut self, steps: &[Step]) {
         self.run(steps, false);
@@ -470,6 +489,27 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 种子读回来接着登记，和一口气登记的一个字节不差
+    #[test]
+    fn a_seed_can_be_taken_up_again() {
+        let step = |path: &str, name: &str, text: &str| Step::Value {
+            root: Root::LocalMachine,
+            path: path.split('\\').map(str::to_string).collect(),
+            name: name.into(),
+            data: Data::Text(text.into()),
+        };
+        let (one, two) =
+            ([step(r"SOFTWARE\B", "x", "1"), step("System", "Name", "旧的")], [step("SYSTEM", "name", "新的")]);
+        let mut whole = Tree::new("S-1-5-21-1");
+        whole.register(&one);
+        let mut again = Tree::from_seed("S-1-5-21-1", &whole.to_bytes()).unwrap();
+        assert_eq!(again.to_bytes(), whole.to_bytes());
+        whole.register(&two);
+        again.register(&two);
+        assert_eq!(again.to_bytes(), whole.to_bytes());
+        assert!(Tree::from_seed("S-1-5-21-1", &whole.to_bytes()[..40]).is_none());
+    }
 
     const SCRIPT: &str = "HKCR\n{\n    NoRemove CLSID\n    {\n        '{BCDE0395-E52F-467C-8E3D-C4579291692E}' = s 'MMDeviceEnumerator class'\n        {\n            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }\n        }\n    }\n}\n";
 

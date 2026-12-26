@@ -34,6 +34,34 @@
 "installed.title" = "Installed: %@";
 "installed.info" = "Its launcher is in “%@”, and Launchpad and Spotlight can find it too. Double-click to start it; hold Option while double-clicking to change sharpness, interface size and other settings first.";
 "installed.show" = "Show in Finder";
+/* 无参数 */
+"installed.window" = "Installed Programs";
+/* 无参数 */
+"installed.column_name" = "Program";
+/* 无参数 */
+"installed.column_env" = "Environment";
+/* 无参数 */
+"installed.none" = "No programs installed yet. Double-click a Windows installer, and the program appears here when it finishes.";
+/* 无参数 */
+"installed.uninstall" = "Uninstall…";
+/* 无参数 */
+"installed.uninstall_do" = "Uninstall";
+/* %@ 为 name */
+"installed.uninstall_title" = "Uninstall “%@”?";
+/* %@ 为 env */
+"installed.uninstall_info" = "The entire environment “%@” moves to the Trash: its programs, and any settings, saves, and files kept inside it. Files elsewhere on this Mac aren’t affected.";
+/* %@ 为 names */
+"installed.uninstall_others" = "Also removed, because they share the environment: %@";
+/* %@ 为 name */
+"installed.uninstall_failed" = "Couldn’t uninstall “%@”";
+/* 程序的名字 */
+"installed.uninstalling" = "Uninstalling “%@”. If it asks about unsaved work, answer it first.";
+/* 程序的名字 */
+"installed.still_open" = "“%@” is still open";
+/* 默认的按钮 */
+"installed.keep" = "Not Now";
+/* 没存的会丢 */
+"installed.force" = "Force Quit and Uninstall";
 
 /* Diagnostic report */
 "diagnose.failed" = "The diagnostic report wasn’t created";
@@ -50,6 +78,17 @@
 "welcome.make_default" = "Use Keainie for exe";
 "welcome.make_default_failed" = "Couldn’t switch to Keainie";
 "welcome.open_with" = "Open File with Windows App…";
+/* 无参数 */
+"welcome.installed" = "Installed Programs…";
+/* 无参数 */
+"welcome.runtime" = "New programs use:";
+/* 无参数 */
+"welcome.runtime_default" = "The default runtime";
+/* %@ 为 id */
+"welcome.runtime_base" = "Keainie’s own (experimental): %@";
+/* 无参数 */
+"welcome.runtime_failed" = "The runtime wasn’t changed";
+"welcome.runtime_preparing" = "Getting ready, a few seconds…";
 
 /* Open a file with a Windows program: choosing the file and the program */
 "openwith.pick_document" = "Choose the file to open with a Windows program";
@@ -66,6 +105,9 @@
 "cli.start_failed" = "Couldn’t start %1$@: %2$@";
 "run.failed" = "Didn’t finish normally (exit code %@). The output above is from keainie and says where the log is.";
 "run.report_hint" = "To report this, click “%@” below and attach the report to the issue.";
+/* The installer showed its window, then closed before it finished. %@: the installer’s file name */
+"run.installer_closed" = "“%@” didn’t finish installing";
+"run.installer_closed_info" = "The installer closed, and no newly installed program was found. If you cancelled it, there is nothing to do; double-click it again when you want to install.";
 
 /* Launch settings (Option-double-click a launcher) */
 "settings.title" = "Launch Settings for “%@”";
@@ -88,6 +130,8 @@
 "settings.command_ctrl" = "Command keys act as Ctrl (Command-C is Ctrl+C)";
 "settings.reading" = "Reading the environment’s settings…";
 "settings.note" = "These are the settings of the environment “%@”: other programs in it (such as other games in the same Steam) change too. Programs that are already open need to be closed and reopened; for a Steam game, quit Steam as well.\nWith Clarity set to Sharp, 200%% scaling makes text the same size as on the Mac; with Smooth it’s 100%%.\nFor full screen, choose borderless (full screen windowed) in the game’s video settings; it covers the menu bar and Dock.";
+/* %@ 为 env */
+"settings.note_base" = "The environment “%@” runs on Keainie’s own runtime, which is still experimental. These settings have no effect yet; the program is shown at your screen’s sharpness. Click Launch to open it as usual.";
 "settings.start" = "Launch";
 "settings.env_missing" = "Can’t find the environment “%@”";
 "settings.env_missing_info" = "The environment this launcher uses may have been deleted.";
@@ -97,6 +141,8 @@
 "settings.launch_failed" = "Couldn’t launch “%@”";
 
 /* Opening files */
+/* %@ is the file name */
+"open.opening" = "Opening “%@”… The first time takes a few seconds";
 "open.not_file" = "Choose a File";
 "open.not_file_info" = "In Finder, choose the program or launcher to open with Keainie.";
 "open.failed" = "Couldn’t open “%@”";
@@ -150,6 +196,7 @@
 "install.no_new_program" = "Couldn’t find exactly one new windowed program in Program Files";
 "install.no_windows_path" = "Couldn’t work out the new program’s Windows path";
 "install.path_not_exact" = "The new program’s Windows path doesn’t map back exactly";
+"install.wants_restart" = "Installed. The installer asked for a restart: you don’t need to restart your Mac. Close every program in this environment and open them again.";
 "install.launcher_skipped" = "Installation finished, but no Mac launcher was created: %@";
 "install.drive_not_folder" = "The environment’s C: drive isn’t a regular folder";
 "install.programs_not_folder" = "A program folder isn’t a regular folder";
@@ -540,6 +587,10 @@
 
 /* 打开文件（crates/keainie/src/open.rs，ADR 0213 第十二轮；键名、模板照 Codex T-262 的表） */
 "open.plan.screen_saver" = "This screen saver (.scr) is an executable file. Keainie won’t open it directly because malware often uses this disguise. If you trust its source, use keainie run <environment> <file> /s";
+"open.plan.cut" = "This file is incomplete. It was probably cut short while downloading or copying. Download it again, then open it";
+"open.plan.not_msi" = "This file is named .msi, but it isn’t a Windows installer. You may have saved something else, such as a web page. Download it again from where you got it";
+/* 命令那一行原样留着 */
+"open.no_rosetta" = "Rosetta 2 isn’t installed on this Mac, and Windows programs need it to run. Open Terminal, paste the line below and press Return. Read and agree to Apple’s license agreement, wait for it to finish, then open this program again:\nsoftwareupdate --install-rosetta";
 "open.plan.dll" = "This is a DLL, a library for other programs. It can’t run on its own";
 "open.plan.driver" = "This is a Windows driver. Wine can’t load drivers, so driver-based anti-cheat software, hardware dongles and virtual disc drives won’t work";
 "open.plan.inf" = "This .inf file contains installation instructions for a driver or component. Wine can’t install drivers";
@@ -592,6 +643,10 @@
 "open.plan.d3d12_own" = "For a game that requires 12_0, you can try Keainie’s own DirectX 12 (experimental, 64-bit only): select it under Graphics in the launch settings, or use keainie env set <env> --graphics keainie-d3d12";
 "open.plan.console" = "This command-line program has no window. Its output goes to the log";
 "open.plan.uninstaller" = "The filename suggests this is an uninstaller. It will remove the program from this environment";
+/* %@ 为 id */
+"open.plan.on_base" = "Runs with %@, the runtime you chose (Keainie’s own, still experimental)";
+/* %@ 为 id */
+"open.plan.chosen_missing" = "The runtime you chose, %@, isn’t available. Using the default this time";
 /* %@ 为 installer_name(kind)，749–755 行给出产品名，底层 installer 代号不变 */
 "open.plan.installer" = "This installer (%@) will install the program in this environment";
 "open.plan.likely_installer" = "The filename suggests this is an installer. It will install the program in this environment";
@@ -618,6 +673,7 @@
 "open.launch.no_windows_path" = "Can’t determine the Windows path for %@";
 /* %@ 为 t */
 "open.shortcut.nonlocal" = "The shortcut points to %@ on a drive that isn’t on this Mac";
+"open.shortcut.outside" = "The shortcut points to %@, which this environment can’t see. To open it, double-click that program itself.";
 "open.shortcut.no_parent" = "The shortcut has no parent folder";
 "open.shortcut.unknown_target" = "Can’t determine where this shortcut points. It may be an advertised shortcut created by an installer.";
 /* %@ 为原始 target 或同一行缺省称呼 */
@@ -638,7 +694,7 @@
 /* %@ 为 pin.size_bytes 右移 20 位后的整数，沿用 MB */
 "open.install.dxmt" = "Installing DXMT for D3D10/11 on Metal (about %@ MB)…";
 /* %@ 为 plan.env */
-"open.install.environment" = "Creating the environment “%@” (about 10 seconds)…";
+"open.install.environment" = "Creating the environment “%@”…";
 "open.kind.msi" = "Windows Installer package";
 "open.kind.msp" = "Windows Installer patch";
 "open.kind.batch" = "Batch file";
@@ -720,6 +776,8 @@
 /* 无参数 */
 "cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] Download and install a pinned runtime release, verifying its SHA-256\n                                          checksum. Defaults to the stable release.\n";
 /* 无参数 */
+"cli.help.runtime.use" = "  keainie runtime use [<id>|default] [--json]\n                                          Choose the runtime for new environments, or show the current choice.\n                                          Existing environments keep theirs.\n";
+/* 无参数 */
 "cli.help.runtime.remove" = "  keainie runtime remove <id> [--force] [--json]\n                                          Move an unused runtime to the Trash after making share/wine writable.\n                                          The default runtime requires --force.\n";
 /* 无参数 */
 "cli.help.component.available" = "  keainie component available [--json]    List pinned official releases of components such as DXMT.\n";
@@ -754,7 +812,7 @@
 /* 无参数 */
 "cli.help.env.unshare" = "  keainie env unshare <env> <drive> [--json]\n                                          Stop sharing the folder. Files stay on your Mac.\n";
 /* 无参数 */
-"cli.help.env.delete" = "  keainie env delete <name> [--force] [--json]\n                                          Stop the apps and move the environment to the Trash. Restore it in\n                                          Finder if needed. If the runtime is unavailable and stopped apps can’t\n                                          be verified, --force is required.\n";
+"cli.help.env.delete" = "  keainie env delete <name> [--force] [--launchers] [--json]\n                                          Stop the apps and move the environment to the Trash. Restore it in\n                                          Finder if needed. If the runtime is unavailable and stopped apps can’t\n                                          be verified, --force is required.\n";
 /* 无参数 */
 "cli.help.run" = "  keainie run <env> <program> [--] [args…]\n                                          Start a program in its own folder, as when you double-click it in\n                                          Windows. Arguments after -- pass through unchanged. Use this for\n                                          program options such as --json. With --events, run and open also print\n                                          a line like {\"event\":\"launched\",…} when the program starts.\n";
 /* 无参数 */
@@ -821,6 +879,12 @@
 "cli.cmd.install_download" = "Installing %1$@. Downloading about %3$@ MB from %2$@";
 /* %@ 为 id */
 "cli.cmd.runtime_trashed" = "Runtime “%@” was moved to the Trash. You can put it back in Finder.";
+/* %@ 为 id */
+"cli.cmd.runtime_in_use" = "New environments use %@";
+/* no arguments */
+"cli.cmd.runtime_preparing" = "Getting this runtime ready, a few seconds…";
+/* %@ is the reason */
+"cli.cmd.runtime_not_prepared" = "Could not get it ready. It still works, but the first program you open takes a few seconds longer: %@";
 /* 无参数 */
 "cli.cmd.component_installed" = " (installed)";
 /* %@ 为 id，component install 查询失败时显示 */
@@ -957,8 +1021,22 @@
 "cli.action.env.taken" = "Another program is already using environment “%@”. Run open again.";
 /* %@ 为 rt.info().id */
 "cli.action.runtime.no_username" = "Runtime %@ doesn’t support setting a Windows username for each environment. Use Keainie Wine k5 or later.";
+/* 1 为 id，2 为用 cli.cmd.list_separator 连起来的设置名 */
+"cli.action.runtime.base_settings" = "Runtime %1$@ doesn’t support these settings yet: %2$@. They only apply to Wine runtimes.";
+/* 1 为环境名，2 为现在的运行时，3 为想换成的 */
+"cli.action.runtime.other_kind" = "Environment “%1$@” was created with %2$@ and can’t switch to %3$@. One is Wine and the other is Keainie’s own base; they keep the registry in different files, so everything installed would look as if it had never been installed. Create a new environment with %3$@ (keainie env create <name> --runtime %3$@) and install the software there.";
 /* %@ 为 name */
 "cli.action.delete.name_mismatch" = "The environment name in the configuration doesn’t match “%@”, the environment you’re trying to delete. Check the environment folder first.";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.refused" = "“%@” is still open and may have unsaved work, so nothing was removed. Save your work, close it, and try again. Forcing it to quit loses anything unsaved.";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.silent" = "“%@” isn’t responding, so it couldn’t be asked about unsaved work. It was left alone and nothing was removed. Forcing it to quit loses anything unsaved.";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.open" = "“%@” is still open, so nothing was removed. Save your work and close it first. Forcing it to quit loses anything unsaved.";
+/* 无参数 */
+"cli.action.delete.some_program" = "A program";
+/* 无参数 */
+"cli.action.delete.force_hint" = "To force these programs to quit and then delete, add --force";
 /* 1 为 name，2 为按 {e:#} 预格式化的完整错误链 */
 "cli.action.delete.stop_failed" = "Couldn’t stop the programs in environment “%1$@” (%2$@). After confirming that no programs are running there, add --force to delete the environment.";
 /* 无参数 */
@@ -1000,6 +1078,8 @@
 "core.runlog.winedebug" = "WINEDEBUG: %@";
 /* Settings line: %1$@ runtime, %2$@ environment, %3$@ graphics (may be core.runlog.graphics_chosen), %4$@ sync, %5$@ AVX (diagnose.avx_advertised and the like), %6$@ Retina and %8$@ shell (diagnose.on / diagnose.off), %7$@ DPI, %9$@ controller (diagnose.controller_raw or XInput) */
 "core.runlog.settings_line" = "Runtime %1$@, environment %2$@, graphics %3$@, sync %4$@, AVX %5$@, Retina %6$@, DPI %7$@, Windows shell %8$@, controller %9$@";
+/* Settings line for an environment that uses the base runtime: %1$@ runtime, %2$@ environment */
+"core.runlog.settings_base" = "Runtime %1$@, environment %2$@";
 /* When the graphics in use differ from the setting: %1$@ in use, %2$@ the setting */
 "core.runlog.graphics_chosen" = "%1$@ (setting: %2$@)";
 /* When local time is unavailable: %@ is seconds since the Unix epoch */
@@ -1107,6 +1187,9 @@
 "wine.start.start_failed" = "Could not start %@";
 "wine.start.permission_failed" = "Could not change the permissions of %@";
 "wine.start.no_version" = "wine --version gave no version";
+"wine.start.file_missing" = "The runtime is missing a file: %@";
+"wine.start.base_setup_failed" = "Could not set up the environment; log: %@";
+"wine.start.base_graphics" = "Runtime %1$@ does its own drawing and has no graphics backend called %2$@; set graphics back to auto (keainie env set <environment> --graphics auto)";
 "wine.start.exit_code" = "exit code %@";
 "wine.start.stopped_after" = "Did not finish within %@ seconds and was stopped";
 "wine.start.problem_at" = "%1$@: %2$@";

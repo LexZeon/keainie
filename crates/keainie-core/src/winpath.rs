@@ -109,15 +109,23 @@ impl std::error::Error for WinpathError {
 }
 
 /// `C:\Program Files\x.exe` 这样的 Windows 路径换成 Mac 路径（不检查文件在不在）。不是盘符开头的返回 None。
+/// `..` 照 Windows 先在字面上消掉，到盘的根为止（真 Windows Server 2025：`C:\..\..\Windows` 就是 `C:\Windows`）：
+/// 原样留着的话，Mac 会顺着它走到盘外面去
 pub fn to_mac(prefix: &Path, win: &str) -> Option<PathBuf> {
     let b = win.as_bytes();
     if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' || (b.len() > 2 && !matches!(b[2], b'\\' | b'/')) {
         return None;
     }
     let drive = prefix.join("dosdevices").join(win[..2].to_ascii_lowercase());
-    let rest = win.get(3..).unwrap_or("").replace('\\', "/");
-    let rest = rest.trim_start_matches('/');
-    Some(if rest.is_empty() { drive } else { drive.join(rest) })
+    let mut parts: Vec<&str> = Vec::new();
+    for part in win.get(3..).unwrap_or("").split(['\\', '/']) {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            part => parts.push(part),
+        }
+    }
+    Some(if parts.is_empty() { drive } else { drive.join(parts.join("/")) })
 }
 
 /// Mac 路径换成这个环境里的 Windows 路径：找目标包含它的、最长的那个盘符。环境还没建好（没有 `dosdevices`）时
@@ -355,6 +363,11 @@ mod tests {
         assert_eq!(to_mac(p, "d:/a/b"), Some(PathBuf::from("/e/prefix/dosdevices/d:/a/b")));
         assert_eq!(to_mac(p, r"C:\"), Some(PathBuf::from("/e/prefix/dosdevices/c:")));
         assert_eq!(to_mac(p, "C:"), Some(PathBuf::from("/e/prefix/dosdevices/c:")));
+        // 往上走不出盘
+        for up in [r"C:\..\..\a\.\b", "C:/x/../../a//b", r"C:\a\x\..\b\"] {
+            assert_eq!(to_mac(p, up), Some(PathBuf::from("/e/prefix/dosdevices/c:/a/b")), "{up}");
+        }
+        assert_eq!(to_mac(p, r"C:\a\..\..\.."), Some(PathBuf::from("/e/prefix/dosdevices/c:")));
         for bad in ["", "x", r"\\server\share", "/Users/a", "1:\\x", "C:x"] {
             assert_eq!(to_mac(p, bad), None, "{bad}");
         }

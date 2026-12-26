@@ -583,6 +583,32 @@ impl<'a> Image<'a> {
             .collect()
     }
 
+    /// 按编号的类型 `kind` 里编号是 `id` 的那一份（有几种语言的给头一种）
+    pub fn numbered_resource(&self, kind: u16, id: u16) -> Result<Option<&'a [u8]>> {
+        let dir = self.dirs[DIR_RESOURCE];
+        if dir.rva == 0 || dir.size == 0 {
+            return Ok(None);
+        }
+        let section = self.file_bytes(dir.rva, dir.size)?;
+        let numbered = |at: usize, wanted: u16| -> Result<Option<u32>> {
+            let entries = directory_with_ids(section, at)?;
+            Ok(entries
+                .into_iter()
+                .find(|(name, id, _)| name.is_none() && *id == u32::from(wanted))
+                .map(|(_, _, next)| next))
+        };
+        let Some(names) = numbered(0, kind)? else { return Ok(None) };
+        let Some(languages) = numbered(sub_directory(names)?, id)? else { return Ok(None) };
+        let Some((_, _, leaf)) = directory_with_ids(section, sub_directory(languages)?)?.into_iter().next() else {
+            return Ok(None);
+        };
+        if leaf & 0x8000_0000 != 0 {
+            return Err(Error::Invalid(BAD_RESOURCES));
+        }
+        let at = leaf as usize;
+        self.file_bytes(u32_at(section, at, BAD_RESOURCES)?, u32_at(section, at + 4, BAD_RESOURCES)?).map(Some)
+    }
+
     /// 映像里 `rva` 起的 `size` 个字节在文件里的样子（照 [`Image::pieces`] 的摆法换算）；不在文件里的答 Truncated
     fn file_bytes(&self, rva: u32, size: u32) -> Result<&'a [u8]> {
         let (rva, size) = (u64::from(rva), u64::from(size));

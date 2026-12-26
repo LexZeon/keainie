@@ -10,6 +10,7 @@
 //! 图形后端：`wined3d` 是 Wine 自带的；`dxmt` 需要运行时具备 [`Features::dxmt`]（Keainie 从 CrossOver
 //! 源码自建的 Wine，见 scripts/build-wine.sh）并装好 DXMT 组件。
 
+pub mod base;
 pub mod chromium;
 pub mod components;
 pub mod features;
@@ -28,6 +29,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use base::Base;
 use keainie_core::macho;
 use keainie_core::runlog::fill;
 use keainie_core::{
@@ -383,6 +385,12 @@ pub struct Words {
     /// %@ 是文件或文件夹
     pub permission_failed: String,
     pub no_version: String,
+    /// 底座少了要用的文件：%@ 是那个文件
+    pub file_missing: String,
+    /// 底座没能建好环境：%@ 是日志文件
+    pub base_setup_failed: String,
+    /// 环境用底座，选了只有 Wine 才有的图形后端：%1$@ 是运行时，%2$@ 是图形后端
+    pub base_graphics: String,
     /// %@ 是退出码（被信号停掉的是退出的样子）
     pub exit_code: String,
     /// %@ 是秒数
@@ -510,6 +518,9 @@ impl Default for Words {
             start_failed: owned("启动 %@ 失败"),
             permission_failed: owned("改不了 %@ 的权限"),
             no_version: owned("wine --version 没有给出版本"),
+            file_missing: owned("找不到运行时的文件 %@"),
+            base_setup_failed: owned("建环境失败，日志：%@"),
+            base_graphics: owned("运行时 %1$@ 自己画，没有 %2$@ 这个图形后端：把图形改回 auto（keainie env set <环境> --graphics auto）"),
             exit_code: owned("退出码 %@"),
             stopped_after: owned("超过 %@ 秒没结束，已停止"),
             problem_at: owned("%1$@：%2$@"),
@@ -594,7 +605,9 @@ pub fn find_with(
     let chosen = match wanted {
         Some(id) => usable.into_iter().find(|c| c.id == id),
         None => {
-            let i = usable.iter().position(|c| c.id == pins::DEFAULT).unwrap_or(0);
+            // 默认的没装时还是先用 Wine 的：底座要用户自己选（ADR 0320），不能因为文件夹名排在前面就换上它
+            let wine = || usable.iter().position(|c| c.kind == RuntimeKind::Wine);
+            let i = usable.iter().position(|c| c.id == pins::DEFAULT).or_else(wine).unwrap_or(0);
             usable.into_iter().nth(i)
         }
     };
@@ -609,6 +622,7 @@ pub fn find_with(
 /// 找到的一个运行时：只读了说明文件，还没看入口程序。
 struct Candidate {
     id: String,
+    kind: RuntimeKind,
     manifest_version: Option<String>,
     entry: PathBuf,
     source: String,
@@ -628,7 +642,7 @@ impl Candidate {
 
     fn load(&self, rosetta: bool, run_version: bool, words: &Words) -> Result<WineRuntime> {
         WineRuntime::from_parts(
-            &self.id,
+            (&self.id, self.kind),
             self.manifest_version.as_deref(),
             &self.entry,
             self.source.clone(),
@@ -646,6 +660,7 @@ fn candidates(home: &Home, words: &Words) -> (Vec<Candidate>, Vec<String>) {
         let entry = PathBuf::from(path);
         found.push(Candidate {
             id: USER_RUNTIME_ID.to_string(),
+            kind: RuntimeKind::Wine,
             manifest_version: None,
             source: format!("user:{}", entry.display()),
             entry,
@@ -693,7 +708,7 @@ fn load_installed(dir: &Path, words: &Words) -> Result<Option<Candidate>> {
         return Ok(None);
     }
     let m = RuntimeManifest::load_with(dir, &words.manifest_read, &words.manifest_format)?;
-    if m.kind != RuntimeKind::Wine {
+    if m.kind == RuntimeKind::Vm {
         return Ok(None);
     }
     Ok(Some(Candidate {
@@ -701,13 +716,14 @@ fn load_installed(dir: &Path, words: &Words) -> Result<Option<Candidate>> {
         source: format!("pinned:{}", m.source),
         label: dir.display().to_string(),
         id: m.id,
+        kind: m.kind,
         manifest_version: Some(m.version),
     }))
 }
 
 impl WineRuntime {
     fn from_parts(
-        id: &str,
+        (id, kind): (&str, RuntimeKind),
         manifest_version: Option<&str>,
         entry: &Path,
         source: String,
@@ -717,9 +733,16 @@ impl WineRuntime {
         if !entry.is_file() {
             bail!(fill(&words.entry_missing, &[&entry.display().to_string()]));
         }
-        let kind = macho::inspect(entry).with_context(|| fill(&words.read_failed, &[&entry.display().to_string()]))?;
-        let needs_rosetta = kind.needs_rosetta();
-        let version = if needs_rosetta && !rosetta {
+        let cpu = macho::inspect(entry).with_context(|| fill(&words.read_failed, &[&entry.display().to_string()]))?;
+        let needs_rosetta = cpu.needs_rosetta();
+        let is_base = kind == RuntimeKind::Base;
+        if let Some(gone) = base::ntdll(entry).filter(|ntdll| is_base && !ntdll.is_file()) {
+            bail!(fill(&words.file_missing, &[&gone.display().to_string()]));
+        }
+        let version = if is_base {
+            // 底座没有自己报的版本，说明文件写的就是
+            manifest_version.unwrap_or_default().to_string()
+        } else if needs_rosetta && !rosetta {
             // 没有 Rosetta 跑不了它，只能信说明文件里的版本。
             manifest_version
                 .map(|v| fill(&words.version_unverified, &[v]))
@@ -734,13 +757,14 @@ impl WineRuntime {
         Ok(Self {
             info: RuntimeInfo {
                 id: id.to_string(),
-                kind: RuntimeKind::Wine,
+                kind,
                 version,
                 entry: entry.to_path_buf(),
-                archs: kind.archs().iter().map(|s| s.to_string()).collect(),
+                archs: cpu.archs().iter().map(|s| s.to_string()).collect(),
                 needs_rosetta,
                 source,
-                features: features::probe(entry),
+                // 说的都是 Wine 有没有哪个补丁、组件
+                features: if is_base { Features::default() } else { features::probe(entry) },
             },
             shader_cache_old: shader_cache::old_root(),
             app_folders: components::app_folders(),
@@ -748,8 +772,54 @@ impl WineRuntime {
         })
     }
 
+    /// 这个运行时是底座时，叫它用的（ADR 0320）
+    fn base(&self) -> Option<Base<'_>> {
+        (self.info.kind == RuntimeKind::Base).then(|| Base { entry: &self.info.entry, words: &self.words })
+    }
+
+    /// 刚装好、刚选用的先备一遍，头一回打开软件不用等（[`Base::prepare`]）。Wine 的没有要备的
+    pub fn prepare(&self) -> Result<()> {
+        self.base().map_or(Ok(()), |base| base.prepare())
+    }
+
+    /// 刚给环境里的 `programs`（Mac 上的路径）建了图标：头一回点也不用等（[`Base::warm`]）。Wine 的没有要做的
+    pub fn warm(&self, prefix: &Path, programs: &[PathBuf]) -> Result<()> {
+        self.base().map_or(Ok(()), |base| base.warm(prefix, programs))
+    }
+
+    /// 环境换给这个运行时了：留在程序坞里的图标跟着换（[`Base::adopt`]）。Wine 的没有
+    pub fn adopt(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        self.base().map_or(Ok(()), |base| base.adopt(&prefix))
+    }
+
+    /// 环境里 `since` 以后才开始的、和 `program` 同名的进程（[`procs::instances_since`]）
+    pub fn instances_since(&self, prefix: &Path, program: &str, since: std::time::SystemTime) -> Vec<u32> {
+        match self.base() {
+            Some(base) => base.instances_since(prefix, program, since),
+            None => procs::instances_since(prefix, program, since),
+        }
+    }
+
+    /// 看着环境的服务端（[`procs::guard_server`]）。底座没有服务端，没有要看的
+    pub fn guard_server(
+        &self,
+        prefix: &Path,
+        child: u32,
+        done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Option<std::thread::JoinHandle<bool>> {
+        self.base().is_none().then(|| procs::guard_server(prefix.to_path_buf(), child, done))
+    }
+
     /// 环境实际要用的图形后端。`auto`：运行时支持而且装了 DXMT 就用 DXMT，否则用 wined3d。
     pub fn resolve_graphics(&self, home: &Home, cfg: &EnvConfig) -> Result<GraphicsBackend> {
+        if self.base().is_some() {
+            // 图形后端是给 Wine 换 dll 用的；底座自己定怎么画
+            return match cfg.graphics {
+                GraphicsBackend::Auto => Ok(GraphicsBackend::Auto),
+                asked => bail!(fill(&self.words.base_graphics, &[&self.info.id, asked.id()])),
+            };
+        }
         let dxmt_ready = components::active_dxmt(home, &self.words)?.is_some();
         match cfg.graphics {
             GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready => Ok(GraphicsBackend::Dxmt),
@@ -934,6 +1004,23 @@ impl WineRuntime {
     fn log_header(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> String {
         use keainie_core::runlog;
         let words = &req.log_words;
+        let cwd = req.cwd.as_ref().map(|d| d.display().to_string());
+        let header = |settings: &str, winedebug: Option<&str>| {
+            runlog::header(&runlog::Header {
+                when: &runlog::now_text(words),
+                program: &req.program,
+                args: &req.args,
+                cwd: cwd.as_deref(),
+                settings,
+                vars: &cfg.env,
+                winedebug,
+                words,
+            })
+        };
+        if self.base().is_some() {
+            // 别的设置都是 Wine 的
+            return header(&fill(&words.settings_base, &[&self.info.id, &cfg.name]), None);
+        }
         let graphics = match self.resolve_graphics(home, cfg) {
             Ok(g) if g == cfg.graphics => g.id().to_string(),
             Ok(g) => fill(&words.graphics_chosen, &[g.id(), cfg.graphics.id()]),
@@ -961,17 +1048,86 @@ impl WineRuntime {
             .cloned()
             .or_else(|| std::env::var("WINEDEBUG").ok())
             .unwrap_or_else(|| DEFAULT_WINEDEBUG.to_string());
-        let cwd = req.cwd.as_ref().map(|d| d.display().to_string());
-        runlog::header(&runlog::Header {
-            when: &runlog::now_text(words),
-            program: &req.program,
-            args: &req.args,
-            cwd: cwd.as_deref(),
-            settings: &settings,
-            vars: &cfg.env,
-            winedebug: &winedebug,
-            words,
-        })
+        header(&settings, Some(&winedebug))
+    }
+
+    /// 用户给的 Mac 文件夹都让环境看得到：没有盘符的配一个；自己敲的参数里的 Mac 路径换成 Windows 路径。返回换好的请求。
+    /// 配盘符只在这里和「用某个程序打开」那里（`open --with`）：别人写的文件夹走不到这一步（[`LaunchRequest::share`]）
+    fn within_reach(&self, home: &Home, cfg: &EnvConfig, prefix: &Path, req: &LaunchRequest) -> Result<LaunchRequest> {
+        // 新环境没有整盘的 Z:：Mac 上的程序（比如下载的安装包）和工作目录要先有盘符（ADR 0075）。
+        // 自己敲的程序写成 Mac 路径才算给了一个 Mac 文件夹：写成 `C:\…` 的，那里可能是指到外面的链接。
+        let program = Path::new(&req.program);
+        let own = program.parent().filter(|_| req.typed && program.is_absolute());
+        for f in req.share.iter().map(PathBuf::as_path).chain(own) {
+            if let Some(mapped) = keainie_core::winpath::map_folder(prefix, f)? {
+                let letter = mapped.letter;
+                let letter = letter.to_string();
+                eprintln!("{}", fill(&self.words.drive_mapped, &[&cfg.name, &f.display().to_string(), &letter]));
+                if let Some(gone) = mapped.reclaimed {
+                    eprintln!("{}", fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()]));
+                }
+            }
+        }
+        let sees = |folder: &&Path| keainie_core::winpath::to_windows(prefix, folder).is_some();
+        let folder = keainie_core::winpath::to_mac(prefix, &req.program).unwrap_or_else(|| req.program.clone().into());
+        let own = folder.parent().filter(|_| folder.is_file());
+        let cwd = req.cwd.as_deref().filter(sees).or_else(|| own.filter(sees)).map(Path::to_path_buf);
+        if !req.typed {
+            return Ok(LaunchRequest { cwd, ..req.clone() });
+        }
+        // 参数里的 Mac 路径换成环境里看得到的 Windows 路径，所在的文件夹没有盘符就配一个（v5-4）。配不上盘符（都占满了、
+        // 收不回来）不拦着启动，照原样给程序。日志的开头照换过的写
+        let mac_home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+        let may_map = |folder: &Path| {
+            mac_home.as_deref().is_some_and(|mac_home| keainie_core::share::shareable(home, mac_home, folder).is_ok())
+        };
+        let mut args = Vec::with_capacity(req.args.len());
+        for arg in &req.args {
+            match keainie_core::winpath::mac_path_argument(prefix, arg, may_map).ok().flatten() {
+                Some((windows, mapped)) => {
+                    if let Some(mapped) = mapped {
+                        let path = Path::new(arg);
+                        let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+                        let letter = mapped.letter.to_string();
+                        eprintln!(
+                            "{}",
+                            fill(&self.words.drive_mapped, &[&cfg.name, &folder.display().to_string(), &letter])
+                        );
+                        if let Some(gone) = mapped.reclaimed {
+                            eprintln!("{}", fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()]));
+                        }
+                    }
+                    args.push(windows);
+                }
+                None => args.push(arg.clone()),
+            }
+        }
+        Ok(LaunchRequest { args, cwd, ..req.clone() })
+    }
+
+    /// 用 Wine 开 `req` 说的程序的命令：图形层、环境变量都配好；Chromium 的程序要的开关加进 `req` 的参数里
+    fn wine_program(&self, home: &Home, cfg: &EnvConfig, prefix: &Path, req: &mut LaunchRequest) -> Result<Command> {
+        // 直接启动的 Chromium 程序补上 --in-process-gpu，不然窗口是黑的（B96，ADR 0138）。日志的开头照实际的参数写
+        if let Some(why) = chromium::needs_switch(prefix, &req.program, &req.args) {
+            let name = req.program.rsplit(['\\', '/']).next().unwrap_or(&req.program);
+            let why = match why {
+                chromium::Why::Listed => fill(&self.words.chromium_listed, &[]),
+                chromium::Why::Files(files) => fill(&self.words.chromium_files, &[files]),
+                chromium::Why::Exports(function) => fill(&self.words.chromium_exports, &[function]),
+            };
+            eprintln!("{}", fill(&self.words.chromium_switch, &[name, &why, chromium::SWITCH]));
+            req.args.insert(0, chromium::SWITCH.to_string());
+        }
+        let graphics = self.graphics_env(home, cfg, Some(req))?;
+        let mut cmd = self.command(home, cfg)?;
+        // 用户在环境里自己设的同名变量优先。
+        for (k, v) in graphics {
+            if !cfg.env.contains_key(&k) {
+                cmd.env(k, v);
+            }
+        }
+        cmd.arg(&req.program).args(&req.args);
+        Ok(cmd)
     }
 
     /// 运行时带 libSDL2（winebus 靠它把手柄映射成 XInput，ADR 0086）。
@@ -1081,6 +1237,9 @@ impl Runtime for WineRuntime {
         // 初始化时 Wine 会打印大量信息（比如 Vulkan 扩展列表），写进日志，不刷屏。
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-init.log", cfg.name));
+        if let Some(base) = self.base() {
+            return base.make(&EnvConfig::prefix_dir(&env_dir), &log_path);
+        }
         let log = std::fs::File::create(&log_path)
             .with_context(|| fill(&self.words.log_create_failed, &[&log_path.display().to_string()]))?;
         let to_log = |cmd: &mut Command| -> Result<()> {
@@ -1125,7 +1284,7 @@ impl Runtime for WineRuntime {
         // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
         // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
         // 自己等它退出要 3.5 秒。
-        self.stop_env(home, cfg)?;
+        self.stop_env(home, cfg, true)?;
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
         folders::unlink_host_folders(&prefix).with_context(|| self.words.unlink_folders_failed.clone())?;
@@ -1141,6 +1300,10 @@ impl Runtime for WineRuntime {
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
+        // 要补的都是 Wine 的登记项和 dll，底座的环境没有要补的
+        if self.base().is_some() {
+            return Ok(false);
+        }
         let sdl = self.sdl();
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg, sdl).is_empty() && vc_runtime::settled(&prefix) {
@@ -1170,10 +1333,18 @@ impl Runtime for WineRuntime {
         Ok(cfg.prefix_rev != before || config)
     }
 
-    fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
+    fn stop_env(&self, home: &Home, cfg: &EnvConfig, force: bool) -> Result<()> {
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         if !prefix.is_dir() {
             return Ok(());
+        }
+        if let Some(base) = self.base() {
+            return base.stop(&prefix, force);
+        }
+        // wineserver -k 一声不问就结束它们：没存的就没了，所以还开着的先告诉用户
+        let programs = if force { Vec::new() } else { procs::programs(&prefix) };
+        if !programs.is_empty() {
+            return Err(keainie_core::runtime::StillOpen { why: keainie_core::runtime::Staying::Open, programs }.into());
         }
         let server = self.info.entry.with_file_name("wineserver");
         // -k：结束这个环境的 wineserver 和它管的所有进程。没有在运行时它返回非零，不算错。
@@ -1192,6 +1363,9 @@ impl Runtime for WineRuntime {
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         if !prefix.is_dir() {
             return Ok(());
+        }
+        if let Some(base) = self.base() {
+            return base.wait(&prefix, limit);
         }
         // 以前用 `wineserver -w` 等服务端自己退出（程序都结束后它只留 3 秒）。现在它可能留着等下次启动（ADR 0210）：
         // 连续几次都只剩它和 Wine 自带的服务时停掉它；还有程序、说不准就只等（ADR 0212）。
@@ -1222,7 +1396,8 @@ impl Runtime for WineRuntime {
 
     fn keep_session(&self, home: &Home, cfg: &EnvConfig) -> Result<bool> {
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
-        if !prefix.is_dir() || procs::server_pid(&prefix).is_some() {
+        // 底座没有服务端，开一次本来就快，没有要留的
+        if self.base().is_some() || !prefix.is_dir() || procs::server_pid(&prefix).is_some() {
             return Ok(false);
         }
         // 趁服务端还没起来：它一起来就把注册表文件读进去了
@@ -1247,96 +1422,25 @@ impl Runtime for WineRuntime {
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
-        // 新环境没有整盘的 Z:：Mac 上的程序（比如下载的安装包）和工作目录要先有盘符（ADR 0075）。
-        // 先映射工作目录（光盘根目录），程序多半就在它下面，不用再占一个盘符。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
-        let program = Path::new(&req.program);
-        let folders =
-            req.cwd.iter().map(PathBuf::as_path).chain(program.is_absolute().then(|| program.parent()).flatten());
-        for f in folders {
-            if let Some(mapped) = keainie_core::winpath::map_folder(&prefix, f)? {
-                let letter = mapped.letter;
-                let letter = letter.to_string();
-                eprintln!("{}", fill(&self.words.drive_mapped, &[&cfg.name, &f.display().to_string(), &letter]));
-                if let Some(gone) = mapped.reclaimed {
-                    eprintln!("{}", fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()]));
-                }
+        let mut req = self.within_reach(home, cfg, &prefix, req)?;
+        let mut cmd = match self.base() {
+            Some(base) => {
+                self.resolve_graphics(home, cfg)?;
+                let mut cmd = base.program(&prefix, &req.program, &req.args)?;
+                // 程序看不到 Mac 的环境变量（ADR 0133），给环境设的只有底座自己的开关（`KEAINIE_BASE_LANG` 这些）有用
+                cmd.envs(cfg.env.iter().filter(|(name, _)| *name != base::HOME));
+                cmd
             }
-        }
-        // 参数里的 Mac 路径换成环境里看得到的 Windows 路径，所在的文件夹没有盘符就配一个（v5-4）。配不上盘符（都占满了、
-        // 收不回来）不拦着启动，照原样给程序。日志的开头照换过的写
-        let with_windows_paths;
-        let mac_home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-        let may_map = |folder: &Path| {
-            mac_home.as_deref().is_some_and(|mac_home| keainie_core::share::shareable(home, mac_home, folder).is_ok())
+            None => self.wine_program(home, cfg, &prefix, &mut req)?,
         };
-        let req = {
-            let mut changed = false;
-            let mut args = Vec::with_capacity(req.args.len());
-            for arg in &req.args {
-                match keainie_core::winpath::mac_path_argument(&prefix, arg, may_map).ok().flatten() {
-                    Some((windows, mapped)) => {
-                        if let Some(mapped) = mapped {
-                            let path = Path::new(arg);
-                            let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
-                            let letter = mapped.letter.to_string();
-                            eprintln!(
-                                "{}",
-                                fill(&self.words.drive_mapped, &[&cfg.name, &folder.display().to_string(), &letter])
-                            );
-                            if let Some(gone) = mapped.reclaimed {
-                                eprintln!(
-                                    "{}",
-                                    fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()])
-                                );
-                            }
-                        }
-                        changed = true;
-                        args.push(windows);
-                    }
-                    None => args.push(arg.clone()),
-                }
-            }
-            if changed {
-                with_windows_paths = LaunchRequest { args, ..req.clone() };
-                &with_windows_paths
-            } else {
-                req
-            }
-        };
-        // 直接启动的 Chromium 程序补上 --in-process-gpu，不然窗口是黑的（B96，ADR 0138）。日志的开头照实际的参数写
-        let with_switch;
-        let req = match chromium::needs_switch(&prefix, &req.program, &req.args) {
-            Some(why) => {
-                let name = req.program.rsplit(['\\', '/']).next().unwrap_or(&req.program);
-                let why = match why {
-                    chromium::Why::Listed => fill(&self.words.chromium_listed, &[]),
-                    chromium::Why::Files(files) => fill(&self.words.chromium_files, &[files]),
-                    chromium::Why::Exports(function) => fill(&self.words.chromium_exports, &[function]),
-                };
-                eprintln!("{}", fill(&self.words.chromium_switch, &[name, &why, chromium::SWITCH]));
-                let mut args = vec![chromium::SWITCH.to_string()];
-                args.extend(req.args.iter().cloned());
-                with_switch = LaunchRequest { args, ..req.clone() };
-                &with_switch
-            }
-            None => req,
-        };
-        let graphics = self.graphics_env(home, cfg, Some(req))?;
-        let mut cmd = self.command(home, cfg)?;
-        // 用户在环境里自己设的同名变量优先。
-        for (k, v) in graphics {
-            if !cfg.env.contains_key(&k) {
-                cmd.env(k, v);
-            }
-        }
-        cmd.arg(&req.program).args(&req.args);
         if let Some(dir) = &req.cwd {
             cmd.current_dir(dir);
         } else if std::env::current_dir().ok().and_then(|d| keainie_core::winpath::to_windows(&prefix, &d)).is_none() {
             // 继承来的当前文件夹（比如终端所在的文件夹）环境里看不到：从 C 盘开始，不为它映射盘符
             cmd.current_dir(prefix.join("drive_c"));
         }
+        let mut output = None;
         if let Some(log) = &req.log {
             if let Some(parent) = log.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -1348,11 +1452,26 @@ impl Runtime for WineRuntime {
                 .open(log)
                 .with_context(|| fill(&self.words.log_create_failed, &[&log.display().to_string()]))?;
             use std::io::Write as _;
-            f.write_all(self.log_header(home, cfg, req).as_bytes())
+            f.write_all(self.log_header(home, cfg, &req).as_bytes())
                 .with_context(|| fill(&self.words.log_write_failed, &[&log.display().to_string()]))?;
-            cmd.stdout(f.try_clone()?).stderr(f);
+            output = Some(f);
         }
-        cmd.spawn().with_context(|| fill(&self.words.start_failed, &[&self.info.entry.display().to_string()]))
+        let start = |cmd: &mut Command| -> Result<Child> {
+            if let Some(log) = &output {
+                cmd.stdout(log.try_clone()?).stderr(log.try_clone()?);
+            }
+            let from = Path::new(cmd.get_program()).display().to_string();
+            cmd.spawn().with_context(|| fill(&self.words.start_failed, &[&from]))
+        };
+        let mut child =
+            start(&mut cmd).or_else(|error| match self.base().and_then(|base| base.without_shell(&cmd)) {
+                Some(mut again) => start(&mut again),
+                None => Err(error),
+            })?;
+        if let Some(base) = self.base() {
+            base.shown(&prefix, &mut child);
+        }
+        Ok(child)
     }
 }
 
@@ -1627,7 +1746,7 @@ mod tests {
                 args: args.iter().map(|s| s.to_string()).collect(),
                 cwd: Some(dir.clone()),
                 log: Some(log.clone()),
-                log_words: Default::default(),
+                ..Default::default()
             };
             assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
             std::fs::read_to_string(&log).unwrap()
@@ -1643,6 +1762,140 @@ mod tests {
         assert!(text.contains(&format!("{program}实际参数=<--url>\n")) && !text.contains("in-process"), "{text}");
         let text = run(&["chrome_elf.dll"], &["--type=renderer"]);
         assert!(!text.contains("in-process"), "子进程不加：{text}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// [`programs_in_a_wine_environment_are_not_ended_unasked`] 开的那个程序：标准输入关了才走
+    #[test]
+    fn stays_open() {
+        if std::env::var_os("KEAINIE_STAYS_OPEN").is_some() {
+            let _ = std::io::read_to_string(std::io::stdin());
+        }
+    }
+
+    /// Wine 的环境：还开着程序时先告诉用户是谁，什么也不动；用户定了强行结束，才叫 wineserver 去结束它们
+    #[test]
+    fn programs_in_a_wine_environment_are_not_ended_unasked() {
+        use keainie_core::runtime::{Staying, StillOpen};
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+        let root = std::env::temp_dir().join(format!("keainie-wine-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("rt/bin")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let home = Home::at(root.clone());
+        let cfg = EnvConfig::new("game", "test").unwrap();
+        let prefix = EnvConfig::prefix_dir(&home.env_dir("game").unwrap());
+        std::fs::create_dir_all(&prefix).unwrap();
+        let (wine, server, asked) = (root.join("rt/bin/wine"), root.join("rt/bin/wineserver"), root.join("asked"));
+        std::fs::copy(std::env::current_exe().unwrap(), &wine).unwrap();
+        std::fs::write(&server, format!("#!/bin/sh\necho \"$WINEPREFIX $*\" >> '{}'\n", asked.display())).unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rt = recording_runtime(wine.clone());
+
+        // 看上去和真的一样：映像是 Wine 的加载器，参数头一个是 Windows 路径，变量里写着是哪个环境
+        let mut game = Command::new(&wine)
+            .arg0(r"C:\app\Game.exe")
+            .args(["--exact", "tests::stays_open"])
+            .env("WINEPREFIX", &prefix)
+            .env("KEAINIE_STAYS_OPEN", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        while procs::programs(&prefix).is_empty() && since.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let error = rt.stop_env(&home, &cfg, false).unwrap_err();
+        let open = error.downcast_ref::<StillOpen>().expect("说得出是谁");
+        assert_eq!((open.why, &open.programs[..]), (Staying::Open, &["Game.exe".to_string()][..]));
+        assert!(!asked.exists() && game.try_wait().unwrap().is_none(), "什么也没动");
+        // 别的环境里没有程序：不用问
+        std::fs::create_dir_all(EnvConfig::prefix_dir(&home.env_dir("other").unwrap())).unwrap();
+        rt.stop_env(&home, &EnvConfig::new("other", "test").unwrap(), false).unwrap();
+        assert!(std::fs::read_to_string(&asked).unwrap().ends_with("envs/other/prefix -k\n"));
+
+        rt.stop_env(&home, &cfg, true).unwrap();
+        assert!(std::fs::read_to_string(&asked).unwrap().ends_with("envs/game/prefix -k\n"));
+        drop(game.stdin.take());
+        game.wait().unwrap();
+        rt.stop_env(&home, &cfg, false).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR 0075、0320：新盘符只配给用户自己给的文件夹。别人写的程序、起始文件夹、参数（快捷方式、图标、光盘的 autorun.inf）
+    /// 指到环境外面的，一个盘符也不加；参数原样给，从程序自己的文件夹开始
+    #[test]
+    fn only_folders_the_user_gave_become_drives() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("keainie-given-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = Home::at(root.join(".keainie"));
+        let cfg = EnvConfig::new("game", "fixture").unwrap();
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name).unwrap());
+        for folder in [prefix.join("drive_c/App"), prefix.join("dosdevices"), root.join("Documents")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+        symlink(root.join("Documents"), prefix.join("drive_c/out")).unwrap();
+        for file in [prefix.join("drive_c/App/a.exe"), root.join("Documents/a.exe"), root.join("Documents/secret.txt")]
+        {
+            std::fs::write(file, b"MZ").unwrap();
+        }
+        let file = root.join("record");
+        std::fs::write(&file, "#!/bin/sh\nshift\nprintf '<%s>' \"$(pwd -P)\" \"$@\"\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rt = recording_runtime(file);
+        let run = |req: LaunchRequest| {
+            let log = home.logs().join("given.log");
+            let req = LaunchRequest { log: Some(log.clone()), ..req };
+            assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+            let text = std::fs::read_to_string(&log).unwrap();
+            let shown = text.lines().last().unwrap().replace(root.to_str().unwrap(), "~");
+            let mut drives: Vec<_> =
+                std::fs::read_dir(prefix.join("dosdevices")).unwrap().map(|e| e.unwrap().file_name()).collect();
+            drives.sort();
+            (shown, drives.iter().map(|d| d.to_str().unwrap()).collect::<Vec<_>>().join(" "))
+        };
+        let (secret, own) = (root.join("Documents/secret.txt"), "~/.keainie/envs/game/prefix/drive_c/App");
+        let written = |cwd: &str| LaunchRequest {
+            program: r"C:\App\a.exe".into(),
+            args: vec![secret.display().to_string()],
+            cwd: Some(cwd.into()),
+            ..Default::default()
+        };
+        let link = prefix.join("dosdevices/c:/out");
+        for cwd in ["/", root.to_str().unwrap(), root.join("Documents").to_str().unwrap(), link.to_str().unwrap()] {
+            assert_eq!(run(written(cwd)), (format!("<{own}><~/Documents/secret.txt>"), "c:".into()), "{cwd}");
+        }
+        // 图标建好以后，程序的文件夹自己换成了链接
+        std::fs::rename(prefix.join("drive_c/App"), prefix.join("drive_c/was")).unwrap();
+        symlink(root.join("Documents"), prefix.join("drive_c/App")).unwrap();
+        let moved = prefix.join("dosdevices/c:/App");
+        assert_eq!(run(written(moved.to_str().unwrap())).1, "c:");
+        std::fs::remove_file(prefix.join("drive_c/App")).unwrap();
+        std::fs::rename(prefix.join("drive_c/was"), prefix.join("drive_c/App")).unwrap();
+        // 用户双击的文件在的文件夹配一个；用户自己敲的，参数里的也配，换成 Windows 的
+        let share = vec![root.join("Documents")];
+        let opened =
+            LaunchRequest { program: root.join("Documents/a.exe").display().to_string(), share, ..Default::default() };
+        assert_eq!(run(opened), ("<~/Documents>".into(), "c: y:".into()));
+        std::fs::remove_file(prefix.join("dosdevices/y:")).unwrap();
+        std::fs::create_dir(root.join("Movies")).unwrap();
+        std::fs::write(root.join("Movies/m.txt"), b"").unwrap();
+        // 主目录这样的不给；它下面的给
+        let typed = |arg: &str| LaunchRequest {
+            args: vec![root.join(arg).display().to_string()],
+            typed: true,
+            ..written(own.replacen('~', root.to_str().unwrap(), 1).as_str())
+        };
+        assert_eq!(run(typed("Movies/m.txt")), (format!("<{own}><Y:\\m.txt>"), "c: y:".into()));
+        // 敲的是 Windows 路径，不算给了 Mac 文件夹：那里是指到外面的链接，也不配
+        std::fs::remove_file(prefix.join("dosdevices/y:")).unwrap();
+        let through = LaunchRequest { program: r"C:\out\a.exe".into(), typed: true, ..written(link.to_str().unwrap()) };
+        assert_eq!(run(LaunchRequest { args: vec![], ..through }).1, "c:");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1848,7 +2101,7 @@ pwd
             args: vec!["one argument".into()],
             cwd: Some(cwd.clone()),
             log: Some(log.clone()),
-            log_words: Default::default(),
+            ..Default::default()
         };
         assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
         let text = std::fs::read_to_string(&log).unwrap();
@@ -2148,7 +2401,14 @@ pwd
     fn missing_user_wine_is_reported() {
         let home = Home::at(std::env::temp_dir().join("keainie-wine-none"));
         let wine = Path::new("/nonexistent/wine");
-        let rt = WineRuntime::from_parts(USER_RUNTIME_ID, None, wine, "user:x".into(), (true, true), &Words::default());
+        let rt = WineRuntime::from_parts(
+            (USER_RUNTIME_ID, RuntimeKind::Wine),
+            None,
+            wine,
+            "user:x".into(),
+            (true, true),
+            &Words::default(),
+        );
         assert!(rt.is_err());
         let (found, _) = discover(&home, true);
         assert!(found.iter().all(|r| r.info().id == USER_RUNTIME_ID));

@@ -1300,7 +1300,8 @@ pub fn place_links(into: &Path, stamp: &Path) {
     ICONS.chunks(8).for_each(|c| mix(c.iter().fold(0, |all, &b| all << 8 | i64::from(b))));
     // 运行时带的：换了地方、换了文件也要重摆
     let brought = brought();
-    let now = format!("{hash:016x} {}", brought.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join(" "));
+    let from: Vec<_> = brought.iter().chain([&icons]).map(|path| path.to_string_lossy()).collect();
+    let now = format!("{hash:016x} {}", from.join(" "));
     if std::fs::read_to_string(stamp).is_ok_and(|placed| placed == now) && into.is_dir() && icons.is_file() {
         return;
     }
@@ -1323,10 +1324,26 @@ fn is_ours(link: &Path) -> bool {
     })
 }
 
+/// 链接 `link` 是不是照现在的摆法摆的：指着的就是那几处的字体（`icons` 是图标字体在哪）。程序从别处挪进来的不是，
+/// 哪怕那头也叫这些名字
+fn is_placed_from(link: &Path, icons: &Path) -> bool {
+    let known = |folder: &Path| {
+        FOLDERS.iter().any(|f| folder == Path::new(f)) || BROUGHT_FROM.get().is_some_and(|f| folder == f)
+    };
+    std::fs::read_link(link).is_ok_and(|to| to == icons || to.parent().is_some_and(known))
+}
+
+/// [`is_placed_from`]，这个环境的 `C:\windows\Fonts` 里的
+pub(crate) fn is_placed(link: &Path) -> bool {
+    let home = crate::base_folder_from(|name| std::env::var_os(name)).unwrap_or_default();
+    is_placed_from(link, &home.join(ICONS_FILE))
+}
+
 fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(into)?;
     for old in std::fs::read_dir(into)?.flatten().map(|e| e.path()) {
-        if is_ours(&old) && !old.exists() {
+        // 指着换下来的运行时、环境原来在的地方的也重摆
+        if is_ours(&old) && !(old.exists() && is_placed_from(&old, icons)) {
             let _ = std::fs::remove_file(&old);
         }
     }
@@ -1918,7 +1935,20 @@ mod tests {
         std::fs::write(fonts.join("Arial.ttf"), b"mine").unwrap();
         std::os::unix::fs::symlink("/Library/Fonts/No Such Font.ttf", fonts.join("gone.ttf")).unwrap();
         std::os::unix::fs::symlink("/nowhere/x.ttf", fonts.join("other.ttf")).unwrap();
+        // 上一个运行时带的、环境原来在的地方的，那头还在也换成现在的
+        let old = home.join("old/share/wine/fonts");
+        std::fs::create_dir_all(&old).unwrap();
+        for name in ["marlett.ttf", ICONS_FILE] {
+            std::fs::write(old.join(name), b"old").unwrap();
+            std::os::unix::fs::symlink(old.join(name), fonts.join(name)).unwrap();
+        }
+        assert!(!is_placed_from(&fonts.join("marlett.ttf"), &home.join(ICONS_FILE)));
         place_links(&fonts, &stamp);
+        std::fs::remove_dir_all(home.join("old")).unwrap();
+        assert!(is_placed_from(&fonts.join(ICONS_FILE), &home.join(ICONS_FILE)));
+        assert!(is_placed_from(&fonts.join("arialbd.ttf"), &home.join(ICONS_FILE)));
+        assert!(!is_placed_from(&fonts.join("other.ttf"), &home.join(ICONS_FILE)));
+        assert!(std::fs::read(fonts.join("marlett.ttf")).is_ok_and(|now| now != b"old") || brought().is_empty());
         assert_eq!(std::fs::read(fonts.join("Arial.ttf")).unwrap(), b"mine");
         assert!(fonts.join("gone.ttf").symlink_metadata().is_err());
         assert!(fonts.join("other.ttf").symlink_metadata().is_ok());

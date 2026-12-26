@@ -960,6 +960,11 @@ impl Windows {
         })
     }
 
+    /// 有没有看得见的顶层窗口（消息窗口不算；缩到程序坞里的算）
+    pub fn any_seen(&self) -> bool {
+        !self.listed(|w| w.parent == 0 && !w.message && w.style & WS_VISIBLE != 0).is_empty()
+    }
+
     /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）
     pub fn top_level_threads(&self) -> Vec<u64> {
         let mut threads: Vec<u64> = Vec::new();

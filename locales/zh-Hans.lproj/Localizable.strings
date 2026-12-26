@@ -33,6 +33,34 @@
 "installed.title" = "装好了：%@";
 "installed.info" = "它的启动器在「%@」里，启动台和聚焦搜索里也找得到。双击直接启动；按住 Option 双击，可以先改清晰度、界面大小这些设置。";
 "installed.show" = "在访达里显示";
+/* 无参数 */
+"installed.window" = "已装的程序";
+/* 无参数 */
+"installed.column_name" = "程序";
+/* 无参数 */
+"installed.column_env" = "环境";
+/* 无参数 */
+"installed.none" = "还没有装过程序。双击一个 Windows 安装包，装完它就在这里。";
+/* 无参数 */
+"installed.uninstall" = "卸载…";
+/* 无参数 */
+"installed.uninstall_do" = "卸载";
+/* %@ 为 name */
+"installed.uninstall_title" = "卸载「%@」？";
+/* %@ 为 env */
+"installed.uninstall_info" = "环境「%@」会整个移到废纸篓：里面的程序，还有存在里面的设置、存档和文件。放在这台 Mac 别处的文件不动。";
+/* %@ 为 names */
+"installed.uninstall_others" = "装在一起的也会没：%@";
+/* %@ 为 name */
+"installed.uninstall_failed" = "没能卸载「%@」";
+/* 程序的名字 */
+"installed.uninstalling" = "正在卸载「%@」。它问要不要存盘的话，请先答它。";
+/* 程序的名字 */
+"installed.still_open" = "「%@」还没关";
+/* 默认的按钮 */
+"installed.keep" = "先不卸";
+/* 没存的会丢 */
+"installed.force" = "强行结束再卸";
 
 /* 诊断报告 */
 "diagnose.failed" = "诊断报告没生成";
@@ -49,6 +77,17 @@
 "welcome.make_default" = "让 Keainie 打开 exe";
 "welcome.make_default_failed" = "没有改成 Keainie";
 "welcome.open_with" = "用 Windows 程序打开文件…";
+/* 无参数 */
+"welcome.installed" = "已装的程序…";
+/* 无参数 */
+"welcome.runtime" = "新装的程序用：";
+/* 无参数 */
+"welcome.runtime_default" = "默认的运行时";
+/* %@ 为 id */
+"welcome.runtime_base" = "Keainie 自己写的（试验）：%@";
+/* 无参数 */
+"welcome.runtime_failed" = "没有换成";
+"welcome.runtime_preparing" = "正在备好，几秒钟…";
 
 /* 用 Windows 程序打开文件：选文件、选程序 */
 "openwith.pick_document" = "选择要用 Windows 程序打开的文件";
@@ -65,6 +104,9 @@
 "cli.start_failed" = "启动 %1$@ 失败：%2$@";
 "run.failed" = "没有正常结束（退出码 %@）。上面是 keainie 的输出，日志的位置也在里面。";
 "run.report_hint" = "要报告这个问题：点下面的「%@」，开 issue 时把报告附上。";
+/* 安装包的窗口出来过，没装完就关了。%@：安装包的文件名 */
+"run.installer_closed" = "「%@」没有装完";
+"run.installer_closed_info" = "安装程序关掉了，没有看到新装的程序。是你取消的就不用管，想装的时候再双击它。";
 
 /* 启动设置（按住 Option 双击启动器） */
 "settings.title" = "「%@」的启动设置";
@@ -87,6 +129,8 @@
 "settings.command_ctrl" = "左右 Command 键当 Ctrl 键用（Command+C 就是 Ctrl+C）";
 "settings.reading" = "正在读环境的设置…";
 "settings.note" = "这些是环境「%@」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。已经开着的程序要关掉重新打开才生效，Steam 里的游戏要连 Steam 一起退出再开。\n清晰度选「清楚」时，界面缩放 200%% 和 Mac 上的字一样大；选「流畅」时是 100%%。\n想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。";
+/* %@ 为 env */
+"settings.note_base" = "环境「%@」用的是 Keainie 自己写的运行时，还在试验：这些设置暂时不起作用，画面照屏幕的清晰度显示。点「启动」照常打开。";
 "settings.start" = "启动";
 "settings.env_missing" = "找不到环境「%@」";
 "settings.env_missing_info" = "这个启动器要用的环境可能已经删掉了。";
@@ -96,6 +140,8 @@
 "settings.launch_failed" = "没能启动「%@」";
 
 /* 打开文件 */
+/* %@ 为文件名 */
+"open.opening" = "正在打开「%@」…头一回要几秒";
 "open.not_file" = "请选择文件";
 "open.not_file_info" = "请在访达中选取要交给 Keainie 的程序或启动器。";
 "open.failed" = "没法打开「%@」";
@@ -164,6 +210,8 @@
 "install.no_new_program" = "在 Program Files 里没有找到唯一新增的窗口程序";
 "install.no_windows_path" = "换算不出新程序的 Windows 路径";
 "install.path_not_exact" = "新程序的 Windows 路径无法逐字还原";
+/* 无参数 */
+"install.wants_restart" = "装好了。安装程序要求重新启动：不用重启 Mac，把这个环境里的程序都关掉再打开就行。";
 /* %@：为什么没建 */
 "install.launcher_skipped" = "安装已结束，未生成 Mac 启动器：%@";
 "install.drive_not_folder" = "环境的 C 盘不是普通目录";
@@ -555,6 +603,10 @@
 
 /* 打开文件（crates/keainie/src/open.rs，ADR 0213 第十二轮；键名、模板照 Codex T-262 的表） */
 "open.plan.screen_saver" = "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；确定来源可靠的话，用 keainie run <环境> <文件> /s 运行";
+"open.plan.cut" = "这个文件不完整，多半是没下完或者拷坏了。重新下载一份再打开";
+"open.plan.not_msi" = "这个文件名是 .msi，里面却不是 Windows 安装包，多半是下错了（比如存下来的是一个网页）。回到下载的地方重新下载";
+/* 命令那一行原样留着 */
+"open.no_rosetta" = "这台 Mac 还没装 Rosetta 2，Windows 程序要靠它才能运行。打开「终端」，把下面这一行粘贴进去、按回车，看过苹果的许可协议、同意以后等它装好，再打开这个程序：\nsoftwareupdate --install-rosetta";
 "open.plan.dll" = "这是 DLL（给别的程序用的库），不能单独运行";
 "open.plan.driver" = "这是 Windows 的驱动程序，Wine 加载不了驱动（要驱动的反作弊、加密狗、虚拟光驱都不行）";
 "open.plan.inf" = "这是驱动或组件的安装说明（.inf），Wine 里装不了驱动";
@@ -607,6 +659,10 @@
 "open.plan.d3d12_own" = "要求 12_0 的可以试 Keainie 自己写的 DirectX 12（试验，要 64 位）：启动设置的「图形」里选它，或者 keainie env set <环境> --graphics keainie-d3d12";
 "open.plan.console" = "这是命令行程序：没有窗口，输出写在日志里";
 "open.plan.uninstaller" = "看名字是卸载程序：会把程序从这个环境里删掉";
+/* %@ 为 id */
+"open.plan.on_base" = "用你选的 %@ 运行（Keainie 自己写的运行时，还在试验）";
+/* %@ 为 id */
+"open.plan.chosen_missing" = "你选的运行时 %@ 现在用不了，这次用默认的";
 /* %@ 为 installer_name(kind)，749–755 行给出产品名，底层 installer 代号不变 */
 "open.plan.installer" = "这是安装程序（%@）：程序会装进这个环境";
 "open.plan.likely_installer" = "看名字是安装程序：程序会装进这个环境";
@@ -633,6 +689,7 @@
 "open.launch.no_windows_path" = "换算不出 %@ 的 Windows 路径";
 /* %@ 为 t */
 "open.shortcut.nonlocal" = "快捷方式指向 %@，不是本机的盘";
+"open.shortcut.outside" = "快捷方式指向 %@，那里不在这个环境里。要打开它，请直接双击那个程序。";
 "open.shortcut.no_parent" = "快捷方式没有上级目录";
 "open.shortcut.unknown_target" = "读不出这个快捷方式指向哪里（可能是安装程序建的「通告式」快捷方式）";
 /* %@ 为原始 target 或同一行缺省称呼 */
@@ -653,7 +710,7 @@
 /* %@ 为 pin.size_bytes 右移 20 位后的整数，沿用 MB */
 "open.install.dxmt" = "先装 DXMT（D3D10/11 走 Metal，约 %@ MB）……";
 /* %@ 为 plan.env */
-"open.install.environment" = "新建环境 %@（约 10 秒）……";
+"open.install.environment" = "新建环境 %@……";
 "open.kind.msi" = "Windows Installer 安装包";
 "open.kind.msp" = "Windows Installer 补丁";
 "open.kind.batch" = "批处理文件";
@@ -735,6 +792,8 @@
 /* 无参数 */
 "cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）\n";
 /* 无参数 */
+"cli.help.runtime.use" = "  keainie runtime use [<id>|default] [--json]\n                                          新建的环境用哪个运行时；不写时说现在用的是哪个。已有的环境不变\n";
+/* 无参数 */
 "cli.help.runtime.remove" = "  keainie runtime remove <id> [--force] [--json]\n                                          把没有环境在用的运行时移到废纸篓（先解开只读的 share/wine）；默认运行时要加 --force\n";
 /* 无参数 */
 "cli.help.component.available" = "  keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）\n";
@@ -769,7 +828,7 @@
 /* 无参数 */
 "cli.help.env.unshare" = "  keainie env unshare <环境> <盘符> [--json] 取消该共享，文件保留在 Mac 上。\n";
 /* 无参数 */
-"cli.help.env.delete" = "  keainie env delete <名字> [--force] [--json]\n                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；\n                                          运行时不可用、没法确认程序都停了时要加 --force\n";
+"cli.help.env.delete" = "  keainie env delete <名字> [--force] [--launchers] [--json]\n                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；\n                                          运行时不可用、没法确认程序都停了时要加 --force\n";
 /* 无参数 */
 "cli.help.run" = "  keainie run <环境> <程序> [--] [参数…]    在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）；\n                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用。\n                                          run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}\n";
 /* 无参数 */
@@ -836,6 +895,12 @@
 "cli.cmd.install_download" = "安装 %1$@：从 %2$@ 下载约 %3$@ MB";
 /* %@ 为 id */
 "cli.cmd.runtime_trashed" = "运行时 %@ 已移到废纸篓（需要的话可以在访达里放回）";
+/* %@ 为 id */
+"cli.cmd.runtime_in_use" = "新建的环境用 %@";
+/* 无参数 */
+"cli.cmd.runtime_preparing" = "正在备好这个运行时，几秒钟…";
+/* %@ 为原因 */
+"cli.cmd.runtime_not_prepared" = "没有备好，照样能用，只是头一回打开软件要多等几秒：%@";
 /* 无参数 */
 "cli.cmd.component_installed" = "（已安装）";
 /* %@ 为 id，component install 查询失败时显示 */
@@ -972,8 +1037,22 @@
 "cli.action.env.taken" = "环境 %@ 已被其他程序占用，请重新运行 open";
 /* %@ 为 rt.info().id */
 "cli.action.runtime.no_username" = "运行时 %@ 不支持按环境设 Windows 用户名（要 Keainie Wine k5 起）";
+/* 1 为 id，2 为用 cli.cmd.list_separator 连起来的设置名 */
+"cli.action.runtime.base_settings" = "运行时 %1$@ 还不认这些设置：%2$@。它们只对 Wine 的运行时有用";
+/* 1 为环境名，2 为现在的运行时，3 为想换成的 */
+"cli.action.runtime.other_kind" = "环境 %1$@ 是用 %2$@ 建的，不能换成 %3$@：一个是 Wine，一个是底座，登记项（注册表）放在不同的文件里，换过去等于装过的软件都没装过。用 %3$@ 新建一个环境（keainie env create <名字> --runtime %3$@），再把软件装进去";
 /* %@ 为 name */
 "cli.action.delete.name_mismatch" = "配置里的环境名与要删除的 %@ 不符，请先核对环境目录";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.refused" = "「%@」还开着，里面可能有没存的东西，所以没有卸，什么都没删。存好、关掉它再来一次；强行结束的话，没存的内容会丢。";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.silent" = "「%@」没有响应，问不了它要不要存盘，所以先没动它，什么都没删。强行结束的话，没存的内容会丢。";
+/* 还开着的程序，用 open.list_separator 隔开 */
+"cli.action.delete.open" = "「%@」还开着，什么都没删。先存好、关掉它；强行结束的话，没存的内容会丢。";
+/* 无参数 */
+"cli.action.delete.some_program" = "有个程序";
+/* 无参数 */
+"cli.action.delete.force_hint" = "要强行结束它们再删，加 --force";
 /* 1 为 name，2 为按 {e:#} 预格式化的完整错误链 */
 "cli.action.delete.stop_failed" = "没法先停掉环境 %1$@ 里的程序（%2$@）；确认里面没有程序在运行后，加 --force 再删";
 /* 无参数 */
@@ -1015,6 +1094,8 @@
 "core.runlog.winedebug" = "WINEDEBUG：%@";
 /* 设置那一行：%1$@ 运行时，%2$@ 环境，%3$@ 图形（可能是 core.runlog.graphics_chosen），%4$@ 同步，%5$@ AVX（diagnose.avx_advertised 这些），%6$@ Retina 和 %8$@ 外壳（diagnose.on / diagnose.off），%7$@ DPI，%9$@ 手柄（diagnose.controller_raw 或 XInput） */
 "core.runlog.settings_line" = "运行时 %1$@，环境 %2$@，图形 %3$@，同步 %4$@，AVX %5$@，Retina %6$@，DPI %7$@，外壳 %8$@，手柄 %9$@";
+/* 环境用底座时的设置那一行：%1$@ 运行时，%2$@ 环境 */
+"core.runlog.settings_base" = "运行时 %1$@，环境 %2$@";
 /* 实际用的图形和设置的不一样时：%1$@ 实际用的，%2$@ 设置的 */
 "core.runlog.graphics_chosen" = "%1$@（设置是 %2$@）";
 /* 拿不到本地时间时：%@ 是 Unix 纪元起的秒数 */
@@ -1122,6 +1203,9 @@
 "wine.start.start_failed" = "启动 %@ 失败";
 "wine.start.permission_failed" = "改不了 %@ 的权限";
 "wine.start.no_version" = "wine --version 没有给出版本";
+"wine.start.file_missing" = "找不到运行时的文件 %@";
+"wine.start.base_setup_failed" = "建环境失败，日志：%@";
+"wine.start.base_graphics" = "运行时 %1$@ 自己画，没有 %2$@ 这个图形后端：把图形改回 auto（keainie env set <环境> --graphics auto）";
 "wine.start.exit_code" = "退出码 %@";
 "wine.start.stopped_after" = "超过 %@ 秒没结束，已停止";
 "wine.start.problem_at" = "%1$@：%2$@";

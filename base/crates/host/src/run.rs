@@ -168,6 +168,24 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn image(&self) -> String {
         String::from_utf16_lossy(&self.image_path().unwrap_or_default())
     }
+    fn asks_before_leaving(&self) -> bool {
+        Calls::asks_before_leaving(self)
+    }
+    fn leave(self: Arc<Self>, hard: bool) {
+        Calls::leave(self, hard);
+    }
+    fn go_ahead(&self) {
+        Calls::go_ahead(self);
+    }
+    fn call_off(&self) {
+        Calls::call_off(self);
+    }
+    fn farewell(self: Arc<Self>, hard: bool) {
+        Calls::farewell(self, hard);
+    }
+    fn leaving(&self) -> base_nt::session::Leaving {
+        Calls::leaving(self)
+    }
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
     }
@@ -333,12 +351,12 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
     Ok(base_nt::start::default_environment(&crate::calls::machine(), &crate::calls::vendor(), &computer))
 }
 
-/// 底座自己的文件夹（电脑名、C: 盘放在这里）：Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
+/// 底座自己的文件夹（电脑名、C: 盘放在这里）。Keainie 开的程序，每个环境一个：`KEAINIE_BASE_HOME` 说在哪（ADR 0320）。
+/// 单独用底座时是 Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
 /// 不放 Mac 的临时文件夹：系统会定期清掉好几天没碰的文件，一清电脑名就变了、C: 盘上的东西也没了（ADR 0215「后来」，顾问审 f36997b）。
-/// 和 Keainie 的环境（`envs`）分开放，不碰它们；以后底座有了自己的环境，再挪进每个环境的文件夹（和 B117 一起定）。
 pub fn base_folder() -> Result<std::path::PathBuf, Error> {
     base_folder_from(|name| std::env::var_os(name))
-        .ok_or(Error::Unsupported("没有 HOME 环境变量，不知道底座的文件夹放在哪"))
+        .ok_or(Error::Unsupported("不知道底座的文件夹放在哪：KEAINIE_BASE_HOME 要写绝对路径，不写的话要有 HOME"))
 }
 
 /// Mac 上的路径换成 Windows 的写法：在底座的 C 盘（[`base_folder`] 里的 `drive_c`）里的写成 `C:\…`，别的是 `Z:\…`
@@ -489,7 +507,8 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 }
 
 /// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
-/// - Z: 对 Mac 的 `/`：程序路径、当前文件夹不在 C 盘里的都写成 `Z:\…`（[`windows_name`]，和 Wine 一样）。
+/// - 环境给了盘符的（[`crate::dosdevices`]，ADR 0320）照它的。没有的，Z: 对 Mac 的 `/`：
+///   程序路径、当前文件夹不在 C 盘里的都写成 `Z:\…`（[`windows_name`]，和 Wine 一样）。
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
@@ -497,21 +516,14 @@ fn make_folders(c: &Path, folders: &[String]) -> Result<(), Error> {
 ///   链接那头是 Mac 的文件，只读。
 /// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
 fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<(), Error> {
-    let c = base_folder()?.join("drive_c");
-    std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
+    let base = base_folder()?;
+    let c = base.join("drive_c");
+    if place_drives(drives, &base, system)? {
+        base_nt::wow::set_here();
+    }
     // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
     make_folders(&c, &base_nt::start::default_folders())?;
     let fonts = c.join("windows").join("Fonts");
-    drives.set(b'Z', "/".into());
-    drives.set(b'C', c);
-    drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
-    // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
-    let narrow = crate::runtime_registry::narrow_folder(system);
-    if narrow.is_dir() {
-        base_nt::wow::set_here();
-        drives.mount_read_only(b'C', r"windows\syswow64", narrow);
-    }
-    let base = base_folder()?;
     if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
@@ -523,6 +535,69 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
     Ok(())
+}
+
+/// [`set_drives`] 里和找路径有关的：有哪些盘、上面挂着哪两个 dll 文件夹。答有没有 32 位的那个
+fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bool, Error> {
+    let c = base.join("drive_c");
+    std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
+    match crate::dosdevices::folder_in(base) {
+        Some(links) => drives.give(c, links),
+        None => {
+            drives.set(b'Z', "/".into());
+            drives.set(b'C', c);
+        }
+    }
+    drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
+    // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
+    let narrow = crate::runtime_registry::narrow_folder(system);
+    let there = narrow.is_dir();
+    if there {
+        drives.mount_read_only(b'C', r"windows\syswow64", narrow);
+    }
+    Ok(there)
+}
+
+/// 从 Mac 开头一个程序时，它的路径和 Windows 路径怎么换（ADR 0320）：盘和 [`set_drives`] 给程序的是同一套
+pub struct Places(files::Drives);
+
+impl Places {
+    pub fn of(ntdll: &Path) -> Result<Places, Error> {
+        let drives = files::Drives::default();
+        place_drives(&drives, &base_folder()?, &system_folder(ntdll)?)?;
+        Ok(Places(drives))
+    }
+
+    /// 要开的程序在 Mac 的哪里。`C:\…` 这样的照这个环境的盘找，别的是 Mac 的路径；
+    /// 光一个名字、当前文件夹里没有的，到 `C:\windows\system32` 里找，`.exe` 可以不写（和在「运行」里打一样）
+    pub fn program(&self, name: &str) -> std::io::Result<std::path::PathBuf> {
+        let dos = |path: &str| {
+            let wide = path.encode_utf16().collect::<Vec<_>>();
+            files::unix_file_name(&self.0, &wide, files::FILE_OPEN).1
+        };
+        let mac = match name.as_bytes() {
+            [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => dos(name),
+            _ if name.contains('/') || Path::new(name).exists() => None,
+            _ => [name.to_string(), format!("{name}.exe")]
+                .iter()
+                .find_map(|name| dos(&format!(r"C:\windows\system32\{name}"))),
+        };
+        std::fs::canonicalize(mac.as_deref().unwrap_or(Path::new(name)))
+    }
+
+    /// Mac 上的 `path`（canonicalize 过的）叫什么。没有盘符够得着的、名字里有 Windows 不许用的字的是 None
+    pub fn name(&self, path: &Path) -> Option<String> {
+        let whole = windows_name(path)?;
+        if self.0.are_given() {
+            return self.0.windows_path(path);
+        }
+        Some(whole)
+    }
+
+    /// 程序从哪个文件夹开始。Mac 这边的当前文件夹没有盘符的，从 C: 的根开始：程序够不着它，说了也没用
+    pub fn directory(&self, path: &Path) -> Option<String> {
+        self.name(path).or_else(|| self.0.are_given().then(|| r"C:\".to_string()))
+    }
 }
 
 /// 别的底座开的子进程：那边交过来的东西。不是子进程的都是空的
@@ -557,6 +632,11 @@ fn wants_administrator(exe: &Path, narrow: bool) -> bool {
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
+    crate::shells::running(exe);
+    // 从外面看得出它在（[`crate::peer::running`]），停住了也是。要在开门最花时间的几步以前：不然停环境的说都停了，它接着开起来
+    if let Some(shared) = crate::shared::shared() {
+        shared.here();
+    }
     let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
     let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
@@ -622,11 +702,18 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     };
     let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
-    let own = crate::runtime_registry::Own { user: &user, print, keys: &keys };
+    let own = crate::runtime_registry::Own {
+        user: &user,
+        print,
+        keys: &keys,
+        shared: base_nt::system_keys::shared_print(&facts),
+        different: &|| base_nt::system_keys::own_steps(&facts),
+    };
     let (seed, built) =
         crate::runtime_registry::seed_known(&system, runtime.as_deref(), &own, &cache, crate::verbose());
     // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
-    if built.is_some() {
+    if let Some(count) = &built {
+        make_folders(&folder.join("drive_c"), &count.folders)?;
         make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys()))?;
     }
     // 种子里的键都说是种子建好时写的：每个进程答的一样
@@ -822,6 +909,20 @@ mod tests {
             Some(PathBuf::from("/h/.keainie/base"))
         );
         assert_eq!(super::base_folder_from(vars(&[("HOME", "")])), None);
+        // 直接指着环境的文件夹（ADR 0320）
+        assert_eq!(
+            super::base_folder_from(vars(&[
+                ("KEAINIE_BASE_HOME", "/e/prefix"),
+                ("KEAINIE_HOME", "/k"),
+                ("HOME", "/h")
+            ])),
+            Some(PathBuf::from("/e/prefix"))
+        );
+        assert_eq!(super::base_folder_from(vars(&[("KEAINIE_BASE_HOME", "prefix"), ("HOME", "/h")])), None);
+        assert_eq!(
+            super::base_folder_from(vars(&[("KEAINIE_BASE_HOME", ""), ("HOME", "/h")])),
+            Some(PathBuf::from("/h/.keainie/base"))
+        );
         if std::env::var_os("KEAINIE_HOME").is_none() {
             let real = super::base_folder().unwrap();
             assert!(!real.starts_with(std::env::temp_dir()), "{} 在临时文件夹里", real.display());
@@ -839,6 +940,9 @@ mod tests {
         names.add_drive(b'c');
         names.add_drive(b'Z');
         names.add_drive(b'C');
+        // 有的盘变了：不在的撤掉，别的名字不动
+        names.set_drives(b"CQ");
+        names.set_drives(b"CZ");
         let handles = Handles::default();
         for path in ["\\DosDevices", "\\??", "\\GLOBAL??", "\\??\\Global"] {
             let name = Name::absolute(path, OBJ_CASE_INSENSITIVE);

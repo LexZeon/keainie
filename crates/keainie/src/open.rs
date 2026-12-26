@@ -14,7 +14,7 @@ use anyhow::{bail, Context, Result};
 use keainie_core::lnk::{self, Shortcut};
 use keainie_core::pe::{self, Exe, Inspection};
 use keainie_core::regfile::{self, Preview};
-use keainie_core::{env, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
+use keainie_core::{env, msi, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
 
 use crate::archive::{self, Unpacked};
 use crate::disc::{self, Disc};
@@ -120,8 +120,11 @@ pub struct Plan {
     /// 注册表文件会改什么。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registry: Option<Preview>,
-    /// 是安装包（.msi 或者认得出的安装程序）：Keainie.app 据此在装好后建 Mac 启动器（B60，ADR 0103）。
+    /// 走了以后要不要看它装了什么：Keainie.app 据此建 Mac 启动器（B60，ADR 0103）。安装包（.msi 或者认得出的安装程序）要；
+    /// 底座的环境里不管认不认得出都要，它放没放快捷方式一看就知道（ADR 0320）。
     pub installer: bool,
+    /// 认得出是安装包：没装完就关了的，只有它才能说「没有装完」。认不出的可能是个游戏，那是出错了
+    pub recognized_installer: bool,
     /// `open <文件> --with <程序>` 时交给程序的 Mac 文件（B61b，ADR 0107），作为最后一个参数。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<PathBuf>,
@@ -133,6 +136,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// None：程序所在的文件夹。
     pub cwd: Option<PathBuf>,
+    /// 用户给的文件夹（[`keainie_core::runtime::LaunchRequest`]）：打开的文件在的那个、光盘、解开的压缩包
+    pub share: Vec<PathBuf>,
 }
 
 /// 看文件、选环境，不改任何东西。例外：光盘映像要先只读挂载，才能看光盘上有什么；
@@ -193,6 +198,11 @@ fn plan_file(
             Some(i)
         }
         Kind::Msi => {
+            match msi::state(&program)? {
+                msi::State::Whole => {}
+                msi::State::Cut => bail!(tr!("open.plan.cut")),
+                msi::State::Other => bail!(tr!("open.plan.not_msi")),
+            }
             notes.push(tr!("open.plan.msi"));
             None
         }
@@ -296,7 +306,16 @@ fn plan_file(
     // 我们自己的 D3D12 只有 64 位的，32 位的程序选了它也用不上
     let wide = pe.is_some_and(|p| p.arch == "x86_64");
     let own_d3d12 = wide && found.as_ref().is_some_and(|(cfg, _)| cfg.graphics == GraphicsBackend::KeainieD3d12);
-    if has("d3d12") && !own_d3d12 {
+    // 底座没有图形后端可换（ADR 0320），下面这些话都是说给 Wine 的
+    let chosen = crate::choice::usable(home);
+    let on_base = match &found {
+        Some((cfg, _)) => {
+            let dir = home.env_dir(&cfg.name).map(|d| EnvConfig::prefix_dir(&d));
+            dir.is_ok_and(|p| keainie_wine::base::made_by(&p) == Some(keainie_core::RuntimeKind::Base))
+        }
+        None => chosen.as_ref().is_some_and(|(_, kind)| *kind == keainie_core::RuntimeKind::Base),
+    };
+    if has("d3d12") && !own_d3d12 && !on_base {
         let mut said = vec![if d3d12_only { tr!("open.plan.d3d12") } else { tr!("open.plan.d3d12_alternative") }];
         if wide && own_d3d12_here() {
             said.push(tr!("open.plan.d3d12_own"));
@@ -310,7 +329,7 @@ fn plan_file(
         Some((cfg, reason)) => {
             let rt = super::pick_runtime(home, Some(&cfg.runtime))?;
             let f = rt.info().features;
-            if d3d12_only && !own_d3d12 && cfg.graphics != GraphicsBackend::Wined3d {
+            if d3d12_only && !own_d3d12 && !on_base && cfg.graphics != GraphicsBackend::Wined3d {
                 notes.push(tr!("open.plan.d3d12_backend", cfg.name, cfg.graphics.id(), cfg.name));
             }
             if dotnet && !f.mono {
@@ -333,15 +352,22 @@ fn plan_file(
                 disc,
                 archive: unpacked,
                 registry: None,
-                installer: false,
+                installer: on_base,
+                recognized_installer: false,
                 document: None,
             }
         }
         None => {
-            let runtime = keainie_wine::pins::DEFAULT;
-            let installed = home.runtimes().join(runtime).join(keainie_core::runtime::MANIFEST_FILE).exists();
+            let default = keainie_wine::pins::DEFAULT;
+            let installed =
+                chosen.is_some() || home.runtimes().join(default).join(keainie_core::runtime::MANIFEST_FILE).exists();
             if !installed && !host.rosetta {
                 bail!(tr!("open.plan.rosetta_required"));
+            }
+            match (&chosen, crate::choice::chosen(home)) {
+                (Some((id, _)), _) if on_base => notes.push(tr!("open.plan.on_base", id)),
+                (None, Some(id)) => notes.push(tr!("open.plan.chosen_missing", id)),
+                _ => {}
             }
             Plan {
                 // 光盘的安装程序的产品名常是 InstallShield 这类通用名字，用映像的文件名；
@@ -355,11 +381,11 @@ fn plan_file(
                 kind,
                 env_state: "create",
                 reason: "new",
-                runtime: runtime.to_string(),
-                graphics: if d3d12_only { GraphicsBackend::Wined3d } else { GraphicsBackend::Auto },
-                install_runtime: (!installed).then_some(runtime),
-                // 默认运行时支持 DXMT
-                install_dxmt: !dxmt_installed && !d3d12_only,
+                runtime: chosen.map_or_else(|| default.to_string(), |(id, _)| id),
+                graphics: if d3d12_only && !on_base { GraphicsBackend::Wined3d } else { GraphicsBackend::Auto },
+                install_runtime: (!installed).then_some(default),
+                // 默认运行时支持 DXMT；底座画图不靠它
+                install_dxmt: !dxmt_installed && !d3d12_only && !on_base,
                 notes,
                 inspection,
                 shortcut,
@@ -367,7 +393,8 @@ fn plan_file(
                 disc,
                 archive: unpacked,
                 registry: None,
-                installer: false,
+                installer: on_base,
+                recognized_installer: false,
                 document: None,
             }
         }
@@ -381,9 +408,10 @@ impl Plan {
         self.kind == Kind::Msi || self.inspection.as_ref().is_some_and(|i| i.installer())
     }
 
-    /// 把 is_installer 的结果写进 installer，输出 JSON 时带上。
+    /// 把 is_installer 的结果写进 installer、recognized_installer，输出 JSON 时带上。
     pub fn with_installer_flag(mut self) -> Self {
-        self.installer = self.is_installer();
+        self.recognized_installer = self.is_installer();
+        self.installer |= self.recognized_installer;
         self
     }
 
@@ -425,9 +453,17 @@ impl Plan {
         let win = || windows_path(prefix, &self.program);
         let here = self.program.parent().map(Path::to_path_buf);
         let utf8 = |p: &Path| p.to_str().map(str::to_string).with_context(|| tr!("open.launch.path_utf8", p.display()));
-        let tool = |program: &str, args: Vec<String>| Launch { program: program.into(), args, cwd: here.clone() };
+        let tool = |program: &str, args: Vec<String>| Launch {
+            program: program.into(),
+            args,
+            cwd: here.clone(),
+            share: vec![],
+        };
+        let beside = |program: &Path| program.parent().map(Path::to_path_buf).into_iter().collect();
         Ok(match self.kind {
-            Kind::Exe | Kind::Batch => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
+            Kind::Exe | Kind::Batch => {
+                Launch { program: utf8(&self.program)?, args: vec![], cwd: None, share: beside(&self.program) }
+            }
             Kind::Msi => tool("msiexec", vec!["/i".into(), win()?]),
             Kind::Msp => tool("msiexec", vec!["/p".into(), win()?]),
             Kind::Script => tool("wscript", vec![win()?]),
@@ -435,18 +471,26 @@ impl Plan {
             // 和 Windows 的自动播放一样，在光盘根目录运行
             Kind::Iso => {
                 let d = self.disc.as_ref().with_context(|| tr!("open.launch.no_disc"))?;
-                Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd: Some(d.mount.clone()) }
+                let (cwd, share) = (Some(d.mount.clone()), vec![d.mount.clone()]);
+                Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd, share }
             }
             Kind::Reg => tool("reg", vec!["import".into(), win()?]),
             Kind::Archive => {
                 let p = self.target.as_deref().with_context(|| tr!("open.launch.no_archive_target"))?;
-                Launch { program: utf8(p)?, args: vec![], cwd: None }
+                Launch { program: utf8(p)?, args: vec![], cwd: None, share: beside(p) }
             }
             Kind::Lnk => {
                 let s = self.shortcut.as_ref().with_context(|| tr!("open.launch.no_shortcut"))?;
                 let target = self.target.as_deref().with_context(|| tr!("open.launch.no_shortcut_target"))?;
                 let cwd = s.working_dir.as_deref().and_then(|w| winpath::to_mac(prefix, w)).filter(|d| d.is_dir());
+                // 里面写的都不是用户给的，给的只有快捷方式这个文件：它旁边、下面的算（一整个文件夹拷过来的软件），别处的不替它开门
+                let seen = winpath::to_windows(prefix, target).is_some();
+                let share: Vec<PathBuf> = beside(&self.program);
+                if !seen && !share.iter().any(|folder| target.starts_with(folder)) {
+                    bail!(tr!("open.shortcut.outside", target.display()));
+                }
                 Launch {
+                    share: if seen { vec![] } else { share },
                     program: utf8(target)?,
                     args: s.arguments.as_deref().map(lnk::split_args).unwrap_or_default(),
                     cwd,
@@ -534,7 +578,11 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         let graphics = plan.graphics.id();
         // 压缩包记解压出来的程序：以后直接双击它也用这个环境
         let from = if plan.kind == Kind::Archive { plan.target.clone() } else { Some(plan.program.clone()) };
-        super::create_env(home, &plan.env, &["--graphics", graphics], from)?;
+        let mut settings = vec!["--graphics", graphics];
+        if plan.runtime != keainie_wine::pins::DEFAULT {
+            settings.extend(["--runtime", &plan.runtime]);
+        }
+        super::create_env(home, &plan.env, &settings, from)?;
         plan.env_state = "created";
     }
     Ok(())
@@ -651,6 +699,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
         archive: None,
         registry: Some(registry),
         installer: false,
+        recognized_installer: false,
         document: None,
     })
 }
@@ -735,6 +784,9 @@ pub(crate) fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
     };
     if pe.dll {
         bail!(tr!("open.plan.dll"));
+    }
+    if !pe.complete {
+        bail!(tr!("open.plan.cut"));
     }
     match pe.arch.as_str() {
         "i386" | "x86_64" => {}
@@ -912,6 +964,7 @@ mod tests {
             archive: None,
             registry: None,
             installer: false,
+            recognized_installer: false,
             document: None,
         }
     }
@@ -960,6 +1013,17 @@ mod tests {
         let l = lnk.with_document(&home, &user, &doc).unwrap().launch(&prefix).unwrap();
         assert_eq!(l.args, ["-a", r"Y:\a b & c.txt"]);
 
+        // 快捷方式不是用户给的程序：指到环境外面、又不在它自己那个文件夹里的不开，也不配盘符
+        let mut away = bare_plan(Kind::Lnk, docs.join("G.lnk").to_str().unwrap());
+        away.shortcut = Some(Shortcut::default());
+        away.target = Some(dir.join("else/g.exe"));
+        assert!(away.launch(&prefix).err().unwrap().to_string().contains("请直接双击那个程序"));
+        // 和它放在一起的软件算
+        away.target = Some(docs.join("bin/g.exe"));
+        fs::remove_file(prefix.join("dosdevices/y:")).unwrap();
+        assert_eq!(away.launch(&prefix).unwrap().share, std::slice::from_ref(&docs));
+        assert!(!prefix.join("dosdevices/y:").exists());
+
         let err = |r: Result<Plan>| r.err().map(|e| format!("{e:#}")).unwrap_or_default();
         // 只有程序能用来打开文件
         let e = err(bare_plan(Kind::Msi, "/a/x.msi").with_document(&home, &user, &doc));
@@ -992,7 +1056,10 @@ mod tests {
         assert!(!bare(Kind::Exe).is_installer());
         assert!(!bare(Kind::Batch).is_installer());
         let json = serde_json::to_value(bare(Kind::Msi).with_installer_flag()).unwrap();
-        assert_eq!(json["installer"], true);
+        assert_eq!((&json["installer"], &json["recognized_installer"]), (&true.into(), &true.into()));
+        // 底座的环境里认不出的也要看它装了什么，可是不能当它是安装包
+        let game = Plan { installer: true, ..bare(Kind::Exe) }.with_installer_flag();
+        assert_eq!((game.installer, game.recognized_installer), (true, false));
     }
 
     #[test]

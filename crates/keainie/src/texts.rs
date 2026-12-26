@@ -71,6 +71,7 @@ fn run_log_words(texts: &Texts) -> keainie_core::runlog::Words {
         vars: say("core.runlog.vars"),
         winedebug: say("core.runlog.winedebug"),
         settings_line: say("core.runlog.settings_line"),
+        settings_base: say("core.runlog.settings_base"),
         graphics_chosen: say("core.runlog.graphics_chosen"),
         on: say("diagnose.on"),
         off: say("diagnose.off"),
@@ -151,6 +152,9 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         start_failed: say("wine.start.start_failed"),
         permission_failed: say("wine.start.permission_failed"),
         no_version: say("wine.start.no_version"),
+        file_missing: say("wine.start.file_missing"),
+        base_setup_failed: say("wine.start.base_setup_failed"),
+        base_graphics: say("wine.start.base_graphics"),
         exit_code: say("wine.start.exit_code"),
         stopped_after: say("wine.start.stopped_after"),
         problem_at: say("wine.start.problem_at"),
@@ -1035,7 +1039,7 @@ mod tests {
             cwd: Some(r"C:\Games"),
             settings: &settings,
             vars: &vars,
-            winedebug: "-all",
+            winedebug: Some("-all"),
             words: &en,
         });
         let want = format!(
@@ -1047,6 +1051,7 @@ mod tests {
         );
         assert_eq!(text, want);
         assert_eq!(read_header(&(text + "output\n")).map(|lines| lines.len()), Some(10));
+        assert_eq!(fill(&en.settings_base, &["own", "demo"]), "Runtime own, environment demo");
     }
 
     #[test]
@@ -1200,6 +1205,9 @@ mod tests {
             (&zh.start_failed, &en.start_failed),
             (&zh.permission_failed, &en.permission_failed),
             (&zh.no_version, &en.no_version),
+            (&zh.file_missing, &en.file_missing),
+            (&zh.base_setup_failed, &en.base_setup_failed),
+            (&zh.base_graphics, &en.base_graphics),
             (&zh.exit_code, &en.exit_code),
             (&zh.stopped_after, &en.stopped_after),
             (&zh.problem_at, &en.problem_at),
@@ -1508,7 +1516,8 @@ mod tests {
         let lines: Vec<&str> = code.lines().collect();
         let end = (0..lines.len())
             .find(|&i| {
-                lines[i].starts_with("#[cfg(test)]") && lines.get(i + 1).is_some_and(|next| next.starts_with("mod "))
+                let tests = |next: &&str| next.trim_start_matches("pub(crate) ").starts_with("mod ");
+                lines[i].starts_with("#[cfg(test)]") && lines.get(i + 1).is_some_and(tests)
             })
             .unwrap_or(lines.len());
         let chinese = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);

@@ -268,9 +268,9 @@ pub trait Storage {
     fn is_writable(&self) -> bool {
         true
     }
-    /// 是不是盘的根（`C:\`）
-    fn is_drive_root(&self) -> bool {
-        false
+    /// 是盘的根（`C:\`）的，答是哪一种盘
+    fn drive_root(&self) -> Option<Drive> {
+        None
     }
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
@@ -900,6 +900,14 @@ pub const FILE_FS_DEVICE_INFORMATION: u32 = 4;
 pub const FILE_FS_SIZE_INFORMATION: u32 = 3;
 pub const FILE_FS_FULL_SIZE_INFORMATION: u32 = 7;
 
+/// 盘有几种（文档「GetDriveTypeW」）：插在机器上的、网络上的、光盘
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drive {
+    Fixed,
+    Remote,
+    Optical,
+}
+
 /// 卷有多大、还剩多少（文档「FILE_FS_FULL_SIZE_INFORMATION」）：前三个按分配单位（簇）数，一个簇几个扇区、一个扇区几个字节。
 /// 调用者能用的不比真剩的多，真剩的不比总的多
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,8 +988,14 @@ pub fn query_volume<H: Host>(
             let (device, characteristics) = match file.kind.device() {
                 // 真 Windows 盘的根也是 7（文档「Specifying Device Types」的 FILE_DEVICE_DISK）。借来的 kernelbase 的 GetDriveTypeW
                 // 只问盘的根，只把 8（FILE_DEVICE_DISK_FILE_SYSTEM）当成固定的盘，照 7 答程序就看到「不知道是什么盘」；
-                // 为了程序看到的和真 Windows 一样（Window/drives_mask 的 type=3），盘的根答 8
-                (0x7, characteristics) if file.storage().is_drive_root() => (0x8, characteristics),
+                // 为了程序看到的和真 Windows 一样（Window/drives_mask 的 type=3），盘的根答 8。光盘同理：它认 3
+                // （FILE_DEVICE_CD_ROM_FILE_SYSTEM）；网络上的多一个特性 0x10（[MS-FSCC] 2.5.10 的 FILE_REMOTE_DEVICE）
+                (0x7, characteristics) => match file.storage().drive_root() {
+                    None => (0x7, characteristics),
+                    Some(Drive::Fixed) => (0x8, characteristics),
+                    Some(Drive::Remote) => (0x8, characteristics | 0x10),
+                    Some(Drive::Optical) => (0x3, characteristics),
+                },
                 device => device,
             };
             fixed(Answer {

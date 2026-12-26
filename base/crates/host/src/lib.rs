@@ -21,6 +21,7 @@ pub mod count;
 #[cfg(feature = "dirty")]
 pub mod dirty;
 pub mod display;
+mod dosdevices;
 mod engine;
 pub mod files;
 pub mod fonts;
@@ -52,6 +53,8 @@ pub mod runtime_registry;
 mod shared;
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 mod sheet;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+mod shells;
 pub mod suspend;
 // 只有在 ntdll.dll 里跑（run.rs，x86_64）时摆 winsxs
 #[cfg(target_arch = "x86_64")]
@@ -75,10 +78,15 @@ pub fn verbose() -> bool {
     *VERBOSE.get_or_init(|| std::env::var_os("KEAINIE_BASE_VERBOSE").is_some())
 }
 
-/// 底座自己的文件夹在哪（`run::base_folder` 用它，说明在那里）：`KEAINIE_HOME/base`，没有就是 `~/.keainie/base`。
+/// 底座自己的文件夹在哪（`run::base_folder` 用它，说明在那里）：`KEAINIE_BASE_HOME` 直接就是它（Keainie 的一个环境，ADR 0320），
+/// 没有的是 `KEAINIE_HOME/base`，再没有就是 `~/.keainie/base`。`KEAINIE_BASE_HOME` 不是绝对路径的答 None：
+/// 几个进程的当前文件夹不一样，会各用各的。
 /// 放在这里是因为几个进程共用的表（[`shared`]，ADR 0244）在 arm64 上也要编、要测，`run` 只在 x86_64 上有
 pub(crate) fn base_folder_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
     let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    if let Some(folder) = set("KEAINIE_BASE_HOME") {
+        return folder.is_absolute().then_some(folder);
+    }
     let root = set("KEAINIE_HOME").or_else(|| set("HOME").map(|home| home.join(".keainie")))?;
     Some(root.join("base"))
 }
@@ -94,6 +102,8 @@ pub mod cli;
 #[cfg(target_arch = "x86_64")]
 mod entry;
 pub mod late;
+#[cfg(target_arch = "x86_64")]
+mod leaving;
 #[cfg(target_arch = "x86_64")]
 pub mod low;
 #[cfg(target_arch = "x86_64")]

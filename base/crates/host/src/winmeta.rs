@@ -105,21 +105,6 @@ impl Facts {
         }
     }
 
-    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Facts {
-        use std::os::macos::fs::MetadataExt;
-        Facts {
-            symlink: None,
-            mode: m.st_mode(),
-            flags: m.st_flags(),
-            size: m.st_size(),
-            links: m.st_nlink(),
-            birth: (m.st_birthtime(), m.st_birthtime_nsec()),
-            access: (m.st_atime(), m.st_atime_nsec()),
-            write: (m.st_mtime(), m.st_mtime_nsec()),
-            change: (m.st_ctime(), m.st_ctime_nsec()),
-        }
-    }
-
     /// 问到的是符号链接自己的，`symlink` 是它指着什么
     pub(crate) fn pointing(self, symlink: Option<Points>) -> Facts {
         Facts { symlink, ..self }
@@ -315,11 +300,6 @@ pub(crate) struct Identity {
 impl Identity {
     pub(crate) fn of_stat(stat: &libc::stat) -> Identity {
         Identity { dev: stat.st_dev as u64, ino: stat.st_ino, change: (stat.st_ctime, stat.st_ctime_nsec) }
-    }
-
-    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Identity {
-        use std::os::macos::fs::MetadataExt;
-        Identity { dev: m.st_dev(), ino: m.st_ino(), change: (m.st_ctime(), m.st_ctime_nsec()) }
     }
 }
 
@@ -671,14 +651,14 @@ mod tests {
         let path = dir.join("f.dat");
         std::fs::write(&path, b"x").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(150));
-        let who = |path: &std::path::Path| Identity::of_metadata(&std::fs::metadata(path).unwrap());
+        let who = |path: &std::path::Path| Identity::of_stat(&crate::files::Metadata::of(path).unwrap().0);
         let before = loads();
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
         assert_eq!(loads() - before, 1, "第二次是记住的");
 
         // 别的进程（这里直接 setxattr）存了记录：状态改动时间变了，马上重读
-        let facts = Facts::of_metadata(&std::fs::metadata(&path).unwrap());
+        let facts = Facts::of_stat(&crate::files::Metadata::of(&path).unwrap().0);
         let record = Record { extra: Some(4), access: None, change: None, witness: Witness::of(&facts) };
         let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
         let bytes = record.bytes();

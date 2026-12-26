@@ -109,3 +109,47 @@ fn documented_flags_reach_their_commands() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("没有能用的运行时"));
     fs::remove_dir_all(root).unwrap();
 }
+
+/// 有程序不走的，不管是用户点了「取消」还是不理人：环境不动，退出码 3，App 照它问用户要不要强行结束
+#[test]
+fn deleting_an_environment_that_will_not_close_can_be_forced() {
+    use keainie_core::{EnvConfig, Home};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("keainie-cli-stays-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let home = Home::at(root.join("kh"));
+    let runtime = home.root().join("runtimes/own");
+    fs::create_dir_all(runtime.join("bin")).unwrap();
+    fs::create_dir_all(runtime.join("lib/wine/x86_64-windows")).unwrap();
+    fs::write(runtime.join("lib/wine/x86_64-windows/ntdll.dll"), b"MZ").unwrap();
+    let about = r#"{"id":"own","kind":"base","version":"1","source":"t","sha256":"0","entry":"bin/keainie-base"}"#;
+    fs::write(runtime.join("keainie-runtime.json"), about).unwrap();
+    let base = runtime.join("bin/keainie-base");
+    let env = home.env_dir("demo").unwrap();
+    EnvConfig::new("demo", "own").unwrap().save(&env).unwrap();
+    fs::create_dir_all(EnvConfig::prefix_dir(&env)).unwrap();
+    for (why, code) in [("refused", 3), ("silent", 3), ("", 1)] {
+        // 答 1 的是没停成，说不出是谁：强行也没有用
+        let answer =
+            if why.is_empty() { "exit 1".into() } else { format!("printf '{why}\\t7\\t记事本\\n'; exit 2") };
+        fs::write(&base, format!("#!/bin/sh\n[ \"$1\" = --stop ] || exit 0\n{answer}\n")).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_keainie"))
+            .args(["env", "delete", "demo"])
+            .env_clear()
+            .env("HOME", &root)
+            .env("TMPDIR", &root)
+            .env("KEAINIE_HOME", home.root())
+            .env("PATH", "/usr/bin:/bin")
+            .env("KEAINIE_LANGUAGE", "zh-Hans")
+            .output()
+            .unwrap();
+        let (said, hint) = (String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+        assert_eq!(out.status.code(), Some(code), "{why}：{said}");
+        assert_eq!((said.contains("「记事本」"), hint.contains("--force")), (code == 3, code == 3), "{said}{hint}");
+        assert!(env.is_dir(), "{why}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -92,11 +92,18 @@ const SLOT_BYTE: i64 = TABLE_BYTE + 1;
 const CLIPBOARD_BYTE: i64 = SLOT_BYTE + SLOTS as i64;
 /// 剪贴板的主人是这个进程的窗口（[`Shared::own_clipboard`]）
 const CLIPBOARD_OWNER_BYTE: i64 = CLIPBOARD_BYTE + 1;
+<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
 /// 动名字的（[`Shared::lock_names`]）：文件夹散到这么多个字节上，离上面的远一点，两边再加也碰不上
 const NAMES_BYTE: i64 = TABLE_BYTE + 4096;
 const NAMES_BYTES: u64 = 64;
 /// 等别的进程动完名字最多等这么久：动一次几十微秒，慢盘几毫秒；拿着锁的进程给人停住了的，不能跟着停住
 const NAMES_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+=======
+/// 从这里起，Mac 进程号是几的底座进程自己锁着第几个字节（[`Shared::here`]），进程没了 Mac 自己放。锁着就是那个进程还在：
+/// 进程号后来给了别的程序的，没人锁
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+const PROCESS_BYTE: i64 = 1 << 41;
+>>>>>>> refs/keep/m11
 
 /// 文件记录的种类
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,8 +171,13 @@ impl Drop for Shared {
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
 /// 第 4 版多了目录、链接两种，旧的底座不认得；第 6 版加了开着的文件、等着删的名字，第 5 版只在开发时用过）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
+<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
 fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
     folder.join(format!("shared-table-6-{}", SIZE / 4096))
+=======
+pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
+    folder.join(format!("shared-table-4-{}", SIZE / 4096))
+>>>>>>> refs/keep/m11
 }
 
 /// 这个用户的那张表；第一次用的时候打开
@@ -188,6 +200,39 @@ pub(crate) fn shared() -> Option<&'static Shared> {
                 .ok()
         })
         .as_ref()
+}
+
+/// 从外面看家在 `folder` 的哪些进程还在（[`crate::peer::running`]）：只看锁，不用那个进程答，停住了的也看得出来
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) struct Present(Option<std::fs::File>);
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+impl Present {
+    /// 还没有表的不建
+    pub(crate) fn at(folder: &std::path::Path) -> Present {
+        Present(std::fs::File::open(table_in(folder)).ok())
+    }
+
+    /// Mac 进程号是 `mac` 的底座进程还在
+    pub(crate) fn has(&self, mac: u32) -> bool {
+        let held =
+            |file: &std::fs::File| held_elsewhere(file.as_raw_fd(), PROCESS_BYTE + i64::from(mac), 1, libc::F_WRLCK);
+        self.0.as_ref().is_some_and(|file| held(file).unwrap_or(false))
+    }
+
+    /// 还在的那些的 Mac 进程号，从小到大。正在开门、还没开始听的也在里面
+    pub(crate) fn everyone(&self) -> Vec<u32> {
+        let Some(file) = &self.0 else { return Vec::new() };
+        let mut all = Vec::new();
+        let mut at = PROCESS_BYTE;
+        // 每回答的是最靠前的一段：从它后面接着问
+        while let Ok(Some((start, length))) = first_held(file.as_raw_fd(), at, 0, libc::F_WRLCK) {
+            let next = start.saturating_add(length.max(1));
+            all.extend((start.max(at)..next).filter_map(|byte| u32::try_from(byte - PROCESS_BYTE).ok()));
+            at = next;
+        }
+        all
+    }
 }
 
 /// 几个进程共用的有名字的对象（ADR 0288）：表打不开就没有
@@ -234,6 +279,11 @@ fn wait_for(fd: RawFd, at: i64) -> Option<()> {
 
 /// 别的打开（别的进程，或者这个进程里别的 fd）在 `fd` 的文件 `[at, at + length)` 上有没有和 `kind`（F_RDLCK、F_WRLCK）冲突的 OFD 锁
 pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<bool> {
+    first_held(fd, at, length, kind).map(|held| held.is_some())
+}
+
+/// 冲突的那些里最靠前的一段：从哪里起、多长。`length` 是 0 的一直看到最后
+fn first_held(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<Option<(i64, i64)>> {
     // 安全：flock 是自己的内存，全填 0 再设要的几项
     let mut range: libc::flock = unsafe { std::mem::zeroed() };
     range.l_type = kind;
@@ -244,7 +294,7 @@ pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_shor
     if unsafe { libc::fcntl(fd, libc::F_OFD_GETLK, &mut range) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(range.l_type != libc::F_UNLCK)
+    Ok((range.l_type != libc::F_UNLCK).then_some((range.l_start, range.l_len)))
 }
 
 /// 文件身份散列成一个 64 位数：桶取高 12 位，记录从高 14 位开始找。几个进程用的是同一个算法
@@ -306,6 +356,7 @@ impl Shared {
         self.file.as_raw_fd()
     }
 
+<<<<<<< 6c8951481808645b8dc5b29c5ee62f805b5aa488
     /// 要动 `folders`（设备号、inode）里的名字了：删、改名都要先认准名字在哪再动手，两步中间不许别的底座进程也动
     /// （Mac 没有「是这个文件才删」的调用）。真 Windows 一次改名、一次删除是一步。Mac 上别的程序不认这把锁，
     /// 那一头见 [`crate::files`] 的 moves.rs。等不到（[`NAMES_WAIT`]）的 None，照没有这把锁那样接着做
@@ -324,6 +375,17 @@ impl Shared {
             *held = Some(self.turn(which, NAMES_WAIT)?);
         }
         Some(held)
+=======
+    /// 说这个进程在（[`Present`]）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn here(&self) {
+        self.here_as(std::process::id());
+    }
+
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn here_as(&self, mac: u32) {
+        let _ = ofd(self.raw(), PROCESS_BYTE + i64::from(mac), libc::F_WRLCK, false);
+>>>>>>> refs/keep/m11
     }
 
     /// 剪贴板同一时刻只有一个程序打开（文档「OpenClipboard」）：别的底座进程开着答 false。这个进程已经开着的再叫也答 true

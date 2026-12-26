@@ -1,0 +1,99 @@
+/* SPDX-License-Identifier: MIT
+ * 停一个环境时程序遇到什么（ADR 0320，leave.sh 跑它）。第一个参数：
+ * - save <文件>：有窗口。问它时答应，说结束时花 0.3 秒把经过写进 <文件>，像存盘；它开着一个没有窗口的帮手，写的时候帮手要还在；
+ * - slow <文件>：有窗口。说结束时花 8 秒一行行写 <文件>，不取消息；写完最后一行是 DONE；
+ * - refuse：有窗口，问它时不答应；说了结束，经过写进 refused.txt；
+ * - hidden：只有一扇没显示的窗口，问它时不答应；经过写进 hidden.txt；
+ * - ask <文件>：有窗口，问它时弹框问用户（<文件>.answer 里写 6、7、2 就是点了是、否、取消）：是的把字写进 <文件>，取消的不答应；
+ * - hang：有窗口，再也不取消息；
+ * - quiet：没有窗口，一直睡；
+ * - runas <文件>：用管理员开一个 save <文件>，自己走；
+ * - token <文件>：用管理员再开一个自己，由它经 CreateProcessWithTokenW 开 save <文件>（借来的 advapi32 给这一种另放一种记号），都走。
+ * 不带「用管理员」的先打一行 ready；save 窗口开好了还建一个 <文件>.ready，管理员开的那些标准输出不接在这边。库：-ladvapi32 -lshell32 */
+#include <windows.h>
+#include <shellapi.h>
+#include <stdio.h>
+#include <string.h>
+static const char *file;
+static HANDLE helper;
+static int slow;
+static char seen[200], answer[MAX_PATH];
+/* 替用户点：框开着、有人写了答案，才点 */
+static DWORD WINAPI hand(void *unused)
+{
+    int id; FILE *f; HWND box;
+    for (;; Sleep(20)) {
+        if (!(box = FindWindowA("#32770", "ask")) || !(f = fopen(answer, "r"))) continue;
+        if (fscanf(f, "%d", &id) != 1) id = 0;
+        fclose(f); DeleteFileA(answer); PostMessageA(box, WM_COMMAND, id, 0);
+    }
+    return (DWORD)(ULONG_PTR)unused;
+}
+static int raise_it(const char *how, const char *what)
+{
+    char me[MAX_PATH], line[600]; WCHAR wide[600]; HANDLE mine; STARTUPINFOW si; PROCESS_INFORMATION pi; SHELLEXECUTEINFOA run;
+    GetModuleFileNameA(NULL, me, MAX_PATH);
+    if (!strcmp(how, "with")) {
+        memset(&si, 0, sizeof si); si.cb = sizeof si;
+        snprintf(line, sizeof line, "\"%s\" save \"%s\"", me, what); MultiByteToWideChar(CP_ACP, 0, line, -1, wide, 600);
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mine)) return 4;
+        return CreateProcessWithTokenW(mine, 0, NULL, wide, 0, NULL, NULL, &si, &pi) ? 0 : 5;
+    }
+    snprintf(line, sizeof line, "%s \"%s\"", strcmp(how, "token") ? "save" : "with", what);
+    memset(&run, 0, sizeof run); run.cbSize = sizeof run; run.lpVerb = "runas"; run.lpFile = me; run.lpParameters = line; run.nShow = SW_SHOW;
+    return ShellExecuteExA(&run) ? 0 : 6;
+}
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    char one[60];
+    if (m == WM_QUERYENDSESSION || m == WM_ENDSESSION) {
+        snprintf(one, sizeof one, "%s(%d,%lx) ", m == WM_ENDSESSION ? "end" : "query", (int)w, (unsigned long)l); strncat(seen, one, sizeof seen - strlen(seen) - 1);
+    }
+    if (m == WM_QUERYENDSESSION && answer[0]) {
+        int id = MessageBoxA(h, "save?", "ask", MB_YESNOCANCEL); FILE *f;
+        if (id == IDYES && (f = fopen(file, "w"))) { fprintf(f, "words\n"); fclose(f); }
+        return id != IDCANCEL;
+    }
+    if (m == WM_ENDSESSION && answer[0]) return 0;
+    if (m == WM_QUERYENDSESSION) return file != NULL;
+    if (m == WM_ENDSESSION && w && slow) {
+        int i; FILE *f = fopen(file, "w");
+        for (i = 0; f && i < 80; i++) { fprintf(f, "line %d\n", i); fflush(f); Sleep(100); }
+        if (f) { fprintf(f, "DONE\n"); fclose(f); }
+        return 0;
+    }
+    if (m == WM_ENDSESSION && w && !file) {
+        FILE *f = fopen(IsWindowVisible(h) ? "refused.txt" : "hidden.txt", "w");
+        if (f) { fprintf(f, "%s\n", seen); fclose(f); }
+        return 0;
+    }
+    if (m == WM_ENDSESSION && w && file) {
+        FILE *f; Sleep(300);
+        if ((f = fopen(file, "w"))) { fprintf(f, "%shelper=%d\n", seen, WaitForSingleObject(helper, 0) == WAIT_TIMEOUT); fclose(f); }
+        return 0;
+    }
+    if (m == WM_DESTROY) PostQuitMessage(0);
+    return DefWindowProcA(h, m, w, l);
+}
+int main(int argc, char **argv)
+{
+    WNDCLASSA c; MSG m; STARTUPINFOA si; PROCESS_INFORMATION pi; char me[MAX_PATH], line[600];
+    if (argc < 2) return 2;
+    if (!strcmp(argv[1], "quiet")) { printf("ready\n"); fflush(stdout); Sleep(INFINITE); return 1; }
+    if (argc > 2 && !strcmp(argv[1], "ask")) { file = argv[2]; snprintf(answer, sizeof answer, "%s.answer", file); CreateThread(NULL, 0, hand, NULL, 0, NULL); }
+    else if (argc > 2 && !strcmp(argv[1], "slow")) { file = argv[2]; slow = 1; }
+    else if (argc > 2 && strcmp(argv[1], "save")) return raise_it(argv[1], argv[2]);
+    if (!strcmp(argv[1], "save") && argc > 2) {
+        file = argv[2]; memset(&si, 0, sizeof si); si.cb = sizeof si;
+        GetModuleFileNameA(NULL, me, MAX_PATH); snprintf(line, sizeof line, "\"%s\" quiet", me);
+        if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 3;
+        helper = pi.hProcess;
+    }
+    memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleA(NULL); c.lpszClassName = "leave"; RegisterClassA(&c);
+    CreateWindowA("leave", "leave", WS_OVERLAPPEDWINDOW | (strcmp(argv[1], "hidden") ? WS_VISIBLE : 0), 0, 0, 200, 100, NULL, NULL, c.hInstance, NULL);
+    printf("ready\n"); fflush(stdout);
+    if (file) { FILE *f; snprintf(line, sizeof line, "%s.ready", file); if ((f = fopen(line, "w"))) fclose(f); }
+    if (!strcmp(argv[1], "hang")) Sleep(INFINITE);
+    while (GetMessageA(&m, NULL, 0, 0) > 0) DispatchMessageA(&m);
+    return 0;
+}
