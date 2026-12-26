@@ -1205,7 +1205,8 @@ fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<(
     Ok(())
 }
 
-/// 刚装好的运行时还缺附件的，另开一个自己在后台补：装的人不用等，自己先结束了也照样补完。没补成不要紧，用到时会再补（`dotnet_first`）
+/// 刚装好的运行时还缺附件的，另开一个自己在后台补：装的人不用等，自己先结束了也照样补完。没补成不要紧：.NET 那份用到时会再补（`dotnet_first`），
+/// 网页控件那份要等下回装运行时，或者自己跑 `runtime addons`
 pub(crate) fn addons_later(home: &Home, id: &str) {
     if !keainie_wine::addons::missing(home, id, None, &texts::wine_words()).is_ok_and(|m| !m.is_empty()) {
         return;

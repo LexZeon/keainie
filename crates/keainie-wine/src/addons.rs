@@ -4,6 +4,7 @@
 //! 三个包是 WineHQ 官方发布的原件（一个字节不改），放在 Keainie 自己的发布页上：用户只从一个地方装东西，摘要写死在这里。
 //! 版本要和借来的 Wine 要的一致（写在它的 appwiz.cpl 里，见 [`crate::features`]），换 Wine 时一起换。
 
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -105,14 +106,26 @@ fn add_with(
 ) -> Result<Vec<&'static str>> {
     let mut added = Vec::new();
     for addon in missing(home, id, sub, w)? {
-        // 一样一样地排：前头那个补完一样就放手，等着要 mono 的不用陪着等 gecko
+        let there =
+            || Ok::<_, anyhow::Error>(missing(home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name));
         std::fs::create_dir_all(home.cache())?;
         let turn = std::fs::File::open(home.cache())?;
-        if turn.try_lock().is_err() {
-            waits();
-            turn.lock().with_context(|| fill(&w.lock_failed, &[]))?;
-        }
-        if missing(home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name) {
+        // 前头那个补完一样就放手，可是马上又去补下一样，不一定轮得到。等着要 mono 的看它到了就走，不陪着等 gecko
+        let mut said = false;
+        let ours = loop {
+            match turn.try_lock() {
+                Ok(()) => break true,
+                Err(TryLockError::WouldBlock) if there()? => break false,
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(e)) => return Err(e).with_context(|| fill(&w.lock_failed, &[])),
+            }
+            if !said {
+                waits();
+                said = true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        if !ours || there()? {
             continue;
         }
         let archive = get(addon)?;
@@ -263,6 +276,25 @@ mod tests {
         });
         assert_eq!(times.into_inner(), 1);
         assert!(waited.into_inner() > 0, "等着别人下的要说一声");
+    }
+
+    /// 后台补完 mono 紧接着补 gecko，一刻也没放手：等 mono 的看见它到了就走
+    #[test]
+    fn who_waits_for_one_addon_does_not_sit_through_the_next() {
+        let home = home();
+        let w = Words::default();
+        let base = runtime(&home, "base", "base");
+        let turn = std::fs::File::open(home.cache()).unwrap();
+        turn.lock().unwrap();
+        std::thread::scope(|s| {
+            let waits =
+                s.spawn(|| add_with(&home, "base", Some("mono"), &w, || (), |a| panic!("不该自己下 {}", a.name)));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!waits.is_finished());
+            std::fs::create_dir_all(base.join("share/wine/mono/wine-mono-10.4.1")).unwrap();
+            assert!(waits.join().unwrap().unwrap().is_empty());
+        });
+        drop(turn);
     }
 
     /// 坏包、下到一半运行时没了：说得出错，不留半份
