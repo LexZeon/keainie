@@ -12,6 +12,7 @@ tars=${1:?源码包放哪} to=${2:?装到哪}
 mkdir -p "$tars" "$to"/{lib,licenses}
 tars=$(cd "$tars" && pwd) to=$(cd "$to" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/keainie-deps.XXXXXX") || exit 1
+work=$(cd "$work" && pwd) # TMPDIR 末尾带斜杠时上面拼出两个，编出来的库里记的是一个，不理平后面对不上
 trap '[ -n "${KEEP:-}" ] && echo "留着 $work" || rm -rf "${work:?}"' EXIT
 jobs=${JOBS:-$(sysctl -n hw.ncpu)}
 flags="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-15.0}"
