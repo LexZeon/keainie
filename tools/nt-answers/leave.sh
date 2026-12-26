@@ -255,6 +255,14 @@ patient & waiter=$!
 sleep 6.5; before=$(cat "$work/stopped" 2>/dev/null); echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "一个没做完、一个在问用户：答完了才说没做完的那个" "|2|silent $saver leave.exe|words" "$before|$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(tr -d '\r' < "$one/drive_c/leave/words.txt")"
 of "$one" --wait 20
+# 藏着窗口的两个都弹了框：一个点了取消，另一个过了十秒才答。说不走的那个一直没动它
+rm -f "$one"/drive_c/leave/{words,more}.txt
+open "$one" ask 'C:\leave\words.txt' hidden; asker=$pid; open "$one" ask 'C:\leave\more.txt' hidden
+patient & waiter=$!
+sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer"; sleep 9.5; echo 6 > "$one/drive_c/leave/more.txt.answer"; wait $waiter
+check "等别的答的时候，说不走的也不动它" "2|refused $asker leave.exe| 1 $exe|words" "$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(here_now "$one")|$(tr -d '\r' < "$one/drive_c/leave/more.txt")"
+patient & waiter=$!
+echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 
 # 不理人的：窗口的线程不取消息的、整个停住了的。都不动它；停住的后来醒了，也不自己走
 rm -f "$one"/{quiet,hang,save}.out "$one/drive_c/leave/saved.txt"
