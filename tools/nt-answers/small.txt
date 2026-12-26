@@ -371,3 +371,10 @@ edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
 edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
 subthread.c	subthread/windows-2025.txt	54	-lgdi32
 subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32
+ownstack.c	ownstack/windows-2025.txt	57	-
+piperoot.c	piperoot/windows-2025.txt	104	-lntdll
+devtype.c	devtype/windows-2025.txt	108	-lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-
+piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
+devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
+stdinherit.c	stdinherit/windows-2025.txt	7	-m32
