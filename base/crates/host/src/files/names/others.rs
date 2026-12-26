@@ -522,36 +522,19 @@ impl Table {
         if !going.steady {
             return;
         }
-        let added = match going.name.mark {
-            Mark::Added(added) => Some(time_of(added)),
-            _ => None,
-        };
-        let name = Name {
-            path: going.path.clone(),
-            folder: going.folder,
-            own: going.name.own,
-            added,
-            single: matches!(going.name.mark, Mark::Only(_)),
-            spelled: false,
-            since: None,
-        };
-        // HFS+ 上只有一个名字的没有号、时间不算：刚没了的那一刻，还在原来的路径上、还是只有一个名字的就是它
-        let find = |live: Live| {
-            let there = || live.look(&name.path).filter(|seen| seen.proof(&name.path, true).same(&going.name));
-            name.find(&live).or_else(|| Some((name.path.clone(), there()?)))
-        };
+        let find = |live: Live| find_left(going, &live);
         // 正好在改名的，从头认
         for _ in 0..16 {
-            let Some(file) = open_again(going.id, &name) else { return };
+            let Some(file) = open_again(going.id, &going.path) else { return };
             let fd = file.as_raw_fd();
             let Some(stat) = stat(fd) else { return };
-            let Some((path, _)) = find(Live::from(fd, &stat, true)) else { return };
+            let Some(path) = find(Live::from(fd, &stat, true)) else { return };
             let through = Through::real(path);
             let noted = note(self.ears, fd, (&stat, now()), true, &through, true);
             let Some((id, at)) = noted.and_then(|noted| self.enter(noted, &through)) else { continue };
             // 进了账、盯上了再认一遍：找到以后、盯上以前又变了的不算
             let there = Live::of(fd, true).and_then(find);
-            if there.is_some_and(|(there, _)| self.at(id, &there) == Some(at)) {
+            if there.is_some_and(|there| self.at(id, &there) == Some(at)) {
                 self.leaves(id, at, fd, None);
             }
             self.close(id, at, fd, false, None);
@@ -642,15 +625,41 @@ fn one_of(loan: Loan, kept: bool) -> Option<Loan> {
     Some(loan).filter(|loan| kept && *loan != lent::NOBODY)
 }
 
+/// 没来得及删的 `going` 那个名字还在盘上。不在了的、认不准的，[`Table::remove_left`] 也什么都不做
+pub(crate) fn to_be_deleted(going: &Going) -> bool {
+    let find = |file: std::fs::File| find_left(going, &Live::of(file.as_raw_fd(), true)?);
+    going.steady && open_again(going.id, &going.path).and_then(find).is_some()
+}
+
+/// `going` 说的那个名字现在在哪，`live` 是它的文件
+fn find_left(going: &Going, live: &Live) -> Option<PathBuf> {
+    let added = match going.name.mark {
+        Mark::Added(added) => Some(time_of(added)),
+        _ => None,
+    };
+    let name = Name {
+        path: going.path.clone(),
+        folder: going.folder,
+        own: going.name.own,
+        added,
+        single: matches!(going.name.mark, Mark::Only(_)),
+        spelled: false,
+        since: None,
+    };
+    // HFS+ 上只有一个名字的没有号、时间不算：刚没了的那一刻，还在原来的路径上、还是只有一个名字的就是它
+    let there = || live.look(&name.path).is_some_and(|seen| seen.proof(&name.path, true).same(&going.name));
+    name.find(live).map(|(path, _)| path).or_else(|| there().then(|| name.path.clone()))
+}
+
 /// 打开 `file` 这个文件（经它的哪个名字都行，只拿来认）；没有了的 None
-fn open_again(file: (u64, u64), name: &Name) -> Option<std::fs::File> {
+fn open_again(file: (u64, u64), name: &Path) -> Option<std::fs::File> {
     let open = |path: &Path| {
         let there = nolinks::open_itself(path).ok()?;
         Live::of(there.as_raw_fd(), true).is_some_and(|live| live.file == file).then_some(there)
     };
     let moved = || {
-        let folder = nolinks::open_itself(name.path.parent()?).ok()?;
+        let folder = nolinks::open_itself(name.parent()?).ok()?;
         open(&path_by_id(folder.as_raw_fd(), file.1).ok()?)
     };
-    open(&name.path).or_else(moved)
+    open(name).or_else(moved)
 }

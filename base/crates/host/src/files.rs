@@ -7,8 +7,10 @@ mod names;
 mod nolinks;
 
 pub(crate) use moves::{is_aside, is_holding, own_name_of, spelled};
+#[cfg(test)]
+pub(crate) use names::proof_at;
 pub use names::Handed;
-pub(crate) use names::{any_name, fd_path, path_by_id, Id};
+pub(crate) use names::{any_name, fd_path, path_by_id, to_be_deleted, Id};
 
 use crate::winmeta::Points;
 use base_nt::control::Peeked;

@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 mod others;
+pub(crate) use others::to_be_deleted;
 pub(super) use others::{moved_since, moves, moving};
 
 /// 账上的一个文件：设备号、inode。没有固定文件号的盘上后一半是照路径算的（[`Table::place`]）
@@ -1441,7 +1442,7 @@ fn glance(path: &Path) -> Option<Seen> {
 }
 
 #[cfg(test)]
-pub(super) fn proof_at(path: &Path) -> Proof {
+pub(crate) fn proof_at(path: &Path) -> Proof {
     glance(path).map_or(Proof::default(), |seen| seen.proof(path, true))
 }
 

@@ -636,13 +636,41 @@ impl Shared {
         }
     }
 
-    /// 拿着这一段的锁：没人管了的都扔掉，散列的计数重新数
-    fn going_sweep(&self) {
-        for at in 0..GOINGS {
-            if self.going_at(at).is_some_and(|going| !self.going_held(&going) && !self.claimed(at)) {
-                self.going_used(at).store(0, SeqCst);
+    /// 拿着这一段的锁：第 `at` 个记着的，没人拿着、也没人在收尾
+    fn going_left(&self, at: usize) -> Option<Going> {
+        self.going_at(at).filter(|going| !self.going_held(going) && !self.claimed(at))
+    }
+
+    /// 刚占到槽，表里还记着等着删的：可能是删到一半给结束了的留下的，没人再碰那个文件就一直占着，这个家里每动一次名字都要多看几眼
+    /// （[`Shared::going_any`]）。名字已经不在盘上的谁也不用收了，擦掉；还在的留给等那个进程结束的（[`Shared::orphans_of`]），
+    /// 别的底座进程一个都没有了的，也就没人来收，一起擦：从此当平常的文件，同 [`Shared::going_here`]。
+    /// 看盘的时候不拿锁：网络盘可能半天不答
+    pub(super) fn forget_left(&self) {
+        let look = || (0..GOINGS).filter_map(|at| Some((at, self.going_left(at)?))).collect();
+        let left: Vec<(usize, Going)> = self.opens_locked(look);
+        let gone: Vec<bool> = left.iter().map(|(_, going)| !crate::files::to_be_deleted(going)).collect();
+        self.opens_locked(|| {
+            let others = super::held_elsewhere(self.raw(), super::SLOT_BYTE, SLOTS as i64, libc::F_WRLCK);
+            let nobody = !others.unwrap_or(true);
+            for ((at, was), gone) in left.iter().zip(gone) {
+                if (gone || nobody) && self.going_left(*at).as_ref() == Some(was) {
+                    self.going_used(*at).store(0, SeqCst);
+                }
             }
+            self.going_recount();
+        });
+    }
+
+    /// 拿着这一段的锁：没人管了的都扔掉
+    fn going_sweep(&self) {
+        for at in (0..GOINGS).filter(|&at| self.going_left(at).is_some()) {
+            self.going_used(at).store(0, SeqCst);
         }
+        self.going_recount();
+    }
+
+    /// 拿着这一段的锁：等着删的有几个、散列的计数，重新数。加到一半给结束了的会多出来
+    fn going_recount(&self) {
         let left: Vec<Going> = (0..GOINGS).filter_map(|at| self.going_at(at)).collect();
         self.word(COUNT_AT).store(0, SeqCst);
         (0..HINTS).for_each(|at| self.hint(at).store(0, SeqCst));
@@ -1068,6 +1096,57 @@ mod tests {
         b.opens_locked(|| b.forget_opens(slot));
         assert!(another(&b));
         assert_eq!(mine(&b), [going("/x", 8)]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 删到一半给结束了的留下的：下一个占槽的起来，名字没了的擦掉，名字还在的留给等它结束的；别的都没了就都擦，数也重数
+    #[test]
+    fn what_a_dead_process_left_is_swept() {
+        use std::os::unix::fs::MetadataExt;
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, watching) = table("swept");
+        assert!(watching.slot().is_some());
+        let file = path.parent().unwrap().canonicalize().unwrap().join("doc");
+        std::fs::write(&file, "x").unwrap();
+        let there = file.metadata().unwrap();
+        let id = (there.dev(), there.ino());
+        let (doc, other) = (file.to_str().unwrap(), path.with_file_name("none"));
+        let folder = file.parent().unwrap().metadata().unwrap().ino();
+        let here = Going { id, folder, name: crate::files::proof_at(&file), ..going(doc, 8) };
+        // 盘上没有的、上面已经是另一个文件的、文件还有别的名字可是这个名字没了的、有人还拿着的
+        let gone = [
+            Going { id: (id.0, 1), ..going(other.to_str().unwrap(), 8) },
+            Going { id: (id.0, 2), ..going(doc, 8) },
+            Going { name: named(7), ..here.clone() },
+        ];
+        let held = Going { id: (id.0, 3), ..gone[0].clone() };
+        let die_with = |left: &[&Going]| {
+            let dying = Shared::open(&path).unwrap();
+            for going in left {
+                dying.opens_put(going.id, going.name).unwrap();
+                assert!(dying.going_put(going));
+            }
+            dying.die();
+        };
+        watching.opens_put(held.id, held.name).unwrap();
+        assert!(watching.going_put(&held));
+        die_with(&[&here, &gone[0], &gone[1], &gone[2]]);
+        // 加到一半给结束了的：数多出来一个
+        watching.word(COUNT_AT).fetch_add(1, SeqCst);
+        let next = Shared::open(&path).unwrap();
+        assert!(next.slot().is_some());
+        let left = |id| watching.going_of(id).len();
+        assert_eq!((left(gone[0].id), left(gone[1].id), left(held.id), left(id)), (0, 0, 1, 1));
+        assert_eq!(watching.word(COUNT_AT).load(SeqCst), 2);
+        assert_eq!(mine(&watching), std::slice::from_ref(&here), "还在的，等它结束的那个收得到");
+        watching.going_drop(&held);
+        assert!(!watching.going_any());
+        // 文件还在，可是别的进程都没了
+        die_with(&[&here]);
+        next.die();
+        watching.die();
+        let last = Shared::open(&path).unwrap();
+        assert!(last.slot().is_some() && !last.going_any() && file.exists());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

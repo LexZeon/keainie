@@ -479,6 +479,9 @@ impl Shared {
                 Some(slot)
             };
             let slot = self.locked(|| self.opens_locked(claim));
+            if slot.is_some() && self.going_any() {
+                self.forget_left();
+            }
             if slot.is_none() && crate::verbose() {
                 eprintln!("几个进程共用的表：{SLOTS} 个槽都有人，这个进程的锁和 section 别的进程看不到，也开不了窗口");
             }
