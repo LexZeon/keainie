@@ -244,8 +244,8 @@ ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
 procways.c	small32/procways.windows-2025.txt	4798	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
-procinner.c	procinner/windows-2025.tsv	356	-lgdi32 -lcomdlg32
-procinner.c	small32/procinner.windows-2025.txt	348	-m32 -lgdi32 -lcomdlg32
+procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
+procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
 # langtype 的答案哪些是问来的、哪些是照文档填的，写在题头；中、日、韩少的七行是一条消息里放两个字节还是分两条，也写在那里
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=el-GR -lgdi32 -ladvapi32
@@ -262,3 +262,52 @@ langtype.c	langtype/answers.tsv	156	lang=ko-KR -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32
+# edit/：编辑框、下拉框、列表框，两版公共控件各问一遍；剩下不一样的是哪几类写在 edit/known
+edit/break.c	edit/break.windows-2025.txt	144	-lgdi32
+edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-lgdi32
+edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-m32 -lgdi32
+edit/breakclass.c	edit/breakclass.windows-2025.txt	8	-lgdi32
+edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-lgdi32
+edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-m32 -lgdi32
+edit/breakwalk.c	edit/breakwalk.windows-2025.txt	70	-lgdi32
+edit/caret.c	edit/caret.windows-2025.txt	40	-lgdi32
+edit/comboheight.c	edit/comboheight.windows-2025.txt	12	-lgdi32
+edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-lgdi32
+edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-m32 -lgdi32
+edit/edges.c	edit/edges.windows-2025.txt	1056	-luser32
+edit/edges.c	edit/edges.windows-2025.txt	1056	-m32 -luser32
+edit/edgescreate.c	edit/edgescreate.windows-2025.txt	91	-luser32
+edit/edgesmessage.c	edit/edgesmessage.windows-2025.txt	150	-luser32
+edit/ends.c	edit/ends.windows-2025.txt	72	-lgdi32
+edit/full.c	edit/full.windows-2025.txt	714	-lgdi32
+edit/full.c	edit/full.windows-2025-32.txt	744	-m32 -lgdi32
+edit/hidden.c	edit/hidden.windows-2025.txt	16	-lgdi32
+edit/items.c	edit/items.windows-2025.txt	40	-lusp10 -lgdi32
+edit/limit.c	edit/limit.windows-2025.txt	504	-lgdi32
+edit/limit.c	edit/limit.windows-2025.txt	504	-m32 -lgdi32
+edit/lines.c	edit/lines.windows-2025.txt	943	-lgdi32
+edit/listcreate.c	edit/listcreate.windows-2025.txt	18	-lgdi32
+edit/margin.c	edit/margin.windows-2025.txt	282	-lgdi32
+edit/marginfont.c	edit/marginfont.windows-2025.txt	28	-lgdi32
+edit/marks.c	edit/marks.windows-2025.txt	97	-lgdi32 -lusp10
+edit/pairs.c	edit/pairs.windows-2025.txt	237	-lusp10 -lgdi32
+edit/rect.c	edit/rect.windows-2025.txt	112	-lgdi32
+edit/rect.c	edit/rect.windows-2025.txt	112	-m32 -lgdi32
+edit/rings.c	edit/rings.windows-2025.txt	43	-lgdi32
+edit/scroll.c	edit/scroll.windows-2025.txt	16	-lgdi32
+edit/scroll.c	edit/scroll.windows-2025.txt	16	-m32 -lgdi32
+edit/scrollmargin.c	edit/scrollmargin.windows-2025.txt	30	-lgdi32
+edit/sequence.c	edit/sequence.windows-2025.txt	188	-lgdi32
+edit/sequence.c	edit/sequence.windows-2025-32.txt	191	-m32 -lgdi32
+edit/size.c	edit/size.windows-2025.txt	80	-lgdi32
+edit/size.c	edit/size.windows-2025.txt	80	-m32 -lgdi32
+edit/softbreaks.c	edit/softbreaks.windows-2025.txt	178	-lusp10 -lgdi32
+edit/top.c	edit/top.windows-2025.txt	1022	-lgdi32
+edit/top.c	edit/top.windows-2025.txt	1022	-m32 -lgdi32
+edit/undo.c	edit/undo.windows-2025.txt	64	-lgdi32
+edit/undo.c	edit/undo.windows-2025-32.txt	60	-m32 -lgdi32
+edit/unit.c	edit/unit.windows-2025.txt	12	-lgdi32
+edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
+edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
+subthread.c	subthread/windows-2025.txt	54	-lgdi32
+subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32

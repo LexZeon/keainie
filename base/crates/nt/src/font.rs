@@ -490,6 +490,8 @@ pub struct Face {
     pub descender: i32,
     pub line_gap: i32,
     pub average: i32,
+    /// hhea 的最小左边空、最小右边空（多是负的：字出了自己的格子最多多少）
+    pub least_room: (i32, i32),
     pub x_min: i32,
     pub x_max: i32,
     /// `head` 里整个字体的框的上、下（下是负的）：斜着的字照它算字高（[`crate::turned`]）
@@ -567,6 +569,10 @@ fn scale(v: i32, ppem: i32, units: i32) -> i32 {
     (f64::from(v) * f64::from(ppem) / f64::from(units) + 0.5).floor() as i32
 }
 
+/// 真 Windows（Server 2025）的 GetCharWidthInfo 答 0 的字体，不管 hhea 里写了多少：家族、是不是只有粗的那份。为什么不知道，
+/// 别的 98 个字体都照 hhea 答（考题 edit/margin.c）
+const NO_LEAST_ROOM: [(&str, bool); 2] = [("Microsoft Sans Serif", false), ("Tahoma", true)];
+
 /// 字号最大多少：量字、取轮廓的会给到每 em 单位数那么大（再大的只为不溢出）
 const MAX_PPEM: i32 = 16384;
 
@@ -600,6 +606,7 @@ impl Face {
             ascender,
             descender,
             line_gap,
+            least_room: (i32::from(i16_at(&hhea, 12)?), i32::from(i16_at(&hhea, 14)?)),
             average: o(2).map(|v| i32::from(v as i16)).unwrap_or(units / 2),
             x_min: i32::from(i16_at(&head, 36)?),
             x_max: i32::from(i16_at(&head, 40)?),
@@ -656,6 +663,26 @@ impl Face {
             face.cmap = Cmap::parse(&c);
         }
         Some(face)
+    }
+
+    /// 所有的字里左边、右边空得最少的各多少像素（负的是出了格子），gdi32 的 GetCharWidthInfo 答的（没有文档；编辑框照它定
+    /// 默认的边距，文档「EM_SETMARGINS」的 EC_USEFONTINFO）。照真 Windows（考题 edit/margin.c，174 种字体、字号里 167 种照这个
+    /// 算一个不差）：hhea 写的两个数照字号缩放、四舍五入；要斜着画的，左边再出去下沉那么高斜过去的、右边再出去上升那么高的。
+    /// 剩下的 7 种是 [`NO_LEAST_ROOM`] 那两个字体。点阵字体答 0
+    pub fn least_room(&self, sized: &Sized) -> (i32, i32) {
+        if sized.pitch_and_family & (TMPF_VECTOR | TMPF_TRUETYPE) == 0 {
+            return (0, 0);
+        }
+        let bold = self.weight >= FW_SEMIBOLD;
+        let none = NO_LEAST_ROOM.iter().any(|&(name, only_bold)| self.family == name && (bold || !only_bold));
+        let (left, right) = if none { (0, 0) } else { self.least_room };
+        let em = match sized.width {
+            0 => f64::from(sized.ppem) / f64::from(self.units),
+            w => f64::from(w) / f64::from(self.average.max(1)),
+        };
+        let lean = if sized.slant { outline::SLANT * f64::from(sized.ppem) / f64::from(self.units) } else { 0.0 };
+        let near = |room: i32, tall: i32| (f64::from(room) * em - f64::from(tall) * lean + 0.5).floor() as i32;
+        (near(left, self.win_descent), near(right, self.win_ascent))
     }
 
     /// 字高（文档「LOGFONTW」的 lfHeight）对应每 em 多少像素
@@ -1585,6 +1612,23 @@ mod tests {
         assert_eq!(all(&sans, &font(-16, 400)), [11, 22, 12, 60, 4, 85, 90]);
         assert_eq!(all(&sans, &font(-11, 700)), [8, 16, 12, 48, 4, 70, 70]);
         assert_eq!(all(&face("Times New Roman.ttf"), &font(-16, 400)), [11, 21, 12, 60, 4, 79, 80]);
+    }
+
+    /// 真 Windows 的 GetCharWidthInfo（考题 edit/margin.c）：照 hhea 缩放；没有斜的字体文件、斜着画的两边再出去；两个字体答 0
+    #[test]
+    fn least_rooms_match_windows() {
+        let room = |name: &str, lf: LogFont| {
+            let face = face(name);
+            face.least_room(&face.size(&lf))
+        };
+        let slanted = |height| LogFont { italic: 1, ..font(height, 400) };
+        assert_eq!(room("Arial.ttf", font(-96, 400)), (-64, -66));
+        assert_eq!(room("Tahoma.ttf", font(-96, 400)), (-58, -66));
+        assert_eq!(room("Arial Black.ttf", font(-96, 400)), (-19, -19));
+        assert_eq!(room("Arial Black.ttf", slanted(-48)), (-14, -27));
+        assert_eq!(room("Microsoft Sans Serif.ttf", font(-13, 400)), (0, 0));
+        assert_eq!(room("Microsoft Sans Serif.ttf", slanted(-48)), (-3, -15));
+        assert_eq!(room("Tahoma Bold.ttf", font(-48, 700)), (0, 0));
     }
 
     /// 真 Windows 的 Window/text_out_align：两个空格 8×18，参考点 (30, 20)，Arial 字高负 16（上 15）

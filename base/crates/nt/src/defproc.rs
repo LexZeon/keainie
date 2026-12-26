@@ -85,10 +85,11 @@ pub fn update_ui(state: u16, wparam: u32) -> u16 {
 
 /// 不带标题栏的边框一圈一圈是什么颜色（文档「GetSysColor」的号），从外往里：左边和上边的、右边和下边的。
 /// 真 Windows 的 `frame_*`：
-/// - WS_THICKFRAME、WS_DLGFRAME、WS_EX_DLGMODALFRAME 先是凸起的两圈（DrawEdge 的 EDGE_RAISED），里面填：能拖大小的五圈
-///   COLOR_INACTIVEBORDER，对话框的一圈 COLOR_BTNFACE；
-/// - 只有 WS_BORDER 的一圈 COLOR_WINDOWFRAME；和凹下去的边一起时是 COLOR_BTNFACE；
-/// - WS_EX_STATICEDGE 浅的一圈在最外面，这时没有凸起的两圈，对话框边框当 WS_BORDER 画（`frame_static_*`）；
+/// - WS_THICKFRAME、WS_DLGFRAME、WS_EX_DLGMODALFRAME 先是凸起的两圈（DrawEdge 的 EDGE_RAISED）；WS_EX_STATICEDGE 的没有这两圈，
+///   是浅的一圈（`frame_static_*`）；
+/// - 能拖大小的接着五圈 COLOR_INACTIVEBORDER；
+/// - 有 WS_BORDER、WS_DLGFRAME、WS_EX_DLGMODALFRAME 的再一圈：外面有凸起的是 COLOR_BTNFACE，没有的是 COLOR_WINDOWFRAME，
+///   和凹下去的边一起时又是 COLOR_BTNFACE（考题 edit/rings.c）；
 /// - WS_EX_CLIENTEDGE 凹下去的两圈（EDGE_SUNKEN）在最里面
 pub fn border_rings(style: u32, ex_style: u32) -> Vec<(i32, i32)> {
     const HIGHLIGHT: i32 = 20;
@@ -99,20 +100,19 @@ pub fn border_rings(style: u32, ex_style: u32) -> Vec<(i32, i32)> {
     let mut rings = Vec::new();
     let edges = ex_style & WS_EX_CLIENTEDGE != 0;
     let line = if edges { (FACE, FACE) } else { (6, 6) };
-    if static_edge(style, ex_style) {
+    let modal = ex_style & WS_EX_DLGMODALFRAME != 0;
+    let outer = static_edge(ex_style);
+    let raised = !outer && (modal || style & (WS_DLGFRAME | WS_THICKFRAME) != 0);
+    if outer {
         rings.push((SHADOW, HIGHLIGHT));
-        if style & WS_THICKFRAME != 0 {
-            rings.extend([(11, 11); 5]);
-        } else if style & (WS_DLGFRAME | WS_BORDER) != 0 {
-            rings.push(line);
-        }
-    } else if style & WS_THICKFRAME != 0 {
+    } else if raised {
         rings.extend([(LIGHT, DARK), (HIGHLIGHT, SHADOW)]);
+    }
+    if style & WS_THICKFRAME != 0 {
         rings.extend([(11, 11); 5]);
-    } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
-        rings.extend([(LIGHT, DARK), (HIGHLIGHT, SHADOW), (FACE, FACE)]);
-    } else if style & WS_BORDER != 0 {
-        rings.push(line);
+    }
+    if modal || style & (WS_DLGFRAME | WS_BORDER) != 0 {
+        rings.push(if raised { (FACE, FACE) } else { line });
     }
     if edges {
         rings.extend([(SHADOW, HIGHLIGHT), (DARK, LIGHT)]);

@@ -1338,6 +1338,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetCharABCWidthsW" => Self::char_abc_widths,
             "NtGdiGetGlyphOutline" => Self::glyph_outline,
             "NtGdiGetCharWidthW" => Self::char_widths,
+            "NtGdiGetCharWidthInfo" => Self::char_width_info,
             "NtGdiGetTextCharsetInfo" => Self::text_charset_info,
             "NtGdiGetFontData" => Self::font_data,
             "NtGdiAddFontMemResourceEx" => Self::add_font_memory,
@@ -7819,6 +7820,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 w.style = new;
             }
+            w.ex_style = base_nt::window::edged(w.style, w.ex_style);
             (new, w.look() != look && !w.look().is_plain(), was, w.canvas())
         })?;
         // 顶层窗口的画面盖住哪一块照样式算（边框、标题栏归 Mac 画的不在里头）：样式换了，画好的留在屏幕上原来的地方，不跟着错位

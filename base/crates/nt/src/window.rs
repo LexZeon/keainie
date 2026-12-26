@@ -103,27 +103,25 @@ pub fn default_place(
 /// tools/nt-answers/chromium/deskparent.c 的 style_*）：
 /// - 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
 ///   算弹出窗口，C4000000）；
-/// - WS_CHILD、WS_POPUP 都没给的是重叠窗口（文档「Window Styles」：WS_OVERLAPPED 就是 0，有标题栏和边框），加 WS_CAPTION；
-/// - 扩展样式见 [`edged`]，标题栏是补上的也算。
+/// - WS_CHILD、WS_POPUP 都没给的是重叠窗口（文档「Window Styles」：WS_OVERLAPPED 就是 0，有标题栏和边框），加 WS_CAPTION，
+///   总有 WS_EX_WINDOWEDGE（带着 WS_EX_STATICEDGE 的也有，考题 edit/edges.c 的 make_0_*）；
+/// - 别的扩展样式见 [`edged`]。
 pub fn created_styles(style: u32, ex_style: u32) -> (u32, u32) {
-    let style = match style & (WS_CHILD | WS_POPUP) {
-        WS_CHILD => style,
-        0 => style | WS_CLIPSIBLINGS | WS_CAPTION,
-        _ => style | WS_CLIPSIBLINGS,
-    };
-    (style, edged(style, ex_style))
+    match style & (WS_CHILD | WS_POPUP) {
+        WS_CHILD => (style, edged(style, ex_style)),
+        0 => (style | WS_CLIPSIBLINGS | WS_CAPTION, ex_style | WS_EX_WINDOWEDGE),
+        _ => (style | WS_CLIPSIBLINGS, edged(style, ex_style)),
+    }
 }
 
-/// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
-/// 没边框的弹出窗口、子窗口照给的）。CREATESTRUCT 里的扩展样式也补这一位（`Window/cbt_create_top`），但只看程序给的样式：
-/// 样式给 0 的，CREATESTRUCT 里是 0，窗口上是 100（deskparent.c 的 style_0）
+/// WS_EX_WINDOWEDGE 不听程序的，照样式定（真 Windows 的考题 edit/edges.c，建窗口的 180 种、SetWindowLong 换样式的 792 种一种不差）：
+/// WS_EX_DLGMODALFRAME 的有；带对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME）的，没有 WS_EX_STATICEDGE 才有；别的没有。
+/// CREATESTRUCT 里的扩展样式也这样，但只看程序给的样式：样式给 0 的，CREATESTRUCT 里是 0，窗口上是 100（deskparent.c 的
+/// style_0）。换了样式、扩展样式以后窗口存的也重新定，两条消息（WM_STYLECHANGING、WM_STYLECHANGED）里说的还是程序给的
 pub fn edged(style: u32, ex_style: u32) -> u32 {
-    let framed = style & (WS_DLGFRAME | WS_THICKFRAME) != 0 || ex_style & WS_EX_DLGMODALFRAME != 0;
-    if framed {
-        ex_style | WS_EX_WINDOWEDGE
-    } else {
-        ex_style
-    }
+    let raised = ex_style & WS_EX_DLGMODALFRAME != 0
+        || (ex_style & WS_EX_STATICEDGE == 0 && style & (WS_DLGFRAME | WS_THICKFRAME) != 0);
+    ex_style & !WS_EX_WINDOWEDGE | if raised { WS_EX_WINDOWEDGE } else { 0 }
 }
 
 /// SetWindowLong 改样式、扩展样式时真的存下的（ADR 0280）：`current` 是现在的，`new` 是窗口过程在 WM_STYLECHANGING 里认可的。
@@ -1348,30 +1346,29 @@ fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
 }
 
 /// 同 [`frame`]，新老程序由 `new` 给（ADR 0285，真 Windows 的 Window/spi_subsystem、spi_subsystem6）：
-/// - 能拖大小的边框是 SM_CXFRAME 加 SM_CXPADDEDBORDER（新老都是 8），没有 WS_BORDER 的少一个 SM_CXBORDER（7）；
-/// - 新程序里带标题栏的窗口不能拖大小也是这么宽（老程序是对话框的 3）；不带标题栏的新老一样
+/// - 从外往里一层一层加（真 Windows 的考题 edit/edges.c，和窗口、AdjustWindowRectEx 都对过）：凸起的两圈（WS_DLGFRAME、
+///   WS_THICKFRAME、WS_EX_DLGMODALFRAME 任一个），要是浅的一圈（[`static_edge`]）就只有那一圈；能拖大小的再加 SM_CXFRAME 加
+///   SM_CXPADDEDBORDER 少 SM_CXDLGFRAME（5）；有 WS_BORDER、WS_DLGFRAME、WS_EX_DLGMODALFRAME 的里面还有一圈；
+/// - 新程序里带标题栏的窗口不能拖大小也当能拖的算（8，老程序是 3）；不带标题栏的新老一样
 ///
 /// `dpi` 不是 96 的，每个数都换成那个 DPI 的（文档「AdjustWindowRectExForDpi」，真 Windows 的 `Window/bits_adjust_*`）
 fn frame_for(style: u32, ex_style: u32, new: bool, dpi: u32) -> (i32, i32, i32) {
     let metric = |index| metric_for_dpi(index, &Screen::FALLBACK, dpi);
-    let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
-    let (mut x, mut y) = if static_edge(style, ex_style) {
-        // 浅的一圈，里面没有凸起的两圈：能拖大小的少那两圈，对话框边框的只剩一圈（`Window/frame_static_*`）
-        let inside = |frame, border, raised| match style {
-            s if s & WS_THICKFRAME != 0 => sizing(frame, border) - raised,
-            s if s & (WS_BORDER | WS_DLGFRAME) != 0 => metric(border),
-            _ => 0,
+    let modal = ex_style & WS_EX_DLGMODALFRAME != 0;
+    let wide = style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION);
+    let raised = modal || style & (WS_DLGFRAME | WS_THICKFRAME) != 0;
+    let lined = modal || style & (WS_BORDER | WS_DLGFRAME) != 0;
+    // SM_CXBORDER、SM_CXDLGFRAME、SM_CXFRAME（高的号各大一），凸起的两圈是 SM_CXDLGFRAME 少一条边框
+    let across = |border, dialog, sizing| {
+        let line = metric(border);
+        let outer = match () {
+            () if static_edge(ex_style) => line,
+            () if raised => metric(dialog) - line,
+            () => 0,
         };
-        (metric(5) + inside(32, 5, metric(45)), metric(6) + inside(33, 6, metric(46)))
-    } else if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
-        (sizing(32, 5), sizing(33, 6))
-    } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
-        (metric(7), metric(8))
-    } else if style & WS_BORDER != 0 {
-        (metric(5), metric(6))
-    } else {
-        (0, 0)
+        outer + if wide { metric(sizing) + metric(92) - metric(dialog) } else { 0 } + if lined { line } else { 0 }
     };
+    let (mut x, mut y) = (across(5, 7, 32), across(6, 8, 33));
     if ex_style & WS_EX_CLIENTEDGE != 0 {
         x += metric(45);
         y += metric(46);
@@ -1390,10 +1387,10 @@ pub fn border(style: u32, ex_style: u32) -> (i32, i32) {
     (x, y)
 }
 
-/// 浅的一圈（WS_EX_STATICEDGE）算不算：没有标题栏、不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算
-/// （真 Windows 的 `Window/frame_static_modal`；带标题栏的没问过，照不算）
-pub fn static_edge(style: u32, ex_style: u32) -> bool {
-    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME) == WS_EX_STATICEDGE && style & WS_CAPTION != WS_CAPTION
+/// 浅的一圈（WS_EX_STATICEDGE）算不算：不是对话框的凸边（WS_EX_DLGMODALFRAME）时才算（真 Windows 的 `Window/frame_static_modal`）；
+/// 重叠窗口刚建好还带着 WS_EX_WINDOWEDGE（[`created_styles`]），那时不算（考题 edit/edges.c 的 make_0_*_20000）
+pub fn static_edge(ex_style: u32) -> bool {
+    ex_style & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE) == WS_EX_STATICEDGE
 }
 
 /// 边框是不是窗口自己画（子窗口的，没标题栏也不能拖大小的弹出窗口的）；别的顶层窗口 Mac 那一半画
@@ -1532,7 +1529,8 @@ pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect, dpi: u32
 }
 
 fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: bool, dpi: u32) -> Rect {
-    let (x, y, caption) = frame_for(style, ex_style, new, dpi);
+    // 问的是样式，不是哪个窗口：WS_EX_WINDOWEDGE 不管（考题 edit/edges.c 的 make_*_20100）
+    let (x, y, caption) = frame_for(style, ex_style & !WS_EX_WINDOWEDGE, new, dpi);
     let bar = if menu { metric_for_dpi(15, &Screen::FALLBACK, dpi) } else { 0 };
     Rect {
         left: client.left - x,

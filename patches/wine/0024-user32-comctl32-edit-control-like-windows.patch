@@ -1,0 +1,4115 @@
+From: Keainie contributors
+Subject: [PATCH] user32, comctl32: Wrap, change and scroll text in the edit control as Windows does.
+
+There are two copies of the edit control, the one in user32 and the one of version
+6 of the common controls, which every program with a manifest for visual styles
+gets. Both are changed the same way; where the answers of Windows Server 2025
+differ between the two, so does the code. What it does now, and what was wrong:
+
+Wrapping. To find where a line ends, the rest of the paragraph was measured, for
+each line again: a paragraph of 50000 characters took 11 seconds, on Windows 27
+milliseconds. Measure no more than what may fit. Where the line is broken comes
+from Uniscribe, except that a line which is exactly full may also be broken behind
+a blank and next to a Chinese or Japanese character. One blank hangs over the edge.
+Accents and surrogate pairs are not taken apart. A program's own word break
+procedure (EM_SETWORDBREAKPROC) gets the whole text and positions in it, in the
+character set the control was created with, and is asked what Windows asks it.
+A line feed by itself does not end a line, unless it is the very last character.
+
+The rectangle for the text. EM_SETRECT was ignored when a long line did not fit
+and had the margins taken off again. The default margins (EC_USEFONTINFO, and
+after WM_SETFONT) are what the characters of the font stick out by, at most half
+an average character, not always that half: text in dialogs moves by a pixel or
+two to where it is on Windows.
+
+Changes. Text that did not fit into a control that does not scroll was put in, then
+taken out again from the wrong place: characters next to it were lost, and some
+changes crashed. Find out first how much fits.
+The notifications come in the order they do on Windows, the text is what it is then
+when the parent looks at it in one of them, and EM_UNDO takes back all of it.
+
+Scrolling. EM_SETSEL does not scroll a multiline control: selecting all of a log no
+longer jumps to its end. The control scrolls until the caret is a quarter of the
+width from the edge, a single line control by pixels, the others by whole average
+characters. Those without ES_AUTOHSCROLL stay where they are.
+
+The border. WS_BORDER is only taken off the style when the control draws the border
+itself; with a caption or a raised or sunken edge the window has it.
+
+tools/nt-answers/edit: all but the ones for combo boxes, list boxes and Uniscribe.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+
+--- a/dlls/user32/edit.c
++++ b/dlls/user32/edit.c
+@@ -40,14 +40,13 @@
+ #define BUFLIMIT_INITIAL    30000   /* initial buffer size */
+ #define GROWLENGTH		32	/* buffers granularity in bytes: must be power of 2 */
+ #define ROUND_TO_GROW(size)	(((size) + (GROWLENGTH - 1)) & ~(GROWLENGTH - 1))
+-#define HSCROLL_FRACTION	3	/* scroll window by 1/3 width */
++#define HSCROLL_FRACTION	4	/* the caret stops 1/4 of the width from the edge */
+ 
+ /*
+  *	extra flags for EDITSTATE.flags field
+  */
+ #define EF_MODIFIED		0x0001	/* text has been modified */
+ #define EF_FOCUSED		0x0002	/* we have input focus */
+-#define EF_UPDATE		0x0004	/* notify parent of changed state */
+ #define EF_VSCROLL_TRACK	0x0008	/* don't SetScrollPos() since we are tracking the thumb */
+ #define EF_HSCROLL_TRACK	0x0010	/* don't SetScrollPos() since we are tracking the thumb */
+ #define EF_AFTER_WRAP		0x0080	/* the caret is displayed after the last character of a
+@@ -82,8 +81,7 @@
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+ 	UINT buffer_limit;		/* the maximum size to which the buffer may grow in characters */
+ 	HFONT font;			/* NULL means standard system font */
+-	INT x_offset;			/* scroll offset	for multi lines this is in pixels
+-								for single lines it's in characters */
++	INT x_offset;			/* scroll offset in pixels */
+ 	INT line_height;		/* height of a screen line in pixels */
+ 	INT char_width;			/* average character width in pixels */
+ 	DWORD style;			/* sane version of wnd->dwStyle */
+@@ -92,6 +90,8 @@
+ 	UINT undo_position;		/* character index of the insertion and deletion */
+ 	LPWSTR undo_text;		/* deleted text */
+ 	UINT undo_buffer_size;		/* size of the deleted text buffer */
++	UINT changes;			/* counts the changes of the text */
++	UINT undo_caret;		/* where EM_UNDO of an insertion leaves the caret of a single line control */
+ 	INT selection_start;		/* == selection_end if no selection */
+ 	INT selection_end;		/* == current caret position */
+ 	WCHAR password_char;		/* == 0 if no password char, and for multi line controls */
+@@ -168,6 +168,7 @@
+ static inline void EDIT_EM_EmptyUndoBuffer(EDITSTATE *es)
+ {
+ 	es->undo_insert_count = 0;
++	es->undo_caret = 0;
+ 	*es->undo_text = '\0';
+ }
+ 
+@@ -321,15 +322,20 @@
+ 	    else
+ 	    {
+ 		EDITWORDBREAKPROCA wbpA = (EDITWORDBREAKPROCA)es->word_break_proc;
+-		INT countA;
++		INT countA, indexA;
+ 		CHAR *textA;
+ 
++		/* The program counts in bytes */
+ 		countA = WideCharToMultiByte(CP_ACP, 0, es->text + start, count, NULL, 0, NULL, NULL);
+-		textA = HeapAlloc(GetProcessHeap(), 0, countA);
++		indexA = WideCharToMultiByte(CP_ACP, 0, es->text + start, index, NULL, 0, NULL, NULL);
++		textA = HeapAlloc(GetProcessHeap(), 0, countA + 1);
+ 		WideCharToMultiByte(CP_ACP, 0, es->text + start, count, textA, countA, NULL, NULL);
++		textA[countA] = 0;
+ 		TRACE_(relay)("\1Call wordbreakA %p(str=%s,idx=%d,cnt=%d,act=%d)\n",
+-			es->word_break_proc, debugstr_an(textA, countA), index, countA, action);
+-		ret = wbpA(textA, index, countA, action);
++			es->word_break_proc, debugstr_an(textA, countA), indexA, countA, action);
++		ret = wbpA(textA, indexA, countA, action);
++		if (action != WB_ISDELIMITER && ret > 0)
++			ret = (ret < countA ? MultiByteToWideChar(CP_ACP, 0, textA, ret, NULL, 0) : count + ret - countA);
+ 		HeapFree(GetProcessHeap(), 0, textA);
+ 		TRACE_(relay)("\1Ret wordbreakA %p retval=%d\n", es->word_break_proc, ret );
+ 	    }
+@@ -395,7 +401,7 @@
+ 		else
+ 			hr = ScriptStringAnalyse(udc, &es->text[index], line_def->net_length,
+                                                   (1.5*line_def->net_length+16), -1,
+-                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1,
++                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB|SSA_BREAK, -1,
+                                                   NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
+ 
+ 		if (FAILED(hr))
+@@ -433,7 +439,7 @@
+ 			if (es->style & ES_PASSWORD)
+ 				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+ 			else
+-				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
++				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+ 
+ 			if (es->font)
+ 				SelectObject(udc, old_font);
+@@ -455,12 +461,130 @@
+ 	}
+ }
+ 
++/* How far from the left edge of a multiline control a line starts. One that is wider than the control, because of
++ * the blank that hangs over the edge, starts at the edge. */
++static inline INT EDIT_LineIndent(const EDITSTATE *es, const LINEDEF *line)
++{
++	INT rest = es->format_rect.right - es->format_rect.left - line->width;
++
++	if (rest <= 0) return 0;
++	return es->style & ES_RIGHT ? rest : es->style & ES_CENTER ? rest / 2 : 0;
++}
++
++/* Is the end of the line where the next one starts, with nothing between them? */
++static inline BOOL EDIT_RunsOn(const LINEDEF *line)
++{
++	return line->ending != END_0 && line->length == line->net_length;
++}
++
+ static inline INT get_vertical_line_count(EDITSTATE *es)
+ {
+ 	INT vlc = es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
+ 	return max(1,vlc);
++}
++
++/* a blank that does not fit stays on the line, outside */
++static inline BOOL EDIT_IsBlank(WCHAR c)
++{
++    return c == ' ' || c == '\t';
++}
++
++/* Kana, ideographs and Hangul syllables: beside one of them a line that is full may always end. */
++static inline BOOL EDIT_BreaksAnywhere(WCHAR c)
++{
++    return (c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7a3);
+ }
+ 
++/* The line that starts at start has all characters to the end of its paragraph, of which the first fit (fewer than
++ * all) fit on it. attr says where text may be broken, NULL if that is not known. Returns how many go on the line. From
++ * what Windows Server 2025 answers (keainie tools/nt-answers/edit: wrap.c, break.c, ends.c, lines.c). */
++static INT EDIT_WrapAt(EDITSTATE *es, INT start, INT all, INT fit, const SCRIPT_LOGATTR *attr)
++{
++    const WCHAR *text = es->text + start;
++    INT at = fit;
++
++    if (es->word_break_proc)
++    {
++        /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
++         * the character before it one, and if neither is, where does the word start. */
++        INT count = get_text_length(es), word;
++
++        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
++            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
++        {
++            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
++            if (word > start) at = min(word - start, all);
++        }
++    }
++    else if (es->style & ES_PASSWORD) ; /* there are no words in what is shown */
++    else if (fit > 1 && text[fit - 1] == '\r' && !EDIT_IsBlank(text[fit])) at = fit - 1;
++    else if (!EDIT_IsBlank(text[fit]) && !EDIT_IsBlank(text[fit - 1]) && !EDIT_BreaksAnywhere(text[fit]) &&
++             !EDIT_BreaksAnywhere(text[fit - 1]))
++    {
++        for (at = fit - 1; at > 0; at--)
++            if (EDIT_IsBlank(text[at - 1]) || (attr && attr[at].fSoftBreak)) break;
++        if (!at) at = fit;
++    }
++
++    /* one blank may hang over the edge */
++    if (at < all && EDIT_IsBlank(text[at])) at++;
++    /* and what is taken for a line break */
++    if (at < all && text[at] == '\n') at++;
++    else if (at < all && text[at] == '\r') at = min(at + 2, all);
++    return at;
++}
++
++/* Puts as much on a line as goes on it of the line->net_length characters that are left of its paragraph: sets
++ * net_length and width and returns FALSE when that is not all of them. Measures only as many characters as it takes
++ * to tell: with the rest of the paragraph measured for each of its lines, one of some ten thousand characters takes
++ * seconds. */
++static BOOL EDIT_FitLine(EDITSTATE *es, HDC dc, LINEDEF *line, INT fw)
++{
++    INT all = line->net_length, part = min(all, 2 * (max(fw, 0) / max(es->char_width, 1)) + 16);
++    INT fit = 0, width = 0, i, *dx;
++    const WCHAR *text = es->text + line->index;
++    const SCRIPT_LOGATTR *attr = NULL;
++
++    for (;;)
++    {
++        line->net_length = part;
++        EDIT_InvalidateUniscribeData_linedef(line);
++        EDIT_UpdateUniscribeData_linedef(es, dc, line);
++        line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * part;
++        if (line->width > fw || part == all) break;
++        part = part < all / 2 ? part * 2 : all;
++    }
++    /* a line is full with the last of its width, what takes none stays outside: a carriage return or a line feed */
++    if (line->width < fw || (line->width == fw && !(line->ending == END_RICH && text[all - 1] == '\n'))) return TRUE;
++
++    if (line->ssa && (dx = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, part * sizeof(*dx))))
++    {
++        ScriptStringGetLogicalWidths(line->ssa, dx);
++        while (fit < part - 1 && width < fw && width + dx[fit] <= fw) width += dx[fit++];
++        /* a character is not taken apart unless not even one goes on the line */
++        attr = ScriptString_pLogAttr(line->ssa);
++        while (attr && fit && fit < part - 1 && !dx[fit] && !attr[fit].fCharStop) fit++;
++        for (i = fit; i > 0; i--)
++            if (attr ? attr[i].fCharStop && !(IS_LOW_SURROGATE(text[i]) && IS_HIGH_SURROGATE(text[i - 1])) : TRUE) break;
++        if (i) fit = i;
++        HeapFree(GetProcessHeap(), 0, dx);
++    }
++    else if (es->char_width > 0 && fw > 0)
++    {
++        fit = min(part - 1, fw / es->char_width);
++    }
++
++    /* one character goes on a line however narrow */
++    line->net_length = fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    if (fit != part)
++    {
++        EDIT_InvalidateUniscribeData_linedef(line);
++        EDIT_UpdateUniscribeData_linedef(es, dc, line);
++        line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * fit;
++    }
++    return fit == all;
++}
++
+ /*********************************************************************
+  *
+  *	EDIT_BuildLineDefs_ML
+@@ -472,21 +596,22 @@
+  */
+ static void EDIT_BuildLineDefs_ML(EDITSTATE *es, INT istart, INT iend, INT delta, HRGN hrgn)
+ {
+-	LPWSTR current_position, cp;
++	LPWSTR current_position, cp, paragraph_end = NULL;
+ 	INT fw;
+ 	LINEDEF *current_line;
+-	LINEDEF *previous_line;
++	LINEDEF *previous_line, *before_previous;
+ 	LINEDEF *start_line;
+ 	INT line_index = 0, nstart_line, nstart_index;
+ 	INT line_count = es->line_count;
+ 	INT orig_net_length;
+ 	RECT rc;
+ 	INT vlc;
++	HDC dc;
+ 
+ 	if (istart == iend && delta == 0)
+ 		return;
+ 
+-	previous_line = NULL;
++	previous_line = before_previous = NULL;
+ 	current_line = es->first_line_def;
+ 
+ 	/* Find starting line. istart must lie inside an existing line or
+@@ -496,6 +621,7 @@
+ 				current_line->ending == END_0)
+ 			break;
+ 
++		before_previous = previous_line;
+ 		previous_line = current_line;
+ 		current_line = current_line->next;
+ 		line_index++;
+@@ -511,18 +637,27 @@
+ 	nstart_line = line_index;
+ 	nstart_index = current_line->index;
+ 
+-	/* We must start to reformat from the previous line since the modifications
+-	 * may have caused the line to wrap upwards. */
+-	if (!(es->style & ES_AUTOHSCROLL) && line_index > 0)
++	/* What goes on a line depends on the start of the next one, so the line before the
++	 * modifications may take more or less now. That next line may be a single character long,
++	 * and then the line before it looks at the modifications as well. How a line ends depends
++	 * on what follows the line feed. */
++	if (line_index > 0)
+ 	{
+ 		line_index--;
+ 		current_line = previous_line;
++		if ((previous_line->ending == END_WRAP || previous_line->ending == END_RICH) &&
++		    before_previous && before_previous->ending == END_WRAP)
++		{
++			line_index--;
++			current_line = before_previous;
++		}
+ 	}
+ 	start_line = current_line;
+ 
+ 	fw = es->format_rect.right - es->format_rect.left;
+ 	current_position = es->text + current_line->index;
+ 	vlc = get_vertical_line_count(es);
++	dc = NtUserGetDC(es->hwndSelf);
+ 	do {
+ 		if (current_line != start_line)
+ 		{
+@@ -556,167 +691,66 @@
+ 		current_line->index = current_position - es->text;
+ 		orig_net_length = current_line->net_length;
+ 
+-		/* Find end of line */
+-		cp = current_position;
++		/* Find end of line; the lines of one paragraph share it */
++		cp = paragraph_end && paragraph_end >= current_position ? paragraph_end : current_position;
+ 		while (*cp) {
+-                    if (*cp == '\n') break;
++                    /* a line feed alone ends a line only when nothing follows it */
++                    if (*cp == '\n' && !*(cp + 1)) break;
+                     if ((*cp == '\r') && (*(cp + 1) == '\n'))
+                         break;
+                     cp++;
+ 		}
++		paragraph_end = cp;
+ 
+ 		/* Mark type of line termination */
+ 		if (!(*cp)) {
+ 			current_line->ending = END_0;
+-			current_line->net_length = lstrlenW(current_position);
+-		} else if ((cp > current_position) && (*(cp - 1) == '\r')) {
++			current_line->net_length = cp - current_position;
++		} else if ((*cp == '\r') && (cp > current_position) && (*(cp - 1) == '\r')) {
+ 			current_line->ending = END_SOFT;
+ 			current_line->net_length = cp - current_position - 1;
+                 } else if (*cp == '\n') {
+ 			current_line->ending = END_RICH;
+-			current_line->net_length = cp - current_position;
++			current_line->net_length = cp + 1 - current_position;
++                } else if (*(cp + 2) == '\n') {
++			/* one line feed more, and all three are on the line */
++			current_line->ending = END_RICH;
++			current_line->net_length = cp + 3 - current_position;
+ 		} else {
+ 			current_line->ending = END_HARD;
+ 			current_line->net_length = cp - current_position;
+ 		}
+ 
+-		if (current_line->net_length)
++		if (!current_line->net_length)
+ 		{
+-			const SIZE *sz;
+ 			EDIT_InvalidateUniscribeData_linedef(current_line);
+-			EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
++			current_line->width = 0;
++		}
++		else if (es->style & ES_AUTOHSCROLL)
++		{
++			/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
++			EDIT_InvalidateUniscribeData_linedef(current_line);
++			EDIT_UpdateUniscribeData_linedef(es, dc, current_line);
+ 			if (current_line->ssa)
+-			{
+-				sz = ScriptString_pSize(current_line->ssa);
+-				/* Calculate line width */
+-				current_line->width = sz->cx;
+-			}
++				current_line->width = ScriptString_pSize(current_line->ssa)->cx;
+ 			else current_line->width = es->char_width * current_line->net_length;
+ 		}
+-		else current_line->width = 0;
+-
+-		/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
+-
+-/* Line breaks just look back from the end and find the next break and try that. */
+-
+-		if (!(es->style & ES_AUTOHSCROLL)) {
+-		   if (current_line->width > fw && fw > es->char_width) {
+-
+-			INT prev, next;
+-			int w;
+-			const SIZE *sz;
+-			float d;
+-
+-			prev = current_line->net_length - 1;
+-			w = current_line->net_length;
+-			d = (float)current_line->width/(float)fw;
+-			if (d > 1.2f) d -= 0.2f;
+-			next = prev/d;
+-			if (next >= prev) next = prev-1;
+-			do {
+-				prev = EDIT_CallWordBreakProc(es, current_position - es->text,
+-						next, current_line->net_length, WB_LEFT);
+-				current_line->net_length = prev;
+-				EDIT_InvalidateUniscribeData_linedef(current_line);
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-				if (current_line->ssa)
+-					sz = ScriptString_pSize(current_line->ssa);
+-				else sz = 0;
+-				if (sz)
+-					current_line->width = sz->cx;
+-				else
+-					prev = 0;
+-				next = prev - 1;
+-			} while (prev && current_line->width > fw);
+-			current_line->net_length = w;
+-
+-			if (prev == 0) { /* Didn't find a line break so force a break */
+-				INT *piDx;
+-				const INT *count;
+-
+-				EDIT_InvalidateUniscribeData_linedef(current_line);
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-
+-				if (current_line->ssa)
+-				{
+-					count = ScriptString_pcOutChars(current_line->ssa);
+-					piDx = HeapAlloc(GetProcessHeap(),0,sizeof(INT) * (*count));
+-					ScriptStringGetLogicalWidths(current_line->ssa,piDx);
+-
+-					prev = current_line->net_length-1;
+-					do {
+-						current_line->width -= piDx[prev];
+-						prev--;
+-					} while ( prev > 0 && current_line->width > fw);
+-					if (prev<=0)
+-						prev = 1;
+-					HeapFree(GetProcessHeap(),0,piDx);
+-				}
+-				else
+-					prev = (fw / es->char_width);
+-			}
+-
+-			/* If the first line we are calculating, wrapped before istart, we must
+-			 * adjust istart in order for this to be reflected in the update region. */
+-			if (current_line->index == nstart_index && istart > current_line->index + prev)
+-				istart = current_line->index + prev;
+-			/* else if we are updating the previous line before the first line we
+-			 * are re-calculating and it expanded */
+-			else if (current_line == start_line &&
+-					current_line->index != nstart_index && orig_net_length < prev)
+-			{
+-			  /* Line expanded due to an upwards line wrap so we must partially include
+-			   * previous line in update region */
+-				nstart_line = line_index;
+-				nstart_index = current_line->index;
+-				istart = current_line->index + orig_net_length;
+-			}
+-
+-			current_line->net_length = prev;
++		else if (!EDIT_FitLine(es, dc, current_line, fw))
++		{
+ 			current_line->ending = END_WRAP;
++		}
++		current_line->length = current_line->net_length;
+ 
+-			if (current_line->net_length > 0)
+-			{
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-				if (current_line->ssa)
+-				{
+-					sz = ScriptString_pSize(current_line->ssa);
+-					current_line->width = sz->cx;
+-				}
+-				else
+-					current_line->width = 0;
+-			}
+-			else current_line->width = 0;
+-		    }
+-		    else if (current_line == start_line &&
+-                             current_line->index != nstart_index &&
+-                             orig_net_length < current_line->net_length) {
+-			/* The previous line expanded but it's still not as wide as the client rect */
+-			/* The expansion is due to an upwards line wrap so we must partially include
+-			   it in the update region */
++		/* A line before the modifications changed as well: it must be painted again */
++		if (current_line->index < nstart_index && current_line->net_length != orig_net_length)
++		{
+ 			nstart_line = line_index;
+ 			nstart_index = current_line->index;
+-			istart = current_line->index + orig_net_length;
+-		    }
+ 		}
+ 
+-
+ 		/* Adjust length to include line termination */
+-		switch (current_line->ending) {
+-		case END_SOFT:
+-			current_line->length = current_line->net_length + 3;
+-			break;
+-                case END_RICH:
+-			current_line->length = current_line->net_length + 1;
+-			break;
+-		case END_HARD:
+-			current_line->length = current_line->net_length + 2;
+-			break;
+-		case END_WRAP:
+-		case END_0:
+-			current_line->length = current_line->net_length;
+-			break;
+-		}
++		if (current_line->ending == END_SOFT) current_line->length += 3;
++		else if (current_line->ending == END_HARD) current_line->length += 2;
+ 		es->text_width = max(es->text_width, current_line->width);
+ 		current_position += current_line->length;
+ 		previous_line = current_line;
+@@ -728,6 +762,7 @@
+ 		current_line = current_line->next;
+ 		line_index++;
+ 	} while (previous_line->ending != END_0);
++	NtUserReleaseDC( es->hwndSelf, dc );
+ 
+ 	/* Finish adjusting line indexes by delta or remove hanging lines */
+ 	if (previous_line->ending == END_0)
+@@ -809,6 +844,8 @@
+ 	}
+ 	else
+ 		es->text_width = 0;
++	/* no empty room is left behind the text */
++	es->x_offset = max(0, min(es->x_offset, es->text_width - (es->format_rect.right - es->format_rect.left)));
+ }
+ 
+ /*********************************************************************
+@@ -838,13 +875,10 @@
+ 		}
+ 
+ 		x += es->x_offset - es->format_rect.left;
+-		if (es->style & ES_RIGHT)
+-			x -= (es->format_rect.right - es->format_rect.left) - line_def->width;
+-		else if (es->style & ES_CENTER)
+-			x -= ((es->format_rect.right - es->format_rect.left) - line_def->width) / 2;
++		x -= EDIT_LineIndent(es, line_def);
+ 		if (x >= line_def->width) {
+ 			if (after_wrap)
+-				*after_wrap = (line_def->ending == END_WRAP);
++				*after_wrap = EDIT_RunsOn(line_def);
+ 			return line_index + line_def->net_length;
+ 		}
+ 		if (x <= 0 || !line_def->ssa) {
+@@ -857,17 +891,15 @@
+ 		if (trailing) index++;
+ 		index += line_index;
+ 		if (after_wrap)
+-			*after_wrap = ((index == line_index + line_def->net_length) &&
+-							(line_def->ending == END_WRAP));
++			*after_wrap = index == line_index + line_def->net_length && EDIT_RunsOn(line_def);
+ 	} else {
+-		INT xoff = 0;
+-		INT trailing;
++		INT trailing, width = 0;
+ 		if (after_wrap)
+ 			*after_wrap = FALSE;
+-		x -= es->format_rect.left;
+-		if (!x)
+-			return es->x_offset;
+-
++		EDIT_UpdateUniscribeData(es, NULL, 0);
++		if (es->ssa)
++			width = ScriptString_pSize(es->ssa)->cx;
++		x += es->x_offset - es->format_rect.left;
+ 		if (!es->x_offset)
+ 		{
+ 			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
+@@ -876,54 +908,14 @@
+ 			else if (es->style & ES_CENTER)
+ 				x -= indent / 2;
+ 		}
+-
+-		EDIT_UpdateUniscribeData(es, NULL, 0);
+-		if (es->x_offset)
+-		{
+-			if (es->ssa)
+-			{
+-				if (es->x_offset>= get_text_length(es))
+-				{
+-					const SIZE *size;
+-					size = ScriptString_pSize(es->ssa);
+-					xoff = size->cx;
+-				}
+-				ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
+-			}
+-			else
+-				xoff = 0;
+-		}
+-		if (x < 0)
+-		{
+-			if (x + xoff > 0 || !es->ssa)
+-			{
+-				ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-				if (trailing) index++;
+-			}
+-			else
+-				index = 0;
+-		}
++		if (x <= 0 || !es->ssa)
++			index = 0;
++		else if (x > width)
++			index = get_text_length(es);
+ 		else
+ 		{
+-			if (x)
+-			{
+-				const SIZE *size = NULL;
+-				if (es->ssa)
+-					size = ScriptString_pSize(es->ssa);
+-				if (!size)
+-					index = 0;
+-				else if (x > size->cx)
+-					index = get_text_length(es);
+-				else if (es->ssa)
+-				{
+-					ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-					if (trailing) index++;
+-				}
+-				else
+-					index = 0;
+-			}
+-			else
+-				index = es->x_offset;
++			ScriptStringXtoCP(es->ssa, x, &index, &trailing);
++			if (trailing) index++;
+ 		}
+ 	}
+ 	return index;
+@@ -1047,6 +1039,25 @@
+ 
+ /*********************************************************************
+  *
++ *	EDIT_LineX
++ *
++ *	Where a character starts in a single line control that is not scrolled.
++ *
++ */
++static INT EDIT_LineX(EDITSTATE *es, INT index)
++{
++	INT x = 0;
++
++	EDIT_UpdateUniscribeData(es, NULL, 0);
++	if (!es->ssa || index <= 0) return 0;
++	if (index >= get_text_length(es)) return ScriptString_pSize(es->ssa)->cx;
++	ScriptStringCPtoX(es->ssa, index, FALSE, &x);
++	return x;
++}
++
++
++/*********************************************************************
++ *
+  *	EM_POSFROMCHAR
+  *
+  */
+@@ -1058,7 +1069,6 @@
+ 	INT x = 0;
+ 	INT y = 0;
+ 	INT w;
+-	INT lw;
+ 	LINEDEF *line_def;
+ 
+ 	index = min(index, len);
+@@ -1075,7 +1085,7 @@
+ 				line_def = line_def->next;
+ 				l2--;
+ 			}
+-			if (line_def->ending == END_WRAP) {
++			if (EDIT_RunsOn(line_def)) {
+ 				l--;
+ 				y -= es->line_height;
+ 				li = EDIT_EM_LineIndex(es, l);
+@@ -1086,75 +1096,18 @@
+ 		while (line_def->index != li)
+ 			line_def = line_def->next;
+ 
+-		lw = line_def->width;
+-		w = es->format_rect.right - es->format_rect.left;
+ 		if (line_def->ssa)
+-			ScriptStringCPtoX(line_def->ssa, (index - 1) - li, TRUE, &x);
+-		x -= es->x_offset;
+-
+-		if (es->style & ES_RIGHT)
+-			x = w - (lw - x);
+-		else if (es->style & ES_CENTER)
+-			x += (w - lw) / 2;
++			ScriptStringCPtoX(line_def->ssa, min(index - li, line_def->net_length) - 1, TRUE, &x);
++		x += EDIT_LineIndent(es, line_def) - es->x_offset;
+ 	} else {
+-		INT xoff = 0;
+-		INT xi = 0;
+-		EDIT_UpdateUniscribeData(es, NULL, 0);
+-		if (es->x_offset)
++		x = EDIT_LineX(es, index) - es->x_offset;
++		w = es->format_rect.right - es->format_rect.left;
++		if (!es->x_offset && w > es->text_width)
+ 		{
+-			if (es->ssa)
+-			{
+-				if (es->x_offset >= get_text_length(es))
+-				{
+-					int leftover = es->x_offset - get_text_length(es);
+-					if (es->ssa)
+-					{
+-						const SIZE *size;
+-						size = ScriptString_pSize(es->ssa);
+-						xoff = size->cx;
+-					}
+-					else
+-						xoff = 0;
+-					xoff += es->char_width * leftover;
+-				}
+-				else
+-					ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
+-			}
+-			else
+-				xoff = 0;
+-		}
+-		if (index)
+-		{
+-			if (index >= get_text_length(es))
+-			{
+-				if (es->ssa)
+-				{
+-					const SIZE *size;
+-					size = ScriptString_pSize(es->ssa);
+-					xi = size->cx;
+-				}
+-				else
+-					xi = 0;
+-			}
+-			else if (es->ssa)
+-				ScriptStringCPtoX(es->ssa, index, FALSE, &xi);
+-			else
+-				xi = 0;
+-		}
+-		x = xi - xoff;
+-
+-		if (index >= es->x_offset) {
+-			if (!es->x_offset && (es->style & (ES_RIGHT | ES_CENTER)))
+-			{
+-				w = es->format_rect.right - es->format_rect.left;
+-				if (w > es->text_width)
+-				{
+-					if (es->style & ES_RIGHT)
+-						x += w - es->text_width;
+-					else if (es->style & ES_CENTER)
+-						x += (w - es->text_width) / 2;
+-				}
+-			}
++			if (es->style & ES_RIGHT)
++				x += w - es->text_width;
++			else if (es->style & ES_CENTER)
++				x += (w - es->text_width) / 2;
+ 		}
+ 		y = 0;
+ 	}
+@@ -1402,21 +1355,6 @@
+ 		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
+ 		return FALSE;
+ 	}
+-}
+-
+-
+-/*********************************************************************
+- *
+- *	EDIT_UpdateTextRegion
+- *
+- */
+-static void EDIT_UpdateTextRegion(EDITSTATE *es, HRGN hrgn, BOOL bErase)
+-{
+-    if (es->flags & EF_UPDATE) {
+-        es->flags &= ~EF_UPDATE;
+-        if (!notify_parent(es, EN_UPDATE)) return;
+-    }
+-    NtUserInvalidateRgn(es->hwndSelf, hrgn, bErase);
+ }
+ 
+ 
+@@ -1427,10 +1365,6 @@
+  */
+ static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
+ {
+-    if (es->flags & EF_UPDATE) {
+-        es->flags &= ~EF_UPDATE;
+-        if (!notify_parent(es, EN_UPDATE)) return;
+-    }
+     NtUserInvalidateRect(es->hwndSelf, rc, bErase);
+ }
+ 
+@@ -1644,7 +1578,7 @@
+ 	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
+ 	si.nMin		= 0;
+ 	si.nMax		= es->text_width - 1;
+-	si.nPage	= es->format_rect.right - es->format_rect.left;
++	si.nPage	= max(0, es->format_rect.right - es->format_rect.left);
+ 	si.nPos		= es->x_offset;
+ 	TRACE("SB_HORZ, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
+ 		si.nMin, si.nMax, si.nPage, si.nPos);
+@@ -1665,7 +1599,6 @@
+ static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
+ {
+ 	INT nyoff;
+-	INT x_offset_in_pixels;
+ 	INT lines_per_page;
+ 
+ 	if (!es->line_height || !es->char_width)
+@@ -1675,18 +1608,16 @@
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+-	    x_offset_in_pixels = es->x_offset;
++	    /* a control that wraps its lines never moves sideways, not even for a blank that hangs over the edge */
++	    if (!(es->style & ES_AUTOHSCROLL)) dx = 0;
+ 	}
+ 	else
+-	{
+ 	    dy = 0;
+-	    x_offset_in_pixels = (short)LOWORD(EDIT_EM_PosFromChar(es, es->x_offset, FALSE));
+-	}
+ 
+-	if (-dx > x_offset_in_pixels)
+-		dx = -x_offset_in_pixels;
+-	if (dx > es->text_width - x_offset_in_pixels)
+-		dx = es->text_width - x_offset_in_pixels;
++	if (-dx > es->x_offset)
++		dx = -es->x_offset;
++	if (dx > es->text_width - es->x_offset)
++		dx = es->text_width - es->x_offset;
+ 	nyoff = max(0, es->y_offset + dy);
+ 	if (nyoff >= es->line_count - lines_per_page)
+ 		nyoff = max(0, es->line_count - lines_per_page);
+@@ -1696,10 +1627,7 @@
+ 		RECT rc;
+ 
+ 		es->y_offset = nyoff;
+-		if(es->style & ES_MULTILINE)
+-		    es->x_offset += dx;
+-		else
+-		    es->x_offset += dx / es->char_width;
++		es->x_offset += dx;
+ 
+ 		GetClientRect(es->hwndSelf, &rc1);
+ 		IntersectRect(&rc, &rc1, &es->format_rect);
+@@ -1806,12 +1734,23 @@
+ 			     BOOL after_wrap)
+ {
+ 	LRESULT res;
++	INT x, y;
+ 
+ 	if (es->flags & EF_FOCUSED)
+ 	{
+ 		res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+ 		TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+-		NtUserSetCaretPos((short)LOWORD(res), (short)HIWORD(res));
++		x = (short)LOWORD(res);
++		y = (short)HIWORD(res);
++		/* Out of sight it is not shown at the edge of the text (keainie tools/nt-answers/edit/caret.c) */
++		if (!(es->style & ES_MULTILINE))
++			x = min(x, es->format_rect.right - 3);
++		else if (x < es->format_rect.left || (x > es->format_rect.right && (es->style & ES_AUTOHSCROLL)) ||
++		         y < es->format_rect.top || y >= es->format_rect.top + get_vertical_line_count(es) * es->line_height)
++			x = y = -20000;
++		else
++			x = min(x, es->format_rect.right - 1);
++		NtUserSetCaretPos(x, y);
+ 		EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
+ 	}
+ }
+@@ -1824,59 +1763,53 @@
+  */
+ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
+ {
+-	if (es->style & ES_MULTILINE) {
+-		INT l;
+-		INT vlc;
+-		INT ww;
+-		INT cw = es->char_width;
+-		INT x;
+-		INT dy = 0;
+-		INT dx = 0;
++	/* How far, and which controls do not scroll at all: keainie tools/nt-answers/edit, scroll.c and hidden.c */
++	INT fw = es->format_rect.right - es->format_rect.left;
++	INT x, dx = 0, dy = 0;
+ 
+-		l = EDIT_EM_LineFromChar(es, es->selection_end);
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP));
+-		vlc = get_vertical_line_count(es);
++	/* A multi-line control that cannot be seen stays where it is, and does not catch up later */
++	if ((es->style & ES_MULTILINE) && IsWindowVisible(es->hwndSelf)) {
++		INT l = EDIT_EM_LineFromChar(es, es->selection_end);
++		INT vlc = get_vertical_line_count(es);
++		INT cw = es->char_width;	/* it moves by whole characters */
++
++		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)) - es->format_rect.left;
++		if (l && (es->flags & EF_AFTER_WRAP) && EDIT_EM_LineIndex(es, l) == es->selection_end)
++		{
++			const LINEDEF *line_def = es->first_line_def;
++			INT i;
++
++			for (i = 1; i < l; i++) line_def = line_def->next;
++			if (EDIT_RunsOn(line_def)) l--;
++		}
+ 		if (l >= es->y_offset + vlc)
+ 			dy = l - vlc + 1 - es->y_offset;
+ 		if (l < es->y_offset)
+ 			dy = l - es->y_offset;
+-		ww = es->format_rect.right - es->format_rect.left;
+-		if (x < es->format_rect.left)
+-			dx = x - es->format_rect.left - ww / HSCROLL_FRACTION / cw * cw;
+-		if (x > es->format_rect.right)
+-			dx = x - es->format_rect.left - (HSCROLL_FRACTION - 1) * ww / HSCROLL_FRACTION / cw * cw;
++		/* Without ES_AUTOVSCROLL a line out of sight is not gone after, not even sideways */
++		if (dy && !(es->style & ES_AUTOVSCROLL))
++			dy = 0;
++		else if (x < 0)
++			dx = -((fw / HSCROLL_FRACTION - x + cw / 2) / cw * cw);
++		else if (x > fw)
++			dx = (x - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION + cw / 2) / cw * cw;
+ 		if (dy || dx || (es->y_offset && (es->line_count - es->y_offset < vlc)))
+ 		{
+ 		    /* check if we are going to move too far */
+-		    if(es->x_offset + dx + ww > es->text_width)
+-			dx = es->text_width - ww - es->x_offset;
+-		    if(dx || dy || (es->y_offset && (es->line_count - es->y_offset < vlc)))
+-			EDIT_EM_LineScroll_internal(es, dx, dy);
+-		}
+-	} else {
+-		INT x;
+-		INT goal;
+-		INT format_width;
++		    if (dx > 0 && es->x_offset + dx + fw > es->text_width + 1)
++			dx = es->text_width + 1 - fw - es->x_offset;
++		    EDIT_EM_LineScroll_internal(es, dx, dy);
++		}
++	} else if (!(es->style & ES_MULTILINE) && (es->style & ES_AUTOHSCROLL)) {
++		INT left = es->format_rect.left;	/* the stops count from the edge of the window, not of the text */
+ 
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-		format_width = es->format_rect.right - es->format_rect.left;
+-		if (x < es->format_rect.left) {
+-			goal = es->format_rect.left + format_width / HSCROLL_FRACTION;
+-			do {
+-				es->x_offset--;
+-				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-			} while ((x < goal) && es->x_offset);
+-			/* FIXME: use ScrollWindow() somehow to improve performance */
+-			EDIT_UpdateText(es, NULL, TRUE);
+-		} else if (x > es->format_rect.right) {
+-			INT x_last;
+-			INT len = get_text_length(es);
+-			goal = es->format_rect.right - format_width / HSCROLL_FRACTION;
+-			do {
+-				es->x_offset++;
+-				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-				x_last = (short)LOWORD(EDIT_EM_PosFromChar(es, len, FALSE));
+-			} while ((x > goal) && (x_last > es->format_rect.right));
++		x = EDIT_LineX(es, es->selection_end) - es->x_offset;
++		if (x < 0)
++			dx = max(x + left - fw / HSCROLL_FRACTION, -es->x_offset);
++		else if (x > fw)
++			dx = min(x + left - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION, es->text_width - fw - es->x_offset);
++		if (dx) {
++			es->x_offset += dx;
+ 			/* FIXME: use ScrollWindow() somehow to improve performance */
+ 			EDIT_UpdateText(es, NULL, TRUE);
+ 		}
+@@ -2224,20 +2157,13 @@
+ 		if (es->style & ES_RIGHT || es->style & ES_CENTER)
+ 		{
+ 			LINEDEF *line_def = es->first_line_def;
+-			int w, lw;
+ 
+ 			while (line_def && line_idx)
+ 			{
+ 				line_def = line_def->next;
+ 				line_idx--;
+ 			}
+-			w = es->format_rect.right - es->format_rect.left;
+-			lw = line_def->width;
+-
+-			if (es->style & ES_RIGHT)
+-				x = w - (lw - x);
+-			else if (es->style & ES_CENTER)
+-				x += (w - lw) / 2;
++			x += EDIT_LineIndent(es, line_def);
+ 		}
+ 		x += es->format_rect.left;
+ 	}
+@@ -2276,13 +2202,12 @@
+ {
+ 	RECT ClientRect;
+ 
+-	es->format_rect.right = max(es->format_rect.right, es->format_rect.left + es->char_width);
++	GetClientRect(es->hwndSelf, &ClientRect);
+ 	if (es->style & ES_MULTILINE)
+ 	{
+ 	    INT fw, vlc, max_x_offset, max_y_offset;
+ 
+ 	    vlc = get_vertical_line_count(es);
+-	    es->format_rect.bottom = es->format_rect.top + vlc * es->line_height;
+ 
+ 	    /* correct es->x_offset */
+ 	    fw = es->format_rect.right - es->format_rect.left;
+@@ -2300,31 +2225,18 @@
+ 	    /* force scroll info update */
+ 	    EDIT_UpdateScrollInfo(es);
+ 	}
+-	else
++	else if (!IsRectEmpty(&ClientRect))
+         {
+             /* Windows doesn't care to fix text placement for SL controls */
+             es->format_rect.bottom = es->format_rect.top + es->line_height;
+ 
+             /* Always stay within the client area */
+-            GetClientRect(es->hwndSelf, &ClientRect);
+             es->format_rect.bottom = min(es->format_rect.bottom, ClientRect.bottom);
+         }
+ 
+-	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+-	
+ 	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+ }
+ 
+-static int EDIT_is_valid_format_rect(const EDITSTATE *es, const RECT *rc)
+-{
+-    if (IsRectEmpty(rc))
+-        return 0;
+-    if (es->text_width > (rc->right - rc->left) || (es->line_height * es->line_count) > (rc->bottom - rc->top))
+-        return 0;
+-    return 1;
+-}
+-
+ /*********************************************************************
+  *
+  *	EDIT_SetRectNP
+@@ -2333,47 +2245,54 @@
+  *		it is also used to set the rect of a single line control
+  *
+  */
++/* Without rc the text gets the client area, less the margins. The rectangle a program gives is taken as it is: the
++ * margins are not taken off it, and one on which not even a character goes is not taken at all. Margins that take up
++ * the whole client area are left out, and without a client area everything stays as it was
++ * (keainie tools/nt-answers/edit: rect.c, size.c). */
+ static void EDIT_SetRectNP(EDITSTATE *es, const RECT *rc)
+ {
+-	LONG_PTR ExStyle;
+-	INT bw, bh;
+-        BOOL too_large = FALSE;
+-        RECT edit_rect;
++	RECT rect;
++	INT bw = 0, bh = 0;
++	BOOL margins = FALSE;
+ 
+-	ExStyle = GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE);
+-
+-        if (EDIT_is_valid_format_rect(es, rc))
+-        {
+-            CopyRect(&es->format_rect, rc);
+-            GetClientRect(es->hwndSelf, &edit_rect);
+-            too_large = (rc->bottom - rc->top) > (edit_rect.bottom - edit_rect.top);
+-        }
+-        else
+-        {
+-            GetClientRect(es->hwndSelf, &es->format_rect);
+-        }
+-
+-        if (ExStyle & WS_EX_CLIENTEDGE && !too_large) {
+-		es->format_rect.left++;
+-		es->format_rect.right--;
+-		
+-		if (es->format_rect.bottom - es->format_rect.top
+-		    >= es->line_height + 2)
++	if (rc) rect = *rc;
++	else
++	{
++		GetClientRect(es->hwndSelf, &rect);
++		if (IsRectEmpty(&rect))
+ 		{
+-			es->format_rect.top++;
+-			es->format_rect.bottom--;
++			if (es->format_rect.bottom) goto done;
++			SetRect(&rect, 0, 0, 80, es->line_height);
+ 		}
++		margins = es->left_margin + es->right_margin < rect.right;
+ 	}
+-	else if (es->style & WS_BORDER) {
++
++	if (GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE))
++		bw = bh = 1;
++	else if (es->style & WS_BORDER)
++	{
+ 		bw = GetSystemMetrics(SM_CXBORDER) + 1;
+ 		bh = GetSystemMetrics(SM_CYBORDER) + 1;
+-                InflateRect(&es->format_rect, -bw, 0);
+-                if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
+-                    InflateRect(&es->format_rect, 0, -bh);
+ 	}
+-	
+-	es->format_rect.left += es->left_margin;
+-	es->format_rect.right -= es->right_margin;
++	InflateRect(&rect, -bw, 0);
++	if (rect.bottom - rect.top >= es->line_height + 2 * bh)
++		InflateRect(&rect, 0, -bh);
++	if (margins)
++	{
++		rect.left += es->left_margin;
++		rect.right -= es->right_margin;
++	}
++
++	if (!(es->style & ES_MULTILINE) ||
++	    (rect.right - rect.left >= es->char_width && rect.bottom - rect.top >= es->line_height))
++	{
++		es->format_rect = rect;
++		if (es->style & ES_MULTILINE)	/* whole lines only */
++			es->format_rect.bottom = rect.top + get_vertical_line_count(es) * es->line_height;
++	}
++done:
++	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
++		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+ 	EDIT_AdjustFormatRect(es);
+ }
+ 
+@@ -2394,6 +2313,7 @@
+ 	POINT pt;
+ 	RECT rc;
+ 	INT index;
++	BOOL after_wrap = FALSE;
+ 
+ 	pt.x = x;
+ 	pt.y = y;
+@@ -2401,8 +2321,9 @@
+ 	if (!PtInRect(&rc, pt))
+ 		return -1;
+ 
+-	index = EDIT_CharFromPos(es, x, y, NULL);
+-	return MAKELONG(index, EDIT_EM_LineFromChar(es, index));
++	/* behind the last character of a line that runs on it is still that line */
++	index = EDIT_CharFromPos(es, x, y, &after_wrap);
++	return MAKELONG(index, EDIT_EM_LineFromChar(es, index) - (after_wrap ? 1 : 0));
+ }
+ 
+ 
+@@ -2544,216 +2465,355 @@
+ }
+ 
+ 
++/*
++ *	What a change comes from. The answers of the ways differ when there is no room, and in what
++ *	the parent hears (keainie tools/nt-answers/edit: full.c, limit.c, sequence.c).
++ */
++enum change_way
++{
++	CHANGE_SET,		/* WM_SETTEXT: no limits, nobody is told and EM_UNDO forgets */
++	CHANGE_TYPED,		/* WM_CHAR, the input method and what only takes text out */
++	CHANGE_PASTED,		/* WM_PASTE */
++	CHANGE_SENT		/* EM_REPLACESEL */
++};
++
++
+ /*********************************************************************
+  *
+- *	EM_REPLACESEL
++ *	EDIT_ChangeText
+  *
+- *	FIXME: handle ES_NUMBER and ES_OEMCONVERT here
++ *	Characters s to e go out and strl characters come in there. The lines are set up again; hrgn
++ *	takes what has to be drawn. Limits, the undo buffer, the selection and the parent are for the
++ *	caller.
+  *
+  */
+-static void EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *lpsz_replace, UINT strl,
+-                               BOOL send_update, BOOL honor_limit)
++static void EDIT_ChangeText(EDITSTATE *es, UINT s, UINT e, const WCHAR *str, UINT strl, HRGN hrgn)
+ {
+ 	UINT tl = get_text_length(es);
+-	UINT utl;
+-	UINT s;
+-	UINT e;
+-	UINT i;
+-	UINT size;
+-	LPWSTR p;
+-	HRGN hrgn = 0;
+-	LPWSTR buf = NULL;
+-	UINT bufl;
+ 
+-	TRACE("%s, can_undo %d, send_update %d\n",
+-	    debugstr_wn(lpsz_replace, strl), can_undo, send_update);
++	es->changes++;
++	memmove(es->text + s + strl, es->text + e, (tl - e + 1) * sizeof(WCHAR));
++	memcpy(es->text + s, str, strl * sizeof(WCHAR));
++	if (es->style & ES_UPPERCASE)
++		CharUpperBuffW(es->text + s, strl);
++	else if (es->style & ES_LOWERCASE)
++		CharLowerBuffW(es->text + s, strl);
++	text_buffer_changed(es);
++	if (es->style & ES_MULTILINE)
++		EDIT_BuildLineDefs_ML(es, s, s + strl, (INT)strl - (INT)(e - s), hrgn);
++	else
++		EDIT_CalcLineWidth_SL(es);
++}
+ 
+-	s = es->selection_start;
+-	e = es->selection_end;
+ 
++/*********************************************************************
++ *
++ *	EDIT_Changed
++ *
++ *	Draws a change and tells the parent. FALSE when the parent changed the text or the control
++ *	is gone: then the text is not the one the caller knows.
++ *
++ */
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
++{
++	UINT changes = es->changes;
++
++	if (!notify_parent(es, EN_UPDATE)) return FALSE;
++	if (es->style & ES_MULTILINE)
++		NtUserInvalidateRgn(es->hwndSelf, hrgn, TRUE);
++	else
++		NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
++	EDIT_EM_ScrollCaret(es);
++	EDIT_UpdateScrollInfo(es);
++	if (!notify_parent(es, EN_CHANGE)) return FALSE;
+ 	EDIT_InvalidateUniscribeData(es);
+-	if ((s == e) && !strl)
+-		return;
++	return es->changes == changes;
++}
+ 
+-	ORDER_UINT(s, e);
+ 
+-	size = tl - (e - s) + strl;
+-	if (!size)
+-		es->text_width = 0;
+-
+-	/* Issue the EN_MAXTEXT notification and continue with replacing text
+-         * so that buffer limit is honored. */
+-	if ((honor_limit) && (size > es->buffer_limit))
++/*********************************************************************
++ *
++ *	EDIT_CutText
++ *
++ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
++ *	out just before go with them.
++ *
++ */
++static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
++{
++	UINT len = e - s, kept = 0, at = 0;
++
++	if (!es->undo_insert_count && *es->undo_text)
+ 	{
+-		if (!notify_parent(es, EN_MAXTEXT)) return;
+-		/* Buffer limit can be smaller than the actual length of text in combobox */
+-		if (es->buffer_limit < (tl - (e-s)))
+-			strl = 0;
+-		else
+-			strl = min(strl, es->buffer_limit - (tl - (e-s)));
++		kept = lstrlenW(es->undo_text);
++		if (s == es->undo_position) at = kept;	/* extended to the right */
++		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
+ 	}
++	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
++	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
++	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
++	es->undo_text[kept + len] = 0;
++	es->undo_position = s;
++	es->undo_insert_count = 0;
++	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
++	EDIT_EM_SetSel(es, s, s, FALSE);
++	es->flags |= EF_MODIFIED;
++	return TRUE;
++}
+ 
+-	if (!EDIT_MakeFit(es, tl - (e - s) + strl))
+-		return;
+ 
+-	if (e != s) {
+-		/* there is something to be deleted */
+-		TRACE("deleting stuff.\n");
+-		bufl = e - s;
+-		buf = HeapAlloc(GetProcessHeap(), 0, (bufl + 1) * sizeof(WCHAR));
+-		if (!buf) return;
+-		memcpy(buf, es->text + s, bufl * sizeof(WCHAR));
+-		buf[bufl] = 0; /* ensure 0 termination */
+-		/* now delete */
+-		lstrcpyW(es->text + s, es->text + e);
+-                text_buffer_changed(es);
+-	}
+-	if (strl) {
+-		/* there is an insertion */
+-		tl = get_text_length(es);
+-		TRACE("inserting stuff (tl %d, strl %d, selstart %d (%s), text %s)\n", tl, strl, s, debugstr_w(es->text + s), debugstr_w(es->text));
+-		for (p = es->text + tl ; p >= es->text + s ; p--)
+-			p[strl] = p[0];
+-		for (i = 0 , p = es->text + s ; i < strl ; i++)
+-			p[i] = lpsz_replace[i];
+-		if(es->style & ES_UPPERCASE)
+-			CharUpperBuffW(p, strl);
+-		else if(es->style & ES_LOWERCASE)
+-			CharLowerBuffW(p, strl);
+-                text_buffer_changed(es);
+-	}
+-	if (es->style & ES_MULTILINE)
++/*********************************************************************
++ *
++ *	EDIT_RecordInsert
++ *
++ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
++ *	typed, and with the selection it replaced.
++ *
++ */
++static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
++{
++	if (s != es->undo_position + es->undo_insert_count)
+ 	{
+-		INT st = min(es->selection_start, es->selection_end);
+-		INT vlc = get_vertical_line_count(es);
++		if (*es->undo_text) es->undo_caret = s;
++		*es->undo_text = 0;
++		es->undo_insert_count = 0;
++		es->undo_position = s;
++	}
++	es->undo_insert_count += count;
++}
+ 
+-		hrgn = CreateRectRgn(0, 0, 0, 0);
+-		EDIT_BuildLineDefs_ML(es, st, st + strl,
+-				strl - abs(es->selection_end - es->selection_start), hrgn);
+-		/* if text is too long undo all changes */
+-		if (honor_limit && !(es->style & ES_AUTOVSCROLL) && (es->line_count > vlc)) {
+-			if (strl)
+-				lstrcpyW(es->text + e, es->text + e + strl);
+-			if (e != s)
+-				for (i = 0 , p = es->text ; i < e - s ; i++)
+-					p[i + s] = buf[i];
+-                        text_buffer_changed(es);
+-			EDIT_BuildLineDefs_ML(es, s, e, 
+-				abs(es->selection_end - es->selection_start) - strl, hrgn);
+-			strl = 0;
+-			e = s;
+-			SetRectRgn(hrgn, 0, 0, 0, 0);
+-			if (!notify_parent(es, EN_MAXTEXT)) return;
+-		}
+-	}
+-	else {
+-		INT fw = es->format_rect.right - es->format_rect.left;
+-		EDIT_InvalidateUniscribeData(es);
+-		EDIT_CalcLineWidth_SL(es);
+-		/* remove chars that don't fit */
+-		if (honor_limit && !(es->style & ES_AUTOHSCROLL) && (es->text_width > fw)) {
+-			while ((es->text_width > fw) && s + strl >= s) {
+-				lstrcpyW(es->text + s + strl - 1, es->text + s + strl);
+-				strl--;
+-				es->text_length = -1;
+-				EDIT_InvalidateUniscribeData(es);
+-				EDIT_CalcLineWidth_SL(es);
+-			}
+-                        text_buffer_changed(es);
+-			if (!notify_parent(es, EN_MAXTEXT)) return;
+-		}
+-	}
+-	
+-	if (e != s) {
+-		if (can_undo) {
+-			utl = lstrlenW(es->undo_text);
+-			if (!es->undo_insert_count && (*es->undo_text && (s == es->undo_position))) {
+-				/* undo-buffer is extended to the right */
+-				EDIT_MakeUndoFit(es, utl + e - s);
+-				memcpy(es->undo_text + utl, buf, (e - s)*sizeof(WCHAR));
+-				(es->undo_text + utl)[e - s] = 0; /* ensure 0 termination */
+-			} else if (!es->undo_insert_count && (*es->undo_text && (e == es->undo_position))) {
+-				/* undo-buffer is extended to the left */
+-				EDIT_MakeUndoFit(es, utl + e - s);
+-				for (p = es->undo_text + utl ; p >= es->undo_text ; p--)
+-					p[e - s] = p[0];
+-				for (i = 0 , p = es->undo_text ; i < e - s ; i++)
+-					p[i] = buf[i];
+-				es->undo_position = s;
+-			} else {
+-				/* new undo-buffer */
+-				EDIT_MakeUndoFit(es, e - s);
+-				memcpy(es->undo_text, buf, (e - s)*sizeof(WCHAR));
+-				es->undo_text[e - s] = 0; /* ensure 0 termination */
+-				es->undo_position = s;
+-			}
+-			/* any deletion makes the old insertion-undo invalid */
+-			es->undo_insert_count = 0;
+-		} else
+-			EDIT_EM_EmptyUndoBuffer(es);
+-	}
+-	if (strl) {
+-		if (can_undo) {
+-			if ((s == es->undo_position) ||
+-				((es->undo_insert_count) &&
+-				(s == es->undo_position + es->undo_insert_count)))
+-				/*
+-				 * insertion is new and at delete position or
+-				 * an extension to either left or right
+-				 */
+-				es->undo_insert_count += strl;
+-			else {
+-				/* new insertion undo */
+-				es->undo_position = s;
+-				es->undo_insert_count = strl;
+-				/* new insertion makes old delete-buffer invalid */
+-				*es->undo_text = '\0';
+-			}
+-		} else
+-			EDIT_EM_EmptyUndoBuffer(es);
+-	}
++
++/*********************************************************************
++ *
++ *	EDIT_LineWidth
++ *
++ *	How wide the text of a single line control is when it has to fit: here what ends a line
++ *	counts as a character, though it is not drawn (keainie tools/nt-answers/edit/full.c).
++ *
++ */
++static INT EDIT_LineWidth(EDITSTATE *es)
++{
++	INT width = es->text_width;
++	HFONT old = 0;
++	SIZE size;
++	HDC dc;
+ 
+-	HeapFree(GetProcessHeap(), 0, buf);
+- 
+-	s += strl;
++	if ((es->style & ES_PASSWORD) || !wcspbrk(es->text, L"\r\n")) return width;
++	dc = NtUserGetDC(es->hwndSelf);
++	if (es->font) old = SelectObject(dc, es->font);
++	if (GetTextExtentPoint32W(dc, es->text, get_text_length(es), &size)) width = size.cx;
++	if (es->font) SelectObject(dc, old);
++	NtUserReleaseDC(es->hwndSelf, dc);
++	return width;
++}
+ 
+-	/* If text has been deleted and we're right or center aligned then scroll rightward */
+-	if (es->style & (ES_RIGHT | ES_CENTER))
++
++/*********************************************************************
++ *
++ *	EDIT_InsertLine
++ *
++ *	Puts text in at the caret of a single line control. Returns how much there was room for.
++ *
++ */
++static UINT EDIT_InsertLine(EDITSTATE *es, const WCHAR *str, UINT strl)
++{
++	UINT tl = get_text_length(es), s = es->selection_end, n;
++	INT fw = es->format_rect.right - es->format_rect.left;
++
++	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
++	if (!n || !EDIT_MakeFit(es, tl + n)) return 0;
++	EDIT_ChangeText(es, s, s, str, n, 0);
++	if (!(es->style & ES_AUTOHSCROLL) && EDIT_LineWidth(es) > fw)
+ 	{
+-		INT delta = strl - abs(es->selection_end - es->selection_start);
++		/* As much as fits goes in */
++		UINT low = 0, high = n - 1, middle;
+ 
+-		if (delta < 0 && es->x_offset)
++		while (low < high)
+ 		{
+-			if (abs(delta) > es->x_offset)
+-				es->x_offset = 0;
+-			else
+-				es->x_offset += delta;
++			middle = (low + high + 1) / 2;
++			EDIT_ChangeText(es, s, s + n, str, middle, 0);
++			n = middle;
++			if (EDIT_LineWidth(es) <= fw) low = middle;
++			else high = middle - 1;
++		}
++		EDIT_ChangeText(es, s, s + n, str, low, 0);
++		n = low;
++	}
++	if (!n) return 0;
++	EDIT_RecordInsert(es, s, n);
++	EDIT_EM_SetSel(es, s + n, s + n, FALSE);
++	es->flags |= EF_MODIFIED;
++	return n;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_InsertLines
++ *
++ *	Puts text in at the caret of a multi-line control and tells the parent. It comes out again
++ *	when there are more lines than show and the control does not scroll: the parent hears of a
++ *	change then as well, and finds the text as it was. FALSE when the caller
++ *	cannot go on, see EDIT_Changed.
++ *
++ */
++static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, UINT *put)
++{
++	UINT tl = get_text_length(es), s = es->selection_end, n;
++	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count, changes;
++	WCHAR undo_first = *es->undo_text;
++	BOOL full, ret;
++	HRGN hrgn;
++
++	*put = 0;
++	if (!strl) return TRUE;
++	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
++	/* Half a line break does not go in */
++	if (n && n < strl && str[n - 1] == '\r' && str[n] == '\n') n--;
++	if (n && !EDIT_MakeFit(es, tl + n)) return FALSE;
++	if (n)
++	{
++		hrgn = CreateRectRgn(0, 0, 0, 0);
++		EDIT_ChangeText(es, s, s, str, n, hrgn);
++		if ((full = !(es->style & ES_AUTOVSCROLL) && es->line_count > get_vertical_line_count(es)))
++			EDIT_ChangeText(es, s, s + n, NULL, 0, hrgn);
++		if (!(es->style & ES_AUTOVSCROLL)) EDIT_EM_EmptyUndoBuffer(es);
++		EDIT_RecordInsert(es, s, n);
++		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
++		es->flags |= EF_MODIFIED;
++		ret = EDIT_Changed(es, hrgn);
++		DeleteObject(hrgn);
++		if (!ret) return FALSE;
++		if (full)
++		{
++			*es->undo_text = undo_first;
++			es->undo_position = undo_position;
++			es->undo_insert_count = undo_insert_count;
++			n = 0;
+ 		}
+ 	}
++	*put = n;
++	if (n == strl) return TRUE;
++	changes = es->changes;
++	return notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++}
+ 
++
++/*********************************************************************
++ *
++ *	EDIT_TakeBack
++ *
++ *	What EM_UNDO does. The change that takes back is one that can be taken back.
++ *
++ */
++static BOOL EDIT_TakeBack(EDITSTATE *es)
++{
++	UINT s = es->undo_position, count = es->undo_insert_count, len = lstrlenW(es->undo_text), changes, n, caret = es->undo_caret;
++	WCHAR *text;
++	HRGN hrgn;
++	BOOL ret = TRUE;
++
++	if (!count && !len) return TRUE;
++	if (!(text = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (len + 1) * sizeof(WCHAR)))) return TRUE;
++	memcpy(text, es->undo_text, (len + 1) * sizeof(WCHAR));
++	EDIT_EM_EmptyUndoBuffer(es);
++	es->undo_position = s;
++	es->undo_caret = s;
++	s = min(s, get_text_length(es));
++	count = min(count, get_text_length(es) - s);
+ 	EDIT_EM_SetSel(es, s, s, FALSE);
+-	es->flags |= EF_MODIFIED;
+-	if (send_update) es->flags |= EF_UPDATE;
+-	if (hrgn)
++	if (es->style & ES_MULTILINE)
+ 	{
+-		EDIT_UpdateTextRegion(es, hrgn, TRUE);
+-		DeleteObject(hrgn);
++		if (count)
++		{
++			hrgn = CreateRectRgn(0, 0, 0, 0);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
++			DeleteObject(hrgn);
++		}
++		if (ret && len && (ret = EDIT_InsertLines(es, text, len, &n)))
++			EDIT_EM_SetSel(es, s, s + len, FALSE);
+ 	}
+ 	else
+-            EDIT_UpdateText(es, NULL, TRUE);
++	{
++		if (count) EDIT_CutText(es, s, s + count, 0);
++		if (len)
++		{
++			n = EDIT_InsertLine(es, text, len);
++			changes = es->changes;
++			if (n < len) ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++			if (ret) EDIT_EM_SetSel(es, s, s + len, FALSE);
++		}
++		else EDIT_EM_SetSel(es, caret, caret, FALSE);
++		if (ret) ret = EDIT_Changed(es, 0);
++	}
++	HeapFree(GetProcessHeap(), 0, text);
++	return ret;
++}
+ 
+-	EDIT_EM_ScrollCaret(es);
+ 
+-	/* force scroll info update */
+-	EDIT_UpdateScrollInfo(es);
++/*********************************************************************
++ *
++ *	EDIT_EM_ReplaceSel
++ *
++ *	The new text takes the place of the selection. Used for all that changes the text; FALSE when
++ *	the parent changed the text meanwhile or the control is gone.
++ *
++ */
++static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++{
++	UINT s = es->selection_start, e = es->selection_end, put = 0, changes;
++	BOOL cut, ret = TRUE;
++	HRGN hrgn;
+ 
++	TRACE("%s, can_undo %d, way %d\n", debugstr_wn(str, strl), can_undo, way);
+ 
+-        if(send_update || (es->flags & EF_UPDATE))
++	EDIT_InvalidateUniscribeData(es);
++	ORDER_UINT(s, e);
++	cut = s != e;
++	if (way == CHANGE_SENT) EDIT_EM_EmptyUndoBuffer(es);
++
++	if (way == CHANGE_SET)
+ 	{
+-	    es->flags &= ~EF_UPDATE;
+-	    if (!notify_parent(es, EN_CHANGE)) return;
++		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return TRUE;
++		hrgn = CreateRectRgn(0, 0, 0, 0);
++		EDIT_ChangeText(es, s, e, str, strl, hrgn);
++		EDIT_EM_EmptyUndoBuffer(es);
++		EDIT_EM_SetSel(es, s + strl, s + strl, FALSE);
++		es->flags |= EF_MODIFIED;
++		NtUserInvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) ? hrgn : 0, TRUE);
++		DeleteObject(hrgn);
++		EDIT_EM_ScrollCaret(es);
++		EDIT_UpdateScrollInfo(es);
++		EDIT_InvalidateUniscribeData(es);
++		return TRUE;
+ 	}
+-	EDIT_InvalidateUniscribeData(es);
++
++	if (es->style & ES_MULTILINE)
++	{
++		/* The selection goes first, and the parent hears of that too */
++		if (cut)
++		{
++			hrgn = CreateRectRgn(0, 0, 0, 0);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
++			DeleteObject(hrgn);
++		}
++		if (ret) ret = EDIT_InsertLines(es, str, strl, &put);
++		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++	}
++	else
++	{
++		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
++		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
++		{
++			changes = es->changes;
++			ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++		}
++		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++		else if (ret && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
++			ret = EDIT_Changed(es, 0);
++	}
++	if (ret && !can_undo) EDIT_EM_EmptyUndoBuffer(es);
++	return ret;
+ }
+ 
+ 
+@@ -2824,7 +2884,6 @@
+ 	es->selection_start = es->selection_end = 0;
+ 	EDIT_EM_EmptyUndoBuffer(es);
+ 	es->flags &= ~EF_MODIFIED;
+-	es->flags &= ~EF_UPDATE;
+ 	EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+ 	EDIT_UpdateText(es, NULL, TRUE);
+ 	EDIT_EM_ScrollCaret(es);
+@@ -2865,14 +2924,11 @@
+             (fs.fsCsb[0] & FS_DBCS_MASK));
+ }
+ 
+-static int get_cjk_fontinfo_margin(int width, int side_bearing)
++/* what the glyphs of a font may stick out by, but not more than half a character
++ * (keainie tools/nt-answers/edit/margin.c) */
++static int get_fontinfo_margin(int width, int overhang)
+ {
+-    int margin;
+-    if (side_bearing < 0)
+-        margin = min(-side_bearing, width/2);
+-    else
+-        margin = 0;
+-    return margin;
++    return min(max(overhang, 0), width / 2);
+ }
+ 
+ struct char_width_info {
+@@ -2893,6 +2949,9 @@
+  * When EC_USEFONTINFO is used, the margins only change if the edit control is
+  * equal to or larger than a certain size. The empty client rect is treated as
+  * 80 pixels width.
++ *
++ * The lines of a multiline control stay as they are until something else
++ * wraps them again.
+  */
+ static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
+ 			       WORD left, WORD right, BOOL repaint)
+@@ -2908,28 +2967,20 @@
+             LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
+             RECT rc;
+ 
+-            /* The default margins are only non zero for TrueType or Vector fonts */
+-            if (tm.tmPitchAndFamily & ( TMPF_VECTOR | TMPF_TRUETYPE )) {
+-                struct char_width_info width_info;
++            struct char_width_info width_info;
+ 
+-                if ((is_cjk_charset(dc) || is_cjk_font(dc)) &&
+-                    GetCharWidthInfo(dc, &width_info))
+-                {
+-                    default_left_margin = get_cjk_fontinfo_margin(width, width_info.min_lsb);
+-                    default_right_margin = get_cjk_fontinfo_margin(width, width_info.min_rsb);
+-                }
+-                else
+-                {
+-                    default_left_margin = width / 2;
+-                    default_right_margin = width / 2;
+-                }
++            if (!(tm.tmPitchAndFamily & TMPF_TRUETYPE)) /* only what is made bold or italic sticks out */
++                width_info.min_lsb = width_info.min_rsb = -tm.tmOverhang;
++            else if (!GetCharWidthInfo(dc, &width_info))
++                width_info.min_lsb = width_info.min_rsb = -width;
++            default_left_margin = get_fontinfo_margin(width, -width_info.min_lsb);
++            default_right_margin = get_fontinfo_margin(width, -width_info.min_rsb);
+ 
+-                GetClientRect(es->hwndSelf, &rc);
+-                rc_width = !IsRectEmpty(&rc) ? rc.right - rc.left : 80;
+-                if (rc_width < default_left_margin + default_right_margin + width * 2) {
+-                    default_left_margin = es->left_margin;
+-                    default_right_margin = es->right_margin;
+-                }
++            GetClientRect(es->hwndSelf, &rc);
++            rc_width = !IsRectEmpty(&rc) ? rc.right - rc.left : 80;
++            if (rc_width < default_left_margin + default_right_margin + width * 2) {
++                default_left_margin = es->left_margin;
++                default_right_margin = es->right_margin;
+             }
+             SelectObject(dc, old_font);
+             NtUserReleaseDC( es->hwndSelf, dc );
+@@ -3018,15 +3069,8 @@
+  */
+ static void EDIT_EM_SetWordBreakProc(EDITSTATE *es, void *wbp)
+ {
+-	if (es->word_break_proc == wbp)
+-		return;
+-
++	/* The lines there are stay (keainie tools/nt-answers/edit/breakproc.c) */
+ 	es->word_break_proc = wbp;
+-
+-	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL)) {
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+-		EDIT_UpdateText(es, NULL, TRUE);
+-	}
+ }
+ 
+ 
+@@ -3037,34 +3081,13 @@
+  */
+ static BOOL EDIT_EM_Undo(EDITSTATE *es)
+ {
+-	INT ulength;
+-	LPWSTR utext;
+-
+ 	/* As per MSDN spec, for a single-line edit control,
+ 	   the return value is always TRUE */
+ 	if( es->style & ES_READONLY )
+             return !(es->style & ES_MULTILINE);
+ 
+-	ulength = lstrlenW(es->undo_text);
+-
+-	utext = HeapAlloc(GetProcessHeap(), 0, (ulength + 1) * sizeof(WCHAR));
+-
+-	lstrcpyW(utext, es->undo_text);
+-
+-	TRACE("before UNDO:insertion length = %d, deletion buffer = %s\n",
+-		     es->undo_insert_count, debugstr_w(utext));
+-
+-	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
+-	EDIT_EM_EmptyUndoBuffer(es);
+-	EDIT_EM_ReplaceSel(es, TRUE, utext, ulength, TRUE, TRUE);
+-	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
+-        /* send the notification after the selection start and end are set */
+-        if (!notify_parent(es, EN_CHANGE)) return TRUE;
+-	EDIT_EM_ScrollCaret(es);
+-	HeapFree(GetProcessHeap(), 0, utext);
+-
+-	TRACE("after UNDO:insertion length = %d, deletion buffer = %s\n",
+-			es->undo_insert_count, debugstr_w(es->undo_text));
++	if ((es->style & ES_MULTILINE) && !EDIT_EM_CanUndo(es)) return FALSE;
++	EDIT_TakeBack(es);
+ 	return TRUE;
+ }
+ 
+@@ -3107,12 +3130,12 @@
+ 			if (len && src[len - 1] == '\r')
+ 				--len;
+ 		}
+-                EDIT_EM_ReplaceSel(es, TRUE, src, len, TRUE, TRUE);
++                EDIT_EM_ReplaceSel(es, TRUE, src, len, CHANGE_PASTED);
+ 		GlobalUnlock(hsrc);
+ 	}
+         else if (es->style & ES_PASSWORD) {
+             /* clear selected text in password edit box even with empty clipboard */
+-            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+         }
+ 	NtUserCloseClipboard();
+ }
+@@ -3158,7 +3181,7 @@
+ 	if(es->style & ES_READONLY)
+ 	    return;
+ 
+-	EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++	EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+ }
+ 
+ 
+@@ -3203,7 +3226,7 @@
+ 				EDIT_MoveHome(es, FALSE, FALSE);
+ 				EDIT_MoveDown_ML(es, FALSE);
+ 			} else {
+-				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, TRUE, TRUE);
++				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
+ 			}
+ 		}
+ 		break;
+@@ -3212,7 +3235,7 @@
+ 		{
+                         if (EDIT_IsInsideDialog(es))
+                             break;
+-			EDIT_EM_ReplaceSel(es, TRUE, L"\t", 1, TRUE, TRUE);
++			EDIT_EM_ReplaceSel(es, TRUE, L"\t", 1, CHANGE_TYPED);
+ 		}
+ 		break;
+ 	case VK_BACK:
+@@ -3250,7 +3273,7 @@
+ 			break;
+ 			
+ 		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
+- 			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, TRUE, TRUE);
++ 			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, CHANGE_TYPED);
+ 		break;
+ 	}
+     return 1;
+@@ -3827,7 +3850,7 @@
+ 	UINT i;
+ 
+ 	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
+-		return MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
++		return 0; /* the margins stay as they are */
+ 
+ 	if (unicode) {
+ 		if (!is_cjk_charset(hdc) && !is_cjk_font(hdc))
+@@ -3873,7 +3896,6 @@
+ 	TEXTMETRICW tm;
+ 	HDC dc;
+ 	HFONT old_font = 0;
+-	RECT clientRect;
+ 	DWORD margins;
+ 
+ 	es->font = font;
+@@ -3883,21 +3905,25 @@
+ 		old_font = SelectObject(dc, font);
+ 	GetTextMetricsW(dc, &tm);
+ 	es->line_height = tm.tmHeight;
+-	es->char_width = tm.tmAveCharWidth;
++	es->char_width = GdiGetCharDimensions(dc, NULL, NULL);	/* not tmAveCharWidth (keainie tools/nt-answers/edit/unit.c) */
+ 	margins = get_font_margins(dc, &tm, es->is_unicode);
+ 	if (font)
+ 		SelectObject(dc, old_font);
+ 	NtUserReleaseDC( es->hwndSelf, dc );
+ 	
+-	/* Reset the format rect and the margins */
+-	GetClientRect(es->hwndSelf, &clientRect);
+-	EDIT_SetRectNP(es, &clientRect);
++	/* Reset the margins and the format rect */
++	if (margins && (es->style & ES_MULTILINE))
++		margins = MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
+ 	if (margins)
+ 		EDIT_EM_SetMargins(es, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+ 				   LOWORD(margins), HIWORD(margins), FALSE);
++	EDIT_SetRectNP(es, NULL);
+ 
+ 	if (es->style & ES_MULTILINE)
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
++	{
++		if (es->style & ES_AUTOHSCROLL) /* the others are done */
++			EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
++	}
+ 	else
+ 	    EDIT_CalcLineWidth_SL(es);
+ 
+@@ -3940,23 +3966,18 @@
+ 	text = textW;
+     }
+ 
+-    if (es->flags & EF_UPDATE)
+-	/* fixed this bug once; complain if we see it about to happen again. */
+-	ERR("SetSel may generate UPDATE message whose handler may reset "
+-	    "selection.\n");
+-
+     EDIT_EM_SetSel(es, 0, (UINT)-1, FALSE);
+     if (text) 
+     {
+ 	TRACE("%s\n", debugstr_w(text));
+-	EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), FALSE, FALSE);
++	EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), CHANGE_SET);
+ 	if(!unicode)
+ 	    HeapFree(GetProcessHeap(), 0, textW);
+     } 
+     else 
+     {
+ 	TRACE("<NULL>\n");
+-	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, FALSE, FALSE);
++	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
+     }
+     es->x_offset = 0;
+     es->flags &= ~EF_MODIFIED;
+@@ -3985,9 +4006,7 @@
+ static void EDIT_WM_Size(EDITSTATE *es, UINT action)
+ {
+ 	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
+-		RECT rc;
+-		GetClientRect(es->hwndSelf, &rc);
+-		EDIT_SetRectNP(es, &rc);
++		EDIT_SetRectNP(es, NULL);
+ 		EDIT_UpdateText(es, NULL, TRUE);
+ 	}
+ }
+@@ -4100,12 +4119,12 @@
+ 	case SB_PAGELEFT:
+ 		TRACE("SB_PAGELEFT\n");
+ 		if (es->x_offset)
+-			dx = -fw / HSCROLL_FRACTION / es->char_width * es->char_width;
++			dx = 1 - fw;
+ 		break;
+ 	case SB_PAGERIGHT:
+ 		TRACE("SB_PAGERIGHT\n");
+ 		if (es->x_offset < es->text_width)
+-			dx = fw / HSCROLL_FRACTION / es->char_width * es->char_width;
++			dx = fw - 1;
+ 		break;
+ 	case SB_LEFT:
+ 		TRACE("SB_LEFT\n");
+@@ -4356,7 +4375,7 @@
+     }
+ 
+     ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
+-    EDIT_EM_ReplaceSel(es, TRUE, lpResultStr, buflen / sizeof(WCHAR), TRUE, TRUE);
++    EDIT_EM_ReplaceSel(es, TRUE, lpResultStr, buflen / sizeof(WCHAR), CHANGE_TYPED);
+     HeapFree(GetProcessHeap(),0,lpResultStr);
+ }
+ 
+@@ -4400,7 +4419,9 @@
+         *            WM_XXX messages before WM_NCCREATE is completed.
+         */
+ 
+-	es->is_unicode = unicode;
++	/* The message comes in the character set of the procedure that is asked, which is the Unicode one
++	 * also for a control that an ANSI program made (keainie tools/nt-answers/edit/breakansi.c) */
++	es->is_unicode = unicode && IsWindowUnicode( hwnd );
+ 	es->style = lpcs->style;
+ 
+         es->bEnableState = !(es->style & WS_DISABLED);
+@@ -4463,20 +4484,16 @@
+ 	es->line_count = 1;
+ 
+ 	/*
+-	 * In Win95 look and feel, the WS_BORDER style is replaced by the
+-	 * WS_EX_CLIENTEDGE style for the edit control. This gives the edit
+-	 * control a nonclient area so we don't need to draw the border.
+-         * If WS_BORDER without WS_EX_CLIENTEDGE is specified we shouldn't have
+-         * a nonclient area and we should handle painting the border ourselves.
+-         *
+-         * When making modifications please ensure that the code still works
+-         * for edit controls created directly with style 0x50800000, exStyle 0
+-         * (which should have a single pixel border)
++	 * A window without a raised or a sunken edge has no border of its own, WS_BORDER is taken off its
++	 * style and the control draws the border inside the client area. With such an edge the style stays
++	 * and the border is that of the window; a window with a caption has one even when the program did
++	 * not ask for it. Nothing else changes in the style of the window (keainie
++	 * tools/nt-answers/edit/top.c).
+ 	 */
+-	if (lpcs->dwExStyle & WS_EX_CLIENTEDGE)
++	if (GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE))
+ 		es->style &= ~WS_BORDER;
+-        else if (es->style & WS_BORDER)
+-		SetWindowLongW(hwnd, GWL_STYLE, es->style & ~WS_BORDER);
++	else if (es->style & WS_BORDER)
++		SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & ~WS_BORDER);
+ 
+ 	return TRUE;
+ 
+@@ -4499,8 +4516,6 @@
+  */
+ static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
+ {
+-        RECT clientRect;
+-
+ 	TRACE("%s\n", debugstr_w(name));
+        /*
+         *	To initialize some final structure members, we call some helper
+@@ -4513,11 +4528,10 @@
+ 
+         /* We need to calculate the format rect
+            (applications may send EM_SETMARGINS before the control gets visible) */
+-        GetClientRect(es->hwndSelf, &clientRect);
+-        EDIT_SetRectNP(es, &clientRect);
++        EDIT_SetRectNP(es, NULL);
+ 
+        if (name && *name) {
+-	   EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), FALSE, FALSE);
++	   EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), CHANGE_SET);
+ 	   /* if we insert text to the editline, the text scrolls out
+             * of the window, as the caret is placed after the insert
+             * pos normally; thus we reset es->selection... to 0 and
+@@ -4610,7 +4624,11 @@
+ 
+ 	case EM_SETSEL:
+ 		EDIT_EM_SetSel(es, wParam, lParam, FALSE);
+-		EDIT_EM_ScrollCaret(es);
++		/* A multi-line control stays where it is until EM_SCROLLCARET (keainie tools/nt-answers/edit/scroll.c) */
++		if (es->style & ES_MULTILINE)
++			EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
++		else
++			EDIT_EM_ScrollCaret(es);
+ 		result = 1;
+ 		break;
+ 
+@@ -4620,14 +4638,14 @@
+ 		break;
+ 
+ 	case EM_SETRECT:
+-		if ((es->style & ES_MULTILINE) && lParam) {
++		if (es->style & ES_MULTILINE) {
+ 			EDIT_SetRectNP(es, (LPRECT)lParam);
+ 			EDIT_UpdateText(es, NULL, TRUE);
+ 		}
+ 		break;
+ 
+ 	case EM_SETRECTNP:
+-		if ((es->style & ES_MULTILINE) && lParam)
++		if (es->style & ES_MULTILINE)
+ 			EDIT_SetRectNP(es, (LPRECT)lParam);
+ 		break;
+ 
+@@ -4652,7 +4670,7 @@
+ 		if (wParam)
+ 			es->flags |= EF_MODIFIED;
+ 		else
+-                        es->flags &= ~(EF_MODIFIED | EF_UPDATE);  /* reset pending updates */
++                        es->flags &= ~EF_MODIFIED;
+ 		break;
+ 
+ 	case EM_GETLINECOUNT:
+@@ -4702,7 +4720,7 @@
+                     MultiByteToWideChar(CP_ACP, 0, textA, -1, textW, countW);
+ 		}
+ 
+-		EDIT_EM_ReplaceSel(es, (BOOL)wParam, textW, lstrlenW(textW), TRUE, TRUE);
++		EDIT_EM_ReplaceSel(es, (BOOL)wParam, textW, lstrlenW(textW), CHANGE_SENT);
+ 		result = 1;
+ 
+ 		if(!unicode)
+@@ -4760,7 +4778,7 @@
+ 		break;
+ 
+ 	case EM_GETFIRSTVISIBLELINE:
+-		result = (es->style & ES_MULTILINE) ? es->y_offset : es->x_offset;
++		result = (es->style & ES_MULTILINE) ? es->y_offset : 0;
+ 		break;
+ 
+ 	case EM_SETREADONLY:
+@@ -5112,7 +5130,8 @@
+ 		break;
+ 
+ 	case WM_IME_COMPOSITION:
+-		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
++		if (!IsWindow(hwnd)) return 0;
+ 		if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
+ 			EDIT_ImeComposition(hwnd, lParam, es);
+ 		return DefWindowProcW(hwnd, msg, wParam, lParam);
+--- a/dlls/comctl32_v6/edit.c
++++ b/dlls/comctl32_v6/edit.c
+@@ -50,14 +50,13 @@
+ #define BUFLIMIT_INITIAL    30000   /* initial buffer size */
+ #define GROWLENGTH		32	/* buffers granularity in bytes: must be power of 2 */
+ #define ROUND_TO_GROW(size)	(((size) + (GROWLENGTH - 1)) & ~(GROWLENGTH - 1))
+-#define HSCROLL_FRACTION	3	/* scroll window by 1/3 width */
++#define HSCROLL_FRACTION	4	/* the caret stops 1/4 of the width from the edge */
+ 
+ /*
+  *	extra flags for EDITSTATE.flags field
+  */
+ #define EF_MODIFIED		0x0001	/* text has been modified */
+ #define EF_FOCUSED		0x0002	/* we have input focus */
+-#define EF_UPDATE		0x0004	/* notify parent of changed state */
+ #define EF_VSCROLL_TRACK	0x0008	/* don't SetScrollPos() since we are tracking the thumb */
+ #define EF_HSCROLL_TRACK	0x0010	/* don't SetScrollPos() since we are tracking the thumb */
+ #define EF_AFTER_WRAP		0x0080	/* the caret is displayed after the last character of a
+@@ -93,8 +92,7 @@
+ 	UINT buffer_size;		/* the size of the buffer in characters */
+ 	UINT buffer_limit;		/* the maximum size to which the buffer may grow in characters */
+ 	HFONT font;			/* NULL means standard system font */
+-	INT x_offset;			/* scroll offset	for multi lines this is in pixels
+-								for single lines it's in characters */
++	INT x_offset;			/* scroll offset in pixels */
+ 	INT line_height;		/* height of a screen line in pixels */
+ 	INT char_width;			/* average character width in pixels */
+ 	DWORD style;			/* sane version of wnd->dwStyle */
+@@ -103,6 +101,7 @@
+ 	UINT undo_position;		/* character index of the insertion and deletion */
+ 	LPWSTR undo_text;		/* deleted text */
+ 	UINT undo_buffer_size;		/* size of the deleted text buffer */
++	UINT changes;			/* counts the changes of the text */
+ 	INT selection_start;		/* == selection_end if no selection */
+ 	INT selection_end;		/* == current caret position */
+ 	WCHAR password_char;		/* == 0 if no password char, and for multi line controls */
+@@ -345,7 +344,7 @@
+ 		else
+ 			hr = ScriptStringAnalyse(udc, &es->text[index], line_def->net_length,
+                                                   (1.5*line_def->net_length+16), -1,
+-                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1,
++                                                  SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB|SSA_BREAK, -1,
+                                                   NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
+ 		if (FAILED(hr))
+ 		{
+@@ -382,7 +381,7 @@
+ 			if (es->style & ES_PASSWORD)
+ 				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+ 			else
+-				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
++				ScriptStringAnalyse(udc, es->text, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_TAB, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
+ 
+ 			if (es->font)
+ 				SelectObject(udc, old_font);
+@@ -402,12 +401,126 @@
+ 
+ 		return EDIT_UpdateUniscribeData_linedef(es,dc,line_def);
+ 	}
++}
++
++/* How far from the left edge of a multiline control a line starts. One that is wider than the control, because of
++ * the blank that hangs over the edge, starts at the edge. */
++static inline INT EDIT_LineIndent(const EDITSTATE *es, const LINEDEF *line)
++{
++	INT rest = es->format_rect.right - es->format_rect.left - line->width;
++
++	if (rest <= 0) return 0;
++	return es->style & ES_RIGHT ? rest : es->style & ES_CENTER ? rest / 2 : 0;
+ }
+ 
++/* Is the end of the line where the next one starts, with nothing between them? */
++static inline BOOL EDIT_RunsOn(const LINEDEF *line)
++{
++	return line->ending != END_0 && line->length == line->net_length;
++}
++
+ static inline INT get_vertical_line_count(EDITSTATE *es)
+ {
+ 	INT vlc = es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
+ 	return max(1,vlc);
++}
++
++/* a blank that does not fit stays on the line, outside */
++static inline BOOL EDIT_IsBlank(WCHAR c)
++{
++    return c == ' ' || c == '\t';
++}
++
++/* Kana, ideographs and Hangul syllables: beside one of them a line that is full may always end. */
++static inline BOOL EDIT_BreaksAnywhere(WCHAR c)
++{
++    return (c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7a3);
++}
++
++/* The line that starts at start has all characters to the end of its paragraph, of which the first fit (fewer than
++ * all) fit on it. attr says where text may be broken, NULL if that is not known. Returns how many go on the line. From
++ * what Windows Server 2025 answers (keainie tools/nt-answers/edit: wrap.c, break.c, ends.c, lines.c). */
++static INT EDIT_WrapAt(EDITSTATE *es, INT start, INT all, INT fit, const SCRIPT_LOGATTR *attr)
++{
++    const WCHAR *text = es->text + start;
++    INT at = fit;
++
++    if (es->word_break_proc)
++    {
++        /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
++         * the character before it one, and if neither is, where does the word start. */
++        INT count = get_text_length(es), word;
++
++        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
++            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
++        {
++            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
++            if (word > start) at = min(word - start, all);
++        }
++    }
++    else if (fit > 1 && text[fit - 1] == '\r' && !EDIT_IsBlank(text[fit])) at = fit - 1;
++    else if (!EDIT_IsBlank(text[fit]) && !EDIT_IsBlank(text[fit - 1]) && !EDIT_BreaksAnywhere(text[fit]) &&
++             !EDIT_BreaksAnywhere(text[fit - 1]))
++    {
++        for (at = fit - 1; at > 0; at--)
++            if (EDIT_IsBlank(text[at - 1]) || (attr && attr[at].fSoftBreak)) break;
++        if (!at) at = fit;
++    }
++
++    /* one blank may hang over the edge */
++    if (at < all && EDIT_IsBlank(text[at])) at++;
++    return at;
++}
++
++/* Puts as much on a line as goes on it of the line->net_length characters that are left of its paragraph: sets
++ * net_length and width and returns FALSE when that is not all of them. Measures only as many characters as it takes
++ * to tell: with the rest of the paragraph measured for each of its lines, one of some ten thousand characters takes
++ * seconds. */
++static BOOL EDIT_FitLine(EDITSTATE *es, HDC dc, LINEDEF *line, INT fw)
++{
++    INT all = line->net_length, part = min(all, 2 * (max(fw, 0) / max(es->char_width, 1)) + 16);
++    INT fit = 0, width = 0, i, *dx;
++    const WCHAR *text = es->text + line->index;
++    const SCRIPT_LOGATTR *attr = NULL;
++
++    for (;;)
++    {
++        line->net_length = part;
++        EDIT_InvalidateUniscribeData_linedef(line);
++        EDIT_UpdateUniscribeData_linedef(es, dc, line);
++        line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * part;
++        if (line->width > fw || part == all) break;
++        part = part < all / 2 ? part * 2 : all;
++    }
++    /* a line is full with the last of its width, what takes none stays outside: a carriage return or a line feed */
++    if (line->width < fw || (line->width == fw && !(text[all - 1] == '\n' || text[all - 1] == '\r'))) return TRUE;
++
++    if (line->ssa && (dx = Alloc(part * sizeof(*dx))))
++    {
++        ScriptStringGetLogicalWidths(line->ssa, dx);
++        while (fit < part - 1 && width < fw && width + dx[fit] <= fw) width += dx[fit++];
++        /* a character is not taken apart unless not even one goes on the line */
++        attr = ScriptString_pLogAttr(line->ssa);
++        while (attr && fit && fit < part - 1 && !dx[fit] && !attr[fit].fCharStop) fit++;
++        for (i = fit; i > 0; i--)
++            if (attr ? attr[i].fCharStop && !(IS_LOW_SURROGATE(text[i]) && IS_HIGH_SURROGATE(text[i - 1])) : TRUE) break;
++        if (i) fit = i;
++        Free(dx);
++    }
++    else if (es->char_width > 0 && fw > 0)
++    {
++        fit = min(part - 1, fw / es->char_width);
++    }
++
++    /* one character goes on a line however narrow */
++    line->net_length = fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    if (fit != part)
++    {
++        EDIT_InvalidateUniscribeData_linedef(line);
++        EDIT_UpdateUniscribeData_linedef(es, dc, line);
++        line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * fit;
++    }
++    return fit == all;
+ }
+ 
+ /*********************************************************************
+@@ -421,21 +534,22 @@
+  */
+ static void EDIT_BuildLineDefs_ML(EDITSTATE *es, INT istart, INT iend, INT delta, HRGN hrgn)
+ {
+-	LPWSTR current_position, cp;
++	LPWSTR current_position, cp, paragraph_end = NULL;
+ 	INT fw;
+ 	LINEDEF *current_line;
+-	LINEDEF *previous_line;
++	LINEDEF *previous_line, *before_previous;
+ 	LINEDEF *start_line;
+ 	INT line_index = 0, nstart_line, nstart_index;
+ 	INT line_count = es->line_count;
+ 	INT orig_net_length;
+ 	RECT rc;
+ 	INT vlc;
++	HDC dc;
+ 
+ 	if (istart == iend && delta == 0)
+ 		return;
+ 
+-	previous_line = NULL;
++	previous_line = before_previous = NULL;
+ 	current_line = es->first_line_def;
+ 
+ 	/* Find starting line. istart must lie inside an existing line or
+@@ -445,6 +559,7 @@
+ 				current_line->ending == END_0)
+ 			break;
+ 
++		before_previous = previous_line;
+ 		previous_line = current_line;
+ 		current_line = current_line->next;
+ 		line_index++;
+@@ -460,18 +575,27 @@
+ 	nstart_line = line_index;
+ 	nstart_index = current_line->index;
+ 
+-	/* We must start to reformat from the previous line since the modifications
+-	 * may have caused the line to wrap upwards. */
+-	if (!(es->style & ES_AUTOHSCROLL) && line_index > 0)
++	/* What goes on a line depends on the start of the next one, so the line before the
++	 * modifications may take more or less now. That next line may be a single character long,
++	 * and then the line before it looks at the modifications as well. How a line ends depends
++	 * on what follows the line feed. */
++	if (line_index > 0)
+ 	{
+ 		line_index--;
+ 		current_line = previous_line;
++		if ((previous_line->ending == END_WRAP || previous_line->ending == END_RICH) &&
++		    before_previous && before_previous->ending == END_WRAP)
++		{
++			line_index--;
++			current_line = before_previous;
++		}
+ 	}
+ 	start_line = current_line;
+ 
+ 	fw = es->format_rect.right - es->format_rect.left;
+ 	current_position = es->text + current_line->index;
+ 	vlc = get_vertical_line_count(es);
++	dc = GetDC(es->hwndSelf);
+ 	do {
+ 		if (current_line != start_line)
+ 		{
+@@ -505,167 +629,69 @@
+ 		current_line->index = current_position - es->text;
+ 		orig_net_length = current_line->net_length;
+ 
+-		/* Find end of line */
+-		cp = current_position;
++		/* Find end of line; the lines of one paragraph share it */
++		cp = paragraph_end && paragraph_end >= current_position ? paragraph_end : current_position;
+ 		while (*cp) {
+-                    if (*cp == '\n') break;
++                    /* a line feed alone ends a line only when nothing follows it */
++                    if (*cp == '\n' && !*(cp + 1)) break;
+                     if ((*cp == '\r') && (*(cp + 1) == '\n'))
+                         break;
+                     cp++;
+ 		}
++		paragraph_end = cp;
+ 
+ 		/* Mark type of line termination */
+ 		if (!(*cp)) {
+ 			current_line->ending = END_0;
+-			current_line->net_length = lstrlenW(current_position);
+-		} else if ((cp > current_position) && (*(cp - 1) == '\r')) {
++			current_line->net_length = cp - current_position;
++		} else if ((*cp == '\r') && (cp > current_position) && (*(cp - 1) == '\r')) {
+ 			current_line->ending = END_SOFT;
+ 			current_line->net_length = cp - current_position - 1;
+                 } else if (*cp == '\n') {
+ 			current_line->ending = END_RICH;
+-			current_line->net_length = cp - current_position;
++			current_line->net_length = cp + 1 - current_position;
+ 		} else {
+ 			current_line->ending = END_HARD;
+ 			current_line->net_length = cp - current_position;
+ 		}
+ 
+-		if (current_line->net_length)
++		if (!current_line->net_length)
+ 		{
+-			const SIZE *sz;
+ 			EDIT_InvalidateUniscribeData_linedef(current_line);
+-			EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
++			current_line->width = 0;
++		}
++		else if (es->style & ES_AUTOHSCROLL)
++		{
++			/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
++			EDIT_InvalidateUniscribeData_linedef(current_line);
++			EDIT_UpdateUniscribeData_linedef(es, dc, current_line);
+ 			if (current_line->ssa)
+-			{
+-				sz = ScriptString_pSize(current_line->ssa);
+-				/* Calculate line width */
+-				current_line->width = sz->cx;
+-			}
++				current_line->width = ScriptString_pSize(current_line->ssa)->cx;
+ 			else current_line->width = es->char_width * current_line->net_length;
+ 		}
+-		else current_line->width = 0;
+-
+-		/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
+-
+-/* Line breaks just look back from the end and find the next break and try that. */
++		else if (!EDIT_FitLine(es, dc, current_line, fw))
++		{
++			current_line->ending = END_WRAP;
++		}
++		current_line->length = current_line->net_length;
++		/* a line feed or a carriage return at the end is not counted */
++		if (current_line->ending == END_RICH || (current_line->ending == END_WRAP &&
++		    (current_position[current_line->length - 1] == '\n' || current_position[current_line->length - 1] == '\r')))
++		{
++			current_line->net_length--;
++			EDIT_InvalidateUniscribeData_linedef(current_line);
++		}
+ 
+-		if (!(es->style & ES_AUTOHSCROLL)) {
+-		   if (current_line->width > fw && fw > es->char_width) {
+-
+-			INT prev, next;
+-			int w;
+-			const SIZE *sz;
+-			float d;
+-
+-			prev = current_line->net_length - 1;
+-			w = current_line->net_length;
+-			d = (float)current_line->width/(float)fw;
+-			if (d > 1.2f) d -= 0.2f;
+-			next = prev/d;
+-			if (next >= prev) next = prev-1;
+-			do {
+-				prev = EDIT_CallWordBreakProc(es, current_position - es->text,
+-						next, current_line->net_length, WB_LEFT);
+-				current_line->net_length = prev;
+-				EDIT_InvalidateUniscribeData_linedef(current_line);
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-				if (current_line->ssa)
+-					sz = ScriptString_pSize(current_line->ssa);
+-				else sz = 0;
+-				if (sz)
+-					current_line->width = sz->cx;
+-				else
+-					prev = 0;
+-				next = prev - 1;
+-			} while (prev && current_line->width > fw);
+-			current_line->net_length = w;
+-
+-			if (prev == 0) { /* Didn't find a line break so force a break */
+-				INT *piDx;
+-				const INT *count;
+-
+-				EDIT_InvalidateUniscribeData_linedef(current_line);
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-
+-				if (current_line->ssa)
+-				{
+-					count = ScriptString_pcOutChars(current_line->ssa);
+-					piDx = Alloc(sizeof(INT) * (*count));
+-					ScriptStringGetLogicalWidths(current_line->ssa,piDx);
+-
+-					prev = current_line->net_length-1;
+-					do {
+-						current_line->width -= piDx[prev];
+-						prev--;
+-					} while ( prev > 0 && current_line->width > fw);
+-					if (prev<=0)
+-						prev = 1;
+-					Free(piDx);
+-				}
+-				else
+-					prev = (fw / es->char_width);
+-			}
+-
+-			/* If the first line we are calculating, wrapped before istart, we must
+-			 * adjust istart in order for this to be reflected in the update region. */
+-			if (current_line->index == nstart_index && istart > current_line->index + prev)
+-				istart = current_line->index + prev;
+-			/* else if we are updating the previous line before the first line we
+-			 * are re-calculating and it expanded */
+-			else if (current_line == start_line &&
+-					current_line->index != nstart_index && orig_net_length < prev)
+-			{
+-			  /* Line expanded due to an upwards line wrap so we must partially include
+-			   * previous line in update region */
+-				nstart_line = line_index;
+-				nstart_index = current_line->index;
+-				istart = current_line->index + orig_net_length;
+-			}
+-
+-			current_line->net_length = prev;
+-			current_line->ending = END_WRAP;
+-
+-			if (current_line->net_length > 0)
+-			{
+-				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
+-				if (current_line->ssa)
+-				{
+-					sz = ScriptString_pSize(current_line->ssa);
+-					current_line->width = sz->cx;
+-				}
+-				else
+-					current_line->width = 0;
+-			}
+-			else current_line->width = 0;
+-		    }
+-		    else if (current_line == start_line &&
+-                             current_line->index != nstart_index &&
+-                             orig_net_length < current_line->net_length) {
+-			/* The previous line expanded but it's still not as wide as the client rect */
+-			/* The expansion is due to an upwards line wrap so we must partially include
+-			   it in the update region */
++		/* A line before the modifications changed as well: it must be painted again */
++		if (current_line->index < nstart_index && current_line->net_length != orig_net_length)
++		{
+ 			nstart_line = line_index;
+ 			nstart_index = current_line->index;
+-			istart = current_line->index + orig_net_length;
+-		    }
+ 		}
+ 
+-
+ 		/* Adjust length to include line termination */
+-		switch (current_line->ending) {
+-		case END_SOFT:
+-			current_line->length = current_line->net_length + 3;
+-			break;
+-                case END_RICH:
+-			current_line->length = current_line->net_length + 1;
+-			break;
+-		case END_HARD:
+-			current_line->length = current_line->net_length + 2;
+-			break;
+-		case END_WRAP:
+-		case END_0:
+-			current_line->length = current_line->net_length;
+-			break;
+-		}
++		if (current_line->ending == END_SOFT) current_line->length += 3;
++		else if (current_line->ending == END_HARD) current_line->length += 2;
+ 		es->text_width = max(es->text_width, current_line->width);
+ 		current_position += current_line->length;
+ 		previous_line = current_line;
+@@ -677,6 +703,7 @@
+ 		current_line = current_line->next;
+ 		line_index++;
+ 	} while (previous_line->ending != END_0);
++	ReleaseDC(es->hwndSelf, dc);
+ 
+ 	/* Finish adjusting line indexes by delta or remove hanging lines */
+ 	if (previous_line->ending == END_0)
+@@ -758,6 +785,8 @@
+ 	}
+ 	else
+ 		es->text_width = 0;
++	/* no empty room is left behind the text */
++	es->x_offset = max(0, min(es->x_offset, es->text_width - (es->format_rect.right - es->format_rect.left)));
+ }
+ 
+ /*********************************************************************
+@@ -787,13 +816,10 @@
+ 		}
+ 
+ 		x += es->x_offset - es->format_rect.left;
+-		if (es->style & ES_RIGHT)
+-			x -= (es->format_rect.right - es->format_rect.left) - line_def->width;
+-		else if (es->style & ES_CENTER)
+-			x -= ((es->format_rect.right - es->format_rect.left) - line_def->width) / 2;
++		x -= EDIT_LineIndent(es, line_def);
+ 		if (x >= line_def->width) {
+ 			if (after_wrap)
+-				*after_wrap = (line_def->ending == END_WRAP);
++				*after_wrap = EDIT_RunsOn(line_def);
+ 			return line_index + line_def->net_length;
+ 		}
+ 		if (x <= 0 || !line_def->ssa) {
+@@ -806,17 +832,15 @@
+ 		if (trailing) index++;
+ 		index += line_index;
+ 		if (after_wrap)
+-			*after_wrap = ((index == line_index + line_def->net_length) &&
+-							(line_def->ending == END_WRAP));
++			*after_wrap = index == line_index + line_def->net_length && EDIT_RunsOn(line_def);
+ 	} else {
+-		INT xoff = 0;
+-		INT trailing;
++		INT trailing, width = 0;
+ 		if (after_wrap)
+ 			*after_wrap = FALSE;
+-		x -= es->format_rect.left;
+-		if (!x)
+-			return es->x_offset;
+-
++		EDIT_UpdateUniscribeData(es, NULL, 0);
++		if (es->ssa)
++			width = ScriptString_pSize(es->ssa)->cx;
++		x += es->x_offset - es->format_rect.left;
+ 		if (!es->x_offset)
+ 		{
+ 			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
+@@ -825,54 +849,14 @@
+ 			else if (es->style & ES_CENTER)
+ 				x -= indent / 2;
+ 		}
+-
+-		EDIT_UpdateUniscribeData(es, NULL, 0);
+-		if (es->x_offset)
+-		{
+-			if (es->ssa)
+-			{
+-				if (es->x_offset>= get_text_length(es))
+-				{
+-					const SIZE *size;
+-					size = ScriptString_pSize(es->ssa);
+-					xoff = size->cx;
+-				}
+-				ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
+-			}
+-			else
+-				xoff = 0;
+-		}
+-		if (x < 0)
+-		{
+-			if (x + xoff > 0 || !es->ssa)
+-			{
+-				ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-				if (trailing) index++;
+-			}
+-			else
+-				index = 0;
+-		}
++		if (x <= 0 || !es->ssa)
++			index = 0;
++		else if (x > width)
++			index = get_text_length(es);
+ 		else
+ 		{
+-			if (x)
+-			{
+-				const SIZE *size = NULL;
+-				if (es->ssa)
+-					size = ScriptString_pSize(es->ssa);
+-				if (!size)
+-					index = 0;
+-				else if (x > size->cx)
+-					index = get_text_length(es);
+-				else if (es->ssa)
+-				{
+-					ScriptStringXtoCP(es->ssa, x+xoff, &index, &trailing);
+-					if (trailing) index++;
+-				}
+-				else
+-					index = 0;
+-			}
+-			else
+-				index = es->x_offset;
++			ScriptStringXtoCP(es->ssa, x, &index, &trailing);
++			if (trailing) index++;
+ 		}
+ 	}
+ 	return index;
+@@ -996,6 +980,25 @@
+ 
+ /*********************************************************************
+  *
++ *	EDIT_LineX
++ *
++ *	Where a character starts in a single line control that is not scrolled.
++ *
++ */
++static INT EDIT_LineX(EDITSTATE *es, INT index)
++{
++	INT x = 0;
++
++	EDIT_UpdateUniscribeData(es, NULL, 0);
++	if (!es->ssa || index <= 0) return 0;
++	if (index >= get_text_length(es)) return ScriptString_pSize(es->ssa)->cx;
++	ScriptStringCPtoX(es->ssa, index, FALSE, &x);
++	return x;
++}
++
++
++/*********************************************************************
++ *
+  *	EM_POSFROMCHAR
+  *
+  */
+@@ -1007,7 +1010,6 @@
+ 	INT x = 0;
+ 	INT y = 0;
+ 	INT w;
+-	INT lw;
+ 	LINEDEF *line_def;
+ 
+ 	index = min(index, len);
+@@ -1024,7 +1026,7 @@
+ 				line_def = line_def->next;
+ 				l2--;
+ 			}
+-			if (line_def->ending == END_WRAP) {
++			if (EDIT_RunsOn(line_def)) {
+ 				l--;
+ 				y -= es->line_height;
+ 				li = EDIT_EM_LineIndex(es, l);
+@@ -1035,75 +1037,18 @@
+ 		while (line_def->index != li)
+ 			line_def = line_def->next;
+ 
+-		lw = line_def->width;
+-		w = es->format_rect.right - es->format_rect.left;
+ 		if (line_def->ssa)
+-			ScriptStringCPtoX(line_def->ssa, (index - 1) - li, TRUE, &x);
+-		x -= es->x_offset;
+-
+-		if (es->style & ES_RIGHT)
+-			x = w - (lw - x);
+-		else if (es->style & ES_CENTER)
+-			x += (w - lw) / 2;
++			ScriptStringCPtoX(line_def->ssa, min(index - li, line_def->net_length) - 1, TRUE, &x);
++		x += EDIT_LineIndent(es, line_def) - es->x_offset;
+ 	} else {
+-		INT xoff = 0;
+-		INT xi = 0;
+-		EDIT_UpdateUniscribeData(es, NULL, 0);
+-		if (es->x_offset)
++		x = EDIT_LineX(es, index) - es->x_offset;
++		w = es->format_rect.right - es->format_rect.left;
++		if (!es->x_offset && w > es->text_width)
+ 		{
+-			if (es->ssa)
+-			{
+-				if (es->x_offset >= get_text_length(es))
+-				{
+-					int leftover = es->x_offset - get_text_length(es);
+-					if (es->ssa)
+-					{
+-						const SIZE *size;
+-						size = ScriptString_pSize(es->ssa);
+-						xoff = size->cx;
+-					}
+-					else
+-						xoff = 0;
+-					xoff += es->char_width * leftover;
+-				}
+-				else
+-					ScriptStringCPtoX(es->ssa, es->x_offset, FALSE, &xoff);
+-			}
+-			else
+-				xoff = 0;
+-		}
+-		if (index)
+-		{
+-			if (index >= get_text_length(es))
+-			{
+-				if (es->ssa)
+-				{
+-					const SIZE *size;
+-					size = ScriptString_pSize(es->ssa);
+-					xi = size->cx;
+-				}
+-				else
+-					xi = 0;
+-			}
+-			else if (es->ssa)
+-				ScriptStringCPtoX(es->ssa, index, FALSE, &xi);
+-			else
+-				xi = 0;
+-		}
+-		x = xi - xoff;
+-
+-		if (index >= es->x_offset) {
+-			if (!es->x_offset && (es->style & (ES_RIGHT | ES_CENTER)))
+-			{
+-				w = es->format_rect.right - es->format_rect.left;
+-				if (w > es->text_width)
+-				{
+-					if (es->style & ES_RIGHT)
+-						x += w - es->text_width;
+-					else if (es->style & ES_CENTER)
+-						x += (w - es->text_width) / 2;
+-				}
+-			}
++			if (es->style & ES_RIGHT)
++				x += w - es->text_width;
++			else if (es->style & ES_CENTER)
++				x += (w - es->text_width) / 2;
+ 		}
+ 		y = 0;
+ 	}
+@@ -1313,21 +1258,6 @@
+ 		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
+ 		return FALSE;
+ 	}
+-}
+-
+-
+-/*********************************************************************
+- *
+- *	EDIT_UpdateTextRegion
+- *
+- */
+-static void EDIT_UpdateTextRegion(EDITSTATE *es, HRGN hrgn, BOOL bErase)
+-{
+-    if (es->flags & EF_UPDATE) {
+-        es->flags &= ~EF_UPDATE;
+-        if (!notify_parent(es, EN_UPDATE)) return;
+-    }
+-    InvalidateRgn(es->hwndSelf, hrgn, bErase);
+ }
+ 
+ 
+@@ -1338,10 +1268,6 @@
+  */
+ static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
+ {
+-    if (es->flags & EF_UPDATE) {
+-        es->flags &= ~EF_UPDATE;
+-        if (!notify_parent(es, EN_UPDATE)) return;
+-    }
+     InvalidateRect(es->hwndSelf, rc, bErase);
+ }
+ 
+@@ -1560,7 +1486,7 @@
+ 	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
+ 	si.nMin		= 0;
+ 	si.nMax		= es->text_width - 1;
+-	si.nPage	= es->format_rect.right - es->format_rect.left;
++	si.nPage	= max(0, es->format_rect.right - es->format_rect.left);
+ 	si.nPos		= es->x_offset;
+ 	TRACE("SB_HORZ, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
+ 		si.nMin, si.nMax, si.nPage, si.nPos);
+@@ -1581,7 +1507,6 @@
+ static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
+ {
+ 	INT nyoff;
+-	INT x_offset_in_pixels;
+ 	INT lines_per_page;
+ 
+ 	if (!es->line_height || !es->char_width)
+@@ -1591,18 +1516,16 @@
+ 
+ 	if (es->style & ES_MULTILINE)
+ 	{
+-	    x_offset_in_pixels = es->x_offset;
++	    /* a control that wraps its lines never moves sideways, not even for a blank that hangs over the edge */
++	    if (!(es->style & ES_AUTOHSCROLL)) dx = 0;
+ 	}
+ 	else
+-	{
+ 	    dy = 0;
+-	    x_offset_in_pixels = (short)LOWORD(EDIT_EM_PosFromChar(es, es->x_offset, FALSE));
+-	}
+ 
+-	if (-dx > x_offset_in_pixels)
+-		dx = -x_offset_in_pixels;
+-	if (dx > es->text_width - x_offset_in_pixels)
+-		dx = es->text_width - x_offset_in_pixels;
++	if (-dx > es->x_offset)
++		dx = -es->x_offset;
++	if (dx > es->text_width - es->x_offset)
++		dx = es->text_width - es->x_offset;
+ 	nyoff = max(0, es->y_offset + dy);
+ 	if (nyoff >= es->line_count - lines_per_page)
+ 		nyoff = max(0, es->line_count - lines_per_page);
+@@ -1612,10 +1535,7 @@
+ 		RECT rc;
+ 
+ 		es->y_offset = nyoff;
+-		if(es->style & ES_MULTILINE)
+-		    es->x_offset += dx;
+-		else
+-		    es->x_offset += dx / es->char_width;
++		es->x_offset += dx;
+ 
+ 		GetClientRect(es->hwndSelf, &rc1);
+ 		IntersectRect(&rc, &rc1, &es->format_rect);
+@@ -1722,12 +1642,23 @@
+ 			     BOOL after_wrap)
+ {
+     LRESULT res;
++	INT x, y;
+ 
+     if (es->flags & EF_FOCUSED)
+     {
+         res = EDIT_EM_PosFromChar(es, pos, after_wrap);
+         TRACE("%d - %dx%d\n", pos, (short)LOWORD(res), (short)HIWORD(res));
+-        SetCaretPos((short)LOWORD(res), (short)HIWORD(res));
++		x = (short)LOWORD(res);
++		y = (short)HIWORD(res);
++		/* Out of sight it is not shown at the edge of the text (keainie tools/nt-answers/edit/caret.c) */
++		if (!(es->style & ES_MULTILINE))
++			x = min(x, es->format_rect.right - 1);
++		else if (x < es->format_rect.left || (x > es->format_rect.right && (es->style & ES_AUTOHSCROLL)) ||
++		         y < es->format_rect.top || y >= es->format_rect.top + get_vertical_line_count(es) * es->line_height)
++			x = y = -20000;
++		else
++			x = min(x, es->format_rect.right - 1);
++		SetCaretPos(x, y);
+         EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
+     }
+ }
+@@ -1740,59 +1671,53 @@
+  */
+ static void EDIT_EM_ScrollCaret(EDITSTATE *es)
+ {
+-	if (es->style & ES_MULTILINE) {
+-		INT l;
+-		INT vlc;
+-		INT ww;
+-		INT cw = es->char_width;
+-		INT x;
+-		INT dy = 0;
+-		INT dx = 0;
++	/* How far, and which controls do not scroll at all: keainie tools/nt-answers/edit, scroll.c and hidden.c */
++	INT fw = es->format_rect.right - es->format_rect.left;
++	INT x, dx = 0, dy = 0;
+ 
+-		l = EDIT_EM_LineFromChar(es, es->selection_end);
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP));
+-		vlc = get_vertical_line_count(es);
++	/* A multi-line control that cannot be seen stays where it is, and does not catch up later */
++	if ((es->style & ES_MULTILINE) && IsWindowVisible(es->hwndSelf)) {
++		INT l = EDIT_EM_LineFromChar(es, es->selection_end);
++		INT vlc = get_vertical_line_count(es);
++		INT cw = es->char_width;	/* it moves by whole characters */
++
++		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)) - es->format_rect.left;
++		if (l && (es->flags & EF_AFTER_WRAP) && EDIT_EM_LineIndex(es, l) == es->selection_end)
++		{
++			const LINEDEF *line_def = es->first_line_def;
++			INT i;
++
++			for (i = 1; i < l; i++) line_def = line_def->next;
++			if (EDIT_RunsOn(line_def)) l--;
++		}
+ 		if (l >= es->y_offset + vlc)
+ 			dy = l - vlc + 1 - es->y_offset;
+ 		if (l < es->y_offset)
+ 			dy = l - es->y_offset;
+-		ww = es->format_rect.right - es->format_rect.left;
+-		if (x < es->format_rect.left)
+-			dx = x - es->format_rect.left - ww / HSCROLL_FRACTION / cw * cw;
+-		if (x > es->format_rect.right)
+-			dx = x - es->format_rect.left - (HSCROLL_FRACTION - 1) * ww / HSCROLL_FRACTION / cw * cw;
++		/* Without ES_AUTOVSCROLL a line out of sight is not gone after, not even sideways */
++		if (dy && !(es->style & ES_AUTOVSCROLL))
++			dy = 0;
++		else if (x < 0)
++			dx = -((fw / HSCROLL_FRACTION - x + cw / 2) / cw * cw);
++		else if (x > fw)
++			dx = (x - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION + cw / 2) / cw * cw;
+ 		if (dy || dx || (es->y_offset && (es->line_count - es->y_offset < vlc)))
+ 		{
+ 		    /* check if we are going to move too far */
+-		    if(es->x_offset + dx + ww > es->text_width)
+-			dx = es->text_width - ww - es->x_offset;
+-		    if(dx || dy || (es->y_offset && (es->line_count - es->y_offset < vlc)))
+-			EDIT_EM_LineScroll_internal(es, dx, dy);
++		    if (dx > 0 && es->x_offset + dx + fw > es->text_width + 1)
++			dx = es->text_width + 1 - fw - es->x_offset;
++		    EDIT_EM_LineScroll_internal(es, dx, dy);
+ 		}
+-	} else {
+-		INT x;
+-		INT goal;
+-		INT format_width;
++	} else if (!(es->style & ES_MULTILINE) && (es->style & ES_AUTOHSCROLL)) {
++		INT left = es->format_rect.left;	/* the stops count from the edge of the window, not of the text */
+ 
+-		x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-		format_width = es->format_rect.right - es->format_rect.left;
+-		if (x < es->format_rect.left) {
+-			goal = es->format_rect.left + format_width / HSCROLL_FRACTION;
+-			do {
+-				es->x_offset--;
+-				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-			} while ((x < goal) && es->x_offset);
+-			/* FIXME: use ScrollWindow() somehow to improve performance */
+-			EDIT_UpdateText(es, NULL, TRUE);
+-		} else if (x > es->format_rect.right) {
+-			INT x_last;
+-			INT len = get_text_length(es);
+-			goal = es->format_rect.right - format_width / HSCROLL_FRACTION;
+-			do {
+-				es->x_offset++;
+-				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-				x_last = (short)LOWORD(EDIT_EM_PosFromChar(es, len, FALSE));
+-			} while ((x > goal) && (x_last > es->format_rect.right));
++		x = EDIT_LineX(es, es->selection_end) - es->x_offset;
++		if (x < 0)
++			dx = max(x + left - fw / HSCROLL_FRACTION, -es->x_offset);
++		else if (x > fw)
++			dx = min(x + left - fw * (HSCROLL_FRACTION - 1) / HSCROLL_FRACTION, es->text_width - fw - es->x_offset);
++		if (dx) {
++			es->x_offset += dx;
+ 			/* FIXME: use ScrollWindow() somehow to improve performance */
+ 			EDIT_UpdateText(es, NULL, TRUE);
+ 		}
+@@ -2140,20 +2065,13 @@
+ 		if (es->style & ES_RIGHT || es->style & ES_CENTER)
+ 		{
+ 			LINEDEF *line_def = es->first_line_def;
+-			int w, lw;
+ 
+ 			while (line_def && line_idx)
+ 			{
+ 				line_def = line_def->next;
+ 				line_idx--;
+ 			}
+-			w = es->format_rect.right - es->format_rect.left;
+-			lw = line_def->width;
+-
+-			if (es->style & ES_RIGHT)
+-				x = w - (lw - x);
+-			else if (es->style & ES_CENTER)
+-				x += (w - lw) / 2;
++			x += EDIT_LineIndent(es, line_def);
+ 		}
+ 		x += es->format_rect.left;
+ 	}
+@@ -2198,13 +2116,13 @@
+ {
+ 	RECT ClientRect;
+ 
+-	es->format_rect.right = max(es->format_rect.right, es->format_rect.left + es->char_width);
++	GetClientRect(es->hwndSelf, &ClientRect);
+ 	if (es->style & ES_MULTILINE)
+ 	{
+ 	    INT fw, vlc, max_x_offset, max_y_offset;
+ 
++	    /* the height stays as it is: this version shows part of a line at the bottom */
+ 	    vlc = get_vertical_line_count(es);
+-	    es->format_rect.bottom = es->format_rect.top + vlc * es->line_height;
+ 
+ 	    /* correct es->x_offset */
+ 	    fw = es->format_rect.right - es->format_rect.left;
+@@ -2222,31 +2140,18 @@
+ 	    /* force scroll info update */
+ 	    EDIT_UpdateScrollInfo(es);
+ 	}
+-	else
++	else if (!IsRectEmpty(&ClientRect))
+         {
+             /* Windows doesn't care to fix text placement for SL controls */
+             es->format_rect.bottom = es->format_rect.top + es->line_height;
+ 
+             /* Always stay within the client area */
+-            GetClientRect(es->hwndSelf, &ClientRect);
+             es->format_rect.bottom = min(es->format_rect.bottom, ClientRect.bottom);
+         }
+ 
+-	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+-
+ 	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
+ }
+ 
+-static int EDIT_is_valid_format_rect(const EDITSTATE *es, const RECT *rc)
+-{
+-    if (IsRectEmpty(rc))
+-        return 0;
+-    if (es->text_width > (rc->right - rc->left) || (es->line_height * es->line_count) > (rc->bottom - rc->top))
+-        return 0;
+-    return 1;
+-}
+-
+ /*********************************************************************
+  *
+  *	EDIT_SetRectNP
+@@ -2255,47 +2160,52 @@
+  *		it is also used to set the rect of a single line control
+  *
+  */
++/* Without rc the text gets the client area, less the margins. The rectangle a program gives is taken as it is: the
++ * margins are not taken off it, and one on which not even a character goes is not taken at all. Margins that take up
++ * the whole client area are left out, and without a client area everything stays as it was
++ * (keainie tools/nt-answers/edit: rect.c, size.c). */
+ static void EDIT_SetRectNP(EDITSTATE *es, const RECT *rc)
+ {
+-	LONG_PTR ExStyle;
+-	INT bw, bh;
+-        BOOL too_large = FALSE;
+-        RECT edit_rect;
++	RECT rect;
++	INT bw = 0, bh = 0;
++	BOOL margins = FALSE;
+ 
+-	ExStyle = GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE);
+-
+-        if (EDIT_is_valid_format_rect(es, rc))
+-        {
+-            CopyRect(&es->format_rect, rc);
+-            GetClientRect(es->hwndSelf, &edit_rect);
+-            too_large = (rc->bottom - rc->top) > (edit_rect.bottom - edit_rect.top);
+-        }
+-        else
+-        {
+-            GetClientRect(es->hwndSelf, &es->format_rect);
+-        }
+-
+-        if (ExStyle & WS_EX_CLIENTEDGE && !too_large) {
+-		es->format_rect.left++;
+-		es->format_rect.right--;
+-
+-		if (es->format_rect.bottom - es->format_rect.top
+-		    >= es->line_height + 2)
++	if (rc) rect = *rc;
++	else
++	{
++		GetClientRect(es->hwndSelf, &rect);
++		if (IsRectEmpty(&rect))
+ 		{
+-			es->format_rect.top++;
+-			es->format_rect.bottom--;
++			if (es->format_rect.bottom) goto done;
++			SetRect(&rect, 0, 0, 80, es->line_height);
+ 		}
++		margins = es->left_margin + es->right_margin < rect.right;
+ 	}
+-	else if (es->style & WS_BORDER) {
++
++	if (GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE))
++		bw = bh = 1;
++	else if (es->style & WS_BORDER)
++	{
+ 		bw = GetSystemMetrics(SM_CXBORDER) + 1;
+ 		bh = GetSystemMetrics(SM_CYBORDER) + 1;
+-                InflateRect(&es->format_rect, -bw, 0);
+-                if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
+-                    InflateRect(&es->format_rect, 0, -bh);
+ 	}
++	InflateRect(&rect, -bw, 0);
++	if (rect.bottom - rect.top >= es->line_height + 2 * bh)
++		InflateRect(&rect, 0, -bh);
++	if (margins)
++	{
++		rect.left += es->left_margin;
++		rect.right -= es->right_margin;
++	}
+ 
+-	es->format_rect.left += es->left_margin;
+-	es->format_rect.right -= es->right_margin;
++	if (!(es->style & ES_MULTILINE) ||
++	    (rect.right - rect.left >= es->char_width && rect.bottom - rect.top >= es->line_height))
++	{
++		es->format_rect = rect;
++	}
++done:
++	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
++		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+ 	EDIT_AdjustFormatRect(es);
+ }
+ 
+@@ -2316,6 +2226,7 @@
+ 	POINT pt;
+ 	RECT rc;
+ 	INT index;
++	BOOL after_wrap = FALSE;
+ 
+ 	pt.x = x;
+ 	pt.y = y;
+@@ -2323,8 +2234,9 @@
+ 	if (!PtInRect(&rc, pt))
+ 		return -1;
+ 
+-	index = EDIT_CharFromPos(es, x, y, NULL);
+-	return MAKELONG(index, EDIT_EM_LineFromChar(es, index));
++	/* behind the last character of a line that runs on it is still that line */
++	index = EDIT_CharFromPos(es, x, y, &after_wrap);
++	return MAKELONG(index, EDIT_EM_LineFromChar(es, index) - (after_wrap ? 1 : 0));
+ }
+ 
+ 
+@@ -2433,218 +2345,332 @@
+ }
+ 
+ 
++/*
++ *	What a change comes from. The answers of the ways differ when there is no room, and in what
++ *	the parent hears (keainie tools/nt-answers/edit: full.c, limit.c, sequence.c).
++ */
++enum change_way
++{
++	CHANGE_SET,		/* WM_SETTEXT: no limits, nobody is told and EM_UNDO forgets */
++	CHANGE_TYPED,		/* WM_CHAR, the input method and what only takes text out */
++	CHANGE_PASTED,		/* WM_PASTE */
++	CHANGE_SENT		/* EM_REPLACESEL */
++};
++
++
+ /*********************************************************************
+  *
+- *	EM_REPLACESEL
++ *	EDIT_ChangeText
+  *
+- *	FIXME: handle ES_NUMBER and ES_OEMCONVERT here
++ *	Characters s to e go out and strl characters come in there. The lines are set up again; hrgn
++ *	takes what has to be drawn. Limits, the undo buffer, the selection and the parent are for the
++ *	caller.
+  *
+  */
+-static void EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *lpsz_replace, UINT strl,
+-                               BOOL send_update, BOOL honor_limit)
++static void EDIT_ChangeText(EDITSTATE *es, UINT s, UINT e, const WCHAR *str, UINT strl, HRGN hrgn)
+ {
+ 	UINT tl = get_text_length(es);
+-	UINT utl;
+-	UINT s;
+-	UINT e;
+-	UINT i;
+-	UINT size;
+-	LPWSTR p;
+-	HRGN hrgn = 0;
+-	LPWSTR buf = NULL;
+-	UINT bufl;
+ 
+-	TRACE("%s, can_undo %d, send_update %d\n",
+-	    debugstr_wn(lpsz_replace, strl), can_undo, send_update);
++	es->changes++;
++	memmove(es->text + s + strl, es->text + e, (tl - e + 1) * sizeof(WCHAR));
++	memcpy(es->text + s, str, strl * sizeof(WCHAR));
++	if (es->style & ES_UPPERCASE)
++		CharUpperBuffW(es->text + s, strl);
++	else if (es->style & ES_LOWERCASE)
++		CharLowerBuffW(es->text + s, strl);
++	text_buffer_changed(es);
++	if (es->style & ES_MULTILINE)
++		EDIT_BuildLineDefs_ML(es, s, s + strl, (INT)strl - (INT)(e - s), hrgn);
++	else
++		EDIT_CalcLineWidth_SL(es);
++}
+ 
+-	s = es->selection_start;
+-	e = es->selection_end;
+ 
++/*********************************************************************
++ *
++ *	EDIT_Changed
++ *
++ *	Draws a change and tells the parent. FALSE when the parent changed the text or the control
++ *	is gone: then the text is not the one the caller knows.
++ *
++ */
++static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
++{
++	UINT changes = es->changes;
++
++	if (!notify_parent(es, EN_UPDATE)) return FALSE;
++	if (es->style & ES_MULTILINE)
++		InvalidateRgn(es->hwndSelf, hrgn, TRUE);
++	else
++		InvalidateRect(es->hwndSelf, NULL, TRUE);
++	EDIT_EM_ScrollCaret(es);
++	EDIT_UpdateScrollInfo(es);
++	if (!notify_parent(es, EN_CHANGE)) return FALSE;
+ 	EDIT_InvalidateUniscribeData(es);
+-	if ((s == e) && !strl)
+-		return;
++	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
++	return es->changes == changes;
++}
+ 
+-	ORDER_UINT(s, e);
+ 
+-	size = tl - (e - s) + strl;
+-	if (!size)
+-		es->text_width = 0;
++/*********************************************************************
++ *
++ *	EDIT_CutText
++ *
++ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
++ *	out just before go with them.
++ *
++ */
++static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
++{
++	UINT len = e - s, kept = 0, at = 0;
+ 
+-	/* Issue the EN_MAXTEXT notification and continue with replacing text
+-         * so that buffer limit is honored. */
+-	if ((honor_limit) && (size > es->buffer_limit))
++	/* What was hidden is not remembered */
++	if (es->style & ES_PASSWORD)
+ 	{
+-		if (!notify_parent(es, EN_MAXTEXT)) return;
+-		/* Buffer limit can be smaller than the actual length of text in combobox */
+-		if (es->buffer_limit < (tl - (e-s)))
+-			strl = 0;
+-		else
+-			strl = min(strl, es->buffer_limit - (tl - (e-s)));
++		EDIT_EM_EmptyUndoBuffer(es);
++		goto cut;
+ 	}
++	if (!es->undo_insert_count && *es->undo_text)
++	{
++		kept = lstrlenW(es->undo_text);
++		if (s == es->undo_position) at = kept;	/* extended to the right */
++		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
++	}
++	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
++	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
++	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
++	es->undo_text[kept + len] = 0;
++	es->undo_position = s;
++	es->undo_insert_count = 0;
++cut:
++	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
++	EDIT_EM_SetSel(es, s, s, FALSE);
++	es->flags |= EF_MODIFIED;
++	return TRUE;
++}
+ 
+-	if (!EDIT_MakeFit(es, tl - (e - s) + strl))
+-		return;
+ 
+-	if (e != s) {
+-		/* there is something to be deleted */
+-		TRACE("deleting stuff.\n");
+-		bufl = e - s;
+-		buf = Alloc((bufl + 1) * sizeof(WCHAR));
+-		if (!buf) return;
+-		memcpy(buf, es->text + s, bufl * sizeof(WCHAR));
+-		buf[bufl] = 0; /* ensure 0 termination */
+-		/* now delete */
+-		lstrcpyW(es->text + s, es->text + e);
+-                text_buffer_changed(es);
+-	}
+-	if (strl) {
+-		/* there is an insertion */
+-		tl = get_text_length(es);
+-		TRACE("inserting stuff (tl %d, strl %d, selstart %d (%s), text %s)\n", tl, strl, s, debugstr_w(es->text + s), debugstr_w(es->text));
+-		for (p = es->text + tl ; p >= es->text + s ; p--)
+-			p[strl] = p[0];
+-		for (i = 0 , p = es->text + s ; i < strl ; i++)
+-			p[i] = lpsz_replace[i];
+-		if(es->style & ES_UPPERCASE)
+-			CharUpperBuffW(p, strl);
+-		else if(es->style & ES_LOWERCASE)
+-			CharLowerBuffW(p, strl);
+-                text_buffer_changed(es);
+-	}
+-	if (es->style & ES_MULTILINE)
++/*********************************************************************
++ *
++ *	EDIT_RecordInsert
++ *
++ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
++ *	typed, and with the selection it replaced.
++ *
++ */
++static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
++{
++	if (s != es->undo_position + es->undo_insert_count)
+ 	{
+-		INT st = min(es->selection_start, es->selection_end);
+-		INT vlc = get_vertical_line_count(es);
+-
+-		hrgn = CreateRectRgn(0, 0, 0, 0);
+-		EDIT_BuildLineDefs_ML(es, st, st + strl,
+-				strl - abs(es->selection_end - es->selection_start), hrgn);
+-		/* if text is too long undo all changes */
+-		if (honor_limit && !(es->style & ES_AUTOVSCROLL) && (es->line_count > vlc)) {
+-			if (strl)
+-				lstrcpyW(es->text + e, es->text + e + strl);
+-			if (e != s)
+-				for (i = 0 , p = es->text ; i < e - s ; i++)
+-					p[i + s] = buf[i];
+-                        text_buffer_changed(es);
+-			EDIT_BuildLineDefs_ML(es, s, e,
+-				abs(es->selection_end - es->selection_start) - strl, hrgn);
+-			strl = 0;
+-			e = s;
+-                        SetRectRgn(hrgn, 0, 0, 0, 0);
+-			if (!notify_parent(es, EN_MAXTEXT)) return;
+-		}
++		*es->undo_text = 0;
++		es->undo_insert_count = 0;
++		es->undo_position = s;
+ 	}
+-	else {
+-		INT fw = es->format_rect.right - es->format_rect.left;
+-		EDIT_InvalidateUniscribeData(es);
+-		EDIT_CalcLineWidth_SL(es);
+-		/* remove chars that don't fit */
+-		if (honor_limit && !(es->style & ES_AUTOHSCROLL) && (es->text_width > fw)) {
+-			while ((es->text_width > fw) && s + strl >= s) {
+-				lstrcpyW(es->text + s + strl - 1, es->text + s + strl);
+-				strl--;
+-				es->text_length = -1;
+-				EDIT_InvalidateUniscribeData(es);
+-				EDIT_CalcLineWidth_SL(es);
+-			}
+-                        text_buffer_changed(es);
+-			if (!notify_parent(es, EN_MAXTEXT)) return;
+-		}
+-	}
++	es->undo_insert_count += count;
++}
+ 
+-	if (e != s) {
+-		if (can_undo) {
+-			utl = lstrlenW(es->undo_text);
+-			if (!es->undo_insert_count && (*es->undo_text && (s == es->undo_position))) {
+-				/* undo-buffer is extended to the right */
+-				EDIT_MakeUndoFit(es, utl + e - s);
+-				memcpy(es->undo_text + utl, buf, (e - s)*sizeof(WCHAR));
+-				(es->undo_text + utl)[e - s] = 0; /* ensure 0 termination */
+-			} else if (!es->undo_insert_count && (*es->undo_text && (e == es->undo_position))) {
+-				/* undo-buffer is extended to the left */
+-				EDIT_MakeUndoFit(es, utl + e - s);
+-				for (p = es->undo_text + utl ; p >= es->undo_text ; p--)
+-					p[e - s] = p[0];
+-				for (i = 0 , p = es->undo_text ; i < e - s ; i++)
+-					p[i] = buf[i];
+-				es->undo_position = s;
+-			} else {
+-				/* new undo-buffer */
+-				EDIT_MakeUndoFit(es, e - s);
+-				memcpy(es->undo_text, buf, (e - s)*sizeof(WCHAR));
+-				es->undo_text[e - s] = 0; /* ensure 0 termination */
+-				es->undo_position = s;
+-			}
+-			/* any deletion makes the old insertion-undo invalid */
+-			es->undo_insert_count = 0;
+-		} else
+-			EDIT_EM_EmptyUndoBuffer(es);
+-	}
+-	if (strl) {
+-		if (can_undo) {
+-			if ((s == es->undo_position) ||
+-				((es->undo_insert_count) &&
+-				(s == es->undo_position + es->undo_insert_count)))
+-				/*
+-				 * insertion is new and at delete position or
+-				 * an extension to either left or right
+-				 */
+-				es->undo_insert_count += strl;
+-			else {
+-				/* new insertion undo */
+-				es->undo_position = s;
+-				es->undo_insert_count = strl;
+-				/* new insertion makes old delete-buffer invalid */
+-				*es->undo_text = '\0';
+-			}
+-		} else
+-			EDIT_EM_EmptyUndoBuffer(es);
+-	}
+ 
+-	Free(buf);
++/*********************************************************************
++ *
++ *	EDIT_InsertLine
++ *
++ *	Puts text in at the caret of a single line control. Returns how much there was room for.
++ *
++ */
++static UINT EDIT_InsertLine(EDITSTATE *es, const WCHAR *str, UINT strl)
++{
++	UINT tl = get_text_length(es), s = es->selection_end, n;
++	INT fw = es->format_rect.right - es->format_rect.left;
+ 
+-	s += strl;
+-
+-	/* If text has been deleted and we're right or center aligned then scroll rightward */
+-	if (es->style & (ES_RIGHT | ES_CENTER))
++	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
++	if (!n || !EDIT_MakeFit(es, tl + n)) return 0;
++	EDIT_ChangeText(es, s, s, str, n, 0);
++	if (!(es->style & ES_AUTOHSCROLL) && es->text_width > fw)
+ 	{
+-		INT delta = strl - abs(es->selection_end - es->selection_start);
++		/* It goes in as a whole when the first character fits */
++		UINT all = n;
+ 
+-		if (delta < 0 && es->x_offset)
+-		{
+-			if (abs(delta) > es->x_offset)
+-				es->x_offset = 0;
+-			else
+-				es->x_offset += delta;
+-		}
++		n = 1;
++		EDIT_ChangeText(es, s, s + all, str, n, 0);
++		if (es->text_width > fw)
++			EDIT_ChangeText(es, s, s + n, NULL, 0, 0), n = 0;
++		else
++			EDIT_ChangeText(es, s, s + n, str, all, 0), n = all;
+ 	}
+-
+-	EDIT_EM_SetSel(es, s, s, FALSE);
++	if (!n) return 0;
++	EDIT_RecordInsert(es, s, n);
++	EDIT_EM_SetSel(es, s + n, s + n, FALSE);
+ 	es->flags |= EF_MODIFIED;
+-	if (send_update) es->flags |= EF_UPDATE;
+-	if (hrgn)
+-	{
+-		EDIT_UpdateTextRegion(es, hrgn, TRUE);
+-		DeleteObject(hrgn);
+-	}
+-	else
+-            EDIT_UpdateText(es, NULL, TRUE);
++	return n;
++}
+ 
+-	EDIT_EM_ScrollCaret(es);
+ 
+-	/* force scroll info update */
+-	EDIT_UpdateScrollInfo(es);
++/*********************************************************************
++ *
++ *	EDIT_InsertLines
++ *
++ *	Puts text in at the caret of a multi-line control and tells the parent. It comes out again
++ *	when there are more lines than show and the control does not scroll: the parent hears of a
++ *	change then as well, and finds the text as it was. FALSE when the caller
++ *	cannot go on, see EDIT_Changed.
++ *
++ */
++static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, UINT *put)
++{
++	UINT tl = get_text_length(es), s = es->selection_end, n;
++	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count, changes;
++	WCHAR undo_first = *es->undo_text;
++	BOOL full, ret;
++	HRGN hrgn;
+ 
+-
+-        if(send_update || (es->flags & EF_UPDATE))
+-	{
+-	    es->flags &= ~EF_UPDATE;
+-	    if (!notify_parent(es, EN_CHANGE)) return;
++	*put = 0;
++	if (!strl) return TRUE;
++	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
++	/* Half a line break does not go in */
++	if (n && n < strl && str[n - 1] == '\r' && str[n] == '\n') n--;
++	if (n && !EDIT_MakeFit(es, tl + n)) return FALSE;
++	if (n)
++	{
++		hrgn = CreateRectRgn(0, 0, 0, 0);
++		EDIT_ChangeText(es, s, s, str, n, hrgn);
++		if ((full = !(es->style & ES_AUTOVSCROLL) && es->line_count > get_vertical_line_count(es)))
++			EDIT_ChangeText(es, s, s + n, NULL, 0, hrgn);
++		if (!(es->style & ES_AUTOVSCROLL)) EDIT_EM_EmptyUndoBuffer(es);
++		EDIT_RecordInsert(es, s, n);
++		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
++		es->flags |= EF_MODIFIED;
++		ret = EDIT_Changed(es, hrgn);
++		DeleteObject(hrgn);
++		if (!ret) return FALSE;
++		if (full)
++		{
++			*es->undo_text = undo_first;
++			es->undo_position = undo_position;
++			es->undo_insert_count = undo_insert_count;
++			n = 0;
++		}
+ 	}
++	*put = n;
++	if (n == strl) return TRUE;
++	changes = es->changes;
++	return notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_TakeBack
++ *
++ *	What EM_UNDO does. The change that takes back is one that can be taken back.
++ *
++ */
++static BOOL EDIT_TakeBack(EDITSTATE *es)
++{
++	UINT s = es->undo_position, count = es->undo_insert_count, len = lstrlenW(es->undo_text), changes, n;
++	WCHAR *text;
++	HRGN hrgn;
++	BOOL ret = TRUE;
++
++	if (!count && !len) return TRUE;
++	if (!(text = Alloc((len + 1) * sizeof(WCHAR)))) return TRUE;
++	memcpy(text, es->undo_text, (len + 1) * sizeof(WCHAR));
++	EDIT_EM_EmptyUndoBuffer(es);
++	es->undo_position = s;
++	s = min(s, get_text_length(es));
++	count = min(count, get_text_length(es) - s);
++	EDIT_EM_SetSel(es, s, s, FALSE);
++	if (es->style & ES_MULTILINE)
++	{
++		if (count)
++		{
++			hrgn = CreateRectRgn(0, 0, 0, 0);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
++			DeleteObject(hrgn);
++		}
++		if (ret && len && (ret = EDIT_InsertLines(es, text, len, &n)))
++			EDIT_EM_SetSel(es, s, s + len, FALSE);
++	}
++	else
++	{
++		if (count) EDIT_CutText(es, s, s + count, 0);
++		if (len)
++		{
++			n = EDIT_InsertLine(es, text, len);
++			changes = es->changes;
++			if (n < len) ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++			if (ret) EDIT_EM_SetSel(es, s, s + len, FALSE);
++		}
++		if (ret) ret = EDIT_Changed(es, 0);
++	}
++	Free(text);
++	return ret;
++}
++
++
++/*********************************************************************
++ *
++ *	EDIT_EM_ReplaceSel
++ *
++ *	The new text takes the place of the selection. Used for all that changes the text; FALSE when
++ *	the parent changed the text meanwhile or the control is gone.
++ *
++ */
++static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
++{
++	UINT s = es->selection_start, e = es->selection_end, put = 0, changes;
++	BOOL cut, ret = TRUE;
++	HRGN hrgn;
++
++	TRACE("%s, can_undo %d, way %d\n", debugstr_wn(str, strl), can_undo, way);
++
+ 	EDIT_InvalidateUniscribeData(es);
++	ORDER_UINT(s, e);
++	cut = s != e;
++	if (way == CHANGE_SENT) EDIT_EM_EmptyUndoBuffer(es);
+ 
+-	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
++	if (way == CHANGE_SET)
++	{
++		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return TRUE;
++		hrgn = CreateRectRgn(0, 0, 0, 0);
++		EDIT_ChangeText(es, s, e, str, strl, hrgn);
++		EDIT_EM_EmptyUndoBuffer(es);
++		EDIT_EM_SetSel(es, s + strl, s + strl, FALSE);
++		es->flags |= EF_MODIFIED;
++		InvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) ? hrgn : 0, TRUE);
++		DeleteObject(hrgn);
++		EDIT_EM_ScrollCaret(es);
++		EDIT_UpdateScrollInfo(es);
++		EDIT_InvalidateUniscribeData(es);
++		NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
++		return TRUE;
++	}
++
++	if (es->style & ES_MULTILINE)
++	{
++		/* The selection goes first, and the parent hears of that too */
++		if (cut)
++		{
++			hrgn = CreateRectRgn(0, 0, 0, 0);
++			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
++			DeleteObject(hrgn);
++		}
++		if (ret) ret = EDIT_InsertLines(es, str, strl, &put);
++		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++	}
++	else
++	{
++		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
++		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
++		{
++			changes = es->changes;
++			ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++		}
++		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++		else if (ret && (cut || put || (way == CHANGE_SENT && !strl)))
++			ret = EDIT_Changed(es, 0);
++	}
++	if (ret && !can_undo) EDIT_EM_EmptyUndoBuffer(es);
++	return ret;
+ }
+ 
+ 
+@@ -2678,7 +2704,6 @@
+     es->selection_start = es->selection_end = 0;
+     EDIT_EM_EmptyUndoBuffer(es);
+     es->flags &= ~EF_MODIFIED;
+-    es->flags &= ~EF_UPDATE;
+     EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+     EDIT_UpdateText(es, NULL, TRUE);
+     EDIT_EM_ScrollCaret(es);
+@@ -2715,14 +2740,11 @@
+     }
+ }
+ 
+-static int get_cjk_fontinfo_margin(int width, int side_bearing)
++/* what the glyphs of a font may stick out by, but not more than half a character
++ * (keainie tools/nt-answers/edit/margin.c) */
++static int get_fontinfo_margin(int width, int overhang)
+ {
+-    int margin;
+-    if (side_bearing < 0)
+-        margin = min(-side_bearing, width/2);
+-    else
+-        margin = 0;
+-    return margin;
++    return min(max(overhang, 0), width / 2);
+ }
+ 
+ struct char_width_info {
+@@ -2743,6 +2765,9 @@
+  * When EC_USEFONTINFO is used, the margins only change if the edit control is
+  * equal to or larger than a certain size. The empty client rect is treated as
+  * 80 pixels width.
++ *
++ * The lines of a multiline control stay as they are until something else
++ * wraps them again.
+  */
+ static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
+ 			       WORD left, WORD right, BOOL repaint)
+@@ -2758,27 +2783,20 @@
+             LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
+             RECT rc;
+ 
+-            /* The default margins are only non zero for TrueType or Vector fonts */
+-            if (tm.tmPitchAndFamily & ( TMPF_VECTOR | TMPF_TRUETYPE )) {
+-                struct char_width_info width_info;
++            struct char_width_info width_info;
+ 
+-                if (is_cjk(dc) && GetCharWidthInfo(dc, &width_info))
+-                {
+-                    default_left_margin = get_cjk_fontinfo_margin(width, width_info.min_lsb);
+-                    default_right_margin = get_cjk_fontinfo_margin(width, width_info.min_rsb);
+-                }
+-                else
+-                {
+-                    default_left_margin = width / 2;
+-                    default_right_margin = width / 2;
+-                }
++            if (!(tm.tmPitchAndFamily & TMPF_TRUETYPE)) /* only what is made bold or italic sticks out */
++                width_info.min_lsb = width_info.min_rsb = -tm.tmOverhang;
++            else if (!GetCharWidthInfo(dc, &width_info))
++                width_info.min_lsb = width_info.min_rsb = -width;
++            default_left_margin = get_fontinfo_margin(width, -width_info.min_lsb);
++            default_right_margin = get_fontinfo_margin(width, -width_info.min_rsb);
+ 
+-                GetClientRect(es->hwndSelf, &rc);
+-                rc_width = !IsRectEmpty(&rc) ? rc.right - rc.left : 80;
+-                if (rc_width < default_left_margin + default_right_margin + width * 2) {
+-                    default_left_margin = es->left_margin;
+-                    default_right_margin = es->right_margin;
+-                }
++            GetClientRect(es->hwndSelf, &rc);
++            rc_width = !IsRectEmpty(&rc) ? rc.right - rc.left : 80;
++            if (rc_width < default_left_margin + default_right_margin + width * 2) {
++                default_left_margin = es->left_margin;
++                default_right_margin = es->right_margin;
+             }
+             SelectObject(dc, old_font);
+             ReleaseDC(es->hwndSelf, dc);
+@@ -2865,17 +2883,10 @@
+  *	EM_SETWORDBREAKPROC
+  *
+  */
+-static void EDIT_EM_SetWordBreakProc(EDITSTATE *es, EDITWORDBREAKPROCW wbp)
++static void EDIT_EM_SetWordBreakProc(EDITSTATE *es, void *wbp)
+ {
+-	if (es->word_break_proc == wbp)
+-		return;
+-
++	/* The lines there are stay (keainie tools/nt-answers/edit/breakproc.c) */
+ 	es->word_break_proc = wbp;
+-
+-	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL)) {
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+-		EDIT_UpdateText(es, NULL, TRUE);
+-	}
+ }
+ 
+ 
+@@ -2886,35 +2897,13 @@
+  */
+ static BOOL EDIT_EM_Undo(EDITSTATE *es)
+ {
+-	INT ulength;
+-	LPWSTR utext;
+-
+ 	/* As per MSDN spec, for a single-line edit control,
+ 	   the return value is always TRUE */
+ 	if( es->style & ES_READONLY )
+             return !(es->style & ES_MULTILINE);
+ 
+-	ulength = lstrlenW(es->undo_text);
+-
+-	utext = Alloc((ulength + 1) * sizeof(WCHAR));
+-
+-	lstrcpyW(utext, es->undo_text);
+-
+-	TRACE("before UNDO:insertion length = %d, deletion buffer = %s\n",
+-		     es->undo_insert_count, debugstr_w(utext));
+-
+-	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
+-	EDIT_EM_EmptyUndoBuffer(es);
+-	EDIT_EM_ReplaceSel(es, TRUE, utext, ulength, TRUE, TRUE);
+-	EDIT_EM_SetSel(es, es->undo_position, es->undo_position + es->undo_insert_count, FALSE);
+-        /* send the notification after the selection start and end are set */
+-        if (!notify_parent(es, EN_CHANGE)) return TRUE;
+-	EDIT_EM_ScrollCaret(es);
+-	Free(utext);
+-
+-	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
+-	TRACE("after UNDO:insertion length = %d, deletion buffer = %s\n",
+-			es->undo_insert_count, debugstr_w(es->undo_text));
++	if ((es->style & ES_MULTILINE) && !EDIT_EM_CanUndo(es)) return FALSE;
++	EDIT_TakeBack(es);
+ 	return TRUE;
+ }
+ 
+@@ -2957,12 +2946,12 @@
+ 			if (len && src[len - 1] == '\r')
+ 				--len;
+ 		}
+-                EDIT_EM_ReplaceSel(es, TRUE, src, len, TRUE, TRUE);
++                EDIT_EM_ReplaceSel(es, TRUE, src, len, CHANGE_PASTED);
+ 		GlobalUnlock(hsrc);
+ 	}
+         else if (es->style & ES_PASSWORD) {
+             /* clear selected text in password edit box even with empty clipboard */
+-            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+         }
+ 	CloseClipboard();
+ }
+@@ -3008,7 +2997,7 @@
+ 	if(es->style & ES_READONLY)
+ 	    return;
+ 
+-	EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++	EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
+ }
+ 
+ 
+@@ -3053,7 +3042,7 @@
+ 				EDIT_MoveHome(es, FALSE, FALSE);
+ 				EDIT_MoveDown_ML(es, FALSE);
+ 			} else
+-				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, TRUE, TRUE);
++				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
+ 		}
+ 		break;
+ 	case '\t':
+@@ -3061,7 +3050,7 @@
+ 		{
+                         if (EDIT_IsInsideDialog(es))
+                             break;
+-			EDIT_EM_ReplaceSel(es, TRUE, L"\t", 1, TRUE, TRUE);
++			EDIT_EM_ReplaceSel(es, TRUE, L"\t", 1, CHANGE_TYPED);
+ 		}
+ 		break;
+ 	case VK_BACK:
+@@ -3099,7 +3088,7 @@
+ 			break;
+ 
+ 		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
+-			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, TRUE, TRUE);
++			EDIT_EM_ReplaceSel(es, TRUE, &c, 1, CHANGE_TYPED);
+ 		break;
+ 	}
+     return 1;
+@@ -3718,7 +3707,7 @@
+ 	UINT i;
+ 
+ 	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
+-		return MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
++		return 0; /* the margins stay as they are */
+ 
+ 	if (!is_cjk(hdc))
+ 		return MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
+@@ -3757,7 +3746,6 @@
+ 	TEXTMETRICW tm;
+ 	HDC dc;
+ 	HFONT old_font = 0;
+-	RECT clientRect;
+ 	DWORD margins;
+ 
+ 	es->font = font;
+@@ -3767,21 +3755,25 @@
+ 		old_font = SelectObject(dc, font);
+ 	GetTextMetricsW(dc, &tm);
+ 	es->line_height = tm.tmHeight;
+-	es->char_width = tm.tmAveCharWidth;
++	es->char_width = GdiGetCharDimensions(dc, NULL, NULL);	/* not tmAveCharWidth (keainie tools/nt-answers/edit/unit.c) */
+ 	margins = get_font_margins(dc, &tm);
+ 	if (font)
+ 		SelectObject(dc, old_font);
+ 	ReleaseDC(es->hwndSelf, dc);
+ 
+-	/* Reset the format rect and the margins */
+-	GetClientRect(es->hwndSelf, &clientRect);
+-	EDIT_SetRectNP(es, &clientRect);
++	/* Reset the margins and the format rect */
++	if (margins && (es->style & ES_MULTILINE))
++		margins = MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
+ 	if (margins)
+ 		EDIT_EM_SetMargins(es, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+ 				   LOWORD(margins), HIWORD(margins), FALSE);
++	EDIT_SetRectNP(es, NULL);
+ 
+ 	if (es->style & ES_MULTILINE)
+-		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
++	{
++		if (es->style & ES_AUTOHSCROLL) /* the others are done */
++			EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
++	}
+ 	else
+ 	    EDIT_CalcLineWidth_SL(es);
+ 
+@@ -3813,21 +3805,16 @@
+  */
+ static void EDIT_WM_SetText(EDITSTATE *es, LPCWSTR text)
+ {
+-    if (es->flags & EF_UPDATE)
+-        /* fixed this bug once; complain if we see it about to happen again. */
+-        ERR("SetSel may generate UPDATE message whose handler may reset "
+-            "selection.\n");
+-
+     EDIT_EM_SetSel(es, 0, (UINT)-1, FALSE);
+     if (text)
+     {
+ 	TRACE("%s\n", debugstr_w(text));
+-	EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), FALSE, FALSE);
++	EDIT_EM_ReplaceSel(es, FALSE, text, lstrlenW(text), CHANGE_SET);
+     }
+     else
+     {
+ 	TRACE("<NULL>\n");
+-	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, FALSE, FALSE);
++	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
+     }
+     es->x_offset = 0;
+     es->flags &= ~EF_MODIFIED;
+@@ -3857,9 +3844,7 @@
+ static void EDIT_WM_Size(EDITSTATE *es, UINT action)
+ {
+ 	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
+-		RECT rc;
+-		GetClientRect(es->hwndSelf, &rc);
+-		EDIT_SetRectNP(es, &rc);
++		EDIT_SetRectNP(es, NULL);
+ 		EDIT_UpdateText(es, NULL, TRUE);
+ 	}
+ }
+@@ -3972,12 +3957,12 @@
+ 	case SB_PAGELEFT:
+ 		TRACE("SB_PAGELEFT\n");
+ 		if (es->x_offset)
+-			dx = -fw / HSCROLL_FRACTION / es->char_width * es->char_width;
++			dx = 1 - fw;
+ 		break;
+ 	case SB_PAGERIGHT:
+ 		TRACE("SB_PAGERIGHT\n");
+ 		if (es->x_offset < es->text_width)
+-			dx = fw / HSCROLL_FRACTION / es->char_width * es->char_width;
++			dx = fw - 1;
+ 		break;
+ 	case SB_LEFT:
+ 		TRACE("SB_LEFT\n");
+@@ -4269,7 +4254,7 @@
+     }
+ 
+     ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
+-    EDIT_EM_ReplaceSel(es, TRUE, lpResultStr, buflen / sizeof(WCHAR), TRUE, TRUE);
++    EDIT_EM_ReplaceSel(es, TRUE, lpResultStr, buflen / sizeof(WCHAR), CHANGE_TYPED);
+     Free(lpResultStr);
+ }
+ 
+@@ -4373,20 +4358,16 @@
+ 	es->line_count = 1;
+ 
+ 	/*
+-	 * In Win95 look and feel, the WS_BORDER style is replaced by the
+-	 * WS_EX_CLIENTEDGE style for the edit control. This gives the edit
+-	 * control a nonclient area so we don't need to draw the border.
+-         * If WS_BORDER without WS_EX_CLIENTEDGE is specified we shouldn't have
+-         * a nonclient area and we should handle painting the border ourselves.
+-         *
+-         * When making modifications please ensure that the code still works
+-         * for edit controls created directly with style 0x50800000, exStyle 0
+-         * (which should have a single pixel border)
+-	 */
+-	if (lpcs->dwExStyle & WS_EX_CLIENTEDGE)
++	 * A window without a raised or a sunken edge has no border of its own, WS_BORDER is taken off its
++	 * style and the control draws the border inside the client area. With such an edge the style stays
++	 * and the border is that of the window; a window with a caption has one even when the program did
++	 * not ask for it. Nothing else changes in the style of the window (keainie
++	 * tools/nt-answers/edit/top.c).
++	 */
++	if (GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE))
+ 		es->style &= ~WS_BORDER;
+-        else if (es->style & WS_BORDER)
+-		SetWindowLongW(hwnd, GWL_STYLE, es->style & ~WS_BORDER);
++	else if (es->style & WS_BORDER)
++		SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & ~WS_BORDER);
+ 
+ 	return TRUE;
+ 
+@@ -4409,8 +4390,6 @@
+  */
+ static LRESULT EDIT_WM_Create(EDITSTATE *es, const WCHAR *name)
+ {
+-    RECT clientRect;
+-
+     TRACE("%s\n", debugstr_w(name));
+ 
+     /*
+@@ -4424,12 +4403,11 @@
+ 
+     /* We need to calculate the format rect
+        (applications may send EM_SETMARGINS before the control gets visible) */
+-    GetClientRect(es->hwndSelf, &clientRect);
+-    EDIT_SetRectNP(es, &clientRect);
++    EDIT_SetRectNP(es, NULL);
+ 
+     if (name && *name)
+     {
+-        EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), FALSE, FALSE);
++        EDIT_EM_ReplaceSel(es, FALSE, name, lstrlenW(name), CHANGE_SET);
+         /* if we insert text to the editline, the text scrolls out
+          * of the window, as the caret is placed after the insert
+          * pos normally; thus we reset es->selection... to 0 and
+@@ -4512,8 +4490,12 @@
+         break;
+ 
+     case EM_SETSEL:
+-        EDIT_EM_SetSel(es, wParam, lParam, FALSE);
+-        EDIT_EM_ScrollCaret(es);
++        EDIT_EM_SetSel(es, wParam, lParam, TRUE);	/* where a line runs on, the caret is put at its end */
++        /* A multi-line control stays where it is until EM_SCROLLCARET (keainie tools/nt-answers/edit/scroll.c) */
++        if (es->style & ES_MULTILINE)
++            EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
++        else
++            EDIT_EM_ScrollCaret(es);
+         result = 1;
+         break;
+ 
+@@ -4524,7 +4506,7 @@
+         break;
+ 
+     case EM_SETRECT:
+-        if ((es->style & ES_MULTILINE) && lParam)
++        if (es->style & ES_MULTILINE)
+         {
+             EDIT_SetRectNP(es, (RECT *)lParam);
+             EDIT_UpdateText(es, NULL, TRUE);
+@@ -4532,7 +4514,7 @@
+         break;
+ 
+     case EM_SETRECTNP:
+-        if ((es->style & ES_MULTILINE) && lParam)
++        if (es->style & ES_MULTILINE)
+             EDIT_SetRectNP(es, (LPRECT)lParam);
+         break;
+ 
+@@ -4557,7 +4539,7 @@
+         if (wParam)
+             es->flags |= EF_MODIFIED;
+         else
+-            es->flags &= ~(EF_MODIFIED | EF_UPDATE);  /* reset pending updates */
++            es->flags &= ~EF_MODIFIED;
+         break;
+ 
+     case EM_GETLINECOUNT:
+@@ -4597,7 +4579,7 @@
+     {
+         const WCHAR *textW = (const WCHAR *)lParam;
+ 
+-        EDIT_EM_ReplaceSel(es, (BOOL)wParam, textW, lstrlenW(textW), TRUE, TRUE);
++        EDIT_EM_ReplaceSel(es, (BOOL)wParam, textW, lstrlenW(textW), CHANGE_SENT);
+         result = 1;
+         break;
+     }
+@@ -4640,7 +4622,7 @@
+         break;
+ 
+     case EM_GETFIRSTVISIBLELINE:
+-        result = (es->style & ES_MULTILINE) ? es->y_offset : es->x_offset;
++        result = (es->style & ES_MULTILINE) ? es->y_offset : 0;
+         break;
+ 
+     case EM_SETREADONLY:
+@@ -4962,7 +4944,8 @@
+         break;
+ 
+     case WM_IME_COMPOSITION:
+-        EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
++        EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
++        if (!IsWindow(hwnd)) return 0;
+         if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
+             EDIT_ImeComposition(hwnd, lParam, es);
+         return DefWindowProcW(hwnd, msg, wParam, lParam);

@@ -1,0 +1,76 @@
+v5 width f0 t0: 2 10 18 18 18 26 34 66 74 82 97 105 109 dc 8 16 24 32 40 48 56 64 72 80 88 96 104
+v5 width f0 t1: 2 2 2 2 dc 8 16 24 32
+v5 width f0 t2: 2 2 2 dc 8 16 24
+v5 width f0 t3: 2 10 10 10 10 dc 8 8 8 8 16
+v5 width f0 t4: 2 17 25 dc 8 16 24
+v5 width f1 t0: 3 10 17 17 17 24 31 59 66 69 84 91 95 dc 7 14 24 34 41 48 58 65 68 78 85 95 102
+v5 width f1 t1: 3 3 3 3 dc 10 20 30 40
+v5 width f1 t2: 3 3 3 dc 10 20 30
+v5 width f1 t3: 3 10 10 10 10 dc 7 7 7 7 14
+v5 width f1 t4: 3 18 26 dc 10 20 30
+v5 undo s80 k0: "helaPQlo" 6,6 u1 "hello" 0,0 u1 "helaPQlo" 3,6 u1 "hello" 3,3 u1
+v5 undo s80 k1: "helPQalo" 6,6 u1 "hello" 0,0 u1 "helPQalo" 3,6 u1 "hello" 3,3 u1
+v5 undo s80 k2: "helPQRSlo" 7,7 u1 "hello" 0,0 u1 "helPQRSlo" 3,7 u1 "hello" 3,3 u1
+v5 undo s80 k3: "hbelalo" 2,2 u1 "helalo" 0,0 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v5 undo s80 k4: "helcablo" 4,4 u1 "helablo" 0,0 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v5 undo s80 k5: "helaZblo" 6,6 u1 "helalo" 0,0 u1 "helaZblo" 4,6 u1 "helalo" 4,4 u1
+v5 undo s80 k6: "Melo" 1,1 u1 "helo" 0,1 u1 "Melo" 0,1 u1 "helo" 0,1 u1
+v5 undo s84 k0: "helaPQlo" 6,6 u1 "helalo" 4,4 u1 "helaPQlo" 4,6 u1 "helalo" 4,4 u1
+v5 undo s84 k1: "helPQalo" 6,6 u1 "helPQlo" 5,5 u1 "helPQalo" 5,6 u1 "helPQlo" 5,5 u1
+v5 undo s84 k2: "helPQRSlo" 7,7 u1 "helPQlo" 5,5 u1 "helPQRSlo" 5,7 u1 "helPQlo" 5,5 u1
+v5 undo s84 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v5 undo s84 k4: "helcablo" 4,4 u1 "helablo" 3,3 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v5 undo s84 k5: "helaZblo" 6,6 u1 "helaZlo" 5,5 u1 "helaZblo" 5,6 u1 "helaZlo" 5,5 u1
+v5 undo s84 k6: "Melo" 1,1 u1 "elo" 0,0 u1 "Melo" 0,1 u1 "elo" 0,0 u1
+v5 undo sc4 k0: "helaPQlo" 6,6 u1 "hello" 3,3 u1 "helaPQlo" 3,6 u1 "hello" 3,3 u1
+v5 undo sc4 k1: "helPQalo" 6,6 u1 "hello" 3,3 u1 "helPQalo" 3,6 u1 "hello" 3,3 u1
+v5 undo sc4 k2: "helPQRSlo" 7,7 u1 "hello" 3,3 u1 "helPQRSlo" 3,7 u1 "hello" 3,3 u1
+v5 undo sc4 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v5 undo sc4 k4: "helcablo" 4,4 u1 "helablo" 3,3 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v5 undo sc4 k5: "helaZblo" 6,6 u1 "helalo" 4,4 u1 "helaZblo" 4,6 u1 "helalo" 4,4 u1
+v5 undo sc4 k6: "Melo" 1,1 u1 "helo" 0,1 u1 "Melo" 0,1 u1 "helo" 0,1 u1
+v5 undo sa0 k0: "helaPQlo" 6,6 u1 "hello" 0,0 u1 "helaPQlo" 3,6 u1 "hello" 3,3 u1
+v5 undo sa0 k1: "helPQalo" 6,6 u1 "hello" 0,0 u1 "helPQalo" 3,6 u1 "hello" 3,3 u1
+v5 undo sa0 k2: "helPQRSlo" 7,7 u1 "hello" 0,0 u1 "helPQRSlo" 3,7 u1 "hello" 3,3 u1
+v5 undo sa0 k3: "hbelalo" 2,2 u1 "helalo" 0,0 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v5 undo sa0 k4: "helcablo" 4,4 u1 "helablo" 0,0 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v5 undo sa0 k5: "helaZblo" 6,6 u1 "helalo" 0,0 u1 "helaZblo" 4,6 u1 "helalo" 4,4 u1
+v5 undo sa0 k6: "Melo" 1,1 u1 "helo" 0,1 u1 "Melo" 0,1 u1 "helo" 0,1 u1
+v6 width f0 t0: 2 10 18 18 18 26 34 66 74 82 97 105 109 dc 8 16 24 32 40 48 56 64 72 80 88 96 104
+v6 width f0 t1: 2 2 2 2 dc 8 16 24 32
+v6 width f0 t2: 2 2 2 dc 8 16 24
+v6 width f0 t3: 2 10 10 10 10 dc 8 8 8 8 16
+v6 width f0 t4: 2 17 25 dc 8 16 24
+v6 width f1 t0: 3 10 17 17 17 24 31 59 66 69 84 91 95 dc 7 14 24 34 41 48 58 65 68 78 85 95 102
+v6 width f1 t1: 3 3 3 3 dc 10 20 30 40
+v6 width f1 t2: 3 3 3 dc 10 20 30
+v6 width f1 t3: 3 10 10 10 10 dc 7 7 7 7 14
+v6 width f1 t4: 3 18 26 dc 10 20 30
+v6 undo s80 k0: "helaPQlo" 6,6 u1 "hello" 3,3 u1 "helaPQlo" 3,6 u1 "hello" 3,3 u1
+v6 undo s80 k1: "helPQalo" 6,6 u1 "hello" 3,3 u1 "helPQalo" 3,6 u1 "hello" 3,3 u1
+v6 undo s80 k2: "helPQRSlo" 7,7 u1 "hello" 3,3 u1 "helPQRSlo" 3,7 u1 "hello" 3,3 u1
+v6 undo s80 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v6 undo s80 k4: "helcablo" 4,4 u1 "helablo" 3,3 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v6 undo s80 k5: "helaZblo" 6,6 u1 "helalo" 4,4 u1 "helaZblo" 4,6 u1 "helalo" 4,4 u1
+v6 undo s80 k6: "Melo" 1,1 u1 "helo" 0,1 u1 "Melo" 0,1 u1 "helo" 0,1 u1
+v6 undo s84 k0: "helaPQlo" 6,6 u1 "helalo" 4,4 u1 "helaPQlo" 4,6 u1 "helalo" 4,4 u1
+v6 undo s84 k1: "helPQalo" 6,6 u1 "helPQlo" 5,5 u1 "helPQalo" 5,6 u1 "helPQlo" 5,5 u1
+v6 undo s84 k2: "helPQRSlo" 7,7 u1 "helPQlo" 5,5 u1 "helPQRSlo" 5,7 u1 "helPQlo" 5,5 u1
+v6 undo s84 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v6 undo s84 k4: "helcablo" 4,4 u1 "helablo" 3,3 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v6 undo s84 k5: "helaZblo" 6,6 u1 "helaZlo" 5,5 u1 "helaZblo" 5,6 u1 "helaZlo" 5,5 u1
+v6 undo s84 k6: "Melo" 1,1 u1 "elo" 0,0 u1 "Melo" 0,1 u1 "elo" 0,0 u1
+v6 undo sc4 k0: "helaPQlo" 6,6 u1 "hello" 3,3 u1 "helaPQlo" 3,6 u1 "hello" 3,3 u1
+v6 undo sc4 k1: "helPQalo" 6,6 u1 "hello" 3,3 u1 "helPQalo" 3,6 u1 "hello" 3,3 u1
+v6 undo sc4 k2: "helPQRSlo" 7,7 u1 "hello" 3,3 u1 "helPQRSlo" 3,7 u1 "hello" 3,3 u1
+v6 undo sc4 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u1 "hbelalo" 1,2 u1 "helalo" 1,1 u1
+v6 undo sc4 k4: "helcablo" 4,4 u1 "helablo" 3,3 u1 "helcablo" 3,4 u1 "helablo" 3,3 u1
+v6 undo sc4 k5: "helaZblo" 6,6 u1 "helalo" 4,4 u1 "helaZblo" 4,6 u1 "helalo" 4,4 u1
+v6 undo sc4 k6: "Melo" 1,1 u1 "helo" 0,1 u1 "Melo" 0,1 u1 "helo" 0,1 u1
+v6 undo sa0 k0: "helaPQlo" 6,6 u1 "hello" 3,3 u0 "hello" 3,3 u0 "hello" 3,3 u0
+v6 undo sa0 k1: "helPQalo" 6,6 u1 "hello" 3,3 u0 "hello" 3,3 u0 "hello" 3,3 u0
+v6 undo sa0 k2: "helPQRSlo" 7,7 u1 "hello" 3,3 u0 "hello" 3,3 u0 "hello" 3,3 u0
+v6 undo sa0 k3: "hbelalo" 2,2 u1 "helalo" 1,1 u0 "helalo" 1,1 u0 "helalo" 1,1 u0
+v6 undo sa0 k4: "helcablo" 4,4 u1 "helablo" 3,3 u0 "helablo" 3,3 u0 "helablo" 3,3 u0
+v6 undo sa0 k5: "helaZblo" 6,6 u1 "helalo" 4,4 u0 "helalo" 4,4 u0 "helalo" 4,4 u0
+v6 undo sa0 k6: "Melo" 1,1 u1 "elo" 0,0 u0 "elo" 0,0 u0 "elo" 0,0 u0
