@@ -11,6 +11,8 @@
 //! - 底座文件夹里的 `dotnet.list` 记着摆了哪些、摆的时候什么样（inode、大小、改动时间）。那里本来就有的同名文件不盖。
 //! - 换了运行时、摆法变了，只换单子上还是原样的；程序改过、换过的（machine.config）留着。运行时不带 Mono 了，原样的收走。
 //! - 单子上的 dll、exe 不给改、不给删（[`is_placed`]）。
+//! - 整个环境给人拷了一份、从备份里恢复的，文件都换了 inode：单子的头一行还记着 `Microsoft.NET` 自己的，对不上就按大小、时间重新认，
+//!   连时间也没带过来的比内容（[`adopt`]）。
 //!
 //! 先在旁边摆齐、记好，再挪过去：半路停了，下一回接着做，分得清哪些是自己摆的。几个进程一起开，锁着单子一个一个来。
 
@@ -68,7 +70,7 @@ pub fn place(from: Option<&From>, base: &Path, c: &Path, verbose: bool) {
         None if !list.exists() => return,
         None => "none".to_string(),
     };
-    if first_line(&list).as_deref() == Some(&print) {
+    if head(&list).as_ref() == Some(&(print.clone(), number(&into))) {
         return;
     }
     match place_all(from, base, &into, &list, &print) {
@@ -96,11 +98,19 @@ fn is_program(path: &Path) -> bool {
     path.extension().is_some_and(|tail| tail.eq_ignore_ascii_case("dll") || tail.eq_ignore_ascii_case("exe"))
 }
 
-fn first_line(list: &Path) -> Option<String> {
-    io::BufReader::with_capacity(64, std::fs::File::open(list).ok()?).lines().next()?.ok()
+/// 单子的头一行：给谁摆的，摆的时候 `Microsoft.NET` 的 inode（没写的 0）
+fn head(list: &Path) -> Option<(String, u64)> {
+    let line = io::BufReader::with_capacity(64, std::fs::File::open(list).ok()?).lines().next()?.ok()?;
+    let (print, folder) = line.split_once(' ').unwrap_or((&line, ""));
+    Some((print.to_string(), folder.parse().unwrap_or(0)))
 }
 
-/// 单子：头一行是给谁摆的，后面一行一个文件：inode、大小、改动时间（秒、纳秒）、名字，空格隔开
+/// `Microsoft.NET` 的 inode，没有的 0
+fn number(into: &Path) -> u64 {
+    std::fs::symlink_metadata(into).map_or(0, |folder| folder.ino())
+}
+
+/// 单子：头一行见 [`head`]，后面一行一个文件：inode、大小、改动时间（秒、纳秒）、名字，空格隔开
 fn read_list(list: &Path) -> List {
     let mut all = List::new();
     for line in std::fs::read_to_string(list).unwrap_or_default().lines().skip(1) {
@@ -114,10 +124,10 @@ fn read_list(list: &Path) -> List {
     all
 }
 
-fn write_list(list: &Path, print: &str, all: &List) -> io::Result<()> {
+fn write_list(list: &Path, print: &str, into: &Path, all: &List) -> io::Result<()> {
     let beside = list.with_extension("list.tmp");
     let mut text = Vec::new();
-    writeln!(text, "{print}")?;
+    writeln!(text, "{print} {}", number(into))?;
     for (name, stamps) in all {
         for (ino, size, at, nanos) in stamps {
             writeln!(text, "{ino} {size} {at} {nanos} {name}")?;
@@ -132,6 +142,27 @@ fn stamp(path: &Path) -> io::Result<Stamp> {
     Ok((own.ino(), own.size(), own.mtime(), own.mtime_nsec()))
 }
 
+/// 拷过来的 `there` 和 `was` 只差 inode
+fn is_copy(was: &Stamp, there: &Stamp) -> bool {
+    (was.1, was.2, was.3) == (there.1, there.2, there.3)
+}
+
+/// 整个环境是拷来的：时间也带过来了的，照着重新记一遍就行，答有几个；程序改过的从此不算。
+/// 有大小一样、时间不一样的（`cp -R` 不带 `-p`），说不准改没改过，答 None：重摆一遍，比着内容认
+fn adopt(into: &Path, list: &Path, print: &str) -> io::Result<Option<usize>> {
+    let mut ours = List::new();
+    for (name, stamps) in read_list(list) {
+        let Ok(there) = stamp(&into.join(&name)) else { continue };
+        if stamps.iter().any(|was| is_copy(was, &there)) {
+            ours.insert(name, vec![there]);
+        } else if stamps.iter().any(|was| was.1 == there.1) {
+            return Ok(None);
+        }
+    }
+    write_list(list, print, into, &ours)?;
+    Ok(Some(ours.len()))
+}
+
 /// 摆进 `into`，答摆了几个
 fn place_all(from: Option<&From>, base: &Path, into: &Path, list: &Path, print: &str) -> io::Result<usize> {
     let lock = std::fs::File::create(base.join("dotnet.lock"))?;
@@ -143,8 +174,16 @@ fn place_all(from: Option<&From>, base: &Path, into: &Path, list: &Path, print: 
         }
     }
     // 等锁的时候别的进程摆好了
-    if first_line(list).as_deref() == Some(print) {
+    let (was, folder) = head(list).unwrap_or_default();
+    let now = number(into);
+    if was == print && folder == now {
         return Ok(0);
+    }
+    let copied = folder != 0 && now != 0 && folder != now;
+    if copied && was == print {
+        if let Some(count) = adopt(into, list, print)? {
+            return Ok(count);
+        }
     }
     let building = base.join("dotnet.tmp");
     let _ = std::fs::remove_dir_all(&building);
@@ -152,23 +191,26 @@ fn place_all(from: Option<&From>, base: &Path, into: &Path, list: &Path, print: 
         if let Some(from) = from {
             build(from, &building)?;
         }
-        move_in(&building, into, list, print)
+        move_in(&building, into, list, print, copied)
     })();
     let _ = std::fs::remove_dir_all(&building);
     placed
 }
 
-/// 摆齐了的 `building` 挪进 `into`：没有的、还是自己以前摆的样子的才放；以前摆了、现在没有的，还是原样的收走
-fn move_in(building: &Path, into: &Path, list: &Path, print: &str) -> io::Result<usize> {
+/// 摆齐了的 `building` 挪进 `into`：没有的、还是自己以前摆的样子的才放；以前摆了、现在没有的，还是原样的收走。
+/// `copied`：`into` 整个是拷来的，以前摆的都换了 inode
+fn move_in(building: &Path, into: &Path, list: &Path, print: &str, copied: bool) -> io::Result<usize> {
     let mut new = Vec::new();
     if building.is_dir() {
         walk(building, "", &mut new)?;
     }
     let mut ours = read_list(list);
+    let placed =
+        |stamps: &[Stamp], there: &Stamp| stamps.iter().any(|was| was == there || copied && is_copy(was, there));
     for (name, stamp) in &new {
         ours.entry(name.clone()).or_default().push(*stamp);
     }
-    write_list(list, UNFINISHED, &ours)?;
+    write_list(list, UNFINISHED, into, &ours)?;
     let mut left = List::new();
     // 头一回：整个文件夹一起挪过去
     let mut whole = HashSet::new();
@@ -188,7 +230,10 @@ fn move_in(building: &Path, into: &Path, list: &Path, print: &str) -> io::Result
         if !name.split('/').next().is_some_and(|top| whole.contains(top)) {
             let inside = folders.entry(folder.to_path_buf()).or_insert_with(|| make_folders(into, folder));
             let mine = match stamp(&to) {
-                Ok(there) => ours.get(name).is_some_and(|stamps| stamps.contains(&there)),
+                Ok(there) => ours.get(name).is_some_and(|stamps| {
+                    let same = || there.1 == now.1 && same_content(&building.join(name), &to);
+                    placed(stamps, &there) || copied && same()
+                }),
                 Err(error) => error.kind() == io::ErrorKind::NotFound,
             };
             if !*inside || !mine {
@@ -205,13 +250,17 @@ fn move_in(building: &Path, into: &Path, list: &Path, print: &str) -> io::Result
     let kept: HashSet<&String> = new.iter().map(|(name, _)| name).collect();
     for (name, stamps) in ours.iter().filter(|(name, _)| !kept.contains(name)) {
         let there = into.join(name);
-        if stamp(&there).is_ok_and(|there| stamps.contains(&there)) && std::fs::remove_file(&there).is_ok() {
+        if stamp(&there).is_ok_and(|there| placed(stamps, &there)) && std::fs::remove_file(&there).is_ok() {
             // 空了的文件夹一起收，到 `Microsoft.NET` 自己为止
             let _ = there.ancestors().skip(1).take_while(|at| *at != into).try_for_each(std::fs::remove_dir);
         }
     }
-    write_list(list, print, &left)?;
+    write_list(list, print, into, &left)?;
     Ok(left.len())
+}
+
+fn same_content(a: &Path, b: &Path) -> bool {
+    std::fs::read(a).ok().zip(std::fs::read(b).ok()).is_some_and(|(a, b)| a == b)
 }
 
 /// 从 `into` 往下建到 `folder`；路上有给程序换成了链接的不跟过去，答 false
@@ -394,6 +443,36 @@ mod tests {
         assert!(programs.contains(&own("Framework/v4.0.30319/csc.exe")));
         assert!(!programs.contains(&own("Framework/v4.0.30319/CONFIG/machine.config")));
         assert!(!base.join("dotnet.tmp").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 整个环境拷一份再开：以前摆的照样认得，程序改过的不算；时间没带过来的比内容
+    #[test]
+    fn a_copied_environment_still_knows_its_own() {
+        let root = scratch("copied");
+        let (mono, wide, narrow) = runtime(&root);
+        let from = From { mono: &mono, wide: &wide, narrow: &narrow, print: "one" };
+        let base = root.join("base");
+        place(Some(&from), &base, &base.join("drive_c"), false);
+        write(base.join("drive_c").join(PLACE).join("Framework/v4.0.30319/CONFIG/machine.config"), "their driver");
+        for how in ["-Rp", "-R", "-cR"] {
+            let copy = root.join(format!("copy{how}"));
+            // 时间对不上的才看得出 `-R` 走的是另一条
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let mut cp = std::process::Command::new("/bin/cp");
+            assert!(cp.arg(how).arg(&base).arg(&copy).status().unwrap().success());
+            place(Some(&from), &copy, &copy.join("drive_c"), false);
+            let (list, there) = (copy.join("dotnet.list"), copy.join("drive_c").join(PLACE));
+            let programs = programs(&list, &there);
+            for program in ["Framework/v4.0.30319/csc.exe", "Framework64/v4.0.30319/System.dll"] {
+                let own = std::fs::metadata(there.join(program)).unwrap();
+                assert!(programs.contains(&(own.dev(), own.ino())), "{how}：{program}");
+            }
+            let config = "Framework/v4.0.30319/CONFIG/machine.config";
+            assert_eq!(std::fs::read_to_string(there.join(config)).unwrap(), "their driver", "{how}");
+            assert!(!read_list(&list).contains_key(config), "{how}：程序改过的不算自己的");
+            assert_eq!(head(&list).unwrap().1, number(&there), "{how}：下一回不用再认");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

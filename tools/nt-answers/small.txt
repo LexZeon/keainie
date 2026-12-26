@@ -258,8 +258,8 @@ tree.c	tree/windows-2025.tsv	8	-lntdll
 tree.c	tree32/windows-2025.tsv	8	-m32 -lntdll
 placement.c	placement/windows-2025.tsv	24	-luser32
 placement.c	placement32/windows-2025.tsv	24	-m32 -luser32
-conopen.c	conopen/windows-2025.tsv	97	-
-conopen.c	conopen32/windows-2025.tsv	97	-m32
+conopen.c	conopen/windows-2025.tsv	103	-
+conopen.c	conopen32/windows-2025.tsv	103	-m32
 # ansi* 几份：窗口过程分 A 版、W 版。自带的控件只跑 W 版的过程，用另一版问来的地址和真 Windows 不全一样，所以总分不满，哪些、为什么写在各自的 known 里；
 # 数的底管的是字对不对、有没有写到界外。ansitext、ansinote 两种位数都对 64 位的答案：32 位的真 Windows 有几行字会乱、会写到界外，不学它乱。
 # 32 位少的一行是 Kind/Mixed/ScrollBar_AAA_get：32 位真 Windows 就答 0（滚动条 A 版来问给地址），和 64 位的答案不同
