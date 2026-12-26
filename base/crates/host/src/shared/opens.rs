@@ -5,9 +5,11 @@
 //! 改不了名（C0000056、C0000022），另一个进程能取消；谁最后关谁删（真 Windows Server 2025，tools/nt-answers/two-files）。
 //! 各记各的，别的进程正写着的文件就给盖掉、删掉了。
 //!
-//! - **开着的**（[`Shared::opens_put`]）：每个槽一段，经一个名字开着的一项，同一个进程经它开几次只有一项。只有槽的主人写，不拿锁：
+//! - **开着的**（[`Shared::opens_add`]）：每个槽一段，经一个名字开着的一项，同一个进程经它开几次只有一项。只有槽的主人写，不拿锁：
 //!   每开、每关一个文件都走这里，只是几次原子写。要问的（换掉一个文件、关一个等着删的）很少，问的时候才一段一段看。
-//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的（[`MOST`]）别的进程看不到，它设的删除也就不记，只自己知道。
+//!   进程没了、槽的锁放了，它那一段就不算数。一段放不下的（[`MOST`]）别的进程看不到，留个记号（[`OVER`]）：有这样的进程活着，
+//!   就说不准没人开着，给结束了的进程没来得及删的谁也不替它删，记着的留给开着的人。最后 [`KEEP`] 项只给设了删除的：
+//!   别的进程看得到还有人拿着，才不会替它删，也取消得了。
 //! - **等着删的名字**（[`Going`]）：设了删除的，和带 FILE_DELETE_ON_CLOSE 开的、交给了别的进程、这边先关了的（带着那个文件对象的号）。
 //!   拿着锁改（[`Shared::opens_locked`]）。每次按名字找文件、每次关都要问有没有：按文件散到 [`HINTS`] 个计数上，是 0 的只看两个字，不拿锁。
 //!   记着认名字的凭据（[`crate::files`] 的 names.rs 的规矩 2），路径只用来找，不当凭据。
@@ -34,6 +36,10 @@ use std::sync::PoisonError;
 
 /// 一个进程经多少个名字开着的记得下
 const MOST: usize = 1024;
+/// 其中留给设了删除的
+pub(crate) const KEEP: usize = 64;
+/// 用到第几项了那一格的高位：有放不下的（放不下过的，到进程没了为止都算）
+const OVER: u64 = 1 << 32;
 /// 开着的一项几个字：除了号凭什么认（[`Mark::word`]，0 是没在用）、设备号、文件号、名字自己的号（0 是不知道，开的时候只有一个名字的也没有）
 const OPEN_WORDS: usize = 4;
 /// 等着删的名字记得下多少个
@@ -187,8 +193,8 @@ impl Drop for Moving<'_> {
 
 #[cfg(test)]
 thread_local! {
-    /// 测试里装作这条线程上放不下了（[`Shared::opens_put`]）
-    pub(crate) static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 测试里装作这条线程上只剩这么多项（[`Shared::opens_add`]）
+    pub(crate) static ROOM_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(MOST) };
 }
 
 /// 一个 Mac 进程：进程号会给重新用（九万九千多个就转一圈，重启又从小的数起），连它几时起的一起算
@@ -235,27 +241,36 @@ impl Shared {
         self.word(GOING_AT + (at * GOING_WORDS + word) * 8)
     }
 
-    /// 经一个名字开了 `id`（头一个打开）：答第几项，关的时候要；没有槽的、放不下的 None，别的进程看不到
-    pub(crate) fn opens_put(&self, id: (u64, u64), name: Proof) -> Option<usize> {
+    /// 经一个名字开了 `id`（头一个打开）：答第几项，关的时候要；没有槽的、放不下的 None，别的进程看不到。
+    /// `goes`：设了删除的，最后 [`KEEP`] 项也用
+    pub(crate) fn opens_add(&self, id: (u64, u64), name: Proof, goes: bool) -> Option<usize> {
+        let keep = if goes { 0 } else { KEEP };
         #[cfg(test)]
-        if FULL.get() {
+        if ROOM_LEFT.get() <= keep {
             return None;
         }
         let slot = self.slot()?;
         let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = free.pop().or_else(|| {
-            let next = self.opens_head(slot).load(SeqCst) as usize;
-            (next < MOST).then_some(next)
-        })?;
+        let used = self.opened_count(slot);
+        if MOST - used + free.len() <= keep {
+            self.opens_head(slot).fetch_or(OVER, SeqCst);
+            return None;
+        }
+        let at = free.pop().unwrap_or(used);
         for (word, value) in [id.0, id.1, name.own.unwrap_or(0)].into_iter().enumerate() {
             self.open_word(slot, at, word + 1).store(value, SeqCst);
         }
         self.open_word(slot, at, 0).store(name.mark.word(), SeqCst);
         // 用到第几项了：写好了才算进去。没变多的不写：几个进程的这一格挨着，个个都写要互相等
-        if self.opens_head(slot).load(SeqCst) <= at as u64 {
-            self.opens_head(slot).store(at as u64 + 1, SeqCst);
+        if used <= at {
+            self.opens_head(slot).fetch_add(1, SeqCst);
         }
         Some(at)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opens_put(&self, id: (u64, u64), name: Proof) -> Option<usize> {
+        self.opens_add(id, name, false)
     }
 
     /// 第 `at` 项的名字换了凭据（文件多了、少了名字，搬了家）
@@ -280,7 +295,12 @@ impl Shared {
 
     /// 用到的有几项
     fn opened_count(&self, slot: usize) -> usize {
-        (self.opens_head(slot).load(SeqCst) as usize).min(MOST)
+        (self.opens_head(slot).load(SeqCst) as u32 as usize).min(MOST)
+    }
+
+    /// 有活着的进程开得太多、有的没放下：没看到谁开着的，不一定没人开着
+    fn unsure(&self) -> bool {
+        (0..SLOTS).any(|slot| self.opens_head(slot).load(SeqCst) & OVER != 0 && self.slot_alive(slot))
     }
 
     /// 经那个名字开的都关了
@@ -669,12 +689,20 @@ impl Shared {
         self.going_recount();
     }
 
-    /// 拿着这一段的锁：等着删的有几个、散列的计数，重新数。加到一半给结束了的会多出来
+    /// 拿着这一段的锁：等着删的有几个、散列的计数，重新数。加到一半给结束了的会多出来。
+    /// 看数的（[`Shared::going_near`]）不拿锁：先在自己这边数好，只写不一样的，中间不会少一下
     fn going_recount(&self) {
-        let left: Vec<Going> = (0..GOINGS).filter_map(|at| self.going_at(at)).collect();
-        self.word(COUNT_AT).store(0, SeqCst);
-        (0..HINTS).for_each(|at| self.hint(at).store(0, SeqCst));
-        left.iter().for_each(|going| self.going_count(going, true));
+        let (mut count, mut hints) = (0, [0; HINTS]);
+        for going in (0..GOINGS).filter_map(|at| self.going_at(at)) {
+            count += 1;
+            hints[hint_for(&going)] += 1;
+        }
+        let words = std::iter::once(self.word(COUNT_AT)).chain((0..HINTS).map(|at| self.hint(at)));
+        for (word, now) in words.zip(std::iter::once(count).chain(hints)) {
+            if word.load(SeqCst) != now {
+                word.store(now, SeqCst);
+            }
+        }
     }
 
     /// 拿着这一段的锁：第 `at` 个写成 `going`，[`FLAGS`]、[`ORPHAN`] 两格照给的
@@ -811,7 +839,8 @@ impl Shared {
     }
 
     /// Mac 进程 `pid`（`started` 那时起的）刚没了：它最后一个拿着的、没来得及关的，都拿出来归这边收尾。一个只给一个人。
-    /// 号一样、起的时候不一样的是以前的另一个：没人等它结束，它留下的谁也不再删
+    /// 号一样、起的时候不一样的是以前的另一个：没人等它结束，它留下的谁也不再删。
+    /// 说不准还有没有人开着的（[`Shared::unsure`]）不拿，记着的留着：还开着的取消得了，它关了照删
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn orphans_of(&self, pid: u32, started: u64) -> Vec<Going> {
         let gone = who_is(pid, started);
@@ -822,8 +851,10 @@ impl Shared {
             let theirs = |&slot: &usize| self.opens_owner(slot).load(SeqCst) == gone;
             let slots: Vec<usize> = (0..SLOTS).filter(theirs).filter(|&slot| !self.slot_alive(slot)).collect();
             let mut all = Vec::new();
+            let unsure = self.unsure();
             for at in 0..GOINGS {
-                let Some(going) = self.going_at(at) else { continue };
+                // 交出去的文件对象谁拿着另有一笔，说得准
+                let Some(going) = self.going_at(at).filter(|going| going.loan.is_some() || !unsure) else { continue };
                 let theirs = self.going_word(at, ORPHAN).load(SeqCst) == gone
                     || slots.iter().any(|&slot| self.held_in(slot, &going) || self.claimer(at) == Some(slot));
                 if theirs && !self.going_held(&going) && !self.claimed(at) {
@@ -858,7 +889,7 @@ impl Shared {
                 }
             }
         }
-        for at in 0..(self.opens_head(slot).swap(0, SeqCst) as usize).min(MOST) {
+        for at in 0..(self.opens_head(slot).swap(0, SeqCst) as u32 as usize).min(MOST) {
             self.open_word(slot, at, 0).store(0, SeqCst);
         }
         // 动到一半没了的
@@ -951,14 +982,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 一个进程开得太多，放不下的答 None，别的照旧；都关了又放得下
+    /// 一个进程开得太多，放不下的答 None，别的照旧；都关了又放得下。设了删除的还有地方。
+    /// 有这样的进程活着，给结束了的那个设的删除没人替它删，记着的还在；这样的进程没了照旧
     #[test]
     fn too_many_opens_are_left_out() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let (path, a) = table("opens-full");
-        let all: Vec<usize> = (0..MOST as u64).map(|n| a.opens_put((1, n), named(1)).unwrap()).collect();
-        assert_eq!(a.opens_put(FILE, named(1)), None);
+        let b = Shared::open(&path).unwrap();
+        let put = |n, goes| a.opens_add((1, n), named(1), goes);
+        let mut all: Vec<usize> = (0..(MOST - KEEP) as u64).map(|n| put(n, false).unwrap()).collect();
+        let killed = |shared: &Shared| {
+            let dying = Shared::open(&path).unwrap();
+            dying.opens_put(FILE, named(8)).unwrap();
+            assert!(dying.going_put(&going("/x", 8)));
+            dying.die();
+            mine(shared).len()
+        };
+        assert_eq!(killed(&b), 1);
+        assert_eq!(put(5000, false), None);
+        all.extend((0..KEEP as u64).map(|n| put(6000 + n, true).unwrap()));
+        assert_eq!(put(5000, true), None);
+        assert!(b.opened_elsewhere((1, 0), None) && b.opened_elsewhere((1, 6000), None));
+        assert_eq!((killed(&b), b.going_of(FILE).len()), (0, 1));
+        // 空出来一项，还是只给设了删除的
+        a.opens_take(all.pop().unwrap());
+        assert_eq!(put(5000, false), None);
+        all.push(put(5000, true).unwrap());
         all.into_iter().for_each(|at| a.opens_take(at));
-        assert!(a.opens_put(FILE, named(1)).is_some());
+        assert!(put(5000, false).is_some() && a.unsure());
+        a.die();
+        assert_eq!(mine(&b).len(), 1);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -1147,6 +1200,30 @@ mod tests {
         watching.die();
         let last = Shared::open(&path).unwrap();
         assert!(last.slot().is_some() && !last.going_any() && file.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 重新数的时候，不拿锁看的一直看得到有名字等着删
+    #[test]
+    fn counting_again_never_shows_none() {
+        let (path, a) = table("recount");
+        let b = Shared::open(&path).unwrap();
+        a.opens_put(FILE, named(8)).unwrap();
+        assert!(a.going_put(&going("/x", 8)));
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let missed = std::thread::scope(|scope| {
+            let look = scope.spawn(|| {
+                let mut missed = 0;
+                while !over.load(SeqCst) {
+                    missed += usize::from(!b.going_near(FILE));
+                }
+                missed
+            });
+            (0..20_000).for_each(|_| a.opens_locked(|| a.going_recount()));
+            over.store(true, SeqCst);
+            look.join().unwrap()
+        });
+        assert_eq!(missed, 0);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

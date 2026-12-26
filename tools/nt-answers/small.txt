@@ -4,7 +4,7 @@
 # 那个令牌（文档「How User Account Control works」「TOKEN_ELEVATION_TYPE」），所以答 3（Limited），连着的那个也给。安装包要管理员时靠它换。
 #   toks：primary_18、impersonation_18；toksec：linked（只有 64 位的问法对得上长度）；appc：各个 *_18，64 位九行，32 位七行（收窄的、装进应用容器的
 #   都跟着原来那个答 3；分两个令牌的真机上这几行没问过）
-chromium/plife.c	chromium/plife.windows-2025.txt	11	-luser32
+chromium/plife.c	chromium/plife.windows-2025.txt	16	-luser32
 layered.c	layered/windows-2025.tsv	87	-luser32 -lgdi32
 afdrecv.c	afdrecv/windows-2025.tsv	85	-lws2_32 -lntdll
 connecting.c	connecting/windows-2025.tsv	9	-lws2_32
@@ -65,7 +65,7 @@ regshare.c	regshare/windows-2025.tsv	48	-municode -ladvapi32
 reglink.c	reglink/windows-2025.tsv	46	-lntdll -ladvapi32
 wowreg.c	wowreg/windows-2025.tsv	226	-lntdll -ladvapi32
 wowreg.c	wowreg32/windows-2025.tsv	300	-m32 -lntdll -ladvapi32
-chromium/plife.c	small32/plife.windows-2025.txt	8	-m32 -luser32
+chromium/plife.c	small32/plife.windows-2025.txt	16	-m32 -luser32
 layered.c	small32/layered.windows-2025.txt	74	-m32 -luser32 -lgdi32
 afdrecv.c	small32/afdrecv.windows-2025.txt	85	-m32 -lws2_32 -lntdll
 connecting.c	small32/connecting.windows-2025.txt	9	-m32 -lws2_32

@@ -194,6 +194,8 @@ pub struct Watcher {
     made: HashSet<Vec<u16>>,
     /// 刚说过没了的（走了的）：哪个名字上的哪个文件。Mac 同一件会再说一遍（本机量过），不说两次
     gone: VecDeque<(Vec<u16>, u64)>,
+    /// 跟着文件夹走了的，开始盯以后才建的：哪个文件，原来在哪个文件夹里头、里头的哪儿。文件夹回来了，说到它不算新来的
+    away: HashMap<u64, (u64, Vec<u16>)>,
     /// 改名走了、新名字还没说到的（[`Happened::around`]）
     halves: Vec<Happened>,
     /// 说完一批，记着的在不在和刚才看的不一样的名字，和等过一回收拾没有（[`Watcher::tidy`]）
@@ -230,6 +232,7 @@ impl Watcher {
             listed: false,
             made: HashSet::new(),
             gone: VecDeque::new(),
+            away: HashMap::new(),
             halves: Vec::new(),
             doubts: HashMap::new(),
             settled: false,
@@ -711,7 +714,13 @@ impl Watcher {
         // 里头的跟着都不在了，不一个个说。刚说过没了的留着：Mac 会再说一遍
         if one.folder {
             for name in self.inside(&one.name) {
-                self.known.remove(&name);
+                let Some(known) = self.known.remove(&name) else { continue };
+                if let Some(folder) = one.file.filter(|_| self.first.is_some_and(|first| known.id > first)) {
+                    if self.away.len() >= MOST_KNOWN {
+                        self.away.clear();
+                    }
+                    self.away.insert(known.id, (folder, name[one.name.len()..].to_vec()));
+                }
             }
             self.doubts.retain(|name, _| !is_inside(name, &one.name));
         }
@@ -721,7 +730,13 @@ impl Watcher {
     /// 底座自己刚建的；说建过、建的时间却早得多，是抄来的。说建过、建的时间早不了多少的说不准，当成本来就有的
     fn is_new(&self, one: &Happened, now: Now) -> bool {
         if let Some(first) = self.first {
-            return now.id > first;
+            // 跟着文件夹搬出去又回来的，早就说过它来了（真 Windows Server 2025：盯以后建的 a\n，a 搬到外面再搬回来，
+            // 给 a\n 添一笔，只说改了；只听名字的什么都不说）
+            let back = |(folder, name): &(u64, Vec<u16>)| {
+                let up = one.name.strip_suffix(&name[..]).and_then(|up| self.known.get(up));
+                up.is_some_and(|up| up.id == *folder)
+            };
+            return now.id > first && !self.away.get(&now.id).is_some_and(back);
         }
         now.created >= self.since || self.made.contains(&one.name) || one.created && now.created < self.since - COPIED
     }
@@ -855,6 +870,10 @@ mod tests {
     }
     fn came(name: &str, file: u64) -> Happened {
         Happened { renamed: true, ..event(name, Some(now(file, 5, 900, 1002))) }
+    }
+
+    fn wrote_to(name: &str, file: u64) -> Happened {
+        Happened { written: true, ..event(name, Some(now(file, 6, 1001, 1003))) }
     }
 
     /// 拿出来的打成「号:名字」
@@ -1475,6 +1494,43 @@ mod tests {
         watcher
             .saw(&[Happened { described: true, ..event("n\\f", Some(Now { mode: 0o600, ..now(71, 0, 1005, 1006) })) }]);
         assert_eq!(read(&mut watcher), ["1:n\\f", "1:n", "3:n\\f"]);
+    }
+
+    /// 文件夹搬到盯着的地方外面又搬回来（真 Windows Server 2025）：里头盯以后才建的，说过来了，改它不再说一遍；在外面删了、
+    /// 回来再建同名的只说来了，不说没了。真的新来的照说：在外面放进去的、给它起的另一个名字
+    #[test]
+    fn what_left_with_its_folder_is_not_new_when_it_comes_back() {
+        for (filter, first, wrote) in
+            [(ALL, vec!["1:a\\n", "3:a\\n"], vec!["3:b\\n"]), (FILE_NAME, vec!["1:a\\n"], vec![])]
+        {
+            let start = || {
+                let mut watcher = Watcher::new(filter, true, START, 4096);
+                watcher.has([(event("a", None).name, 3, true), (event("k", None).name, 4, true)]);
+                watcher.numbered_from(50);
+                let made = |name, file| Happened { created: true, ..wrote_to(name, file) };
+                watcher.saw(&[made("a\\n", 60), made("a\\s\\m", 61)]);
+                assert_eq!(read(&mut watcher)[..first.len()], first[..]);
+                watcher.saw(&[folder(left("a", 3))]);
+                // 回来时可以叫别的名字
+                watcher.saw(&[folder(came("b", 3))]);
+                read(&mut watcher);
+                watcher
+            };
+            let mut watcher = start();
+            watcher.saw(&[wrote_to("b\\n", 60)]);
+            assert_eq!(read(&mut watcher), wrote);
+            let new = |name, file| {
+                let mut watcher = start();
+                watcher.saw(&[Happened { created: true, ..wrote_to(name, file) }]);
+                read(&mut watcher).first().cloned()
+            };
+            // 号不一样的、不在原来那儿的是新来的
+            assert_eq!(new("b\\n", 70), Some("1:b\\n".into()));
+            for name in ["b\\n2", "k\\n", "b\\s\\n"] {
+                assert_eq!(new(name, 60), Some(format!("1:{name}")));
+            }
+            assert_ne!(new("b\\s\\m", 61), Some("1:b\\s\\m".into()));
+        }
     }
 
     #[test]

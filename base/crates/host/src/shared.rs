@@ -42,9 +42,9 @@ mod ranges;
 mod turn;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use named::{sleep_on, wake_all, Named};
-#[cfg(test)]
-pub(crate) use opens::FULL;
 pub(crate) use opens::{Going, Mark, Moving, Proof};
+#[cfg(test)]
+pub(crate) use opens::{KEEP, ROOM_LEFT};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use ranges::{claim as claim_windows, thread_ids};
 

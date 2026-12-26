@@ -3218,10 +3218,10 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 句柄开着，Mac 上别的程序拿新文件盖掉它的名字（存盘的老办法），撞上它关掉时删除、改名：新文件一次都不能没、不能给搬走
-    /// （真 Windows Server 2025 各 3000 回一次没有）。等盖完再动的那些回，顺带看不是自己的不动
+    /// 句柄开着，Mac 上别的程序拿新文件盖掉它的名字（存盘的老办法），撞上它关掉时删除、改名：新文件一次都不能没
+    /// （真 Windows Server 2025 各 3000 回一次没有）。认完名字才换上来的会跟着改成新名字，内容都在；早就换了的（四回里一回）不动
     #[test]
-    fn a_newcomer_is_never_deleted_or_moved() {
+    fn a_newcomer_is_never_deleted() {
         let root = std::env::temp_dir().join(format!("keainie-newcomer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -3234,11 +3234,14 @@ mod tests {
             std::fs::write(&new, "NEW").unwrap();
             let file = opened_to_go(std::fs::File::open(&s).unwrap().into(), &s);
             std::thread::scope(|scope| {
-                scope.spawn(|| {
+                let newcomer = scope.spawn(|| {
                     let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 100 % 60_000);
                     while std::time::Instant::now() < until {}
                     std::fs::rename(&new, &s).unwrap();
                 });
+                if turn % 4 == 3 {
+                    newcomer.join().unwrap();
+                }
                 if turn % 2 == 0 {
                     drop(file);
                 } else {
@@ -3253,10 +3256,14 @@ mod tests {
                     assert!(matches!(done, Ok(()) | Err(Status::ACCESS_DENIED)), "{done:?}");
                 }
             });
-            assert_eq!(std::fs::read_to_string(&s).unwrap(), "NEW", "第 {turn} 回");
-            let _ = std::fs::remove_file(&z);
-            let left: Vec<_> = root.read_dir().unwrap().flatten().map(|entry| entry.file_name()).collect();
-            assert_eq!(left, ["s"], "第 {turn} 回");
+            let there = [&s, &z].map(|path| std::fs::read_to_string(path).unwrap_or_default());
+            match there.each_ref().map(String::as_str) {
+                ["NEW", "" | "OLD"] => {}
+                ["", "NEW"] if turn % 4 == 1 => {}
+                _ => panic!("第 {turn} 回 {there:?}"),
+            }
+            let left = root.read_dir().unwrap().flatten().map(|entry| std::fs::remove_file(entry.path()).unwrap());
+            assert!(left.count() <= 2, "第 {turn} 回");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -3464,7 +3471,8 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 要盖掉的、改过来的，中间别的程序往这两个名字上放了新文件：哪份新的都不能没
+    /// 要盖掉的、改过来的，中间别的程序往这两个名字上放了新文件：哪份新的都不能没。看完了才换上来的会盖过去，盖掉的那份就在旁边；
+    /// 早就换了的（四回里一回）不动。答没成的，`from` 上一定还有东西：先把旧的改成备份名再换新的，头一步没成就不往下做了
     #[test]
     fn a_newcomer_on_either_side_of_a_replace_stays() {
         let root = empty_folder("replace-newcomer");
@@ -3476,17 +3484,24 @@ mod tests {
             let file = opened(&from);
             let onto = if turn % 2 == 0 { &from } else { &to };
             let done = std::thread::scope(|scope| {
-                scope.spawn(|| {
+                let newcomer = scope.spawn(|| {
                     let until = std::time::Instant::now() + std::time::Duration::from_nanos(turn * 100 % 90_000);
                     while std::time::Instant::now() < until {}
                     std::fs::rename(&new, onto).unwrap();
                 });
+                if turn % 4 == 2 {
+                    newcomer.join().unwrap();
+                }
                 rename_to(&file, &to, true)
             });
             drop(file);
             let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default();
-            let (at_from, at_to) = (read(&from), read(&to));
-            if turn % 2 == 0 {
+            let (at_from, at_to, beside) = (read(&from), read(&to), root.join("to (2)"));
+            assert!(done.is_ok() || !at_from.is_empty(), "第 {turn} 回答没成，两边都空了：{done:?} {at_to:?}");
+            if turn % 4 == 0 && at_from.is_empty() {
+                assert_eq!((at_to.as_str(), read(&beside).as_str()), ("NEW", "OLD"), "第 {turn} 回 {done:?}");
+                std::fs::remove_file(&beside).unwrap();
+            } else if turn % 2 == 0 {
                 // 换上来的在 from 上：没改成的，要盖掉的那份也还在
                 assert_eq!(at_from, "NEW", "第 {turn} 回 {done:?} {at_to:?}");
                 assert_eq!(at_to, if done.is_ok() { "MOVED" } else { "OLD" }, "第 {turn} 回 {done:?}");

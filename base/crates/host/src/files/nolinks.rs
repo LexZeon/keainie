@@ -34,6 +34,32 @@ pub(super) fn c_path(at: &Path) -> io::Result<CString> {
     CString::new(at.as_os_str().as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
+/// 一个名字在哪：整条路径，`folder` 是 AT_FDCWD；或者开着的文件夹 `folder` 里的 `path`，只有一段，文件夹给人挪走了也还是它
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spot<'a> {
+    pub folder: RawFd,
+    pub path: &'a Path,
+}
+
+impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Spot<'a> {
+    fn from(path: &'a P) -> Spot<'a> {
+        Spot { folder: libc::AT_FDCWD, path: path.as_ref() }
+    }
+}
+
+impl Spot<'_> {
+    pub(super) fn c(self) -> io::Result<CString> {
+        c_path(self.path)
+    }
+    /// 在的文件夹是哪个 inode
+    pub(super) fn parent(self) -> Option<u64> {
+        if self.folder != libc::AT_FDCWD {
+            return super::names::stat(self.folder).map(|folder| folder.st_ino);
+        }
+        Metadata::direct(self.path.parent()?).ok().map(|folder| folder.ino())
+    }
+}
+
 fn done(answer: libc::c_int) -> io::Result<()> {
     if answer == 0 {
         Ok(())
@@ -47,26 +73,26 @@ fn done(answer: libc::c_int) -> io::Result<()> {
 pub struct Metadata(pub(crate) libc::stat);
 
 impl Metadata {
-    fn ask(at: &Path, flags: i32) -> io::Result<Metadata> {
-        let path = c_path(at)?;
+    fn ask(at: Spot, flags: i32) -> io::Result<Metadata> {
+        let path = at.c()?;
         // 安全：path 以 0 结尾，stat 是自己的内存
         unsafe {
             let mut stat: libc::stat = std::mem::zeroed();
-            done(libc::fstatat(libc::AT_FDCWD, path.as_ptr(), &mut stat, flags))?;
+            done(libc::fstatat(at.folder, path.as_ptr(), &mut stat, flags))?;
             Ok(Metadata(stat))
         }
     }
     /// 符号链接都跟过去
     pub(crate) fn of(at: &Path) -> io::Result<Metadata> {
-        Metadata::ask(at, 0)
+        Metadata::ask(at.into(), 0)
     }
     /// 最后一段是符号链接的，问它自己
     pub(super) fn of_itself(at: &Path) -> io::Result<Metadata> {
-        Metadata::ask(at, libc::AT_SYMLINK_NOFOLLOW)
+        Metadata::ask(at.into(), libc::AT_SYMLINK_NOFOLLOW)
     }
     /// 一路上没有符号链接才答；最后一段是的，问它自己
-    pub(super) fn direct(at: &Path) -> io::Result<Metadata> {
-        Metadata::ask(at, AT_SYMLINK_NOFOLLOW_ANY)
+    pub(super) fn direct<'a>(at: impl Into<Spot<'a>>) -> io::Result<Metadata> {
+        Metadata::ask(at.into(), AT_SYMLINK_NOFOLLOW_ANY)
     }
     fn kind(&self) -> libc::mode_t {
         self.0.st_mode & libc::S_IFMT
@@ -143,25 +169,26 @@ pub(super) fn real_path(at: &Path) -> Option<PathBuf> {
 }
 
 /// `man 2 rename`：`flags` 是 RENAME_EXCL 这些。两头的路上都不许有链接
-pub(super) fn rename(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
-    let (old, new, flags) = (c_path(from)?, c_path(to)?, flags | RENAME_NOFOLLOW_ANY);
+pub(super) fn rename<'a, 'b>(from: impl Into<Spot<'a>>, to: impl Into<Spot<'b>>, flags: u32) -> io::Result<()> {
+    let (from, to) = (from.into(), to.into());
+    let (old, new, flags) = (from.c()?, to.c()?, flags | RENAME_NOFOLLOW_ANY);
     // 安全：两个都以 0 结尾
-    done(unsafe { libc::renameatx_np(libc::AT_FDCWD, old.as_ptr(), libc::AT_FDCWD, new.as_ptr(), flags) })
+    done(unsafe { libc::renameatx_np(from.folder, old.as_ptr(), to.folder, new.as_ptr(), flags) })
 }
 
-fn unlink(path: &Path, flags: i32) -> io::Result<()> {
-    let path = c_path(path)?;
+fn unlink(at: Spot, flags: i32) -> io::Result<()> {
+    let path = at.c()?;
     // 安全：path 以 0 结尾
-    done(unsafe { libc::unlinkat(libc::AT_FDCWD, path.as_ptr(), flags | AT_SYMLINK_NOFOLLOW_ANY) })
+    done(unsafe { libc::unlinkat(at.folder, path.as_ptr(), flags | AT_SYMLINK_NOFOLLOW_ANY) })
 }
 
-pub(super) fn remove_file(path: &Path) -> io::Result<()> {
-    unlink(path, 0)
+pub(super) fn remove_file<'a>(at: impl Into<Spot<'a>>) -> io::Result<()> {
+    unlink(at.into(), 0)
 }
 
 /// 空的才删得掉
 pub(super) fn remove_folder(path: &Path) -> io::Result<()> {
-    unlink(path, libc::AT_REMOVEDIR)
+    unlink(path.into(), libc::AT_REMOVEDIR)
 }
 
 /// `man 2 faccessat`：Mac 让不让 `what`
@@ -173,7 +200,7 @@ pub(super) fn may(path: &Path, what: libc::c_int, direct: bool) -> io::Result<()
 }
 
 /// 开着 `path` 在的文件夹，和 `path` 在里面叫什么。只为了在里面动（O_SEARCH），不要读的权限
-fn inside(path: &Path, direct: bool) -> io::Result<(OwnedFd, CString)> {
+pub(super) fn inside(path: &Path, direct: bool) -> io::Result<(OwnedFd, CString)> {
     let (folder, name) = path.parent().zip(path.file_name()).ok_or(io::ErrorKind::PermissionDenied)?;
     let (folder, name) = (c_path(folder)?, c_path(name.as_ref())?);
     // 安全：folder 以 0 结尾；开成了的 fd 只有这里拿着
@@ -216,13 +243,17 @@ pub(super) fn symlink(text: &OsStr, at: &Path) -> io::Result<()> {
 }
 
 /// `man 2 readlink`：符号链接 `at` 里写的；不是链接的 EINVAL
-pub(super) fn read_link(at: &Path) -> io::Result<PathBuf> {
-    let (folder, name) = inside(at, true)?;
+pub(super) fn read_link<'a>(at: impl Into<Spot<'a>>) -> io::Result<PathBuf> {
+    let at = at.into();
+    let (opened, name) = match at.folder {
+        libc::AT_FDCWD => inside(at.path, true).map(|(folder, name)| (Some(folder), name))?,
+        _ => (None, at.c()?),
+    };
+    let folder = opened.as_ref().map_or(at.folder, |folder| folder.as_raw_fd());
     let mut text = [0u8; libc::PATH_MAX as usize];
     // 安全：folder 是打开的，name 以 0 结尾，text 是自己的内存
-    let length = unsafe {
-        libc::readlinkat(folder.as_raw_fd(), name.as_ptr(), text.as_mut_ptr().cast::<libc::c_char>(), text.len())
-    };
+    let length =
+        unsafe { libc::readlinkat(folder, name.as_ptr(), text.as_mut_ptr().cast::<libc::c_char>(), text.len()) };
     let length = usize::try_from(length).map_err(|_| io::Error::last_os_error())?;
     Ok(OsStr::from_bytes(&text[..length]).into())
 }
@@ -234,11 +265,26 @@ pub(super) fn clone_of(fd: RawFd, to: &Path) -> io::Result<()> {
     done(unsafe { libc::fclonefileat(fd, libc::AT_FDCWD, to.as_ptr(), CLONE_NOFOLLOW_ANY) })
 }
 
-/// 开着 `path` 上的这一个，是链接就是链接自己
-pub(super) fn open_itself(path: &Path) -> io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let flags = libc::O_SYMLINK | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY;
-    std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path)
+/// 开着 `at` 上的这一个，是链接就是链接自己
+pub(super) fn open_itself<'a>(at: impl Into<Spot<'a>>) -> io::Result<std::fs::File> {
+    open(at.into(), libc::O_SYMLINK)
+}
+
+/// 同 [`open_itself`]，是链接的不开（ELOOP）
+pub(super) fn open_file(at: Spot) -> io::Result<std::fs::File> {
+    open(at, 0)
+}
+
+fn open(at: Spot, flags: i32) -> io::Result<std::fs::File> {
+    let path = at.c()?;
+    let flags = flags | libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC;
+    // 安全：path 以 0 结尾；开成了的 fd 只有这里拿着
+    unsafe {
+        match libc::openat(at.folder, path.as_ptr(), flags) {
+            fd if fd < 0 => Err(io::Error::last_os_error()),
+            fd => Ok(std::fs::File::from_raw_fd(fd)),
+        }
+    }
 }
 
 /// 上层都是真正的位置、最后一段照给的写：`path` 路上有链接的才要问。上层问不出来的照给的答
