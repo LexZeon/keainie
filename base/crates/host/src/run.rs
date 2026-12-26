@@ -470,7 +470,7 @@ fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64
 /// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart`
 fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<u64, Error> {
     let path = crate::runtime_registry::narrow_folder(system).join("ntdll.dll");
-    let ntdll = load::map(calls, &path)?;
+    let ntdll = load::map(calls, &path, false)?;
     if crate::verbose() {
         eprintln!("底座[{}]：32 位的 ntdll.dll 在 {:#x}", std::process::id(), ntdll.base());
     }
@@ -660,7 +660,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         return Err(Error::Unsupported("直接执行 dll"));
     }
     // 32 位程序：从这里起底座照 WOW64 的样子摆（[`base_nt::wow`]）
-    let narrow = image.machine == base_pe::MACHINE_I386;
+    // 不挑处理器的 .NET 程序文件头写的也是 32 位，开成 64 位的（[`base_pe::Clr`]）
+    let clr = head.clr(exe);
+    let narrow = image.machine == base_pe::MACHINE_I386 && !clr.is_some_and(|clr| clr.starts_wide());
     if narrow {
         base_nt::wow::turn_on(image.large_address_aware());
     }
@@ -780,12 +782,20 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     // 32 位程序里 64 位那边的东西不受 exe 的头管；32 位那边的由 wow64.dll 自己限在低处
-    calls.space.follow_exe(narrow || image.high_entropy(), narrow || image.large_address_aware());
+    // 不挑处理器的 .NET 程序头上没写也用得到高处（tools/nt-answers/anycpu.c 的 `run_exe_anycpu`）
+    let any_width = !narrow && clr.is_some_and(|clr| clr.starts_wide());
+    let large = narrow || any_width || image.large_address_aware();
+    calls.space.follow_exe(narrow || image.high_entropy(), large);
     if let Some(highest) = base_nt::wow::highest() {
         calls.space.end_at(highest);
     }
-    let module = load::map(&calls, exe)?;
-    let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
+    let module = load::map(&calls, exe, any_width)?;
+    // 只有中间代码的入口由 ntdll.dll 换成 mscoree.dll 的（ECMA-335 II.25.2.3.1 说的那个入口只有老系统用），编译器可以不写
+    let il_only = clr.is_some_and(|clr| clr.il_only());
+    let entry = match module.entry() {
+        None if il_only => module.base(),
+        entry => entry.ok_or(Error::Unsupported("没有入口的程序"))?,
+    };
     if crate::verbose() {
         eprintln!("底座[{}]：ntdll.dll 在 {:#x}，exe 在 {:#x}", std::process::id(), ntdll.base(), module.base());
     }

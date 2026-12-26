@@ -118,6 +118,12 @@ impl<S: Source> Image<S> {
         let mut head = vec![0; file_size.min(HEAD) as usize];
         read(0, &mut head)?;
         let image = base_pe::Image::parse_head(&head, file_size).map_err(status_of)?;
+        // 读不出来的照没有算：映像照样建得成
+        let clr = image.clr_header().and_then(|place| {
+            let mut header = [0; base_pe::Clr::SIZE];
+            read(place.start, &mut header).ok()?;
+            base_pe::Clr::parse(&header)
+        });
 
         let size = u64::from(image.size_of_image);
         let fill = |memory: &mut [u8]| {
@@ -176,7 +182,7 @@ impl<S: Source> Image<S> {
             home: Mutex::new((!moves).then_some(preferred)),
             preferred,
             usual,
-            information: information(&image, file_size, moves),
+            information: information(&image, clr, file_size, moves),
             relocations,
             origin: file.origin(),
         })
@@ -303,7 +309,14 @@ impl<S> Image<S> {
 }
 
 /// 微软没有公开这个结构。每一项在哪，是把文件头的每一项写成不同的数，从真 Windows 的答案里认出来的（image_info、image_info_flags_*）。
-fn information(image: &base_pe::Image, file_size: u64, movable: bool) -> [u8; INFORMATION_SIZE] {
+/// .NET 的那几位（不挑处理器 1、只有中间代码 2、首选 32 位 0x20）见 anycpu.c 的 image_*；带 CLR 头的不说自己换过地方，
+/// 第 0x34 字节是 1
+fn information(
+    image: &base_pe::Image,
+    clr: Option<base_pe::Clr>,
+    file_size: u64,
+    movable: bool,
+) -> [u8; INFORMATION_SIZE] {
     let mut bytes = [0; INFORMATION_SIZE];
     let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
     put(0x10, &image.stack_reserve.to_le_bytes());
@@ -318,8 +331,13 @@ fn information(image: &base_pe::Image, file_size: u64, movable: bool) -> [u8; IN
     put(0x2e, &image.dll_characteristics.to_le_bytes());
     put(0x30, &image.machine.to_le_bytes());
     let has_code = image.entry_rva != 0 || image.sections.iter().any(|s| s.executable());
-    put(0x32, &[has_code.into(), u8::from(movable) << 2 | u8::from(image.flat) << 3]);
-    put(0x34, &image.loader_flags.to_le_bytes());
+    let managed = image.is_managed();
+    let dotnet = clr.map_or(0, |clr| {
+        let any = clr.any_width() && !image.is_64;
+        u8::from(any) | u8::from(clr.il_only()) << 1 | u8::from(any && clr.prefers_32()) << 5
+    });
+    put(0x32, &[has_code.into(), dotnet | u8::from(movable && !managed) << 2 | u8::from(image.flat) << 3]);
+    put(0x34, &if managed { 1 } else { image.loader_flags }.to_le_bytes());
     put(0x38, &(file_size as u32).to_le_bytes());
     put(0x3c, &image.checksum.to_le_bytes());
     bytes
@@ -533,6 +551,31 @@ mod tests {
         let memory = source.0.borrow();
         let at = |i: usize| u32::from_le_bytes(memory[i..i + 4].try_into().unwrap()).into();
         (at(0x1008), at(0x98 + 28))
+    }
+
+    /// .NET 的映像说自己挑不挑处理器（tools/nt-answers/anycpu.c 的 `image_*`）；带 CLR 头的不说挪过，头坏了的照普通映像
+    #[test]
+    fn a_dotnet_image_says_how_wide_it_may_run() {
+        // CLR 头放在 .text 里：文件的 0x480，内存的 0x1080
+        let managed = |mut file: Fake, directories: usize, flags: Option<u32>| {
+            let bytes = file.0.get_mut();
+            let mut put = |at: usize, value: u32| bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            if let Some(flags) = flags {
+                put(directories + 14 * 8, 0x1080);
+                put(directories + 14 * 8 + 4, 72);
+                put(0x480, 72);
+                put(0x490, flags);
+            }
+            let image = Image::open(&file, &7).unwrap().information(0);
+            (image[0x33], u32::from_le_bytes(image[0x34..0x38].try_into().unwrap()))
+        };
+        let (wide, low) = (0x98 + 112, 0x98 + 96);
+        assert_eq!(managed(narrow(NARROW_EXE), low, None), (4, 0));
+        for (flags, want) in [(1, 0x03), (3, 0x02), (0x2_0003, 0x23), (0, 0x00)] {
+            assert_eq!(managed(narrow(NARROW_EXE), low, Some(flags)), (want, 1), "{flags:#x}");
+        }
+        assert_eq!(managed(dll(CODE, 0x1008), wide, None), (4, 0));
+        assert_eq!(managed(dll(CODE, 0x1008), wide, Some(1)), (2, 1));
     }
 
     /// 32 位的也只摆一份（homes32.c 的 `same_*`）。有人占着的另抄一份；放到了 4 GB 以上的改回文件里写的样子，

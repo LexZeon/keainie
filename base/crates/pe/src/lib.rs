@@ -4,6 +4,9 @@
 //! 依据：微软公开的 PE Format（learn.microsoft.com/windows/win32/debug/pe-format），下面引用的「文档」都指它。
 //! 这里只处理字节，不碰真的内存映射，所以在哪种处理器上都能测。文件内容一律当成不可信的：坏文件只会得到错误，不会崩。
 
+mod clr;
+
+pub use clr::Clr;
 use std::fmt;
 use std::ops::Range;
 
@@ -403,6 +406,18 @@ impl<'a> Image<'a> {
     /// 是不是 .NET 程序（[`DIR_CLR`]）
     pub fn is_managed(&self) -> bool {
         self.dirs[DIR_CLR].rva != 0 && self.dirs[DIR_CLR].size != 0
+    }
+
+    /// CLR 的头在文件的哪里。不是 .NET 的、头不完整的 None
+    pub fn clr_header(&self) -> Option<Range<u64>> {
+        let at = self.is_managed().then_some(self.dirs[DIR_CLR].rva)?;
+        let holds = |s: &&Section| at.checked_sub(s.rva).is_some_and(|within| within < s.file_size);
+        let start = match self.sections.iter().find(holds) {
+            Some(section) => u64::from(section.file_offset) + u64::from(at - section.rva),
+            None => return None,
+        };
+        let end = start + Clr::SIZE as u64;
+        (end <= self.file_size).then_some(start..end)
     }
 
     /// 是 dll 还是 exe（文档「PE Format」的 IMAGE_FILE_DLL）

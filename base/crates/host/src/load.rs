@@ -82,6 +82,15 @@ impl Head {
     pub(crate) fn image(&self) -> Result<Image<'_>, base_pe::Error> {
         Image::parse_head(&self.bytes, self.size)
     }
+
+    /// `path` 的 CLR 头（.NET 程序才有）。它可以在文件的任何地方，不一定在读进来的这一段里
+    pub(crate) fn clr(&self, path: &Path) -> Option<base_pe::Clr> {
+        use std::os::unix::fs::FileExt;
+        let place = self.image().ok()?.clr_header()?;
+        let mut header = [0; base_pe::Clr::SIZE];
+        std::fs::File::open(path).ok()?.read_exact_at(&mut header, place.start).ok()?;
+        base_pe::Clr::parse(&header)
+    }
 }
 
 /// 放进程序内存里的一个映像。内存归程序（内存表）：放掉它不还内存，程序自己能取消，和真 Windows 一样。
@@ -94,13 +103,18 @@ pub struct Placed {
 
 /// 只放 `path` 这个映像，不接导入：走 ntdll.dll 自己的启动流程时，导入（包括延迟导入）由它的装载器接（ADR 0162）。
 ///
-/// 放不回自己的地址、没改重定位的（40000003）也交给它：真 Windows 的装载器收到这个结果会自己改。给别的处理器的（4000000E）拒绝。
-pub fn map<H: Host<File = MacFile>, P: ThisProcess>(calls: &Calls<H, P>, path: &Path) -> Result<Placed, Error> {
+/// 放不回自己的地址、没改重定位的（40000003）也交给它：真 Windows 的装载器收到这个结果会自己改。给别的处理器的（4000000E）拒绝，
+/// 除非 `any_width`：不挑处理器的 .NET 程序，文件头由 ntdll.dll 改成 64 位的。
+pub fn map<H: Host<File = MacFile>, P: ThisProcess>(
+    calls: &Calls<H, P>,
+    path: &Path,
+    any_width: bool,
+) -> Result<Placed, Error> {
     let head = Head::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
     head.image()?;
     let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
     let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
-    if status == Status::IMAGE_MACHINE_TYPE_MISMATCH {
+    if status == Status::IMAGE_MACHINE_TYPE_MISMATCH && !any_width {
         let _ = calls.space.unmap_view(range.start);
         return Err(Error::Unsupported("给别的处理器的映像（4000000E）"));
     }
