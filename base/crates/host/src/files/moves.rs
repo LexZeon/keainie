@@ -169,8 +169,13 @@ pub(super) fn put_back(folder: &Path, name: &std::ffi::OsStr) -> Leftover {
     if !is_over(aside.by) {
         return Leftover::Busy;
     }
+    // 占着名字的链接（[`is_holding`]），收到一半路断了：后面没有文件
+    let at = folder.join(name);
+    if nolinks::read_link(&at).is_ok_and(|link| holds_a_name(&link)) && nolinks::remove_file(&at).is_ok() {
+        return Leftover::Back;
+    }
     // `._` 的跟着文件走，不单独动
-    match aside.own.filter(|_| own == name).map(|own| move_to_new(&folder.join(name), &folder.join(own))) {
+    match aside.own.filter(|_| own == name).map(|own| move_to_new(&at, &folder.join(own))) {
         Some(Ok(())) => Leftover::Back,
         _ => Leftover::Stays,
     }
@@ -372,7 +377,10 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
         let gone = |path: &Path| Metadata::direct(path).is_err();
         let folder = || to.parent().is_some_and(|folder| Metadata::direct(folder).is_ok_and(|there| there.is_dir()));
         let again = is_gone(&error) && (gone(from) || over && gone(to) && folder());
-        return if again { Ok(None) } else { Err(error) };
+        // 说已经有了，再看却没有，或者只是占着名字没收掉的：找的那一眼文件夹正好给人挪开了
+        let held = || nolinks::read_link(to).is_ok_and(|link| holds_a_name(&link));
+        let empty = error.raw_os_error() == Some(libc::EEXIST) && (gone(to) || held());
+        return if again || empty { Ok(None) } else { Err(error) };
     }
     let back = || {
         // 改不回去的留在 `to` 上，看得见、内容都在
@@ -556,15 +564,16 @@ pub(super) fn move_to_new(from: &Path, to: &Path) -> io::Result<()> {
 /// 占住以后别的程序照样能改名盖到 `to` 上（存盘的老办法），盖过去以前再看一眼；看完到盖过去还有几微秒，这种盘上没有更好的办法
 pub(super) fn hold_and_move(from: &Path, to: &Path) -> io::Result<()> {
     let folder = Metadata::direct(from)?.is_dir();
-    let exists = || io::Error::from_raw_os_error(libc::EEXIST);
     let link = if folder { None } else { holding(from, to) };
     let held = match link.as_ref().map(|link| nolinks::symlink(link, to)) {
         Some(Err(error)) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
         made => matches!(made, Some(Ok(()))),
     };
     let mine = |there: &Path| nolinks::read_link(there).is_ok_and(|now| Some(now.as_os_str()) == link.as_deref());
-    if held && !mine(to) || !held && Metadata::direct(to).is_ok() {
-        return Err(exists());
+    if let Some(link) = link.as_deref().filter(|_| held) {
+        still_held(to, link)?;
+    } else if Metadata::direct(to).is_ok() {
+        return Err(io::Error::from_raw_os_error(libc::EEXIST));
     }
     nolinks::rename(from, to, 0).inspect_err(|_| {
         // 占着的收掉，别人换上来的不动
@@ -572,6 +581,15 @@ pub(super) fn hold_and_move(from: &Path, to: &Path) -> io::Result<()> {
             let _ = remove_file(to, &mine);
         }
     })
+}
+
+/// `to` 上还是占着它的 `link`；换上了别的是 EEXIST。路断了、路上换成了链接的不是有了别的，照实答：答成已经有了，程序就不再改了
+fn still_held(to: &Path, link: &std::ffi::OsStr) -> io::Result<()> {
+    match nolinks::read_link(to) {
+        Ok(now) if now.as_os_str() == link => Ok(()),
+        Err(error) if is_gone(&error) => Err(error),
+        _ => Err(io::Error::from_raw_os_error(libc::EEXIST)),
+    }
 }
 
 #[cfg(test)]
@@ -671,6 +689,11 @@ mod tests {
             assert_eq!(std::fs::read_to_string(there).unwrap(), *name);
         }
         assert_eq!(std::fs::read_to_string(root.join("taken")).unwrap(), "new");
+        // 占着名字的链接，收到一半的：后面没有文件，直接收掉
+        let held = std::ffi::OsString::from(format!(".keainie-{dead}-ab-4-held.tmp"));
+        std::os::unix::fs::symlink(held_link("taken"), root.join(&held)).unwrap();
+        assert_eq!(put_back(&root, &held), Leftover::Back);
+        assert!([Path::new(&held), Path::new("held")].iter().all(|name| root.join(name).symlink_metadata().is_err()));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -780,6 +803,59 @@ mod tests {
         }
         // 看完到盖过去那几微秒里到的拦不住（Mac 上没有别的办法），差不多都要拦住
         assert!(over < 40, "400 回里盖掉了 {over} 回");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 新名字上只有没收掉的占位链接，不算已经有了，从头再找；真有别的才算
+    #[test]
+    fn a_held_name_nobody_wants_is_not_taken() {
+        let root = empty_folder("held-stale");
+        let (from, to) = (root.join("from"), root.join("to"));
+        std::fs::write(&from, "MOVED").unwrap();
+        let file = std::fs::File::open(&from).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        let (seen, untold) = (live.look(&from).unwrap(), Untold::new(None));
+        let try_it = || {
+            let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || None };
+            rename(who, &from, &to, Onto::New).map_err(|error| error.raw_os_error().unwrap())
+        };
+        std::os::unix::fs::symlink(held_link("from"), &to).unwrap();
+        assert_eq!(try_it(), Ok(None));
+        std::fs::remove_file(&to).unwrap();
+        std::fs::write(&to, "OTHER").unwrap();
+        assert_eq!(try_it(), Err(libc::EEXIST));
+        std::fs::remove_file(&to).unwrap();
+        assert_eq!(try_it(), Ok(Some(())));
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "MOVED");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 占住以后换上了别的才是已经有了；文件夹给人挪走了、换成了链接，答的是路没了
+    #[test]
+    fn a_folder_gone_after_holding_is_not_a_newcomer() {
+        let root = empty_folder("held-gone");
+        let (folder, away) = (root.join("in"), root.join("out"));
+        std::fs::create_dir(&folder).unwrap();
+        let to = folder.join("to");
+        let link = std::ffi::OsString::from(held_link("from"));
+        std::os::unix::fs::symlink(&link, &to).unwrap();
+        let answer = || still_held(&to, &link).map_err(|error| error.raw_os_error().unwrap());
+        assert_eq!(answer(), Ok(()));
+        std::fs::rename(&folder, &away).unwrap();
+        assert_eq!(answer(), Err(libc::ENOENT));
+        std::os::unix::fs::symlink(&away, &folder).unwrap();
+        assert_eq!(answer(), Err(libc::ELOOP));
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(&away, &folder).unwrap();
+        std::fs::remove_file(&to).unwrap();
+        for newcomer in ["file", "link"] {
+            match newcomer {
+                "file" => std::fs::write(&to, "NEW").unwrap(),
+                _ => std::os::unix::fs::symlink("from", &to).unwrap(),
+            }
+            assert_eq!(answer(), Err(libc::EEXIST), "{newcomer}");
+            std::fs::remove_file(&to).unwrap();
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
