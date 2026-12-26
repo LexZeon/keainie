@@ -1082,6 +1082,8 @@
 /* 无参数 */
 "cli.action.log.success" = "Exit code 0";
 /* 无参数 */
+"cli.action.log.stopped" = "Stopped with the environment, or force quit on the Mac";
+/* 无参数 */
 "cli.action.log.wait_failed" = "Couldn’t wait for the program to exit";
 /* Last line of a run log; the code adds the ==== frame around it. %1$@: how it ended (cli.action.log.exit_code and the like), %2$@: seconds it ran, one decimal */
 "cli.action.log.footer" = "Program ended (%1$@), elapsed time %2$@ s";

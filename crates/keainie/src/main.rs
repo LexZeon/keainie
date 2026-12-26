@@ -1286,7 +1286,8 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
         end_log(&log, &tr!("cli.action.log.server_exit"), started);
         bail!(tr!("cli.action.run.server_exit", name, log.display()));
     }
-    if !status.success() {
+    let stopped = was_stopped(rt.info().kind, status);
+    if !status.success() && !stopped {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("cli.action.run.no_code"));
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
         // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
@@ -1315,13 +1316,21 @@ fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Res
         println!("{}", tr!("cli.action.run.replacement_finished"));
         end_log(&log, &tr!("cli.action.log.replacement_finished", code), started);
     } else {
-        end_log(&log, &tr!("cli.action.log.success"), started);
+        let how = if stopped { tr!("cli.action.log.stopped") } else { tr!("cli.action.log.success") };
+        end_log(&log, &how, started);
     }
     // Steam 退出了：最后再同步一次（期间装好、卸载的都算上）
     if let Some(sync) = steam_sync {
         sync();
     }
     Ok(())
+}
+
+/// 底座上给强行结束的（SIGKILL）：停环境收的、用户在 Mac 上强制退出的，是人要它停，不当它失败（ADR 0320）。
+/// 底座答应了走的不在这里，它的 Mac 退出码是 0
+fn was_stopped(kind: RuntimeKind, status: std::process::ExitStatus) -> bool {
+    const SIGKILL: i32 = 9;
+    kind == RuntimeKind::Base && std::os::unix::process::ExitStatusExt::signal(&status) == Some(SIGKILL)
 }
 
 fn complete_wait(
@@ -1554,6 +1563,16 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_someone_stopped_did_not_fail() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = |raw| std::process::ExitStatus::from_raw(raw);
+        assert!(was_stopped(RuntimeKind::Base, ended(9)));
+        // 自己退的、崩了的照旧；Wine 的有看守在认
+        assert!(!was_stopped(RuntimeKind::Base, ended(3 << 8)) && !was_stopped(RuntimeKind::Base, ended(11)));
+        assert!(!was_stopped(RuntimeKind::Wine, ended(9)));
+    }
 
     #[test]
     fn diagnose_switch_defaults_off_and_combines_with_output() {

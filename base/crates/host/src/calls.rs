@@ -11,8 +11,8 @@ use base_nt::info::{self, Machine, ProcessFacts};
 use base_nt::names::{Kind, Name, Names};
 use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
 use base_nt::process::{
-    self, Ending, ThisProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
-    PROCESS_VM_READ,
+    self, Ending, ThisProcess, ENDED_WITH_SESSION, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_VM_OPERATION, PROCESS_VM_READ,
 };
 use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
@@ -309,12 +309,9 @@ struct EndSession {
     asked: std::collections::HashMap<u64, Vec<u32>>,
 }
 
-/// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
-/// （`EndSession/stay_force`）是 0
+/// 只关这个程序（Cmd-Q）时都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
+/// （`EndSession/stay_force`）是 0。停环境、注销的不是（[`ENDED_WITH_SESSION`]）
 const END_SESSION_EXIT: u32 = 0;
-/// 从来没有过窗口的程序给停掉时的退出码（STATUS_CONTROL_C_EXIT）：真 Windows 2025 上关掉控制台、CTRL_BREAK、重启管理器停掉的都是它
-/// （tools/nt-answers/endcode.c）。没有控制台的也用它：重启管理器强制的给 0，可是开它的程序见 0 就当做成了，去删原件
-pub(crate) const STOPPED_EXIT: u32 = 0xC000_013A;
 /// 只关这个程序时，发过 WM_CLOSE 以后等程序自己退多久（ADR 0279）：重启管理器等 30 秒（`EndSession/stay`、`stay_force`）。
 /// 注销、关机不等：文档「WM_ENDSESSION」，程序处理完这条消息以后随时可以结束
 const END_SESSION_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -4770,7 +4767,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut parting = self.parting();
         if last && if parting.busy() { hard && parting.hard() } else { nothing_to_do() } {
             drop(parting);
-            self.this.exit(if nothing_to_do() { STOPPED_EXIT } else { END_SESSION_EXIT });
+            self.this.exit(ENDED_WITH_SESSION);
         }
         let (caller, round) = parting.join(hard, last);
         if let Some(round) = round {
@@ -4857,7 +4854,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         if parting.is(round) {
                             drop(parting);
                             self.clipboard_leave();
-                            self.this.exit(END_SESSION_EXIT);
+                            self.this.exit(ENDED_WITH_SESSION);
                         }
                         return;
                     }
@@ -4976,7 +4973,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                             }
                             // 等完了才动它的剪贴板：它收尾时销毁主人窗口，还要收 WM_RENDERALLFORMATS 把欠着的补上
                             calls.clipboard_leave();
-                            calls.this.exit(END_SESSION_EXIT)
+                            calls.this.exit(if reason == Reason::Quit { END_SESSION_EXIT } else { ENDED_WITH_SESSION })
                         }
                         // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
                         Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
