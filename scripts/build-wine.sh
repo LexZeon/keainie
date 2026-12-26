@@ -165,11 +165,12 @@ cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
 for addon in mono gecko; do
     if [ -d "$deps_from/share/wine/$addon" ]; then cp -cR "$deps_from/share/wine/$addon" "$prefix/share/wine/"; fi
 done
-# mingw 默认带 DWARF 调试段，去掉能省下一大半体积（只去调试信息，不动符号和代码）
+# 调试段和符号表都去掉：装进内存的每一节、每一张表一字不变（1579 个 dll 逐节比过），两种位数的 dll 又少三分之一
+# （底座那份 566 → 360 MB，压缩后 103 → 64 MB，2026-12-25）。要对崩溃地址就自己编一份留着符号的
 find "$prefix/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
-    -exec x86_64-w64-mingw32-strip --strip-debug {} +
+    -exec x86_64-w64-mingw32-strip --strip-all {} +
 find "$prefix/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
-    -exec i686-w64-mingw32-strip --strip-debug {} +
+    -exec i686-w64-mingw32-strip --strip-all {} +
 
 # 音视频解码：没编出 winegstreamer 就说明 GStreamer 没配上，宁可在这里停下
 test -f "$prefix/lib/wine/x86_64-unix/winegstreamer.so" || { echo "没有 winegstreamer.so"; exit 1; }
