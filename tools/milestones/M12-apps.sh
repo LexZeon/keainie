@@ -8,9 +8,10 @@
 # 名单和「平常的一件事」在 docs/research/targets.md 末尾；每款一份 apps/<名>.sh。
 # 下载夹里的安装包留着下回用（核对过摘要才用）。出夹里每款一个文件夹：log、截图、成品。
 # M12_JOBS=2 两款并排（最多两款）。盘剩不到 13 GB 停下等。运行时一律去掉 winecoreaudio.so：不出声、不弹麦克风框。
+# M12_KEEP=文件夹：过了的留下解开的软件和名单（list），拿去从 Keainie.app 里开真窗口：M11_ONLY=big M11_BIG="$(cat 那夹/list)" M11-app.sh。
 # 有许可页、登录页、人机验证的不点，记成停在那一页。全过答 0，否则 1。
 set -u
-[ $# -ge 4 ] || { sed -n 3,13p "$0"; exit 2; }
+[ $# -ge 4 ] || { sed -n 3,14p "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 keainie=$1 runtime=$(cd "$2" && pwd) || exit 2
 keainie=$(cd "$(dirname "$keainie")" && pwd)/${keainie##*/}

@@ -14,7 +14,7 @@ export KEAINIE_BASE_STAGE=$STAGE
 mkdir -p "$HOME/Documents" "$STAGE" "$KEAINIE_HOME/runtimes/keainie-base-m12"
 : >"$STAGE/in"
 : >"$STAGE/out"
-P='' C='' A='' W=''
+P='' C='' A='' W='' MAIN=''
 
 stop_env() {
     [ -z "$P" ] || KEAINIE_BASE_HOME=$P "$KEAINIE_HOME/runtimes/keainie-base-m12/bin/keainie-base" --stop 3 >/dev/null 2>&1
@@ -27,6 +27,11 @@ finish() { # 过|不过 说明
     grep -a '底座还没做\|出错\|断点\|[Uu]nimplemented' "$OUT/program.log" 2>/dev/null | cut -c1-200 | sort | uniq -c | sort -rn | head -20
     cd /
     chmod -R u+w "${work:?}" 2>/dev/null
+    # 留着解开的软件（M12_KEEP=文件夹）：接着从 Keainie.app 里开真窗口（M11-app.sh 的 M11_BIG），它要的那个 exe 写在名单里
+    if [ "$1" = 过 ] && [ -n "${M12_KEEP:-}" ] && [ -n "$MAIN" ]; then
+        rm -rf -- "${M12_KEEP:?}/$NAME"
+        mkdir -p "$M12_KEEP" && mv "$A" "$M12_KEEP/$NAME" && echo "$M12_KEEP/$NAME/${MAIN#"$A/"}" >>"$M12_KEEP/list"
+    fi
     rm -rf -- "${work:?}"
     echo "$1 ${NAME}：${2}（$((SECONDS)) 秒）"
     exit 0
@@ -84,6 +89,7 @@ start() {
     local exe=$1
     shift
     step "开 ${exe##*/}"
+    case $exe in "$A"/*) MAIN=$exe ;; esac
     "$KEAINIE" run m12 "$(win "$exe")" -- "$@" >>"$work/out" 2>&1 </dev/null &
 }
 # 命令行程序：cli 秒 程序 参数…。run 一启动就回来、不等程序，所以套一个批处理：输出进 $W/run.txt，退出码进 $W/code.txt
