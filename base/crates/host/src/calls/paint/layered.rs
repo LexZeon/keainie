@@ -462,3 +462,32 @@ fn lay_over(pixel: u32, back: u32) -> u32 {
     let alpha = above + (under * (255 - above) + 127) / 255;
     alpha << 24 | over(pixel, back & 0x00ff_ffff)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 每一行交出去的正好是那几点，头一点在屏幕上的位置说得对；盖不着的不碰，出了界的不管
+    #[test]
+    fn rows_land_where_they_say() {
+        let area = Rect { left: 10, top: 20, right: 16, bottom: 24 };
+        let inside = |part: &Rect, x, y| part.left <= x && x < part.right && part.top <= y && y < part.bottom;
+        for part in [
+            Rect { left: 12, top: 21, right: 15, bottom: 23 },
+            Rect { left: 0, top: 0, right: 100, bottom: 100 },
+            Rect { left: 5, top: 22, right: 11, bottom: 30 },
+            Rect { left: 15, top: 10, right: 40, bottom: 21 },
+            Rect { left: 16, top: 20, right: 20, bottom: 24 },
+            Rect { left: 12, top: 23, right: 12, bottom: 24 },
+        ] {
+            let mut out = vec![0; 24];
+            rows(&mut out, area, part, |line, x, y| {
+                line.iter_mut().zip(x..).for_each(|(pixel, x)| *pixel = (y * 1000 + x) as u32);
+            });
+            for (i, pixel) in out.iter().enumerate() {
+                let (x, y) = (10 + i as i32 % 6, 20 + i as i32 / 6);
+                assert_eq!(*pixel, if inside(&part, x, y) { (y * 1000 + x) as u32 } else { 0 }, "{part:?} ({x}, {y})");
+            }
+        }
+    }
+}
