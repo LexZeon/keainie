@@ -13,6 +13,7 @@
 | 0001-d3d11-frame-latency-0-means-default | `IDXGIDevice1::SetMaximumFrameLatency(0)` 按文档恢复默认的 3 帧；原来当成 0 帧，每次 Present 都等这一帧在 GPU 上跑完，CPU 和 GPU 串行，窗口吞吐量减半（bgfx 默认就传 0）。发现报告：[docs/upstream/dxmt-frame-latency.md](../../docs/upstream/dxmt-frame-latency.md) |
 | 0002-util-throw-from-out-of-line-functions | `thread.hpp`、`threadpool.hpp`、`com_guid.hpp` 里的 `throw` 挪进 .cpp 里的函数，抛的异常和地方都不变。这样 32 位构建里不用异常的源文件才能加 `-fno-exceptions`，画图调用不再每次登记、注销异常（ADR 0163）：32 位 bgfx 1600 次绘制 633 → 1060 帧，6400 次 166 → 300 帧，64 位不变。发现报告：[docs/upstream/dxmt-i686-sjlj.md](../../docs/upstream/dxmt-i686-sjlj.md) |
 | 0003-d3d11-swapchain-rotation-like-windows | `IDXGISwapChain1::SetRotation`、`GetRotation` 照文档和真 Windows 实测答：位块传送式答 `DXGI_ERROR_INVALID_CALL`，翻转式记住 IDENTITY～ROTATE270、别的值答 INVALID_CALL；只记住，交帧时不转。原来答 `E_NOTIMPL`，SDL2 的 D3D11 渲染器因此放弃、退回软件渲染（ADR 0295：转向题 87 → 195 / 195，DOOM Retro 走 D3D11）。发现报告：[docs/upstream/dxmt-swapchain-rotation.md](../../docs/upstream/dxmt-swapchain-rotation.md) |
+| 0004-dxgi-wait-for-the-next-refresh | `IDXGIOutput::WaitForVBlank` 真的等到下一次刷新才回来；原来一叫就答成功。Qt 6.10 靠一条线程等它来定什么时候重画，等不满 1 毫秒不算数，窗口画完第一张就再也不动（Audacity 4）。真 Windows Server 2025 在 64 Hz 上每次等 15.89 毫秒，60 次没有一次提前（`tools/nt-answers/vblank.sh`） |
 
 ## 只给测试版的补丁
 
