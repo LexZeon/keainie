@@ -866,6 +866,11 @@ pub(crate) fn say_farewell(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     ask_together(all, &[FAREWELL, hard.into()]).into_iter().map(|body| body.and_then(going)).collect()
 }
 
+/// 同一个环境里的进程 `mac` 现在怎么样了，见 [`how_they_leave`]。不是底座的进程 None
+pub(crate) fn standing(mac: u32) -> Option<Standing> {
+    Standing::decode(&ask_pipe(mac, Body::default().byte(HOW_LEAVING)).ok()?)
+}
+
 /// 现在怎么样了（[`HOW_LEAVING`]），没请过的也答得出。没答上来的 None
 pub(crate) fn how_they_leave(all: &[&Running]) -> Vec<Option<Standing>> {
     let how = |body: Vec<u8>| Standing::decode(&body);
@@ -1742,7 +1747,7 @@ mod tests {
             let mut states = self.2.lock().unwrap();
             let how = if states.len() > 1 { states.pop() } else { states.first().copied() };
             let how = how.unwrap_or(Leaving::NotAsked);
-            Standing { how, writes: false, helper: false, awaits: Default::default() }
+            Standing { how, works: false, helper: false, awaits: Default::default() }
         }
         fn handles(&self) -> &Handles<Object<Mac>> {
             &self.0

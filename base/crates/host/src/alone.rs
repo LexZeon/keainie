@@ -11,6 +11,9 @@ use std::time::Duration;
 pub(crate) fn everyone() -> Vec<u32> {
     vec![std::process::id()]
 }
+pub(crate) fn standing(_: u32) -> Option<base_nt::session::Standing> {
+    None
+}
 pub(crate) fn pipe_look(_: u32, _: &[u16]) -> Option<(Shape, u32)> {
     None
 }

@@ -79,8 +79,8 @@ impl Leaving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub how: Leaving,
-    /// 近 1 秒往文件里写过
-    pub writes: bool,
+    /// 有没做完的事，从外面看不出它忙：近 1 秒往文件里写过，在 WM_ENDSESSION 里，弹着框在问用户
+    pub works: bool,
     /// 从来没有过窗口：说一声就马上走
     pub helper: bool,
     /// 有过窗口的线程停在这几个进程上，等它们结束（Mac 的进程号）
@@ -89,15 +89,15 @@ pub struct Standing {
 
 impl Standing {
     pub fn encode(&self) -> Vec<u8> {
-        let head = [self.how as u8, self.writes.into(), self.helper.into()];
+        let head = [self.how as u8, self.works.into(), self.helper.into()];
         head.into_iter().chain(self.awaits.iter().flat_map(|mac| mac.to_le_bytes())).collect()
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Standing> {
-        let (&[how, writes, helper], awaits) = bytes.split_first_chunk()?;
+        let (&[how, works, helper], awaits) = bytes.split_first_chunk()?;
         let (awaits, rest) = awaits.as_chunks();
         let awaits = awaits.iter().map(|mac| u32::from_le_bytes(*mac)).collect();
-        let standing = Standing { how: Leaving::from_byte(how)?, writes: writes != 0, helper: helper != 0, awaits };
+        let standing = Standing { how: Leaving::from_byte(how)?, works: works != 0, helper: helper != 0, awaits };
         rest.is_empty().then_some(standing)
     }
 }
@@ -163,7 +163,7 @@ mod tests {
         for (how, awaits) in [(Leaving::Asking, vec![]), (Leaving::Silent, vec![7, 0x1234_5678])] {
             for flag in [false, true] {
                 let awaits = awaits.iter().copied().collect();
-                let standing = Standing { how, writes: flag, helper: !flag, awaits };
+                let standing = Standing { how, works: flag, helper: !flag, awaits };
                 let bytes = standing.encode();
                 assert_eq!(Standing::decode(&bytes), Some(standing));
                 assert_eq!(Standing::decode(&bytes[..bytes.len() - 1]), None);

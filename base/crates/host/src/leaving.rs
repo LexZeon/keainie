@@ -203,7 +203,7 @@ impl<'a> Asking<'a> {
             // 带秒数的，到点以前总要都说过，也给够 5 秒
             let hurry = over.is_some_and(|over| now + SILENT_AFTER >= over);
             let said = |mac: u32| kind(mac) == Some(Told::Yes) || asked.contains_key(&mac);
-            let behind = families.behind(&all, &standings, said, hurry, now);
+            let behind = families.behind(&all, &standings, said, hurry);
             let behind: HashSet<u32> =
                 behind.into_iter().filter(|mac| kind(*mac).is_none() && !asked.contains_key(mac)).collect();
             if until.is_none() {
@@ -224,9 +224,10 @@ impl<'a> Asking<'a> {
                         Some(Leaving::NotAsked) | None => {}
                     }
                 }
-                families.spare(&mut staying, &behind, now);
+                families.spare(&mut staying, &all, &behind, now);
                 // 等别的都有了着落再说。还没轮到说的跟着留下，不用报
-                if !staying.is_empty() && staying.len() + behind.len() == all.len() {
+                let settled = |one: &Running| staying.contains_key(&one.mac) || behind.contains(&one.mac);
+                if !staying.is_empty() && all.iter().all(settled) {
                     let left = all.into_iter().filter_map(|one| staying.get(&one.mac).map(|&how| (one, how)));
                     return Ending::Left(left.collect());
                 }
@@ -234,7 +235,6 @@ impl<'a> Asking<'a> {
             // 谁停在还在的哪几个上
             let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
             let awaits = |mac: u32| standings.get(&mac).is_some_and(|standing| standing.awaits.iter().any(here));
-            let awaited: HashSet<u32> = standings.values().flat_map(|standing| &standing.awaits).copied().collect();
             for (&mac, at) in &mut asked {
                 if now >= *at && awaits(mac) && spared.insert(mac) {
                     *at = over.unwrap_or(now) + SILENT_AFTER;
@@ -273,13 +273,14 @@ impl<'a> Asking<'a> {
                     starting.insert(one.mac);
                 }
             }
-            // 说过的不在这里强行结束，除非是硬停、到了点。那时候还有谁停在一个没轮到说的上面，也收那一个：先收等着的，就没机会收尾了
+            // 说过的不在这里强行结束，除非是硬停、到了点。那时候还没轮到说的也收，一样从里到外：先收等着的，就没机会收尾了
             let late: Vec<_> = all
                 .iter()
                 .filter(|one| match told.get(&one.mac) {
                     Some(&(kind, at)) => now >= at && (until.is_some() || kind != Told::Yes),
                     None => {
-                        behind.contains(&one.mac) && awaited.contains(&one.mac) && over.is_some_and(|over| now >= over)
+                        let late = behind.contains(&one.mac) && over.is_some_and(|over| now >= over);
+                        late && families.innermost(one.mac, &all)
                     }
                 })
                 .collect();
@@ -320,87 +321,113 @@ pub(crate) enum Ending {
 
 /// 一家子的先后。开它的那个还在的先不说：它多半在替那个做事，先没了会耽误人家存盘，有的（Chromium）还会马上再开一个，收不完。
 ///
-/// 可是开它的那个也可能正等着它结束（启动画面关了、等主程序退了再收拾的起动器），两边互相等。所以说过以后停在它开的哪一个上的、过了 2 秒
-/// 还没走又没在写文件的，接着说它这时候开着的那几个，一层层往下。只说这一批：以后再开的不说，等它走了再说。
-/// 里面从来没有过窗口的，说一声就马上没了，多半是替它干活的（压缩、转码）：看满 1 秒都闲着才说，在忙的留着
+/// 可是开它的那个也可能正等着它结束（启动画面关了、等主程序退了再收拾的起动器），两边互相等。所以一家子看着，领头的说过、
+/// 从它到最里面的帮手都闲着（[`Watch`]），才接着说它这时候开着的那几个：停在它们身上的看满 1 秒，看不出来的 2 秒。以后再开的不说。
+///
+/// 从来没有过窗口的（帮手）说一声就马上没了，所以从里到外一个个来，每走一个都从头看：中间那层多半只是在等里面的
+/// （`cmd /c 工具`），先收它，里面的就成了没人管的。领头的走了也还记着谁是替它做事的。
+/// 从一开始就独自跑、没有窗口的命令行程序和它开的不在这里面，照真 Windows 马上收
 #[derive(Default)]
 struct Families {
-    /// 谁开的它
+    /// 谁开的它。开它的走了也记着
     parents: HashMap<u32, u32>,
-    /// 开它的那个：什么时候说的
-    told: HashMap<u32, Instant>,
-    /// 接着说了的：说的是哪几个孩子
-    batches: HashMap<u32, HashSet<u32>>,
-    /// 没有过窗口的孩子，从什么时候起看着
-    watches: HashMap<u32, Watch>,
-    /// 孩子还没走完的，等到了什么时候
+    /// 从来没有过窗口的
+    helpers: HashSet<u32>,
+    /// 领头的说过了，从什么时候起看着这一家子：下面有这几个
+    watches: HashMap<u32, (Vec<u32>, Watch)>,
+    /// 轮到领头的开的了：说的是哪几个
+    batches: HashMap<u32, Vec<u32>>,
+    /// 下面的还没走完，领头的等到了什么时候
     waited: HashMap<u32, Instant>,
+    /// 领头的走了、下面的还在，从什么时候起
+    alone: HashMap<u32, Instant>,
 }
 
-/// 看着孩子闲不闲的时候，隔这么久看一眼
+/// 看着一家子闲不闲的时候，隔这么久看一眼
 const WATCHING: Duration = Duration::from_millis(50);
 
 impl Families {
-    /// 记下谁开的谁，答有孩子的、开它的还在的
+    /// 记下谁开的谁，答有孩子的、有人开的
     fn kin(&mut self, all: &[Running]) -> HashSet<u32> {
         let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
-        let parent = |one: &Running| Some((one.mac, crate::times::parent(one.mac).filter(here)?));
-        self.parents = all.iter().filter_map(parent).collect();
-        self.watches.retain(|mac, _| self.parents.contains_key(mac));
+        self.parents.extend(all.iter().filter_map(|one| Some((one.mac, crate::times::parent(one.mac).filter(here)?))));
         self.parents.iter().flat_map(|(&kid, &parent)| [kid, parent]).collect()
     }
 
-    /// 还不能说的。`told` 答说过没有，`hurry` 是快到点了，不能再等
+    /// 领头的：往上数头一个有过窗口的。一路都没有过窗口的 None，没有可等的
+    fn head(&self, mac: u32) -> Option<u32> {
+        let above = std::iter::successors(self.parents.get(&mac), |parent| self.parents.get(parent));
+        above.take(self.parents.len()).find(|mac| !self.helpers.contains(mac)).copied()
+    }
+
+    /// 还不能说的。`told` 答说过没有，`hurry` 是快到点了，要自己收尾的不能再等
     fn behind(
         &mut self,
         all: &[Running],
         standings: &HashMap<u32, Standing>,
         told: impl Fn(u32) -> bool,
         hurry: bool,
-        now: Instant,
     ) -> HashSet<u32> {
-        const PATIENCE: Duration = Duration::from_secs(2);
-        let kids = |parent: u32| self.parents.iter().filter(move |kin| *kin.1 == parent).map(|kin| *kin.0);
-        for parent in self.parents.values().copied().collect::<HashSet<u32>>() {
-            if !told(parent) || self.batches.contains_key(&parent) {
-                continue;
-            }
-            let since = *self.told.entry(parent).or_insert(now);
-            let standing = standings.get(&parent);
-            let stopped = standing.is_some_and(|standing| kids(parent).any(|kid| standing.awaits.contains(&kid)));
-            let writes = standing.is_some_and(|standing| standing.writes);
-            if stopped || hurry || now - since >= PATIENCE && !writes {
-                self.batches.insert(parent, kids(parent).collect());
+        for (&mac, standing) in standings {
+            let _ = if standing.helper { self.helpers.insert(mac) } else { self.helpers.remove(&mac) };
+        }
+        let mut families: HashMap<u32, Vec<u32>> = HashMap::new();
+        for one in all {
+            if let Some(head) = self.head(one.mac) {
+                families.entry(head).or_default().push(one.mac);
             }
         }
+        self.watches.retain(|head, _| families.contains_key(head));
         let mut behind = HashSet::new();
-        for one in all {
-            let Some(parent) = self.parents.get(&one.mac) else { continue };
-            let standing = standings.get(&one.mac);
-            let working = standing.is_some_and(|standing| standing.helper) && {
-                let watch = self.watches.entry(one.mac).or_insert_with(|| Watch::new(one.mac));
-                if !watch.idle() || standing.is_some_and(|standing| standing.writes) {
-                    *watch = Watch::new(one.mac);
+        for (head, kids) in families {
+            let (here, helper) = (all.iter().any(|one| one.mac == head), |kid: &u32| self.helpers.contains(kid));
+            let (told, mut idle) = (told(head), false);
+            if told || !here {
+                let (was, watch) = self.watches.entry(head).or_insert_with(|| (Vec::new(), Watch::new()));
+                let family: Vec<u32> = kids.iter().copied().filter(helper).chain(here.then_some(head)).collect();
+                if watch.look(&family) || *was != kids {
+                    (*was, *watch) = (kids.clone(), Watch::new());
                 }
-                watch.time() < Duration::from_secs(1)
-            };
-            if working || !self.batches.get(parent).is_some_and(|batch| batch.contains(&one.mac)) {
-                behind.insert(one.mac);
+                let stands = || family.iter().filter_map(|mac| standings.get(mac));
+                let stopped = !here || stands().any(|one| kids.iter().any(|kid| one.awaits.contains(kid)));
+                idle = watch.proves(if stopped { Watch::LONG } else { Watch::LONG * 2 });
+                if idle && stands().any(|standing| standing.works) {
+                    (*watch, idle) = (Watch::new(), false);
+                }
             }
+            if idle {
+                self.batches.entry(head).or_insert_with(|| kids.clone());
+            }
+            let batch = self.batches.get(&head);
+            behind.extend(kids.iter().copied().filter(|kid| {
+                let turn = idle && (!here || batch.is_some_and(|batch| batch.contains(kid)));
+                !if helper(kid) { turn && self.innermost(*kid, all) } else { turn || !here || told && hurry }
+            }));
         }
         behind
     }
 
-    /// 刚说了它的孩子的、孩子刚走的，从孩子走完再给它 5 秒，这时候不算不理人
-    fn spare(&mut self, staying: &mut HashMap<u32, Leaving>, behind: &HashSet<u32>, now: Instant) {
-        let going = |kid: &u32| self.parents.contains_key(kid) && !behind.contains(kid) && !staying.contains_key(kid);
-        for (&parent, batch) in &self.batches {
+    /// 刚说了它下面的、下面的刚走的，从走完起再给领头的 5 秒，这时候不算不理人。领头的走了、下面的过了 5 秒还没闲下来的，不理人的是它们
+    fn spare(&mut self, staying: &mut HashMap<u32, Leaving>, all: &[Running], behind: &HashSet<u32>, now: Instant) {
+        let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
+        let going = |kid: &u32| here(kid) && !behind.contains(kid) && !staying.contains_key(kid);
+        for (&head, batch) in &self.batches {
             if batch.iter().any(going) {
-                self.waited.insert(parent, now);
+                self.waited.insert(head, now);
             }
         }
         let spared = |mac: &u32| self.waited.get(mac).is_some_and(|&at| now - at < SILENT_AFTER);
         staying.retain(|mac, how| *how == Leaving::Refused || !spared(mac));
+        for (&head, (kids, _)) in self.watches.iter().filter(|(head, _)| !here(head)) {
+            if now - *self.alone.entry(head).or_insert(now) >= SILENT_AFTER {
+                staying.extend(kids.iter().filter(|kid| behind.contains(kid)).map(|&kid| (kid, Leaving::Silent)));
+            }
+        }
+    }
+
+    /// 它开的都走了
+    fn innermost(&self, mac: u32, all: &[Running]) -> bool {
+        all.iter().all(|one| self.parents.get(&one.mac) != Some(&mac))
     }
 
     fn watching(&self) -> bool {

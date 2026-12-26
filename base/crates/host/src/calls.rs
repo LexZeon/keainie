@@ -4787,7 +4787,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let gone = || !self.parting().is(round);
         let hard = || self.parting().hard();
         // 一开始就看得见的窗口；等着的时候弹出来、问过了的对话框
-        let first = self.first();
+        let last = self.parting().last();
+        let first = self.first(last);
         let mut boxes = HashSet::new();
         loop {
             // 用户自己点了「退出」的，等那一趟完，不再问一遍：走了就不回来了，没走成的才轮到这边
@@ -4997,7 +4998,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !quit && self.in_end_but(&stuck) {
             return Some(false);
         }
-        let first = self.first();
+        let first = self.first(false);
         let mut boxes = HashSet::new();
         let mut until = None;
         loop {

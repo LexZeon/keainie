@@ -3,6 +3,7 @@
 //! 所以默认是没做完，等它自己走；要当场结束，得证明它没有事做（[`Calls::left_to_do`]）。
 
 use super::*;
+use crate::times::Watch;
 use base_nt::process::mac_from_id;
 use base_nt::session::{Leaving, Standing};
 use base_nt::window::Seen;
@@ -11,9 +12,7 @@ use std::time::{Duration, Instant};
 
 /// 新开的窗口隔这么久取过两回消息，才是在好好取消息的主窗口：开出「正在保存」、画完就埋头去存的只取头一阵
 const TWICE: u64 = 5_000_000;
-/// 看这么久都没有事在做，才算做完了
-const WATCHED: Duration = Duration::from_secs(1);
-/// 隔这么久取过消息，才算还在消息循环里转。比 [`WATCHED`] 短：说完就离开了循环的，看满 1 秒以前就露馅
+/// 隔这么久取过消息，才算还在消息循环里转。比 [`Watch::LONG`] 短：说完就离开了循环的，看满 1 秒以前就露馅
 const ALIVE: u64 = 7_500_000;
 /// 说完了，等它把手上的消息取完，最多这么久：在 WM_ENDSESSION 里给自己投一条 WM_CLOSE 的，这时候才关窗口去存盘。游戏一直取，不等它
 const SETTLES: u64 = 1_000_000;
@@ -56,12 +55,10 @@ impl Heard {
         threads.map(|(&thread, told)| (thread, told))
     }
 
-    /// 这一趟说过的（刚说完的时候看）：出来以后又碰过的不算。存着的时候碰过的算：带着秒数的停不能让它再存一遍。
-    /// 没响应、这一趟没说成的（`hung`）也照以前说的算：说完关了窗口、正埋头存着，用户在别的窗口里打过字也一样
-    fn told<'a>(&'a self, touched: u64, hung: &'a [u64]) -> impl Iterator<Item = (u64, &'a Told)> {
-        let same = move |told: &Told| told.out.is_none_or(|out| touched <= out);
-        let threads = self.threads.iter().filter(move |&(thread, told)| same(told) || hung.contains(thread));
-        threads.map(|(&thread, told)| (thread, told))
+    /// 说过的（刚说完的时候看）。要从头问的这一趟都又说过了；没响应、没说成的照以前说的算：说完关了窗口、正埋头存着的，
+    /// 用户在别的窗口里打过字也一样。这以后又打的字不在这里管（[`Calls::touched_since`]）
+    fn told(&self) -> impl Iterator<Item = (u64, &Told)> {
+        self.threads.iter().map(|(&thread, told)| (thread, told))
     }
 }
 
@@ -88,7 +85,7 @@ pub(super) struct Kept {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Left {
     Nothing,
-    /// 这一刻看着没有：可能在收尾的线程都闲着。整个程序看满 1 秒（[`WATCHED`]）都没有事在做才算
+    /// 这一刻看着没有：可能在收尾的线程都闲着。整个一家子看满 1 秒（[`Watch`]）都没有事在做才算
     Likely,
     Something,
 }
@@ -185,8 +182,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 停的时候看得见的窗口
-    pub(super) fn first(&self) -> First {
-        First { windows: self.windows.seen().iter().map(|w| (w.hwnd, w.thread)).collect(), at: Instant::now() }
+    /// `last`：停环境的最后一步才说到的，停的时候没有看得见的窗口。现在弹着的框是停了以后才弹的，在问用户，不当它自己答应了
+    pub(super) fn first(&self, last: bool) -> First {
+        let seen = self.windows.seen();
+        let windows = seen.iter().filter(|w| !(last && w.dialog)).map(|w| (w.hwnd, w.thread)).collect();
+        First { windows, at: Instant::now() }
     }
 
     /// 说完了，往下看哪几条线程：停的时候（`first`）、说的时候有看得见的窗口的。`hung` 是没响应、没说成的，`stuck` 是不等了的。
@@ -194,7 +194,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn kept(&self, hung: &[u64], first: &First, stuck: HashSet<u64>) -> Kept {
         let away = self.windows.on_screen().1;
         let mut threads: HashMap<u64, Mine> = HashMap::new();
-        for (thread, told) in self.heard().told(self.touched.load(Ordering::Acquire), hung) {
+        for (thread, told) in self.heard().told() {
             if !told.windows.is_empty() {
                 threads.insert(thread, Mine { windows: told.windows.clone(), away: told.away, told: true });
             }
@@ -234,7 +234,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let told: Vec<u64> = self.heard().threads.keys().copied().collect();
         let threads = self.windows.on_screen().1.into_keys().chain(self.windows.top_level_threads()).chain(told);
         let awaits: BTreeSet<u32> = threads.flat_map(base_nt::wait::awaited).map(mac_from_id).collect();
-        Standing { how: self.parting().how(), writes: writes_lately(), helper: self.nothing_left(), awaits }
+        // 停在别的进程上的线程自己没在做事，要那个先走
+        let acts = |thread: u64| base_nt::wait::awaited(thread).is_empty();
+        let stuck = self.stuck();
+        let works = writes_lately()
+            || self.heard().inside().any(|(thread, _)| !stuck.contains(&thread) && acts(thread))
+            || self.windows.seen().iter().any(|w| w.dialog && acts(w.thread));
+        Standing { how: self.parting().how(), works, helper: self.nothing_left(), awaits }
+    }
+
+    /// 它开的、从来没有过窗口的，一层层往下：多半在替它做事（压缩、转码），和它自己的线程一样看。答有没有谁手上有事
+    fn helpers(&self) -> (Vec<u32>, bool) {
+        let (mut helpers, mut works, mut next) = (Vec::new(), false, crate::times::children(std::process::id()));
+        while let Some(mac) = next.pop() {
+            if let Some(standing) = crate::peer::standing(mac).filter(|standing| standing.helper) {
+                works |= standing.works;
+                helpers.push(mac);
+                next.extend(crate::times::children(mac));
+            }
+        }
+        helpers.sort_unstable();
+        (helpers, works)
     }
 
     /// 还有没有没做完的事。要证明没有，只有这两种（往下看的线程是 `kept`）：
@@ -242,7 +262,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 1. 说完以后它的窗口还开着，一扇也没收过：没打算自己收尾，真 Windows 也是当场结束。照线程算，每一条都要么这样，要么照第 2 条
     ///    看过：一条关了窗口去存盘，别的线程的窗口开着不能替它作证。停的时候没有窗口、后来才开出来的也一样：是主窗口就得问它，
     ///    是「正在保存」就得等；
-    /// 2. 一扇看得见的窗口也没有了，收起过窗口的线程都闲着，看满 1 秒一直是这样，整个程序这 1 秒里没有线程忙过，也没往文件里写过
+    /// 2. 一扇看得见的窗口也没有了，收起过窗口的线程都闲着，看满 1 秒一直是这样，它和它开的帮手这 1 秒里没有线程忙过，也没往文件里写过
     ///    （[`Calls::finish_up`]）。只看这一刻的不算：交给别的线程存、边算边写的，这一刻一样闲着。
     ///    窗口一直藏着的线程，说完把窗口拆了的一样看；窗口还在的没有收尾的样子，还在取消息就算闲着。
     ///
@@ -299,9 +319,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let left = closing.iter().map(|&thread| doing(thread)).fold(left, Left::max);
         if open {
             let new = seen.iter().any(|w| !kept.threads.contains_key(&w.thread));
-            // 停以前就关了窗口的线程，忙着、又有人在写文件的，是在存盘
+            // 停以前就关了窗口的、窗口一直藏着的线程，忙着、又有人在写文件的，是在存盘
             let saves = |thread: &u64| !kept.threads.contains_key(thread) && doing(*thread) == Left::Something;
-            let saving = writes_lately() && away.keys().any(saves);
+            let saving = writes_lately() && away.keys().chain(&self.windows.top_level_threads()).any(saves);
             return if new || saving { Left::Something } else { left };
         }
         if !seen.is_empty() {
@@ -330,22 +350,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         look: impl Fn(bool),
     ) -> Finished {
         const HUNG: Duration = Duration::from_nanos(base_nt::session::HUNG_AFTER * 100);
-        let (since, me) = (Instant::now(), std::process::id());
+        let since = Instant::now();
         // 新开的窗口：什么时候看见的，哪一刻头一回取消息
         let mut shown: HashMap<u32, (u64, Option<u64>)> = HashMap::new();
-        // 这一刻起看着没有事了，看着整个程序是不是一直这样
-        let mut watch: Option<crate::times::Watch> = None;
+        // 这一刻起看着没有事了，看着它和它的帮手（[`Calls::helpers`]）是不是一直这样
+        let mut watch: Option<(Vec<u32>, Watch)> = None;
         while !enough() {
             match self.left_to_do(kept) {
                 Left::Nothing => break,
                 Left::Something => watch = None,
                 Left::Likely => {
-                    let watch = watch.get_or_insert_with(|| crate::times::Watch::new(me));
-                    // 半路写了文件、有线程忙过的，从这时候重新看起
-                    if !watch.idle() || wrote_within(watch.time()) {
-                        *watch = crate::times::Watch::new(me);
-                    } else if watch.time() >= WATCHED {
-                        break;
+                    let (helpers, idle) = watch.get_or_insert_with(|| (self.helpers().0, Watch::new()));
+                    let family: Vec<u32> = helpers.iter().copied().chain([std::process::id()]).collect();
+                    // 半路写了文件的、看完了帮手换了人、手上还有事的，从这时候重新看起
+                    if idle.look(&family) || wrote_within(idle.time()) {
+                        watch = None;
+                    } else if idle.proves(Watch::LONG) {
+                        if self.helpers() == (std::mem::take(helpers), false) {
+                            break;
+                        }
+                        watch = None;
                     }
                 }
             }
@@ -405,7 +429,7 @@ fn wrote_within(time: Duration) -> bool {
 
 /// 近 1 秒往文件里写过
 pub(super) fn writes_lately() -> bool {
-    wrote_within(WATCHED)
+    wrote_within(Watch::LONG)
 }
 
 /// 问过一遍的结果（[`Calls::ask_everyone`]）

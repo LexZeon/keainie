@@ -14,7 +14,11 @@ ln -s ../drive_c "$work/warm/dosdevices/c:"
 x86_64-w64-mingw32-gcc -O1 -Wall -Wextra -Werror -static -o "$work/warm/drive_c/state.exe" "$here/leave-state.c" -lole32 || exit 2
 # 一分钟还不回来的算它卡住了（退出码 124）。等久了隔 10 秒说一句在等谁，不看
 of() { KEAINIE_BASE_HOME=$1 timeout 60 "$base" "${@:2}" | sed '/^asking/d'; }
-run() { (cd "$1/drive_c" && KEAINIE_BASE_HOME=$1 exec "$base" --ntdll-start "$ntdll" state.exe 'C:\saved.txt' "${@:2}" < /dev/null); }
+run() {
+    local low=()
+    [ "$2" != background ] || { low=(taskpolicy -b); set -- "$1" "${@:3}"; }
+    (cd "$1/drive_c" && KEAINIE_BASE_HOME=$1 exec ${low[@]+"${low[@]}"} "$base" --ntdll-start "$ntdll" state.exe 'C:\saved.txt' "${@:2}" < /dev/null)
+}
 # 头一回开要从头登记：开好一个，别的都从它拷
 run "$work/warm" nap > /dev/null 2>&1
 
@@ -73,15 +77,16 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     file=$(tail -1 "$home/drive_c/saved.txt" 2> /dev/null | tr -d '\r'); case $file in DONE) file=存完 ;; '') file=没存 ;; *) file=断了 ;; esac
     [ ! -e "$home/drive_c/saved.txt.kid" ] || [ "$(tail -1 "$home/drive_c/saved.txt.kid" | tr -d '\r')" = DONE ] || file+=、子进程的断了
     said="$before$code $how $([ $took -lt 4000 ] && echo 马上 || echo 等了) $asked $file $now"
-    if [ "$said" = "$6" ]; then echo "对：$2，$5：${said}（${took} 毫秒）"; else echo "不对：$2，$5：该是 $6，是 ${said}（$took 毫秒）"; fi > "$work/said/$1"
+    # shellcheck disable=SC2053  # 该答的里面可以有 *
+    if [[ $said == $6 ]]; then echo "对：$2，$5：${said}（${took} 毫秒）"; else echo "不对：$2，$5：该是 $6，是 ${said}（$took 毫秒）"; fi > "$work/said/$1"
     rm -rf "${home:?}"
 }
 
-# 一行：样子|先点掉哪扇窗口|词|--stop|--stop 30|先 --stop，一秒后 --stop 30（头一个随后就没了）|Cmd-Q|Mac 注销|停两回|
+# 一行：样子|先点掉哪扇窗口|词（头一个是 background 的：放在后台优先级跑，Mac 的 App Nap 也这样）|--stop|--stop 30|先 --stop，一秒后 --stop 30（头一个随后就没了）|Cmd-Q|Mac 注销|停两回|
 # 先 --stop、答完马上 --stop 30|先 --stop、答完就注销|--stop 等着时来的 --stop 30 半路没了|--stop 等着时用户打字，存完了再 --stop|
 # 先 --stop、过 30 秒注销|--stop 等着时用户打字，答完马上 --stop 30；- 和没写的是没有这一格。
 # 一格：退出码、说它怎么了（没说是 -）、4 秒以内还是等了、跟它说过要结束（WM_ENDSESSION(TRUE)）、说了不结束（作罢）还是都没说、盘存完没有、后来走了没有。
-# 停两回的先写头一回的退出码、说它怎么了、过 10 秒还在不在、跟它说过什么，斜杠后面是第二回；别的停两回的只写头一回的退出码、说它怎么了
+# 不管多久的写 *。停两回的先写头一回的退出码、说它怎么了、过 10 秒还在不在、跟它说过什么，斜杠后面是第二回；别的停两回的只写头一回的退出码、说它怎么了
 number=100
 # shellcheck disable=SC2034  # 后面的照列名取
 while IFS='|' read -r name click words stop hard both quit logout twice again relog killed typed stale dirty; do
@@ -95,6 +100,8 @@ while IFS='|' read -r name click words stop hard both quit logout twice again re
 done < "$here/leave-states.txt"
 wait
 cat "$work"/said/*
-! grep -q '^不对' "$work"/said/*; bad=$?
+ran=$(grep -c '^对\|^不对' <(cat "$work"/said/*)); echo "一共 $ran 格"
+# 一格也没有、有的没跑完，也是不对
+[ "$ran" -gt 0 ] && [ "$ran" = $((number - 100)) ] && ! grep -q '^不对' "$work"/said/*; bad=$?
 rm -rf "${work:?}"
 exit $bad

@@ -31,8 +31,8 @@ open() {
     echo "$2 没开起来" >&2
 }
 here_now() { of "$1" --list | cut -f2 | sort | uniq -c | tr -s ' '; }
-# 进程 $1 没了没有。停的先看见它的锁放了，进程随后才收完：等它两秒
-gone() { for _ in $(seq 100); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.02; done; return 1; }
+# 进程 $1 没了没有。停的先看见它的锁放了，进程随后才收完：正在退的（E）、等着收尸的（Z）算没了，别的等它半秒
+gone() { for _ in $(seq 25); do case $(ps -o state= -p "$1") in '' | *E* | Z*) return 0 ;; esac; sleep 0.02; done; return 1; }
 halted=()
 # 停住的那些是这个脚本自己开的，没停掉的按进程号收
 trap 'of "$one" --stop 0; of "$two" --stop 0; of "$work/new" --stop 0; [ ${#halted[@]} -eq 0 ] || kill -9 "${halted[@]}" 2>/dev/null' EXIT
@@ -69,7 +69,7 @@ kill $stranger; wait $stranger 2>/dev/null
 
 # 用管理员开的（两种记号：ShellExecuteEx 的 runas、CreateProcessWithTokenW）：开它们的已经走了，照样列得出来、先问、再收
 for how in runas token; do
-    (cd "$one/drive_c/leave" && of "$one" --ntdll-start "$ntdll" leave.exe $how "C:\\leave\\$how.txt" < /dev/null >> "$work/err.txt" 2>&1)
+    (cd "$one/drive_c/leave" && KEAINIE_BASE_HOME=$one "$base" --ntdll-start "$ntdll" leave.exe $how "C:\\leave\\$how.txt" < /dev/null >> "$work/err.txt" 2>&1)
     check "$how 开得起来" 0 $?
     for _ in $(seq 300); do [ -e "$one/drive_c/leave/$how.txt.ready" ] && break; sleep 0.1; done
 done

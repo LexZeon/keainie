@@ -13,18 +13,20 @@
  *   cwait：取消息，一个句柄也不带，等半秒看一眼；sleep：一直睡；
  * - dlg：开一个对话框当主窗口，没有人答；box:秒（8）：弹框问用户，过这么久有人点「是」；
  * - nurse：开一个子进程（自己，睡 12 秒），看着它，没了就再开一个（Chromium 这样看着它的帮手）；
- * - kid：开一个子进程（自己，做 + 后面的词，文件是 <文件>.kid），等它都摆好；kwait：睡到它结束；kmwait：同上，一边等一边取消息；
+ * - kid：开一个子进程（自己，做 + 后面的词，文件是 <文件>.kid），等它都摆好；shell：同上，中间隔一层 cmd /c；
+ *   kwait：睡到 kid、shell、feed 开的那个结束；kmwait：同上，一边等一边取消息；
  * - wait：睡到第一条 pump 完了的线程；join：等别的线程都完；mjoin：同上，一边等一边取消息；
  *   ejoin：同 mjoin，等的不是线程，是它们做完时响的事件；eping：在同一个事件上等 200 毫秒，早先等过它的；
  * - save、psave、rsave、fsave:秒（8）：一行行写 <文件>（第二份起后面加 .2、.3），末行 DONE；psave 每写一行取一下消息，rsave 隔 3 秒取一下，
- *   fsave 每写一行把刚建的窗口收起来、放出来一回；
+ *   fsave 每写一行把刚建的窗口收起来、放出来一回；cook 不停地算，每 0.3 秒写 64 KB（压缩、转码的）；
+ *   feed 每算 2.5 秒从管道喂 64 KB 给一个没有窗口的子进程，由它写（导出视频的），喂完了等它走；sink：做那个子进程；
  * 下面几个说的是以后这条线程上的窗口怎么答：
  * - no：问它结不结束，答不；说「不结束了」时忙 2 秒；ask:秒（8）：问它时弹框，过这么久有人点「是」，再答应；
  * - bye：头一回收到 WM_ENDSESSION 就销毁那扇看得见的窗口；swap：先另开一扇「正在保存」，再销毁；tuck：藏起来，离开消息循环；
  *   fold：同 bye，销毁的是藏着的窗口；later：看不看得见都给自己投一条 WM_CLOSE；stuck：窗口开着，再也不出来；
- * - hand、pool、grind:秒（10）：头一回有窗口收起来，就交给另一条线程（pool 是线程池里的）去写 <文件>，自己接着做原来的。
- *   前两个隔 200 毫秒写 4 KB，grind 算 1.8 秒写 64 KB；
- *   late:秒（8）：窗口开着，在 WM_ENDSESSION 里面写 <文件>；mind：打过字、还没存的，问它结不结束时答不；heavy：窗口画一遍要 200 毫秒。
+ * - hand、pool、grind、relay:秒（10）：头一回有窗口收起来，就交给另一条线程（pool 是线程池里的）去写 <文件>，自己接着做原来的。
+ *   前两个隔 200 毫秒写 4 KB，grind 算 1.8 秒写 64 KB，relay 同 grind，八条线程轮着算，一条 40 毫秒；
+ *   late:秒（8）：窗口开着，在 WM_ENDSESSION 里面写 <文件>；endfeed:秒（8）：窗口藏着也算，在 WM_ENDSESSION 里做一回 feed；mind：打过字、还没存的，问它结不结束时答不；heavy：窗口画一遍要 200 毫秒。
  * 都摆好了（每条线程做到头一个 pump 往后的词）打一行 ready。
  * 收到 WM_ENDSESSION 就建一个 <文件>.told（要结束了）、<文件>.kept（不结束了）。
  * <文件>.log 在的话不建那两个，每条线程做了什么、窗口怎么开关、问过说过什么，打在标准输出上，一行一件：几点（毫秒）、第几条线程（子进程的
@@ -45,7 +47,7 @@ static DWORD ids[9];
 static int others;
 static LONG files, boxes, finished;
 /* 这条线程的 */
-static __thread int bye, swap, tuck, fold, later, stuck, no, mind, typed, asks, late, heavy, number, lends;
+static __thread int bye, swap, tuck, fold, later, stuck, no, mind, typed, asks, late, endfeed, heavy, number, lends;
 static __thread char lender;
 static __thread HWND last;
 static void note(const char *format, ...)
@@ -59,13 +61,72 @@ static void note(const char *format, ...)
 }
 static void drain(void) { MSG m; while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&m); }
 static void compute(DWORD milliseconds) { DWORD from = GetTickCount(); volatile unsigned x = 1; while (GetTickCount() - from < milliseconds) x = x * 3 + 1; }
+/* 开一个子进程，做完了等它的句柄 */
+static HANDLE start(char *line, HANDLE in, HANDLE out)
+{
+    STARTUPINFOA s; PROCESS_INFORMATION p;
+    memset(&s, 0, sizeof s); s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdInput = in; s.hStdOutput = out;
+    if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p)) { note("no %s", line); return NULL; }
+    CloseHandle(p.hThread);
+    return p.hProcess;
+}
+/* 自己算、让子进程写 */
+static BOOL feed(const char *name, int seconds)
+{
+    static char block[65536]; SECURITY_ATTRIBUTES pass = { sizeof pass, NULL, TRUE }; HANDLE from, to, sink; DWORD n; BOOL fed = TRUE;
+    char self[MAX_PATH], line[2 * MAX_PATH + 20];
+    GetModuleFileNameA(NULL, self, sizeof self); snprintf(line, sizeof line, "\"%s\" %s sink", self, name);
+    memset(block, '#', sizeof block);
+    if (!CreatePipe(&from, &to, &pass, 0)) return FALSE;
+    SetHandleInformation(to, HANDLE_FLAG_INHERIT, 0);
+    if (!(sink = start(line, from, NULL))) return FALSE;
+    CloseHandle(from);
+    if (!kid) kid = sink;
+    for (; fed && seconds * 1000 >= 2500; seconds -= 2) { compute(2500); fed = WriteFile(to, block, sizeof block, &n, NULL); }
+    CloseHandle(to);
+    WaitForSingleObject(sink, INFINITE);
+    return fed;
+}
+static void sink(void)
+{
+    static char block[65536]; DWORD n; FILE *f = fopen(file, "wb");
+    if (!f) return;
+    while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), block, sizeof block, &n, NULL) && n) { fwrite(block, 1, n, f); fflush(f); }
+    fprintf(f, "\nDONE\n"); fclose(f);
+}
+/* 八条线程轮着算，算满 1.8 秒的那条写一块 */
+static HANDLE turns[8]; static FILE *relayed; static int blocks; static DWORD since;
+static DWORD WINAPI takes_turns(void *which)
+{
+    int i = (int)(INT_PTR)which;
+    while (WaitForSingleObject(turns[i], INFINITE), blocks > 0) {
+        compute(40);
+        if (GetTickCount() - since >= 1800) { fprintf(relayed, "%65535d\n", blocks); fflush(relayed); since = GetTickCount(); blocks--; }
+        SetEvent(turns[(i + 1) % 8]);
+    }
+    SetEvent(turns[(i + 1) % 8]);
+    return 0;
+}
+static void relay(FILE *f, int seconds)
+{
+    HANDLE all[8]; int i;
+    relayed = f; blocks = seconds * 10 / 18; since = GetTickCount();
+    for (i = 0; i < 8; i++) turns[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
+    for (i = 0; i < 8; i++) all[i] = CreateThread(NULL, 0, takes_turns, (void *)(INT_PTR)i, 0, NULL);
+    SetEvent(turns[0]);
+    WaitForMultipleObjects(8, all, TRUE, INFINITE);
+}
+/* how：save、psave、rsave、fsave、cook、sink（feed）的头一个字母；h、g、t 是交给别的线程的 hand（pool）、grind、relay */
 static BOOL write_slowly(char how, int seconds)
 {
-    BOOL lent = how == 'h' || how == 'g'; char name[MAX_PATH]; const char *begins = lent ? "lend" : "save", *ends = lent ? "lent" : "done"; int n, which = InterlockedIncrement(&files); FILE *f;
+    BOOL lent = how == 'h' || how == 'g' || how == 't'; char name[MAX_PATH]; const char *begins = lent ? "lend" : "save", *ends = lent ? "lent" : "done"; int n, which = InterlockedIncrement(&files); FILE *f;
     snprintf(name, sizeof name, which > 1 ? "%s.%d" : "%s", file, which);
+    if (how == '>') { note("%s %d", begins, which); if (!feed(name, seconds)) return FALSE; note("%s %d", ends, which); return TRUE; }
     if (!(f = fopen(name, "w"))) return FALSE;
     note("%s %d", begins, which);
+    if (how == 't') { relay(f, seconds); seconds = 0; }
     for (n = 0; n < seconds * 10; n++) {
+        if (how == 'c') { compute(300); fprintf(f, "%65535d\n", n); fflush(f); n += 2; continue; }
         if (how == 'h') { fprintf(f, "%4095d\n", n); fflush(f); Sleep(200); n++; continue; }
         if (how == 'g') { compute(1800); fprintf(f, "%65535d\n", n); fflush(f); n += 17; continue; }
         fprintf(f, "line %d\n", n); fflush(f);
@@ -80,7 +141,7 @@ static BOOL write_slowly(char how, int seconds)
 static DWORD WINAPI lent(void *what) { int all = (int)(INT_PTR)what; number = all & 0xff; write_slowly((char)(all >> 8 & 0xff), all >> 16); return 0; }
 static void lend(void)
 {
-    void *what = (void *)(INT_PTR)(lends << 16 | (lender == 'g' ? 'g' : 'h') << 8 | number);
+    void *what = (void *)(INT_PTR)(lends << 16 | (lender == 'g' ? 'g' : lender == 'r' ? 't' : 'h') << 8 | number);
     if (!lends) return;
     lends = 0;
     if (lender == 'p') QueueUserWorkItem(lent, what, WT_EXECUTELONGFUNCTION); else CloseHandle(CreateThread(NULL, 0, lent, what, 0, NULL));
@@ -125,6 +186,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (w && stuck && IsWindowVisible(h)) Sleep(INFINITE);
         if (w && late) typed = 0;
         if (w && late && IsWindowVisible(h)) write_slowly(0, late);
+        if (w && endfeed) { int seconds = endfeed; endfeed = 0; write_slowly('>', seconds); }
         if (w && (bye || swap) && IsWindowVisible(h)) { if (swap) open_window("saving", TRUE); bye = swap = 0; DestroyWindow(h); }
         if (w && tuck && IsWindowVisible(h)) { ShowWindow(h, SW_HIDE); note("hide %p", h); lend(); PostQuitMessage(0); }
         if (w && fold && !IsWindowVisible(h)) { fold = 0; DestroyWindow(h); }
@@ -140,26 +202,25 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 static INT_PTR CALLBACK ask(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (m == WM_INITDIALOG) note("open %p", h);
+    if (m == WM_DESTROY) note("gone %p", h);
     if (m == WM_ENDSESSION || m == PING) proc(h, m, w, l);
     return m == WM_INITDIALOG;
 }
 /* 开一个子进程：自己，做 what 这些词，文件是 <文件>.<as> */
-static HANDLE start_kid(const char *as, char **what)
+static HANDLE start_kid(const char *shell, const char *as, char **what)
 {
-    char self[MAX_PATH], line[4 * MAX_PATH]; STARTUPINFOA s; PROCESS_INFORMATION p; int n;
+    char self[MAX_PATH], line[4 * MAX_PATH]; int n; HANDLE p;
     GetModuleFileNameA(NULL, self, sizeof self);
-    memset(&s, 0, sizeof s); s.cb = sizeof s; s.dwFlags = STARTF_USESTDHANDLES; s.hStdOutput = strcmp(as, "kid") ? NULL : notes;
-    n = snprintf(line, sizeof line, "\"%s\" %s.%s", self, file, as);
+    n = snprintf(line, sizeof line, "%s%s %s.%s", shell, self, file, as);
     for (; *what; what++) n += snprintf(line + n, sizeof line - n, " %s", *what);
-    if (!CreateProcessA(self, line, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p)) { note("no %s", as); return NULL; }
-    note("%s %lu", as, p.dwProcessId); CloseHandle(p.hThread);
-    return p.hProcess;
+    if ((p = start(line, NULL, strcmp(as, "kid") ? NULL : notes))) note("%s %lu", as, GetProcessId(p));
+    return p;
 }
 /* 看着一个子进程 */
 static void __attribute__((noreturn)) nurse(void)
 {
     static char nap[] = "nap", *naps[] = { nap, nap, nap, nap, NULL };
-    for (;; Sleep(20)) { HANDLE p = start_kid("nap", naps); if (p) { WaitForSingleObject(p, INFINITE); CloseHandle(p); note("lost"); } }
+    for (;; Sleep(20)) { HANDLE p = start_kid("", "nap", naps); if (p) { WaitForSingleObject(p, INFINITE); CloseHandle(p); note("lost"); } }
 }
 /* 子进程都摆好了，告诉开它的 */
 static HANDLE kid_is_up(void)
@@ -183,7 +244,11 @@ static DWORD WINAPI act(void *first)
         if (IS("message")) { CreateWindowA("state", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL); continue; }
         if (IS("show")) { open_window(number ? "other" : "main", TRUE); continue; }
         if (IS("hidden")) { open_window("helper", FALSE); continue; }
-        if (IS("kid")) { HANDLE up = kid_is_up(); if ((kid = start_kid("kid", kid_words))) WaitForSingleObject(up, 20000); continue; }
+        if (IS("kid") || IS("shell")) {
+            HANDLE up = kid_is_up();
+            if ((kid = start_kid(*word == 's' ? "cmd.exe /c " : "", "kid", kid_words))) WaitForSingleObject(up, 20000);
+            continue;
+        }
         if (IS("drop")) { DestroyWindow(last); PeekMessageA(&m, NULL, WM_QUIT, WM_QUIT, PM_REMOVE); continue; }
         if (IS("reveal")) { if (IsWindow(last)) note("reveal %p", last); ShowWindow(last, SW_SHOW); continue; }
         if (IS("hide")) { ShowWindow(last, SW_HIDE); if (IsWindow(last)) { note("hide %p", last); lend(); } continue; }
@@ -197,8 +262,9 @@ static DWORD WINAPI act(void *first)
         if (IS("mind")) { mind = 1; continue; }
         if (IS("heavy")) { heavy = 1; continue; }
         if (IS("ask")) { asks = seconds; continue; }
-        if (IS("hand") || IS("pool") || IS("grind")) { lends = colon ? seconds : 10; lender = *word; continue; }
+        if (IS("hand") || IS("pool") || IS("grind") || IS("relay")) { lends = colon ? seconds : 10; lender = *word; continue; }
         if (IS("late")) { late = seconds; continue; }
+        if (IS("endfeed")) { endfeed = seconds; continue; }
         if (IS("long")) { Sleep(31000); continue; }
         if (!ready++) {
             if (number) ReleaseSemaphore(set, 1, NULL);
@@ -231,7 +297,9 @@ static DWORD WINAPI act(void *first)
         else if (IS("mjoin")) while (MsgWaitForMultipleObjects(others, threads, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + (DWORD)others) drain();
         else if (IS("ejoin")) while (finished < others) { MsgWaitForMultipleObjects(1, &over, FALSE, INFINITE, QS_ALLINPUT); drain(); }
         else if (IS("eping")) { MsgWaitForMultipleObjects(1, &over, FALSE, 200, QS_ALLINPUT); drain(); }
-        else if (IS("save") || IS("psave") || IS("rsave") || IS("fsave")) { if (!write_slowly(*word, seconds)) return 1; }
+        else if (IS("feed")) { if (!write_slowly('>', seconds)) return 1; }
+        else if (IS("sink")) sink();
+        else if (IS("save") || IS("psave") || IS("rsave") || IS("fsave") || IS("cook")) { if (!write_slowly(*word, seconds)) return 1; }
         else { note(number ? "over" : "quits"); if (number) { InterlockedIncrement(&finished); SetEvent(over); } return *word ? 2 : 0; }
     }
 }
@@ -251,6 +319,7 @@ int main(int argc, char **argv)
     for (i = 0; words[i]; i++) if (*words[i] == '+') { words[i] = NULL; kid_words = words + i + 1; break; }
     snprintf(name, sizeof name, "%s.log", file);
     if (GetFileAttributesA(name) != INVALID_FILE_ATTRIBUTES) { notes = GetStdHandle(STD_OUTPUT_HANDLE); SetHandleInformation(notes, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT); CreateThread(NULL, 0, pinger, NULL, 0, NULL); }
+    if (is_kid) note("pid %lu", GetCurrentProcessId());
     memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleA(NULL); c.lpszClassName = "state"; RegisterClassA(&c);
     set = CreateSemaphoreA(NULL, 0, 8, NULL); closed = CreateEventA(NULL, TRUE, FALSE, NULL); over = CreateEventA(NULL, FALSE, FALSE, NULL);
     for (i = 0; words[i] && others < 8; i++) if (*words[i] == '/') { others++; threads[others - 1] = CreateThread(NULL, 0, act, (void *)(INT_PTR)((i + 1) << 8 | others), 0, NULL); }
