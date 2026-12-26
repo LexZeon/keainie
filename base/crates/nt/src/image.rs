@@ -122,7 +122,7 @@ impl<S: Source> Image<S> {
         let clr = image.clr_header().and_then(|place| {
             let mut header = [0; base_pe::Clr::SIZE];
             read(place.start, &mut header).ok()?;
-            base_pe::Clr::parse(&header)
+            Some(base_pe::Clr::parse(&header))
         });
 
         let size = u64::from(image.size_of_image);
@@ -309,8 +309,8 @@ impl<S> Image<S> {
 }
 
 /// 微软没有公开这个结构。每一项在哪，是把文件头的每一项写成不同的数，从真 Windows 的答案里认出来的（image_info、image_info_flags_*）。
-/// .NET 的那几位（不挑处理器 1、只有中间代码 2、首选 32 位 0x20）见 anycpu.c 的 image_*；带 CLR 头的不说自己换过地方，
-/// 第 0x34 字节是 1
+/// .NET 的那几位（不挑处理器 1、只有中间代码 2、首选 32 位 0x20）见 anycpu.c 的 image_*：只有中间代码的不说自己换过地方，
+/// 带机器码的照平常的说；两种的第 0x34 字节都是 1
 fn information(
     image: &base_pe::Image,
     clr: Option<base_pe::Clr>,
@@ -331,13 +331,13 @@ fn information(
     put(0x2e, &image.dll_characteristics.to_le_bytes());
     put(0x30, &image.machine.to_le_bytes());
     let has_code = image.entry_rva != 0 || image.sections.iter().any(|s| s.executable());
-    let managed = image.is_managed();
+    let il_only = clr.is_some_and(base_pe::Clr::il_only);
     let dotnet = clr.map_or(0, |clr| {
         let any = clr.any_width() && !image.is_64;
-        u8::from(any) | u8::from(clr.il_only()) << 1 | u8::from(any && clr.prefers_32()) << 5
+        u8::from(any) | u8::from(il_only) << 1 | u8::from(any && clr.prefers_32()) << 5
     });
-    put(0x32, &[has_code.into(), dotnet | u8::from(movable && !managed) << 2 | u8::from(image.flat) << 3]);
-    put(0x34, &if managed { 1 } else { image.loader_flags }.to_le_bytes());
+    put(0x32, &[has_code.into(), dotnet | u8::from(movable && !il_only) << 2 | u8::from(image.flat) << 3]);
+    put(0x34, &if image.is_managed() { 1 } else { image.loader_flags }.to_le_bytes());
     put(0x38, &(file_size as u32).to_le_bytes());
     put(0x3c, &image.checksum.to_le_bytes());
     bytes
@@ -553,7 +553,7 @@ mod tests {
         (at(0x1008), at(0x98 + 28))
     }
 
-    /// .NET 的映像说自己挑不挑处理器（tools/nt-answers/anycpu.c 的 `image_*`）；带 CLR 头的不说挪过，头坏了的照普通映像
+    /// .NET 的映像说自己挑不挑处理器（tools/nt-answers/anycpu.c 的 `image_*`）；只有中间代码的不说挪过
     #[test]
     fn a_dotnet_image_says_how_wide_it_may_run() {
         // CLR 头放在 .text 里：文件的 0x480，内存的 0x1080
@@ -571,7 +571,7 @@ mod tests {
         };
         let (wide, low) = (0x98 + 112, 0x98 + 96);
         assert_eq!(managed(narrow(NARROW_EXE), low, None), (4, 0));
-        for (flags, want) in [(1, 0x03), (3, 0x02), (0x2_0003, 0x23), (0, 0x00)] {
+        for (flags, want) in [(1, 0x03), (3, 0x02), (0x2_0003, 0x23), (0, 0x04), (2, 0x04)] {
             assert_eq!(managed(narrow(NARROW_EXE), low, Some(flags)), (want, 1), "{flags:#x}");
         }
         assert_eq!(managed(dll(CODE, 0x1008), wide, None), (4, 0));

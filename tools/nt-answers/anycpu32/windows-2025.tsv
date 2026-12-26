@@ -36,3 +36,15 @@ Anycpu/image_exe_anycpu32bitpreferred	00000000 机器 14c 特征 102 dll特征 8
 Anycpu/type_exe_anycpu32bitpreferred	0
 Anycpu/start_exe_anycpu32bitpreferred	wow 1 机器 14c
 Anycpu/run_exe_anycpu32bitpreferred	7 bits=32 os64=True p64=False v=4.0.30319.42000 最高 7ffeffff 从高处分 4 GB 以下
+Anycpu/image_bent_anycpu_mixed	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 04 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_mixed_32	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 04 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_short	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_long	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_zero	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_anycpu_signed	00000000 机器 14c 特征 102 dll特征 8540 有代码 1 标志 03 1 映射 行 头 10b
+Anycpu/image_bent_x64_mixed	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 04 1 映射 行 头 20b
+Anycpu/image_bent_x64_mixed_32	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 04 1 映射 行 头 20b
+Anycpu/image_bent_x64_short	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_long	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_zero	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b
+Anycpu/image_bent_x64_signed	00000000 机器 8664 特征 22 dll特征 8540 有代码 1 标志 02 1 映射 行 头 20b

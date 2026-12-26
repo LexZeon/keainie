@@ -412,10 +412,8 @@ impl<'a> Image<'a> {
     pub fn clr_header(&self) -> Option<Range<u64>> {
         let at = self.is_managed().then_some(self.dirs[DIR_CLR].rva)?;
         let holds = |s: &&Section| at.checked_sub(s.rva).is_some_and(|within| within < s.file_size);
-        let start = match self.sections.iter().find(holds) {
-            Some(section) => u64::from(section.file_offset) + u64::from(at - section.rva),
-            None => return None,
-        };
+        let section = self.sections.iter().find(holds)?;
+        let start = u64::from(section.file_offset) + u64::from(at - section.rva);
         let end = start + Clr::SIZE as u64;
         (end <= self.file_size).then_some(start..end)
     }

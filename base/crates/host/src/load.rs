@@ -89,7 +89,7 @@ impl Head {
         let place = self.image().ok()?.clr_header()?;
         let mut header = [0; base_pe::Clr::SIZE];
         std::fs::File::open(path).ok()?.read_exact_at(&mut header, place.start).ok()?;
-        base_pe::Clr::parse(&header)
+        Some(base_pe::Clr::parse(&header))
     }
 }
 

@@ -18,10 +18,9 @@ impl Clr {
     /// 头多长（II.25.3.3：Cb 是 72）
     pub const SIZE: usize = 72;
 
-    /// `header` 是头那一段；说自己不够长的不认
-    pub fn parse(header: &[u8]) -> Option<Clr> {
-        let word = |at: usize| Some(u32::from_le_bytes(header.get(at..at + 4)?.try_into().ok()?));
-        (word(0)? as usize >= Clr::SIZE).then_some(Clr(word(16)?))
+    /// `header` 是头那一段。系统不看头里写的长度对不对（anycpu.c 的 `image_bent_*`）
+    pub fn parse(header: &[u8; Clr::SIZE]) -> Clr {
+        Clr(u32::from_le_bytes([header[16], header[17], header[18], header[19]]))
     }
 
     /// 只有中间代码：系统不接它的导入、不看它的入口，直接交给 mscoree.dll
@@ -68,16 +67,18 @@ mod tests {
             (0x0_0000, false, false, false),
             (0x2_0002, false, false, false),
         ] {
-            let clr = Clr::parse(&header(flags)).unwrap();
+            let clr = Clr::parse(&header(flags));
             assert_eq!((clr.any_width(), clr.prefers_32(), clr.starts_wide()), (any, prefers, wide), "{flags:#x}");
         }
     }
 
+    /// 头里写的长度不对也照样认
     #[test]
-    fn a_broken_header_is_not_read() {
-        let mut short = header(1);
-        short[0] = 71;
-        assert_eq!(Clr::parse(&short), None);
-        assert_eq!(Clr::parse(&header(1)[..18]), None);
+    fn the_length_in_the_header_does_not_matter() {
+        for length in [0, 71, 100] {
+            let mut bytes = header(1);
+            bytes[0] = length;
+            assert!(Clr::parse(&bytes).il_only(), "{length}");
+        }
     }
 }

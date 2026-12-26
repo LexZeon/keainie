@@ -3,6 +3,7 @@
  * 文档「/platform (C# Compiler Options)」）。四种编法现编，编译器用系统自带的那个。每行一个答案：Anycpu/<问什么>\t<答案>：
  * image_*  映像节的信息：机器、文件特征、dll 特征、有没有代码、第 0x33 字节那几位、第 0x34 字节；映射的答案和映射出来的头
  * start_*  开出来的进程是几位的；run_* 程序自己说的
+ * image_bent_* 把编出来的改几个字节：不说自己只有中间代码的（带机器码的那种，C++/CLI）、头的长度写得不对的
  * load_*   LoadLibraryEx 装不装得上、装上以后的头（0 照常装，1 不接导入，2 当数据，3 当资源）
  * 底座少两行：64 位的进程用 LoadLibrary 装写着只要 32 位的 dll，真 Windows 答 193，借来的装载器装得上（load_dll_x86 的 0 和 1）。 */
 #include <windows.h>
@@ -89,6 +90,22 @@ static void image(const char *who, const char *file)
     CloseHandle(f);
 }
 
+/* 把 `from` 的 CLR 头第 at 字节那四个字节改成 value，另存一份 */
+static void bend(const char *from, const char *to, int at, DWORD value)
+{
+    static BYTE b[65536];
+    FILE *f = fopen(from, "rb");
+    size_t n = fread(b, 1, sizeof(b), f);
+    BYTE *nt = b + *(DWORD *)(b + 0x3c), *dirs = nt + 24 + (*(WORD *)(nt + 24) == 0x20b ? 112 : 96), *s = nt + 24 + *(WORD *)(nt + 20);
+    DWORD rva = *(DWORD *)(dirs + 14 * 8), i;
+    fclose(f);
+    for (i = 0; i < *(WORD *)(nt + 6); i++, s += 40)
+        if (rva >= *(DWORD *)(s + 12) && rva < *(DWORD *)(s + 12) + *(DWORD *)(s + 16)) *(DWORD *)(b + rva - *(DWORD *)(s + 12) + *(DWORD *)(s + 20) + at) = value;
+    f = fopen(to, "wb");
+    fwrite(b, 1, n, f);
+    fclose(f);
+}
+
 static void start(const char *who, const char *file)
 {
     STARTUPINFOA si = {sizeof(si)};
@@ -167,6 +184,17 @@ int main(void)
         sprintf(who, "dll_%s", kinds[i]);
         image(who, file);
         load(who, file);
+    }
+    for (i = 0; i < 3; i += 2) { /* 不挑处理器的、x64 的 */
+        static const struct { const char *who; int at; DWORD value; } bent[] = {{"mixed", 16, 0}, {"mixed_32", 16, 2}, {"short", 0, 71}, {"long", 0, 100}, {"zero", 0, 0}, {"signed", 16, 9}};
+        int k;
+        for (k = 0; k < 6; k++) {
+            sprintf(who, "bent_%s_%s", kinds[i], bent[k].who);
+            sprintf(out, "%s\\anycpu_%s.exe", dir, kinds[i]);
+            sprintf(file, "%s\\anycpu_%s.exe", dir, who);
+            bend(out, file, bent[k].at, bent[k].value);
+            image(who, file);
+        }
     }
     return 0;
 }
