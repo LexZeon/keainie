@@ -6,6 +6,7 @@
 //! 可执行文件里有占住前面 8 GB 的空段，Rosetta 不预先翻译它，里面的代码每走到一段新的都要现翻；dylib 是预先翻译的。
 
 use base_nt::start::{command_line, Start, Startup};
+use std::io::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -89,10 +90,24 @@ fn wait(folder: &Path, until: Option<Instant>) -> bool {
 }
 
 /// 停环境（[`crate::leaving`]）。说了几秒的是硬停：到点还不走的强行结束。没说的只收走了的、没有窗口的：
-/// 有不走的就停在这儿，写出是谁，退出码 2
+/// 有不走的就停在这儿，写出是谁，退出码 2。等久了每 10 秒写一行 `asking`、在等谁：叫它的分得出是用户在想，还是这边卡住了
 fn stop(folder: &Path, within: Option<Duration>) -> i32 {
+    const EVERY: Duration = Duration::from_secs(10);
     let until = within.map(|within| Instant::now().checked_add(within).unwrap_or_else(Instant::now));
-    let left = match crate::leaving::stop(folder, None, until) {
+    let last = std::cell::Cell::new(Instant::now());
+    let name = |one: &crate::peer::Running, image: Option<String>| {
+        let file = image.and_then(|image| image.rsplit('\\').next().map(str::to_string));
+        one.shell().or(file).unwrap_or_default()
+    };
+    let waiting = |one: &crate::peer::Running| {
+        if last.get().elapsed() >= EVERY {
+            last.set(Instant::now());
+            let name = name(one, crate::peer::images(&[one]).pop().flatten());
+            // 听的人没了照停不误
+            let _ = writeln!(std::io::stdout(), "asking\t{}\t{name}", one.mac);
+        }
+    };
+    let left = match crate::leaving::stop(folder, None, until, &waiting) {
         Ok(left) if left.is_empty() => return 0,
         Ok(left) => left,
         Err(_) => return 1,
@@ -100,8 +115,7 @@ fn stop(folder: &Path, within: Option<Duration>) -> i32 {
     let images = crate::peer::images(&left.iter().map(|(one, _)| one).collect::<Vec<_>>());
     for ((one, how), image) in left.iter().zip(images) {
         let how = if *how == base_nt::session::Leaving::Refused { "refused" } else { "silent" };
-        let file = image.and_then(|image| image.rsplit('\\').next().map(str::to_string));
-        println!("{how}\t{}\t{}", one.mac, one.shell().or(file).unwrap_or_default());
+        println!("{how}\t{}\t{}", one.mac, name(one, image));
     }
     2
 }

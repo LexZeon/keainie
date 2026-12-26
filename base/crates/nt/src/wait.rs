@@ -11,6 +11,7 @@
 //! 底座现在只有一条 Windows 线程，读写也都做完才返回：等的时候没有谁能把没触发的东西触发。
 //! 所以没触发的就等到超时为止（[`Wait::Sleep`]），一直等的还没做（[`Wait::Forever`]），以后有了别的线程再换成真的等。
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -113,6 +114,45 @@ pub fn watch<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Watch {
         Ok(Opened { object: Object::Event(event), .. }) => Some((0, event)).into_iter(),
         _ => None.into_iter(),
     })
+}
+
+/// 正等着别的进程结束的线程，等的是哪几个（程序看到的进程号）。停环境时看：开它的那个停在这儿等它，它不走那个也走不了（ADR 0320）
+static AWAITED: Mutex<BTreeMap<u64, Vec<u32>>> = Mutex::new(BTreeMap::new());
+
+/// 线程 `thread` 正等着的进程
+pub fn awaited(thread: u64) -> Vec<u32> {
+    let awaited = AWAITED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    awaited.get(&thread).cloned().unwrap_or_default()
+}
+
+/// 拿着它就是还在等
+#[derive(Debug)]
+pub struct Awaiting(u64);
+
+impl Awaiting {
+    fn new(ids: Vec<u32>) -> Awaiting {
+        let me = Thread::current().map_or(0, |thread| thread.id());
+        AWAITED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(me, ids);
+        Awaiting(me)
+    }
+}
+
+impl Drop for Awaiting {
+    fn drop(&mut self) {
+        AWAITED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.0);
+    }
+}
+
+fn another_process<H: Host>(object: &Object<H>) -> Option<u32> {
+    match object {
+        Object::Process(process) if !process.is_this_process() => Some(process.id()),
+        _ => None,
+    }
+}
+
+/// 要睡下去等这个句柄了：是别的进程就记下来
+pub fn awaiting<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Option<Awaiting> {
+    another_process(&handles.get(handle).ok()?.object).map(|id| Awaiting::new(vec![id]))
 }
 
 /// 两个醒来的时刻里早的那个，`None` 是没有
@@ -286,6 +326,40 @@ impl<H: Host> Many<H> {
     /// 睡着时等什么（[`key`]）：有一个说不清的就是空的（什么变了都醒）
     pub fn keys(&self) -> Vec<usize> {
         self.objects.iter().map(object_key).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+    /// 等的还是 `marks` 这几样（[`Many::marks`]）
+    pub fn is(&self, marks: &[crate::queue::Mark]) -> bool {
+        let at = |object: &Object<H>| match object {
+            Object::Event(event) => Arc::as_ptr(event).cast::<()>(),
+            Object::Semaphore(semaphore) => Arc::as_ptr(semaphore).cast(),
+            Object::Mutant(mutant) => Arc::as_ptr(mutant).cast(),
+            Object::Timer(timer) => Arc::as_ptr(timer).cast(),
+            _ => std::ptr::null(),
+        };
+        self.objects.len() == marks.len() && self.objects.iter().zip(marks).all(|(o, m)| at(o) == m.as_ptr().cast())
+    }
+
+    /// 要睡下去等了：里面有别的进程的记下来（[`awaited`]）
+    pub fn awaiting(&self) -> Option<Awaiting> {
+        let ids: Vec<u32> = self.objects.iter().filter_map(another_process).collect();
+        (!ids.is_empty()).then(|| Awaiting::new(ids))
+    }
+
+    /// 等的是哪几样，消息循环认是不是同样的几个用（[`crate::queue::Queue::sleep_at`]）。有线程、进程、文件的是在等事情做完，答 None
+    pub fn marks(&self) -> Option<Vec<crate::queue::Mark>> {
+        fn mark<T: Send + Sync + 'static>(thing: &Arc<T>) -> crate::queue::Mark {
+            Arc::<T>::downgrade(thing)
+        }
+        self.objects
+            .iter()
+            .map(|object| match object {
+                Object::Event(event) => Some(mark(event)),
+                Object::Semaphore(semaphore) => Some(mark(semaphore)),
+                Object::Mutant(mutant) => Some(mark(mutant)),
+                Object::Timer(timer) => Some(mark(timer)),
+                _ => None,
+            })
+            .collect()
     }
     /// 等的里面有没有别的进程触发得了的（[`from_elsewhere`]）
     pub fn from_elsewhere(&self) -> bool {

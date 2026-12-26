@@ -4,7 +4,7 @@
 //! 盘符和 Wine 的环境一样放在 `dosdevices`，所以换路径、配盘符（[`keainie_core::winpath`]）两种运行时共用。
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
@@ -197,26 +197,40 @@ impl Base<'_> {
     /// `force`：用户已经定了，30 秒还不走的强行结束。答应了走、正在存盘的，真 Windows 强制关机时等的也是这么久
     /// （微软文档「Application Shutdown Changes in Windows Vista」表 2）
     pub fn stop(&self, prefix: &Path, force: bool) -> Result<()> {
+        // 底座等着的时候隔 10 秒说一句在等谁：用户对着「存不存」想多久都行，一句话也没有的是卡住了
+        const QUIET: Duration = Duration::from_secs(60);
         let args = if force { &["--stop", "30"][..] } else { &["--stop"] };
-        let (code, said) = self.asked(prefix, args)?;
-        match code {
-            0 => Ok(()),
-            2 => Err(still_open(&said).into()),
+        let mut command = self.command(prefix)?;
+        match self.answer(heard(command.args(args), QUIET))? {
+            Some((0, _)) => Ok(()),
+            Some((2, said)) => Err(still_open(&said).into()),
+            None if !force => Err(self.unheard(prefix).into()),
             _ => bail!(self.words.stop_wait_failed.clone()),
         }
     }
 
-    /// `--wait`：环境空了没有
-    fn settled(&self, prefix: &Path, args: &[&str]) -> Result<bool> {
-        Ok(self.asked(prefix, args)?.0 == 0)
+    /// 底座停不下来、又说不出是谁：还开着的都算不理人，由用户定要不要强行结束
+    fn unheard(&self, prefix: &Path) -> StillOpen {
+        let names =
+            self.running(prefix).into_iter().filter_map(|(_, image)| Some(image.rsplit('\\').next()?.to_string()));
+        let mut programs: Vec<String> = names.collect();
+        programs.sort();
+        programs.dedup();
+        StillOpen { why: Staying::Silent, programs }
     }
 
-    /// `--wait`、`--stop`：退出码（0 是空了，1 是还有，2 是有不走的）和它说的。底座没能照做的（126 这些）是出错
-    fn asked(&self, prefix: &Path, args: &[&str]) -> Result<(i32, String)> {
+    /// `--wait`、`--adopt`：做成了没有（环境空了没有）
+    fn settled(&self, prefix: &Path, args: &[&str]) -> Result<bool> {
+        let out = self.command(prefix)?.args(args).stdin(Stdio::null()).output();
+        Ok(self.answer(out.map(Some))?.is_some_and(|(code, _)| code == 0))
+    }
+
+    /// 退出码（0 是空了，1 是还有，2 是有不走的）和它说的，`None` 是没听到答话（[`heard`]）。底座没能照做的（126 这些）是出错
+    fn answer(&self, out: std::io::Result<Option<Output>>) -> Result<Option<(i32, String)>> {
         let run = || fill(&self.words.run_failed, &[&self.entry.display().to_string()]);
-        let out = self.command(prefix)?.args(args).stdin(Stdio::null()).output().with_context(run)?;
+        let Some(out) = out.with_context(run)? else { return Ok(None) };
         match out.status.code() {
-            Some(code @ 0..=2) => Ok((code, String::from_utf8_lossy(&out.stdout).into_owned())),
+            Some(code @ 0..=2) => Ok(Some((code, String::from_utf8_lossy(&out.stdout).into_owned()))),
             _ => bail!("{}\n{}", run(), String::from_utf8_lossy(&out.stderr).trim()),
         }
     }
@@ -269,6 +283,40 @@ fn shell_id(program: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// 跑完 `command`，答它说的。这么久（`quiet`）一个字也没说、也没走完的，停掉它，答 `None`
+fn heard(command: &mut Command, quiet: Duration) -> std::io::Result<Option<Output>> {
+    use std::io::Read as _;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (said, listens) = std::sync::mpsc::channel();
+    let mut out = child.stdout.take();
+    std::thread::spawn(move || {
+        let mut some = [0; 4096];
+        while let Some(count) = out.as_mut().and_then(|out| out.read(&mut some).ok()).filter(|count| *count > 0) {
+            let _ = said.send(some[..count].to_vec());
+        }
+    });
+    let mut err = child.stderr.take();
+    let complains = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = err.as_mut().map(|err| err.read_to_end(&mut all));
+        all
+    });
+    let mut stdout = Vec::new();
+    loop {
+        match listens.recv_timeout(quiet) {
+            Ok(some) => stdout.extend(some),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                child.kill()?;
+                child.wait()?;
+                return Ok(None);
+            }
+        }
+    }
+    let status = child.wait()?;
+    Ok(Some(Output { status, stdout, stderr: complains.join().unwrap_or_default() }))
+}
+
 /// `keainie-base --list` 的输出，一行一个：进程号、制表符、Windows 路径
 fn listed(text: &str) -> Vec<(u32, String)> {
     text.lines()
@@ -279,7 +327,8 @@ fn listed(text: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// `--stop` 说的谁没走：一行一个 `refused`（用户说不）或 `silent`（不理人）、进程号、名字。有一个用户说了不的，整件事就停
+/// `--stop` 说的谁没走：一行一个 `refused`（用户说不）或 `silent`（不理人）、进程号、名字；`asking` 是半路上在等谁，不算。
+/// 有一个用户说了不的，整件事就停
 fn still_open(said: &str) -> StillOpen {
     let lines: Vec<Vec<&str>> = said.lines().map(|line| line.splitn(3, '\t').collect()).collect();
     let why = if lines.iter().any(|line| line[0] == "refused") { Staying::Refused } else { Staying::Silent };
@@ -586,6 +635,7 @@ exit "$(cat code 2>/dev/null || echo 0)"
             (open.why, open.programs.join("、"))
         };
         assert_eq!(stays("silent\t7\t记事本\nsilent\t8\t\nsilent\t9\t记事本\n"), (Staying::Silent, "记事本".into()));
+        assert_eq!(stays("asking\t8\tb.exe\nsilent\t7\ta.exe\n"), (Staying::Silent, "a.exe".into()));
         assert_eq!(stays("silent\t7\ta.exe\nrefused\t8\t记 事\t本\n"), (Staying::Refused, "记 事\t本".into()));
         std::fs::remove_file(base.bin("says")).unwrap();
         std::fs::write(base.bin("code"), "1").unwrap();
@@ -601,6 +651,23 @@ exit "$(cat code 2>/dev/null || echo 0)"
         stop(false).unwrap();
         wait().unwrap();
         assert!(!base.prefix().exists());
+    }
+
+    /// 隔一会儿说一句的等到底，一个字也没说的不等
+    #[test]
+    fn a_silent_answer_is_not_waited_for() {
+        let of = |script: &str| {
+            let quiet = Duration::from_millis(600);
+            heard(Command::new("/bin/sh").args(["-c", script]), quiet).unwrap().map(|out| {
+                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                (out.status.code(), text(&out.stdout), text(&out.stderr))
+            })
+        };
+        let talks = "for i in 1 2 3 4 5; do echo $i; sleep 0.2; done; echo bad >&2; exit 2";
+        assert_eq!(of(talks), Some((Some(2), "1\n2\n3\n4\n5\n".into(), "bad\n".into())));
+        let began = Instant::now();
+        assert_eq!(of("echo 1; exec sleep 30"), None);
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 
     /// 选用的时候先备一遍；没备成的自己再来一回，还不成才说为什么

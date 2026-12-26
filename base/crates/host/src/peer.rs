@@ -24,7 +24,7 @@ use base_nt::handles::{Handle, HandleFlags, Handles, Lent, NameHold, Opened, CUR
 use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
-use base_nt::session::Leaving;
+use base_nt::session::Standing;
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::tuning::Look;
 use base_nt::view::View;
@@ -103,7 +103,7 @@ const LISTED: u8 = 20;
 /// 环境要停了（ADR 0320）：是不是硬停。有看得见的窗口的 → 1，再去问程序；没有的什么也不做 → 0，等有窗口的都走了再收。
 /// 这条连接留着：都答应了等 [`GO`]，断开就是作罢。硬停的不等
 const LEAVE: u8 = 21;
-/// 问得怎么样了 → [`Leaving`] 的一个字节
+/// 问得怎么样了、在做什么 → [`Standing`]
 const HOW_LEAVING: u8 = 22;
 /// 接在 [`LEAVE`] 后面：大家都答应了，走吧。不答
 const GO: u8 = 23;
@@ -119,7 +119,7 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-9";
+const FOLDER: &str = "p-10";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -725,12 +725,12 @@ pub trait Owner: Send + Sync {
     fn asks_before_leaving(&self) -> bool;
     /// 环境要停了：开一条线程去问程序，答这个叫停的是几号。都答应了等 [`Owner::go_ahead`]，叫停的都走了（[`Owner::call_off`]）就当没停过。
     /// `hard`：没响应的、不答应的都不管，问完就结束。`last`：收没有看得见的窗口的，两条消息照发，做完就走；一个窗口也没有的、
-    /// `hard` 又问过的马上走。还没走的，[`Owner::leaving`] 答它怎么样
+    /// `hard` 又问过的马上走。还没走的，[`Owner::standing`] 答它怎么样
     fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64;
     fn go_ahead(&self, caller: u64);
     fn call_off(&self, caller: u64);
-    /// 问得怎么样了
-    fn leaving(&self) -> Leaving;
+    /// 问得怎么样了、在做什么
+    fn standing(&self) -> Standing;
     /// 别的进程要在这里跑的一个调用
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
     /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
@@ -866,9 +866,14 @@ pub(crate) fn say_farewell(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
     ask_together(all, &[FAREWELL, hard.into()]).into_iter().map(|body| body.and_then(going)).collect()
 }
 
-/// 请过的现在怎么样了（[`HOW_LEAVING`]）。没答上来的 None
-pub(crate) fn how_they_leave(all: &[&Running]) -> Vec<Option<Leaving>> {
-    let how = |body: Vec<u8>| Leaving::from_byte(*body.first()?);
+/// 同一个环境里的进程 `mac` 现在怎么样了，见 [`how_they_leave`]。不是底座的进程 None
+pub(crate) fn standing(mac: u32) -> Option<Standing> {
+    Standing::decode(&ask_pipe(mac, Body::default().byte(HOW_LEAVING)).ok()?)
+}
+
+/// 现在怎么样了（[`HOW_LEAVING`]），没请过的也答得出。没答上来的 None
+pub(crate) fn how_they_leave(all: &[&Running]) -> Vec<Option<Standing>> {
+    let how = |body: Vec<u8>| Standing::decode(&body);
     ask_together(all, &[HOW_LEAVING]).into_iter().map(|body| body.and_then(how)).collect()
 }
 
@@ -1056,7 +1061,7 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
             }
             Some(HOW_LEAVING) => {
-                if send(&line, &[owner.leaving() as u8], None).is_err() {
+                if send(&line, &owner.standing().encode(), None).is_err() {
                     return;
                 }
             }
@@ -1662,6 +1667,7 @@ impl Elsewhere<Mac> for Peers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base_nt::session::Leaving;
 
     /// 有自己的底座文件夹、自己一个 Mac 进程的题：再跑一遍这个测试程序，只跑 `name` 这一道，那边照 `KEAINIE_PEER_TEST` 知道该做事。
     /// 答的是不是那边（那边做完就回，过没过看它的退出码）
@@ -1737,13 +1743,11 @@ mod tests {
             assert_eq!(caller, 7);
             self.3.fetch_add(1, Ordering::SeqCst);
         }
-        fn leaving(&self) -> Leaving {
+        fn standing(&self) -> Standing {
             let mut states = self.2.lock().unwrap();
-            if states.len() > 1 {
-                states.pop().unwrap()
-            } else {
-                states[0]
-            }
+            let how = if states.len() > 1 { states.pop() } else { states.first().copied() };
+            let how = how.unwrap_or(Leaving::NotAsked);
+            Standing { how, works: false, helper: false, awaits: Default::default() }
         }
         fn handles(&self) -> &Handles<Object<Mac>> {
             &self.0
@@ -1838,7 +1842,7 @@ mod tests {
     /// 正在开门的（锁着自己的字节，还没开始听）也看得到。停环境时等它露面再照常请；久了还不露面的不去问用户，强行结束它
     #[test]
     fn a_program_that_is_still_starting_is_not_missed() {
-        use crate::leaving::{end, Asking, Ending};
+        use crate::leaving::{Asking, Ending};
         let folder = std::env::temp_dir().join(format!("keainie-starting-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let mut others: Vec<_> =
@@ -1875,7 +1879,7 @@ mod tests {
         let tables: Vec<_> = tables.collect();
         let last = std::thread::spawn({
             let folder = folder.clone();
-            move || end(&folder, None, None)
+            move || Asking::new(&folder, None, None).end()
         });
         reaped.join().unwrap();
         drop(tables);
@@ -1905,7 +1909,7 @@ mod tests {
     /// 停环境（[`crate::leaving`]）：在问用户的一直等；说了不走的、不理人的说得出是谁，没有窗口的也先不动；叫停的自己不算在里面
     #[test]
     fn nobody_is_ended_while_someone_stays() {
-        use crate::leaving::{end, Asking, Ending};
+        use crate::leaving::{Asking, Ending};
         if !on_its_own("nobody_is_ended_while_someone_stays") {
             return;
         }
@@ -1947,8 +1951,8 @@ mod tests {
         assert!(helper.try_wait().unwrap().is_none(), "没有窗口的还没收");
         // 最后收的时候看到有窗口的，不收，从头问；硬停的不管
         *owner.2.lock().unwrap() = vec![Leaving::Agreed];
-        assert!(matches!(end(&folder, Some(helper.id()), None), Ending::AskAgain));
-        assert!(matches!(end(&folder, Some(me), None), Ending::Over));
+        assert!(matches!(Asking::new(&folder, Some(helper.id()), None).end(), Ending::AskAgain));
+        assert!(matches!(Asking::new(&folder, Some(me), None).end(), Ending::Over));
         assert!(helper.wait().unwrap().success());
     }
 

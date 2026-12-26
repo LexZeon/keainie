@@ -26,6 +26,14 @@ pub fn shared_tick_count(interrupt: u64) -> u64 {
     }
 }
 
+/// 此刻大概是第几毫秒，差一格以内：只读一个数，写文件每回都记它（[`base_nt::traffic::Saving`]）
+pub fn lately() -> u64 {
+    match LAST_TICK.load(Ordering::Relaxed) {
+        0 => tick_count(crate::calls::counter()),
+        tick => tick,
+    }
+}
+
 /// 三格的 64 位时间：Low、High1、High2
 pub type Time = [AtomicU32; 3];
 

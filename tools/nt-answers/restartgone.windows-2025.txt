@@ -1,0 +1,54 @@
+busy4 T1 query 1 (2 s)
+busy4 T1 busy_over 4 (6 s)
+busy4 T1 end 1 (6 s)
+busy4 T1 close 0 (6 s)
+busy4 T0 still_here 0 (17 s)
+busy4 stopper 0 after 15 s
+busy4 program 0
+busy4_gone T1 query 1 (2 s)
+busy4_gone T1 busy_over 4 (6 s)
+busy4_gone stopper 77 after 1 s
+busy4_gone T0 still_here 0 (17 s)
+busy4_gone program 0
+busy4_refused_gone T1 query 1 (2 s)
+busy4_refused_gone T2 query 1 (2 s)
+busy4_refused_gone T1 busy_over 4 (6 s)
+busy4_refused_gone stopper 77 after 1 s
+busy4_refused_gone T0 still_here 0 (17 s)
+busy4_refused_gone program 0
+busy9 T1 query 1 (2 s)
+busy9 T1 busy_over 9 (11 s)
+busy9 T1 close 0 (11 s)
+busy9 T0 still_here 0 (17 s)
+busy9 stopper 0 after 15 s
+busy9 program 0
+busy9_gone T1 query 1 (2 s)
+busy9_gone T1 busy_over 9 (11 s)
+busy9_gone stopper 77 after 1 s
+busy9_gone T0 still_here 0 (17 s)
+busy9_gone program 0
+busy9_refused T1 query 1 (2 s)
+busy9_refused T2 query 1 (2 s)
+busy9_refused T2 end 0 (7 s)
+busy9_refused T1 busy_over 9 (11 s)
+busy9_refused stopper 351 after 5 s
+busy9_refused T0 still_here 0 (17 s)
+busy9_refused program 0
+save20_force T1 query 1 (2 s)
+save20_force T1 end 1 (2 s)
+save20_force T1 saved 5 (7 s)
+save20_force T1 saved 10 (12 s)
+save20_force T1 saved 15 (17 s)
+save20_force T1 saved 20 (22 s)
+save20_force T0 still_here 0 (40 s)
+save20_force stopper 0 after 38 s
+save20_force program 0
+save20_gone_force T1 query 1 (2 s)
+save20_gone_force T1 end 1 (2 s)
+save20_gone_force T1 saved 5 (7 s)
+save20_gone_force T1 saved 10 (12 s)
+save20_gone_force stopper 77 after 5 s
+save20_gone_force T1 saved 15 (17 s)
+save20_gone_force T1 saved 20 (22 s)
+save20_gone_force second_stopper 0 after 30 s
+save20_gone_force program 0
