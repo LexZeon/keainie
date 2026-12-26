@@ -319,18 +319,28 @@ impl Live {
 
     /// `path` 上的就是这个文件：上面是什么；不是的 None。没有固定文件号的盘上号随时会变：前后各问一次自己的，一样才算数
     pub(super) fn look(&self, path: &Path) -> Option<Seen> {
+        self.ask(path).ok().flatten()
+    }
+
+    /// [`Live::look`]，问不到的（名字没了，路断了、换成了链接）答那个错：那不等于上面是别的
+    fn ask(&self, path: &Path) -> io::Result<Option<Seen>> {
         if self.steady {
-            return look(path).filter(|seen| seen.file == self.file).map(|seen| self.sure(path, seen));
+            let seen = ask(path)?;
+            return if seen.file == self.file { self.sure(path, seen).map(Some) } else { Ok(None) };
         }
         for _ in 0..3 {
-            let before = Live::of(self.fd, false)?.file;
-            let seen = look(path)?;
-            if Live::of(self.fd, false)?.file == before {
-                let same = seen.file == before && (!self.doubt || same_open(self.fd, path) == Some(true));
-                return same.then_some(seen);
+            let Some(before) = Live::of(self.fd, false) else { break };
+            let seen = ask(path)?;
+            if Live::of(self.fd, false).is_some_and(|now| now.file == before.file) {
+                let same = match seen.file == before.file && self.doubt {
+                    // 没开成的，路断了的也答那个错
+                    true => same_open(self.fd, path).map_or_else(|| ask(path).map(|_| false), Ok)?,
+                    false => seen.file == before.file,
+                };
+                return Ok(same.then_some(seen));
             }
         }
-        None
+        Ok(None)
     }
 
     /// 在的盘有没有固定的文件号
@@ -350,12 +360,12 @@ impl Live {
     /// `path` 上的就是这个文件，还是 `before` 那一项（刚才看到的，后来只改过名）：名字自己的号一样，仍旧是只此一个、不止一个。
     /// 有号的没了号（几个名字变成了一个，剩下的不一定是它）、换了号的都不是，从头再认
     pub(super) fn same(&self, path: &Path, before: &Seen) -> bool {
-        self.same_spelled(path, before).is_some()
+        matches!(self.same_spelled(path, before), Ok(Some(_)))
     }
 
-    /// [`Live::same`]，是它的答盘上的名字是不是就照 `path` 写的，连大小写
-    pub(super) fn same_spelled(&self, path: &Path, before: &Seen) -> Option<bool> {
-        self.look(path).filter(|now| now.same(before)).map(|now| now.spelled)
+    /// [`Live::same`]，是它的答盘上的名字是不是就照 `path` 写的，连大小写；问不到的答那个错（[`Live::ask`]）
+    pub(super) fn same_spelled(&self, path: &Path, before: &Seen) -> io::Result<Option<bool>> {
+        Ok(self.ask(path)?.filter(|now| now.same(before)).map(|now| now.spelled))
     }
 
     /// [`Live::same`]，中间只在同一个文件夹里改过名、没换过位的：加进来的时间说得出的也要一样。只此一个的文件没有号，
@@ -366,30 +376,31 @@ impl Live {
         })
     }
 
-    /// 核对名字自己的号：按号找过去得是这个文件夹里的这个名字，再问一次还得一样；对不上的当没有号。HFS+ 偶尔把同一个文件
-    /// 别的名字的号答过来，接着再问还是错的，按号找过一次才对（本机量过，几百回里一回）；照着它删，删掉的是别的名字。
+    /// 核对名字自己的号：按号找过去得是这个文件夹里的这个名字，再问一次还得一样；对不上的当没有号，名字没了的答那个错。
+    /// HFS+ 偶尔把同一个文件别的名字的号答过来，接着再问还是错的，按号找过一次才对（本机量过，几百回里一回）；照着它删，
+    /// 删掉的是别的名字。
     /// APFS（时间精确到纳秒的）不用，一次核对要多问四回：旁边有人删、建的时候号也会答错，认的时候先看时间（[`Proof::same`]）
-    fn sure(&self, path: &Path, seen: Seen) -> Seen {
+    fn sure(&self, path: &Path, seen: Seen) -> io::Result<Seen> {
         let named = |there: &Path| match (there.file_name()?.to_str()?, path.file_name()?.to_str()?) {
             (a, b) if a.is_ascii() && b.is_ascii() => Some(a.eq_ignore_ascii_case(b)),
             // 别的字怎么算一样说不准（é 有两种写法），靠下面再问的那一次
             (a, b) => Some(!a.is_ascii() && !b.is_ascii()),
         };
         if seen.added.is_some_and(|(_, nano)| nano != 0) {
-            return seen;
+            return Ok(seen);
         }
         let mut last = seen;
         for _ in 0..4 {
-            let Some(own) = last.own else { return last };
+            let Some(own) = last.own else { return Ok(last) };
             let there = path_by_id(self.fd, own).ok();
             let there = there.is_some_and(|there| named(&there) == Some(true) && folder_at(&there) == folder_at(path));
-            match look(path) {
-                Some(again) if again == last && there => return last,
-                Some(again) if again.file == last.file => last = again,
+            match ask(path)? {
+                again if again == last && there => return Ok(last),
+                again if again.file == last.file => last = again,
                 _ => break,
             }
         }
-        Seen { own: None, added: None, ..last }
+        Ok(Seen { own: None, added: None, ..last })
     }
 
     /// 两条路径上的（都是这个文件）是不是同一项；说不准的 None
@@ -1384,12 +1395,17 @@ fn folder_at(path: &Path) -> Option<u64> {
 
 /// `path` 上现在的是什么（不跟符号链接，规矩 8）。没有的 None。名字自己的号还要核对（[`Live::sure`]）
 fn look(path: &Path) -> Option<Seen> {
+    ask(path).ok()
+}
+
+/// [`look`]，没有的答是什么错
+fn ask(path: &Path) -> io::Result<Seen> {
     const NEED: u32 = libc::ATTR_CMN_DEVID | libc::ATTR_CMN_OBJTYPE | libc::ATTR_CMN_FILEID | libc::ATTR_CMN_PARENTID;
     /// `sys/vnode.h` 的 VLNK
     const LINK: u32 = 5;
     /// 同上，VDIR
     const FOLDER: u32 = 2;
-    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let c = CString::new(path.as_os_str().as_bytes())?;
     // 长度、答了哪几样（五组），再照位的次序：名字在哪（从这一格算起）和多长、设备号、种类、inode、文件夹、加进来的时间（16 个字节）、
     // 有几个名字、名字自己的号，最后是名字（最多 255 个字、一个字 3 个字节，以 0 结尾）。
     // 文件夹没有「几个名字」，不答也不空着：后面的往前挪 4 个字节（本机量过）
@@ -1405,8 +1421,11 @@ fn look(path: &Path) -> Option<Seen> {
         let size = std::mem::size_of_val(&out);
         libc::getattrlist(c.as_ptr(), (&raw mut list).cast(), out.as_mut_ptr().cast(), size, options)
     };
-    if done != 0 && !matches!(io::Error::last_os_error().raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
-        return None;
+    if done != 0 {
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+            return Err(error);
+        }
     }
     let (common, file, fork) = (out[1], out[4], out[5]);
     let counted = file & libc::ATTR_FILE_LINKCOUNT != 0;
@@ -1414,17 +1433,17 @@ fn look(path: &Path) -> Option<Seen> {
     let whole = (6 * 4 + out[6]) as usize == (own_at + 2) * 4 && common & NEED == NEED;
     if done != 0 || !whole || !counted && out[9] != FOLDER {
         // 不答这些的盘：没有号、没有时间
-        let there = Metadata::direct(path).ok()?;
+        let there = Metadata::direct(path)?;
         let folder = folder_at(path).unwrap_or(0);
         let (file, names) = (there.file(), names(there.mode(), there.nlink()));
-        return Some(Seen { file, symlink: there.is_symlink(), folder, own: None, added: None, names, spelled: false });
+        return Ok(Seen { file, symlink: there.is_symlink(), folder, own: None, added: None, names, spelled: false });
     }
     let wide = |at: usize| u64::from(out[at]) | u64::from(out[at + 1]) << 32;
     let inode = wide(10);
     let name = out[own_at + 2..].iter().flat_map(|four| four.to_ne_bytes()).take_while(|&byte| byte != 0);
     let own = Some(wide(own_at)).filter(|own| fork & libc::ATTR_CMNEXT_LINKID != 0 && *own != 0 && *own != inode);
     let added = (wide(14) as i64, wide(16) as i64);
-    Some(Seen {
+    Ok(Seen {
         file: (out[8] as i32 as u64, inode),
         symlink: out[9] == LINK,
         folder: wide(12),
@@ -2091,17 +2110,17 @@ mod tests {
         let live = Live::of(file.as_raw_fd(), true).unwrap();
         let mine = look(&s).unwrap();
         assert!(mine.own.is_some());
-        assert_eq!(live.sure(&s, mine), mine);
+        assert_eq!(live.sure(&s, mine).unwrap(), mine);
         // 只有时间到秒的盘（HFS+）要核对
         let whole = |seen: Seen| Seen { added: seen.added.map(|(second, _)| (second, 0)), ..seen };
         for other in [&k, &same] {
             let wrong = look(other).unwrap();
             assert_ne!(wrong.own, mine.own);
-            assert_eq!(live.sure(&s, whole(wrong)), mine);
+            assert_eq!(live.sure(&s, whole(wrong)).unwrap(), mine);
         }
-        // 文件没了名字：核对不了，不留号
+        // 核对时名字没了：答没有，不说上面还是它
         std::fs::remove_file(&s).unwrap();
-        assert_eq!(live.sure(&s, whole(mine)).own, None);
+        assert_eq!(live.sure(&s, whole(mine)).unwrap_err().kind(), io::ErrorKind::NotFound);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

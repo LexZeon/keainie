@@ -394,13 +394,16 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
     }
     #[cfg(test)]
     tests::step_in("动完手");
-    let spelled = if blind { None } else { who.live.same_spelled(to, who.seen) };
-    if !blind && spelled.is_none() {
+    // 问不到的（路正好给人挪开了、换成了链接，刚改过去的又给人拿走了）不等于上面不是自己的：Mac 已经答了改成，不去搬
+    let now = if blind { Ok(None) } else { who.live.same_spelled(to, who.seen) };
+    #[cfg(test)]
+    tests::step_in("看过以后");
+    if !blind && !matches!(now, Ok(Some(_))) {
         let number = |path: &Path| Metadata::direct(path).ok().map(|there| there.file());
         let found = number(to);
         // 改过去的是换上来的别的，还是自己的改过去以后又给人换了、挪走了：自己的动过没有，Mac 说得出来。
         // 上面还是这个文件、只是换成了另一个硬链接名的，改过去的就是那个
-        if who.live.holds(to) || (who.moved)() == Some(false) {
+        if now.is_ok() && who.live.holds(to) || (who.moved)() == Some(false) {
             // 前后又给别的程序换过的，上面的不一定是刚才改过去的那个：搬走它、把旧的放回来，就丢了新内容。上面的不动，旧的放在旁边
             if under.as_ref().is_none_or(|under| in_one_step(under, to)) {
                 #[cfg(test)]
@@ -424,7 +427,7 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
         }
     }
     // 刚看过写法就一样的，不用再问一遍
-    if matches!(onto, Onto::Folder | Onto::File(_)) && spelled != Some(true) {
+    if matches!(onto, Onto::Folder | Onto::File(_)) && !matches!(now, Ok(Some(true))) {
         spell(to);
     }
     Ok(Some(()))
@@ -432,7 +435,8 @@ pub(super) fn rename(who: Mover, from: &Path, to: &Path, onto: Onto) -> io::Resu
 
 /// 开着的 `under` 给盖掉，和 `to` 上换成现在这个，是不是同一次改名：改名把两个的状态时间都换了（`man 2 stat` 的 st_ctime），
 /// 同一次里只差几微秒，抢着换的两次至少隔 59 微秒（本机 APFS 上各量过几千回）。
-/// HFS+ 只换盖掉的那个的，多半答不是：那种盘不会克隆，旧的本来就放不回去
+/// 时间只到秒的盘（HFS+）上，同一秒里的都答是同一次：改过去的刚写好就是这样。那种盘不会克隆，搬走以后旧的放不回来，
+/// `to` 就空了（还没修，BACKLOG B141）
 fn in_one_step(under: &std::fs::File, to: &Path) -> bool {
     let changed = |there: Metadata| i128::from(there.0.st_ctime) * 1_000_000_000 + i128::from(there.0.st_ctime_nsec);
     let both = held_open(under).map(changed).zip(Metadata::direct(to).ok().map(changed));
@@ -795,6 +799,50 @@ mod tests {
             STEP_IN.set(None);
             assert_eq!([&doc, &tmp, &beside].map(|path| read(path)), want, "{newest}");
             let _ = [&tmp, &beside].map(std::fs::remove_file);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 改完去看的那一眼，路正好给人挪开了、换成了链接，马上又回来：改成了就是改成了，不搬回去
+    #[test]
+    fn a_road_cut_right_after_a_move_does_not_undo_it() {
+        let root = empty_folder("cut");
+        let (folder, away) = (root.join("in"), root.join("out"));
+        std::fs::create_dir(&folder).unwrap();
+        let (tmp, doc) = (folder.join("tmp"), folder.join("doc"));
+        for (over, linked) in [(false, false), (false, true), (true, false), (true, true)] {
+            std::fs::write(&tmp, "new").unwrap();
+            let onto = if over {
+                std::fs::write(&doc, "old").unwrap();
+                Onto::File(Metadata::direct(&doc).unwrap().file())
+            } else {
+                Onto::New
+            };
+            let file = std::fs::File::open(&tmp).unwrap();
+            let live = Live::of(file.as_raw_fd(), true).unwrap();
+            let (seen, untold) = (live.look(&tmp).unwrap(), Untold::new(None));
+            let (on, off) = (folder.clone(), away.clone());
+            STEP_IN.set(Some(Box::new(move |at| match at {
+                "动完手" => {
+                    std::fs::rename(&on, &off).unwrap();
+                    if linked {
+                        std::os::unix::fs::symlink(&off, &on).unwrap();
+                    }
+                }
+                "看过以后" => {
+                    if linked {
+                        std::fs::remove_file(&on).unwrap();
+                    }
+                    std::fs::rename(&off, &on).unwrap();
+                }
+                _ => {}
+            })));
+            let who = Mover { live: &live, seen: &seen, untold: &untold, moved: &mut || Some(true) };
+            let done = rename(who, &tmp, &doc, onto).unwrap();
+            STEP_IN.set(None);
+            let left = (done, list(&folder), std::fs::read_to_string(&doc).unwrap());
+            assert_eq!(left, (Some(()), vec!["doc".into()], "new".into()), "盖 {over} 链接 {linked}");
+            std::fs::remove_file(&doc).unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
