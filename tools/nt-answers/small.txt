@@ -14,6 +14,8 @@ net.c	net/windows-2025.tsv	274	-lws2_32 -liphlpapi -lntdll
 pipes.c	pipes/windows-2025.tsv	200	-
 rename.c	rename/windows-2025.tsv	95	-lntdll
 start.c	start/windows-2025.tsv	12	-municode
+threadid.c	threadid/windows-2025.txt	16	-luser32
+threadid.c	threadid/windows-2025.txt	16	-m32 -luser32
 startup.c	startup/windows-2025.tsv	32	-
 sysreg.c	sysreg/windows-2025.tsv	157	-ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	targets/windows-2025.tsv	40	-
@@ -155,7 +157,7 @@ palette.c	palette32/windows-2025.tsv	123	-m32 -lgdi32 -luser32
 affinity.c	affinity/windows-2025.tsv	15	-luser32
 affinity.c	affinity32/windows-2025.tsv	15	-m32 -luser32
 glyphs/sbix.c	glyphs/sbix.windows-2025.tsv	111	-ldwrite
-glyphs/families.c	glyphs/families.windows-2025.tsv	124	-ldwrite -lgdi32 -ladvapi32 -luser32
+glyphs/families.c	glyphs/families.windows-2025.tsv	127	-ldwrite -lgdi32 -ladvapi32 -luser32
 glyphs/gdipic.c	glyphs/gdipic.windows-2025.tsv	26	-lgdi32 -luser32
 glyphs/seen.c	glyphs/seen.windows-2025.tsv	74	-ldwrite -lgdi32 -luser32 -lole32 -lwindowscodecs -luuid
 context.c	context/windows-2025.tsv	329	-
@@ -185,6 +187,7 @@ nolen.c	nolen.windows-2025.txt	209	-lntdll -ladvapi32
 nolen.c	small32/nolen.windows-2025.txt	434	-m32 -lntdll -ladvapi32
 glyphs/mono.c	glyphs/mono.windows-2025.tsv	118	-ldwrite -lgdi32 -luser32 -lole32 -luuid
 glyphs/broken.c	glyphs/broken.windows-2025.tsv	14	-ldwrite -luuid
+glyphs/standin.c	glyphs/standin.windows-2025.txt	901	-lgdi32
 filetypes.c	filetypes/windows-2025.tsv	331	-ladvapi32
 chromium/xthread.c	chromium/xthread.windows-2025.txt	31	-lntdll
 chromium/xthread.c	small32/xthread.windows-2025.txt	31	-m32 -lntdll
@@ -215,8 +218,8 @@ reshape.c	reshape/windows-2025.tsv	183	-lgdi32 -luser32
 scrollsmall.c	scrollsmall/windows-2025.tsv	306	-lgdi32 -luser32
 ctlbytes.c	ctlbytes/windows-2025.tsv	86	-lgdi32 -luser32
 ctlbytes.c	ctlbytes32/windows-2025.tsv	87	-m32 -lgdi32 -luser32
-ownpicture.c	ownpicture/windows-2025.tsv	6	-lgdi32 -luser32
-ownpicture.c	ownpicture32/windows-2025.tsv	6	-m32 -lgdi32 -luser32
+ownpicture.c	ownpicture/windows-2025.tsv	7	-lgdi32 -luser32
+ownpicture.c	ownpicture32/windows-2025.tsv	7	-m32 -lgdi32 -luser32
 gdipalpha.c	gdipalpha/windows-2025.tsv	17	-lgdiplus -lgdi32 -luser32
 spacemix.c	spacemix.windows-2025.txt	66	-
 spacemix.c	small32/spacemix.windows-2025.txt	66	-m32
@@ -375,3 +378,7 @@ edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
 edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
 subthread.c	subthread/windows-2025.txt	54	-lgdi32
 subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32
+boxfront.c	boxfront/windows-2025.txt	16	-luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	14	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	14	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+nofront.c	nofront/windows-2025.txt	2	-luser32
