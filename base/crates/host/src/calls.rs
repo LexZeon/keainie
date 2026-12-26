@@ -5703,9 +5703,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let hwnd = self.windows.full(a.get(0)).unwrap_or(a.get(0) as u32);
-        // 字照叫的函数是哪一版，过程收哪一版的另看（[`base_nt::winproc`]），不一样的 user32 换
-        let ansi = a.get(6) as u32 != 0;
-        let (procedure, takes_ansi) = self.procedures.given(procedure, ansi);
+        // 字是哪一版、过程收哪一版的各看各的（[`base_nt::winproc`]），不一样的 user32 换
+        let ((procedure, takes_ansi), ansi) = self.procedures.called(procedure, a.get(6) as u32 != 0);
         let (message, w, l) = (a.get(1) as u32, a.get(2), a.get(3));
         let block = crate::wine::call_window_proc_params(procedure, hwnd, message, w, l, ansi, takes_ansi);
         Status(u32::from(self.memory.write(a.get(4), &block)))

@@ -1,7 +1,8 @@
 # 知道不一样的，各属哪一类：
-# 1. 自带的控件只跑 W 版的过程：用另一版的函数问、登记的时候，真 Windows 有的答句柄有的答地址，底座一律答那一版的地址。程序只拿它交回来，两样都行。
+# 1. 自带的控件只跑 W 版的过程：用另一版的函数问、登记的时候，真 Windows 有的答句柄有的答地址，底座一律答那一版的地址。程序只拿它交回来，两样都行（32 位的按钮也有十二行，Kind/Sub/Button_*）。
 #    IsWindowUnicode 都和真 Windows 一样，只有拿句柄登记的类（OwnA_WW）照句柄里记的那版答，真 Windows 照登记的函数
-# 2. 用 A 版的函数问来的自带的过程，拿 W 版的函数登记、拿 CallWindowProcW 叫，真 Windows 当 A 版的字读，只剩头一个字；底座照函数的版本换，字是全的
+# 2. 用 A 版的函数问来的自带的过程直接拿 W 版的函数登记，真 Windows 当 A 版的字读，只剩头一个字；底座一律当收 W 版的那个，字是全的。
+#    拿它叫 CallWindowProcA、W 的，字是哪一版照地址认，和真 Windows 一样
 # 3. 用 W 版问来的过程（句柄）再拿 W 版登记，真 Windows 上字也只剩一个；底座照句柄里记的换，字是全的
 # 4. 类的过程用一版换、另一版换回，真 Windows 上换着时建不成窗口；底座建得成
 Kind/Class/Edit_made_A 1
@@ -15,17 +16,11 @@ Kind/ClassSet/WWWA 4
 Kind/ClassSet/AAWW 4
 Kind/ClassSet/AWWW 4
 Kind/Call/Edit_AA_A 1
-Call/Edit_AA_W 2
 Kind/Call/Edit_AA_W 1
 Kind/Call/Edit_AW_W 1
 Kind/Call/Edit_WA_A 1
-Call/Edit_WA_W 2
 Kind/Call/Edit_WA_W 1
 Kind/Call/Edit_WW_W 1
-Call/Button_AA_W 2
-Call/Button_WA_W 2
-Call/Static_AA_W 2
-Call/Static_WA_W 2
 Kind/Sub/Edit_AA- 1
 Kind/Sub/Edit_WA- 1
 Kind/Sub/Edit_AW- 1
@@ -42,12 +37,10 @@ Kind/Super/Edit_AA_A 1
 Super/Edit_AW_A 2
 Kind/Super/Edit_AW_A 1
 Kind/Super/Edit_WW_A 1
-Super/Edit_AW_own_A 2
 Kind/Super/Edit_AA_W 1
 Super/Edit_AW_W 2
 Kind/Super/Edit_AW_W 1
 Kind/Super/Edit_WW_W 1
-Super/Edit_AW_own_W 2
 Super/OwnA_WW_A 3
 Kind/Super/OwnA_WW_A 1
 Super/OwnA_WW_W 3

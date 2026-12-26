@@ -4,7 +4,8 @@
 //! 每个过程记着它收哪一版，消息是另一版的由 user32 换。规矩两条：
 //! - 系统自带的控件只跑 W 版的那一个过程。问类、问窗口时，A 版的函数答 A 版的地址（真 Windows 也这样，ansiproc.c 的 `Class/*`），
 //!   拿它当函数直接叫的老程序也对；可是把自带的地址交回来时，不管是哪一版的、交给哪个函数，都当成收 W 版的那个，
-//!   交给 CallWindowProc 的字照叫的函数是哪一版换。装和拆用的不是同一版也就不会错。
+//!   装和拆用的不是同一版也就不会错。交给 CallWindowProc 的字是哪一版照地址认，不照叫的函数：真 Windows 上这种地址直接叫、不换字，
+//!   程序照 IsWindowUnicode 挑 CallWindowProcA 还是 W，外面又压了一层另一版的时候会挑错，字却一直是当初问来的那一版（ansilayer.c 的 `Lay/*`）。
 //! - 程序自己的过程，用哪一版的函数装的就收哪一版的。用另一版的函数问，答一个句柄（文档「GetWindowLongPtrW」「WNDCLASSEXW」：
 //!   答的可能是只有 CallWindowProc 认的句柄），里面记着地址和版本：少了它，A 版的程序包一层公共控件（W 版的类）时，
 //!   A 版的字会直接交给 W 版的过程，读写都到界外。
@@ -98,6 +99,15 @@ impl Procedures {
             Some(pair) if pair.dialog => (value, value == pair.ansi),
             Some(pair) => (pair.wide, false),
             None => (value, ansi),
+        }
+    }
+
+    /// 程序拿一个过程叫 CallWindowProcA 还是 W：真去叫哪个地址、它收哪一版的字，和程序给的字是不是 A 版的。
+    /// 自带的（对话框的除外，它两版各是各的）照地址认，别的照叫的函数
+    pub fn called(&self, value: u64, ansi: bool) -> (Procedure, bool) {
+        match self.pair(value) {
+            Some(pair) if !pair.dialog => ((pair.wide, false), value == pair.ansi),
+            _ => (self.given(value, ansi), ansi),
         }
     }
 
@@ -217,7 +227,11 @@ mod tests {
                 }
             }
             for value in [ansi, wide] {
-                assert_eq!((p.given(value, true), p.given(value, false)), ((wide, false), (wide, false)));
+                for function in [true, false] {
+                    assert_eq!(p.given(value, function), (wide, false));
+                    // CallWindowProc 的字照地址认，不照叫的函数
+                    assert_eq!(p.called(value, function), ((wide, false), value == ansi));
+                }
             }
         }
     }
@@ -232,6 +246,10 @@ mod tests {
         assert_eq!((p.of_class((MINE, false), true), p.of_class((MINE, false), false)), (handle, MINE));
         assert_ne!(p.of_class((MINE, true), false), handle);
         assert_eq!((p.given(handle, true), p.given(handle, false)), ((MINE, false), (MINE, false)));
+        for function in [true, false] {
+            assert_eq!(p.called(handle, function), ((MINE, false), function));
+            assert_eq!(p.called(MINE, function), ((MINE, function), function));
+        }
         // 拿句柄登记的类照句柄里记的
         assert_eq!(now(&window(&p, (handle, true), true)), (MINE, false));
         assert_eq!((p.install(&mut w, 0x5555, true), now(&w)), (handle, (0x5555, true)));
@@ -249,6 +267,8 @@ mod tests {
         assert_eq!((p.of_class((wide, false), true), p.of_class((wide, false), false)), (ansi, wide));
         for function in [true, false] {
             assert_eq!((p.given(ansi, function), p.given(wide, function)), ((ansi, true), (wide, false)));
+            assert_eq!(p.called(ansi, function), ((ansi, true), function));
+            assert_eq!(p.called(wide, function), ((wide, false), function));
         }
         // 类的原子、类、用 A 版的函数建的、原来哪一个、用 A 版问答什么
         for (atom, class, made, first, asked) in [

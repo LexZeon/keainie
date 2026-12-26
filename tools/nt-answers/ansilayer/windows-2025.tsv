@@ -1,0 +1,306 @@
+Mid/5_0_Edit	22 11 22 seen 1 top 1 text 'abc'
+Mid/5_0_Button	22 11 22 seen 1 top 1 text 'abc'
+Mid/5_0_Static	22 11 22 seen 1 top 1 text 'abc'
+Mid/5_1_Edit	22 11 22 seen 1 top 1 text 'abc'
+Mid/5_1_Button	22 11 22 seen 1 top 1 text 'abc'
+Mid/5_1_Static	22 11 22 seen 1 top 1 text 'abc'
+Die/5_0_click1	clicks 1 top 1 seen 1
+Die/5_0_click2	clicks 2 top 1 seen 1
+Die/5_0_close	'my notes' 8 deep 0
+Die/5_0_destroy	'my notes' 8 deep 0
+Die/5_0_gone	edit 1 button 1
+Die/5_1_click1	clicks 1 top 1 seen 1
+Die/5_1_click2	clicks 2 top 1 seen 1
+Die/5_1_close	'my notes' 8 deep 0
+Die/5_1_destroy	'my notes' 8 deep 0
+Die/5_1_gone	edit 1 button 1
+Die/5_2_click1	clicks 1 top 1 seen 1
+Die/5_2_click2	clicks 2 top 1 seen 1
+Die/5_2_close	'my notes' 8 deep 0
+Die/5_2_destroy	'my notes' 8 deep 0
+Die/5_2_gone	edit 1 button 1
+Die/5_3_click1	clicks 1 top 1 seen 1
+Die/5_3_click2	clicks 2 top 1 seen 1
+Die/5_3_close	'my notes' 8 deep 0
+Die/5_3_destroy	'my notes' 8 deep 0
+Die/5_3_gone	edit 1 button 1
+Die/5_4_click1	clicks 1 top 1 seen 1
+Die/5_4_click2	clicks 2 top 1 seen 1
+Die/5_4_without	'my notes' 8 deep 0
+Die/5_4_set	'second' 6 deep 0
+Die/5_4_close	'second' 6 deep 0
+Die/5_4_destroy	'second' 6 deep 0
+Die/5_4_gone	edit 1 button 1
+Die/5_5_click1	clicks 1 top 1 seen 1
+Die/5_5_click2	clicks 2 top 1 seen 1
+Die/5_5_without	'my notes' 8 deep 0
+Die/5_5_set	'second' 6 deep 0
+Die/5_5_close	'second' 6 deep 0
+Die/5_5_destroy	'second' 6 deep 0
+Die/5_5_gone	edit 1 button 1
+Cover/5_deleted	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_deleted_gone	destroy 2 ncdestroy 2
+Cover/5_again	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_again_gone	destroy 2 ncdestroy 2
+Cover/5_newtip	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_newtip_gone	destroy 2 ncdestroy 2
+Cover/5_off	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/5_off_sub	mine 0 sub 1 below 1 answer 77 text 'ctl' top other deep 0
+Cover/5_off_gone	destroy 2 ncdestroy 2
+Cover/5_sub_removed	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_sub	mine 1 sub 1 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_sub_gone	destroy 2 ncdestroy 2
+Cover/5_class_removed	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/5_class	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/5_class_gone	destroy 2 ncdestroy 2
+Cover/5_close	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/5_close_gone	destroy 2 ncdestroy 2
+Leak/5	grows 0
+Lay/Edit_Ap0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Ap1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Ap2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Ap3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Ap4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Aa0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Aa1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Aa2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Aa3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Aa4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wp0	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wp1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wp2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wp3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wp4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wa0	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Edit_Wa1	uni 1 1 A 'abcd' 4 over 0 W 'ijkl' 4
+Lay/Edit_Wa2	uni 1 1 A 'abcd' 4 over 0 W 'ijkl' 4
+Lay/Edit_Wa3	uni 1 1 A 'abcd' 4 over 0 W 'ijkl' 4
+Lay/Edit_Wa4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Ap0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Ap1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Ap2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Ap3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Ap4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Aa0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Aa1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Aa2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Aa3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Aa4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wp0	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wp1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wp2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wp3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wp4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wa0	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wa1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wa2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wa3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Button_Wa4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Ap0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Ap1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Ap2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Ap3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Ap4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Aa0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Aa1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Aa2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Aa3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Aa4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wp0	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wp1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wp2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wp3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wp4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wa0	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wa1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wa2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wa3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/Static_Wa4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Ap0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Ap1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Ap2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Ap3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Ap4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Aa0	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Aa1	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Aa2	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Aa3	uni 0 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Aa4	uni 0 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wp0	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wp1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wp2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wp3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wp4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wa0	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wa1	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wa2	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wa3	uni 1 1 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Lay/ListBox_Wa4	uni 1 0 A 'abcdefgh' 8 over 0 W 'ijklmnop' 8
+Big/5_A0_10	9 19 same 10 over 0 heap 1
+Big/5_A0_300	299 599 same 10 over 0 heap 1
+Big/5_A0_700	699 1399 same 10 over 0 heap 1
+Big/5_A0_1501	1500 1500 same 11 over 0 heap 1
+Big/5_A0_3000	1500 1500 same 11 over 0 heap 1
+Big/5_A1_10	12 19 same 00 over 0 heap 1
+Big/5_A1_300	302 599 same 00 over 0 heap 1
+Big/5_A1_700	702 1399 same 00 over 0 heap 1
+Big/5_A1_1501	1500 1500 same 11 over 0 heap 1
+Big/5_A1_3000	1500 1500 same 11 over 0 heap 1
+Big/5_A2_10	12 19 same 00 over 0 heap 1
+Big/5_A2_300	302 599 same 00 over 0 heap 1
+Big/5_A2_700	702 1399 same 00 over 0 heap 1
+Big/5_A2_1501	1500 1500 same 11 over 0 heap 1
+Big/5_A2_3000	1500 1500 same 11 over 0 heap 1
+Big/5_A3_10	12 19 same 00 over 0 heap 1
+Big/5_A3_300	302 599 same 00 over 0 heap 1
+Big/5_A3_700	702 1399 same 00 over 0 heap 1
+Big/5_A3_1501	1500 1500 same 11 over 0 heap 1
+Big/5_A3_3000	1500 1500 same 11 over 0 heap 1
+Big/5_A4_10	9 19 same 10 over 0 heap 1
+Big/5_A4_300	299 599 same 10 over 0 heap 1
+Big/5_A4_700	699 1399 same 10 over 0 heap 1
+Big/5_A4_1501	1500 1500 same 11 over 0 heap 1
+Big/5_A4_3000	1500 1500 same 11 over 0 heap 1
+Big/5_W0_10	9 9 same 11 over 0 heap 1
+Big/5_W0_300	299 299 same 11 over 0 heap 1
+Big/5_W0_700	699 699 same 11 over 0 heap 1
+Big/5_W0_1501	1500 1500 same 11 over 0 heap 1
+Big/5_W0_3000	1500 1500 same 11 over 0 heap 1
+Big/5_W1_10	9 9 same 11 over 0 heap 1
+Big/5_W1_300	299 299 same 11 over 0 heap 1
+Big/5_W1_700	699 699 same 11 over 0 heap 1
+Big/5_W1_1501	1500 1500 same 11 over 0 heap 1
+Big/5_W1_3000	1500 1500 same 11 over 0 heap 1
+Big/5_W2_10	9 9 same 11 over 0 heap 1
+Big/5_W2_300	299 299 same 11 over 0 heap 1
+Big/5_W2_700	699 699 same 11 over 0 heap 1
+Big/5_W2_1501	1500 1500 same 11 over 0 heap 1
+Big/5_W2_3000	1500 1500 same 11 over 0 heap 1
+Big/5_W3_10	9 9 same 11 over 0 heap 1
+Big/5_W3_300	299 299 same 11 over 0 heap 1
+Big/5_W3_700	699 699 same 11 over 0 heap 1
+Big/5_W3_1501	1500 1500 same 11 over 0 heap 1
+Big/5_W3_3000	1500 1500 same 11 over 0 heap 1
+Big/5_W4_10	9 9 same 11 over 0 heap 1
+Big/5_W4_300	299 299 same 11 over 0 heap 1
+Big/5_W4_700	699 699 same 11 over 0 heap 1
+Big/5_W4_1501	1500 1500 same 11 over 0 heap 1
+Big/5_W4_3000	1500 1500 same 11 over 0 heap 1
+Mid/6_0_Edit	22 11 22 seen 1 top 1 text 'abc'
+Mid/6_0_Button	22 11 22 seen 1 top 1 text 'abc'
+Mid/6_0_Static	22 11 22 seen 1 top 1 text 'abc'
+Mid/6_1_Edit	22 11 22 seen 1 top 1 text 'abc'
+Mid/6_1_Button	22 11 22 seen 1 top 1 text 'abc'
+Mid/6_1_Static	22 11 22 seen 1 top 1 text 'abc'
+Die/6_0_click1	clicks 1 top 1 seen 1
+Die/6_0_click2	clicks 2 top 1 seen 1
+Die/6_0_close	'my notes' 8 deep 0
+Die/6_0_destroy	'my notes' 8 deep 0
+Die/6_0_gone	edit 1 button 1
+Die/6_1_click1	clicks 1 top 1 seen 1
+Die/6_1_click2	clicks 2 top 1 seen 1
+Die/6_1_close	'my notes' 8 deep 0
+Die/6_1_destroy	'my notes' 8 deep 0
+Die/6_1_gone	edit 1 button 1
+Die/6_2_click1	clicks 1 top 1 seen 1
+Die/6_2_click2	clicks 2 top 1 seen 1
+Die/6_2_close	'my notes' 8 deep 0
+Die/6_2_destroy	'my notes' 8 deep 0
+Die/6_2_gone	edit 1 button 1
+Die/6_3_click1	clicks 1 top 1 seen 1
+Die/6_3_click2	clicks 2 top 1 seen 1
+Die/6_3_close	'my notes' 8 deep 0
+Die/6_3_destroy	'my notes' 8 deep 0
+Die/6_3_gone	edit 1 button 1
+Die/6_4_click1	clicks 1 top 1 seen 1
+Die/6_4_click2	clicks 2 top 1 seen 1
+Die/6_4_without	'my notes' 8 deep 0
+Die/6_4_set	'second' 6 deep 0
+Die/6_4_close	'second' 6 deep 0
+Die/6_4_destroy	'second' 6 deep 0
+Die/6_4_gone	edit 1 button 1
+Die/6_5_click1	clicks 1 top 1 seen 1
+Die/6_5_click2	clicks 2 top 1 seen 1
+Die/6_5_without	'my notes' 8 deep 0
+Die/6_5_set	'second' 6 deep 0
+Die/6_5_close	'second' 6 deep 0
+Die/6_5_destroy	'second' 6 deep 0
+Die/6_5_gone	edit 1 button 1
+Cover/6_deleted	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_deleted_gone	destroy 2 ncdestroy 2
+Cover/6_again	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_again_gone	destroy 2 ncdestroy 2
+Cover/6_newtip	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_newtip_gone	destroy 2 ncdestroy 2
+Cover/6_off	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/6_off_sub	mine 0 sub 1 below 1 answer 77 text 'ctl' top other deep 0
+Cover/6_off_gone	destroy 2 ncdestroy 2
+Cover/6_sub_removed	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_sub	mine 1 sub 1 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_sub_gone	destroy 2 ncdestroy 2
+Cover/6_class_removed	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/6_class	mine 0 sub 0 below 1 answer 77 text 'ctl' top class deep 0
+Cover/6_class_gone	destroy 2 ncdestroy 2
+Cover/6_close	mine 1 sub 0 below 1 answer 77 text 'ctl' top mine deep 0
+Cover/6_close_gone	destroy 2 ncdestroy 2
+Leak/6	grows 0
+Big/6_A0_10	9 9 same 11 over 0 heap 1
+Big/6_A0_300	299 299 same 11 over 0 heap 1
+Big/6_A0_700	699 699 same 11 over 0 heap 1
+Big/6_A0_1501	1500 1500 same 11 over 0 heap 1
+Big/6_A0_3000	1500 1500 same 11 over 0 heap 1
+Big/6_A1_10	9 9 same 11 over 0 heap 1
+Big/6_A1_300	299 299 same 11 over 0 heap 1
+Big/6_A1_700	699 699 same 11 over 0 heap 1
+Big/6_A1_1501	1500 1500 same 11 over 0 heap 1
+Big/6_A1_3000	1500 1500 same 11 over 0 heap 1
+Big/6_A2_10	9 9 same 11 over 0 heap 1
+Big/6_A2_300	299 299 same 11 over 0 heap 1
+Big/6_A2_700	699 699 same 11 over 0 heap 1
+Big/6_A2_1501	1500 1500 same 11 over 0 heap 1
+Big/6_A2_3000	1500 1500 same 11 over 0 heap 1
+Big/6_A3_10	9 9 same 11 over 0 heap 1
+Big/6_A3_300	299 299 same 11 over 0 heap 1
+Big/6_A3_700	699 699 same 11 over 0 heap 1
+Big/6_A3_1501	1500 1500 same 11 over 0 heap 1
+Big/6_A3_3000	1500 1500 same 11 over 0 heap 1
+Big/6_A4_10	9 9 same 11 over 0 heap 1
+Big/6_A4_300	299 299 same 11 over 0 heap 1
+Big/6_A4_700	699 699 same 11 over 0 heap 1
+Big/6_A4_1501	1500 1500 same 11 over 0 heap 1
+Big/6_A4_3000	1500 1500 same 11 over 0 heap 1
+Big/6_W0_10	9 9 same 11 over 0 heap 1
+Big/6_W0_300	299 299 same 11 over 0 heap 1
+Big/6_W0_700	699 699 same 11 over 0 heap 1
+Big/6_W0_1501	1500 1500 same 11 over 0 heap 1
+Big/6_W0_3000	1500 1500 same 11 over 0 heap 1
+Big/6_W1_10	9 9 same 11 over 0 heap 1
+Big/6_W1_300	299 299 same 11 over 0 heap 1
+Big/6_W1_700	699 699 same 11 over 0 heap 1
+Big/6_W1_1501	1500 1500 same 11 over 0 heap 1
+Big/6_W1_3000	1500 1500 same 11 over 0 heap 1
+Big/6_W2_10	9 9 same 11 over 0 heap 1
+Big/6_W2_300	299 299 same 11 over 0 heap 1
+Big/6_W2_700	699 699 same 11 over 0 heap 1
+Big/6_W2_1501	1500 1500 same 11 over 0 heap 1
+Big/6_W2_3000	1500 1500 same 11 over 0 heap 1
+Big/6_W3_10	9 9 same 11 over 0 heap 1
+Big/6_W3_300	299 299 same 11 over 0 heap 1
+Big/6_W3_700	699 699 same 11 over 0 heap 1
+Big/6_W3_1501	1500 1500 same 11 over 0 heap 1
+Big/6_W3_3000	1500 1500 same 11 over 0 heap 1
+Big/6_W4_10	9 9 same 11 over 0 heap 1
+Big/6_W4_300	299 299 same 11 over 0 heap 1
+Big/6_W4_700	699 699 same 11 over 0 heap 1
+Big/6_W4_1501	1500 1500 same 11 over 0 heap 1
+Big/6_W4_3000	1500 1500 same 11 over 0 heap 1
+Nest/6_0	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
+Nest/6_1	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
+Nest/6_2	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
+Nest/6_3	mine 1 next 1 below 1 answer 77 again 1 2 1 77 class 0
+Nest/6_4	mine 1 next 0 below 1 answer 77 again 0 0 1 77 class 1
+Nest/6_5	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
+Nest/5_2	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
+Nest/5_3	mine 1 next 1 below 1 answer 77 again 1 2 1 77 class 0
+Nest/5_4	mine 1 next 0 below 1 answer 77 again 0 0 1 77 class 1
+Nest/5_5	mine 1 next 0 below 1 answer 77 again 1 0 1 77 class 1
