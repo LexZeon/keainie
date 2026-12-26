@@ -27,7 +27,11 @@ cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
         echo windows > "$stage/in"; for _ in $(seq 100); do grep -q " $3\$" "$stage/out" 2> /dev/null && break; sleep 0.1; done
         echo "close $(awk -v want="$3" '$NF == want { print $2; exit }' "$stage/out")" >> "$stage/in"; sleep 1.5
     fi
-    if [ "$5" = both ]; then (KEAINIE_BASE_HOME=$home exec "$base" --stop > /dev/null) & first=$!; disown; sleep 1; (sleep 0.3; kill -9 $first 2> /dev/null) & fi
+    if [ "$5" = both ]; then
+        (KEAINIE_BASE_HOME=$home exec "$base" --stop > /dev/null) & first=$!; disown; sleep 1
+        # 它早就答完走了的，进程号可能给了别人：还是它才停
+        (sleep 0.3; [ "$(ps -o comm= -p $first)" != "$base" ] || kill -9 $first) &
+    fi
     began=$(date +%s%N)
     case $5 in
     stop) left=$(of "$home" --stop); code=$? ;;
