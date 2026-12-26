@@ -20,8 +20,12 @@ if [ -z "$built" ]; then
     target=${CARGO_TARGET_DIR:-$here/../target/base-pack}
     (cd "$here" && CARGO_TARGET_DIR=$target cargo build --release --target x86_64-apple-darwin)
     built=$target/x86_64-apple-darwin/release
-    # 替身库在编译脚本自己的文件夹里：底座先看程序旁边
-    stand=$(strings -a "$built/libbase_host.dylib" | grep -oE '/[^ ]*/out' | sort -u | head -1)
+    # 替身库在编译脚本自己的文件夹里，那个路径写在成品里；成品里别的路径（源码 …/out….rs）也长这样，要真有替身库的才算
+    stand=
+    while IFS= read -r folder; do
+        [ ! -f "$folder/ntdll.so" ] || stand=$folder
+    done < <(strings -a "$built/libbase_host.dylib" | grep -oE '/[^ ]*/out' | sort -u)
+    [ -n "$stand" ] || { echo "找不到编译脚本放替身库的文件夹"; exit 1; }
 else
     stand=$built
 fi
