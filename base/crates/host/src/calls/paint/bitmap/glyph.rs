@@ -229,7 +229,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             names: [named(1), named(4), named(2), named(4)],
         };
         let sized = turned.as_ref().map_or(*chosen.sized(), super::turned::Turned::sized);
-        let mut bytes = text::outline_text_metrics(&sized, main.face.units, &source);
+        // 几张表照字体文件自己的单位写，顶替别的字体的 `face` 换过单位
+        let units = head
+            .as_deref()
+            .and_then(|h| h.get(18..20))
+            .map_or(main.face.units, |u| i32::from(u[0]) << 8 | i32::from(u[1]));
+        let mut bytes = text::outline_text_metrics(&sized, units, &source);
         if dc.map.is_some() && turned.is_none() {
             Self::logical_metrics(&dc, &mut bytes[4..]);
             // 文档「OUTLINETEXTMETRICW」：行距到最小字号前面、上下标、删除线、下划线；(从哪, 是不是横的)

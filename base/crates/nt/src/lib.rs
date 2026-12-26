@@ -102,6 +102,7 @@ pub mod side_by_side;
 pub mod smbios;
 pub mod socket;
 pub mod space;
+pub mod standin;
 pub mod start;
 pub mod stretch;
 pub mod system_keys;
