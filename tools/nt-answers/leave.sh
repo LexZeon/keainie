@@ -38,6 +38,9 @@ trap 'of "$one" --stop 0; of "$two" --stop 0; of "$work/new" --stop 0; [ ${#halt
 check "没人用过的环境，一个也没有" "0:" "$(of "$work/none" --list; printf '%s:' $?)"
 check "只是问问，不建文件夹" "" "$(ls "$work/none" 2>/dev/null)"
 open "$one" save 'C:\leave\saved.txt'; open "$one" quiet; quiet=$pid
+# 套接字放在 p-<第几版> 里，版数会变。找不到的（工作文件夹太深，放到了系统的临时文件夹里）下面两样考不了，不当成考过
+places=("$one"/p-*) sockets=${places[0]}
+[ -S "$sockets/$quiet" ] || { echo "环境里没有套接字，工作文件夹换一个浅一点的：$one" >&2; exit 2; }
 open "$two" save 'C:\leave\saved.txt'
 exe='C:\leave\leave.exe'
 check "列得出来，各列各的" " 3 $exe| 2 $exe" "$(here_now "$one")|$(here_now "$two")"
@@ -45,7 +48,8 @@ check "列的是 Mac 的进程号" 1 "$(of "$one" --list | cut -f1 | grep -cx "$
 
 # 被强行结束的留下的套接字文件，进程号后来给了别的程序：不算，更不能去停它
 sleep 60 & stranger=$!
-nc -lU "$one/p-7/$stranger" & sleep 0.3; kill $! ; wait $! 2>/dev/null
+nc -lU "$sockets/$stranger" & sleep 0.3; kill $! ; wait $! 2>/dev/null
+check "留下了一个没人听的套接字文件" 有 "$([ -S "$sockets/$stranger" ] && echo 有)"
 check "进程号给了别人的不算" " 3 $exe" "$(here_now "$one")"
 
 of "$one" --wait 0.3; check "还有的时候等不到" 1 $?
@@ -74,7 +78,8 @@ check "管理员的一个也不剩" "" "$(here_now "$one")"
 # 停住了的，连它的排满了队（一直有人来问，它一个也接不了）：Mac 答连不上，和没有人一样，可是它还在。十个一起停住，问的时候也不一个个等
 for _ in $(seq 10); do rm -f "$one/quiet.out"; open "$one" quiet; halted+=("$pid"); done
 kill -STOP "${halted[@]}"
-(cd "$one/p-7" && perl -MIO::Socket::UNIX -e 'for my $at (@ARGV) { my @all; while (my $one = IO::Socket::UNIX->new(Peer => $at)) { push @all, $one; last if @all > 999 } }' "${halted[@]:0:5}")
+full=$(cd "$sockets" && perl -MIO::Socket::UNIX -e 'my $full = 0; for my $at (@ARGV) { my @all; while (my $one = IO::Socket::UNIX->new(Peer => $at)) { push @all, $one; last if @all > 999 } $full++ if @all && @all < 1000 } print $full' "${halted[@]:0:5}")
+check "五个的队都排满了" 5 "$full"
 began=$(date +%s)
 check "停住的也列得出来，连不上的也在" "$(printf '%s\n' "${halted[@]}" | sort -n)" "$(of "$one" --list | cut -f1 | sort -n)"
 of "$one" --wait 0.3; check "停住的等不到" 1 $?
