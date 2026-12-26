@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Chrome for Testing 159.0.8154.112：开网页、填表单、下载。官方不公布摘要，钉的是 12-26 下到的那份算出来的
 app_drive() {
     get chrome.zip https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-win64.zip 256:15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31

@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Node.js 26.15.1：跑脚本，npm 列版本
 app_drive() {
     get node.zip https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip 256:d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e

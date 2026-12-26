@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # LibreCAD 2.2.1.7：画圆、开菜单、存盘。安装器有许可页，不装：直接解包
 app_drive() {
     get librecad.exe https://github.com/LibreCAD/LibreCAD/releases/download/v2.2.1.7/LibreCAD-v2.2.1.7-win64-msvc.exe 256:9a88aa0e125453becc95ba55f538c3ce011ec0d25ef42252cd94c6b5680add3c

@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Krita 5.3.5：新建图、画一笔、存成 PNG
 app_drive() {
     get krita.zip https://download.kde.org/stable/krita/5.3.5/krita-x64-5.3.5.zip 256:9a14d5c6330516d803f8a67c7edde50a49261064ec1e0f8318c75f35dfcf3e50
@@ -19,6 +20,15 @@ app_drive() {
     chord 11 53
     sleep 3
     shot 2
+    # 类型换成 PNG，再点回文件名框
+    do_ "click 900 655"
+    sleep 2
+    do_ "click 880 884"
+    sleep 1
+    do_ "click 700 655"
+    sleep 1
+    shot 2b
+    chord 11 41
     type_ 'C:\w\out.png'
     key 0D
     sleep 3

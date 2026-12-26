@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Go 1.27.5：go run 一个程序
 app_drive() {
     get go.zip https://go.dev/dl/go1.27.5.windows-amd64.zip 256:d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847

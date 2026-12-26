@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Godot 4.8：建项目、进编辑器、跑起来
 app_drive() {
     get godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip 256:a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001
@@ -9,7 +10,8 @@ app_drive() {
     step 建项目
     do_ "click 661 569" "wait 3000"
     sleep 3
-    do_ "click 848 762" "wait 9000"
+    do_ "click 848 762"
+    sleep 9
     step 进编辑器
     waitwin 90 'New Game Project - Godot' 600
     sleep 15

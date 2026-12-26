@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # LibreOffice 26.8.4：写一页、存成 docx 和 PDF。用 msiexec /a 只解开、不装（安装界面的许可页碰都不碰）
 SEC=1200
 app_drive() {

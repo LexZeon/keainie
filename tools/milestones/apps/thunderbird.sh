@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Thunderbird 153.9.0esr：账户向导走到要登录那步。targets.md 记的是「只到登录，不算过」：走到了也记不过
 app_drive() {
     get thunderbird.exe https://archive.mozilla.org/pub/thunderbird/releases/153.9.0esr/win64/en-US/Thunderbird%20Setup%20153.9.0esr.exe 256:ac273a2a27882c42ab1692620fd975c4544c3d5184a0ff838961bd4b7f72b70f

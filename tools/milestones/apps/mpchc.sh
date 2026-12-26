@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # MPC-HC 2.8.7：放一段片子（纯橙色的 AVI，截图里数橙色像素）
 app_drive() {
     get mpchc.zip https://github.com/clsid2/mpc-hc/releases/download/2.8.7/MPC-HC.2.8.7.x64.zip 256:4b4cc555caefa144e051f0f2a76bad4e54175c522354fcba62834536fc33dbcb

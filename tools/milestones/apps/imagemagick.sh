@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # ImageMagick 7.1.2-39：生成、转换、缩放、旋转一张图
 app_drive() {
     get im.7z https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-39/ImageMagick-7.1.2-39-portable-Q16-HDRI-x64.7z 256:5b7190371cac57d7670bab39b2b7b346149e918e86462519fcc0f1e1f917a895

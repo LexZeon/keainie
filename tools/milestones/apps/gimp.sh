@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # GIMP 3.2.8：新建图、画一笔、存成 PNG。安装器的页面上没有许可条文或同意项（12-26 看过），静默装给当前用户
 SEC=900
 app_drive() {
@@ -7,9 +8,9 @@ app_drive() {
     step 静默安装
     "$KEAINIE" run m12 'C:\w\setup.exe' -- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER >>"$work/out" 2>&1 </dev/null &
     local g='' i=0
-    while ! { g=$(find "$C/users" -name gimp-3.exe 2>/dev/null | head -n 1) && [ -n "$g" ] && [ -f "${g%/bin/*}/unins000.exe" ] && [ -f "${g%/bin/*}/unins000.dat" ]; }; do
+    while ! { g=$(find "$C/users" "$C/Program Files" -name gimp-3.exe 2>/dev/null | head -n 1) && [ -n "$g" ] && [ -n "$(find "${g%/bin/*}" -name unins000.dat)" ]; }; do
         i=$((i + 5))
-        [ "$i" -lt 420 ] || die "装不完"
+        [ "$i" -lt 420 ] || die "装不完（gimp-3.exe：${g:-没有}）"
         sleep 5
     done
     sleep 30

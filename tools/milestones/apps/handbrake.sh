@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # HandBrake 1.12.0：把一段片子转成 MP4。.NET 10 桌面运行时用微软官方的压缩包放进环境
 app_drive() {
     command -v ffprobe >/dev/null || die "这台机器没有 ffprobe"

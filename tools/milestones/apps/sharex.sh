@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # ShareX 22.5.0 便携版：截一张图、存盘
 app_drive() {
     get sharex.zip https://github.com/ShareX/ShareX/releases/download/v22.5.0/ShareX-22.5.0-portable-x64.zip 256:52c398b3fc544c5ee37530f6272f52913aec0ea1dc7666ee50de2ab78bf0df4e

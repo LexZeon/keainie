@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # OBS Studio 33.0.3：录五秒屏、放得出来（用 ffprobe 打开核对）。停录和确认框那几下要等主窗口出得来以后再核一遍
 app_drive() {
     command -v ffprobe >/dev/null || die "这台机器没有 ffprobe"

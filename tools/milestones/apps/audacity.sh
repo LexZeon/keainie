@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Audacity 4.0.2：生成一段音、导出 WAV。菜单那两下的坐标要等菜单弹对地方以后再核一遍
 app_drive() {
     command -v ffprobe >/dev/null || die "这台机器没有 ffprobe"

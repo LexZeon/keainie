@@ -22,6 +22,7 @@ stop_env() {
 finish() { # 过|不过 说明
     [ "$1" = 过 ] || { [ -z "$P" ] || shot fail >/dev/null 2>&1; }
     stop_env
+    [ "$1" = 过 ] || [ -z "$C" ] || { echo "-- 工作夹和新出的文件"; ls -l "$W"; find "$C/users" -type f \( -name 'out*' -o -name '*.svg' \) 2>/dev/null | head -n 5; }
     cat "$KEAINIE_HOME"/logs/*.log >"$OUT/program.log" 2>/dev/null
     grep -a '底座还没做\|出错\|断点\|[Uu]nimplemented' "$OUT/program.log" 2>/dev/null | cut -c1-200 | sort | uniq -c | sort -rn | head -20
     cd /
@@ -116,9 +117,10 @@ st() {
     while ! tail -n +"$((from + 1))" "$STAGE/out" | grep -qx '\.'; do
         sleep 0.2
         i=$((i + 1))
-        [ "$i" -lt 100 ] || return 1
+        [ "$i" -lt 300 ] || return 1
     done
     tail -n +"$((from + 1))" "$STAGE/out" | grep -v '^[>.]'
+    return 0
 }
 do_() { local c; for c in "$@"; do st "$c" >/dev/null || die "台子没回话（$c）"; sleep 0.3; done; }
 shot() {
@@ -224,6 +226,7 @@ body = b'AVI ' + lst(b'hdrl', ch(b'avih', avih) + lst(b'strl', ch(b'strh', strh)
 open(sys.argv[1], 'wb').write(ch(b'RIFF', body))
 PY
 }
+# shellcheck disable=SC2034
 orange='r>200 and 80<g<170 and b<70'
 
 trap 'die 被打断' INT TERM

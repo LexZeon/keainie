@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # WinSCP 6.7.2（32 位便携版）：建文件夹、本机拷一份
 app_drive() {
     get winscp32.zip https://winscp.net/download/WinSCP-6.7.2-Portable.zip/download 256:003abeb70e01674b3b817e0df748f5d431950cdc05c69f93908fa6ad5a716fd9
@@ -21,10 +22,11 @@ app_drive() {
     sleep 3
     shot 1
     step 拷一份
-    do_ "key 24" "key 28" "key 28" "key 28" "wait 500"
-    do_ "key 10 down" "key 74" "key 10 up" "wait 1500"
+    # 右边进 sweepdir，左边点中 aaa.txt，F5 拷过去（本机到本机）
+    do_ "double 610 262" "wait 1500"
+    sleep 2
+    do_ "click 72 278" "key 74" "wait 1500"
     shot 2
-    type_ 'bbb.txt'
     key 0D
     sleep 3
     shot 3
@@ -32,8 +34,7 @@ app_drive() {
 app_check() {
     step 核对
     [ -d "$DOCS/sweepdir" ] || die "文件夹没建出来"
-    local f
-    f=$(find "$DOCS" -maxdepth 2 -name 'bbb*' | head -n 1)
-    [ -n "$f" ] && cmp -s "$f" "$DOCS/aaa.txt" || die "没拷出那一份"
+    cmp -s "$DOCS/sweepdir/aaa.txt" "$DOCS/aaa.txt" || die "没拷出那一份"
+    cp "$DOCS/sweepdir/aaa.txt" "$OUT/copied.txt"
     pass "建了文件夹、拷出一份内容一样的文件"
 }

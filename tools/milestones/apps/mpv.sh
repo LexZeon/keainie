@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # mpv 0.42.0：放一段片子。不出声（--ao=null）
 app_drive() {
     get mpv.zip https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-pc-windows-msvc.zip 256:8dd69cbab079086765fa5d873c09513b2834b85d146c1301718a757e8c0595ef

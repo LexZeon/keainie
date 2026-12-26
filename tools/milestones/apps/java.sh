@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034,SC2154
 # Java 21（Temurin）加 jadx 1.5.7：编译运行；反编一个类、切页、开菜单，再把反编结果存盘
 app_drive() {
     get jdk.zip https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip 256:bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2
@@ -22,13 +23,15 @@ app_check() {
     [ "$(cat "$W/h.txt")" = "hi 42" ] || die "java 写的不对"
     step "jadx 全部存盘"
     do_ "click 512 883" "wait 1500" "click 345 178" "wait 1500"
-    chord 11 53
+    do_ "click 386 508" "wait 3000"
     sleep 4
-    shot 2
-    do_ "key 0D" "wait 3000"
+    shot 3
+    key 0D
+    sleep 5
+    shot 4
     local i=0 f=''
     while [ -z "$f" ]; do
-        f=$(find "$C" -name H.java -path '*sources*' | head -n 1)
+        f=$(find "$C" -name H.java -newer "$W/H.java" | head -n 1)
         i=$((i + 1))
         [ "$i" -lt 30 ] || die "jadx 没存出 H.java"
         sleep 1
