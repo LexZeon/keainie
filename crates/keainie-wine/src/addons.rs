@@ -24,7 +24,7 @@ pub struct Addon {
 }
 
 macro_rules! addon {
-    ($sub:literal, $name:literal, $file:literal, $version:literal, $size:literal, $sha256:literal, $note:literal) => {
+    ($sub:literal, $name:literal, $file:literal, $version:literal, $size:literal, $sha256:literal) => {
         Addon {
             sub: $sub,
             name: $name,
@@ -34,7 +34,7 @@ macro_rules! addon {
                 url: concat!("https://github.com/LexZeon/keainie/releases/download/wine-addons-1/", $file),
                 sha256: $sha256,
                 size_bytes: $size,
-                note: $note,
+                note: "",
                 deps_from: None,
             },
         }
@@ -49,8 +49,7 @@ pub const ADDONS: &[Addon] = &[
         "wine-mono-10.4.1-x86.tar.xz",
         "10.4.1",
         39_590_692,
-        "a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb",
-        "Wine Mono：.NET Framework 程序要它"
+        "a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb"
     ),
     addon!(
         "gecko",
@@ -58,8 +57,7 @@ pub const ADDONS: &[Addon] = &[
         "wine-gecko-2.47.4-x86_64.tar.xz",
         "2.47.4",
         41_935_496,
-        "fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814",
-        "Wine Gecko（64 位）：用网页控件的程序要它"
+        "fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814"
     ),
     addon!(
         "gecko",
@@ -67,8 +65,7 @@ pub const ADDONS: &[Addon] = &[
         "wine-gecko-2.47.4-x86.tar.xz",
         "2.47.4",
         43_025_064,
-        "2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6",
-        "Wine Gecko（32 位）：用网页控件的程序要它"
+        "2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6"
     ),
 ];
 
