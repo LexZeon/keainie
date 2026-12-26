@@ -457,3 +457,144 @@ pub(super) fn deepest(below: &Below) -> Option<PathBuf> {
     }
     at.path().ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{find, find_itself, find_to_open, locate_itself, make, open_existing, rename, Inside};
+    use super::*;
+    use base_nt::file::{Open, Want};
+    use std::os::unix::fs::symlink;
+
+    const READ: u32 = 0x12_0089;
+    const WRITE: u32 = 0x12_0116;
+    const DELETE: u32 = 0x11_0080;
+
+    fn how(access: u32) -> Open {
+        Open { access, keeps_position: true, want: Want::Either, share: 7, mode: 0x20 }
+    }
+
+    fn dos(path: &str) -> FilePath {
+        let parts = path[3..].split('\\').filter(|part| !part.is_empty());
+        FilePath {
+            drive: path.as_bytes()[0],
+            parts: parts.map(|part| part.encode_utf16().collect()).collect(),
+            must_be_folder: false,
+        }
+    }
+
+    fn below(root: &Arc<File<MacFile>>, path: &str) -> Below {
+        let parts = path.split('\\').filter(|part| !part.is_empty()).map(|part| part.encode_utf16().collect());
+        Below { root: Arc::clone(root), parts: parts.collect(), must_be_folder: false }
+    }
+
+    fn open<'a>(drives: &Drives, asked: impl Into<Asked<'a>>, access: u32) -> Result<Arc<File<MacFile>>, Status> {
+        let found = find_to_open(drives, asked, how(access), false)?;
+        open_existing(&found, how(access), false, false)?.map(Arc::new).ok_or(Status::OBJECT_NAME_NOT_FOUND)
+    }
+
+    fn root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("keainie-within-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("c/windows")).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    /// 拿着文件夹的句柄以后把它和别的对换：照句柄开、建、改名、删，动的还是原来那个
+    #[test]
+    fn a_handle_means_the_folder_and_not_its_name() {
+        let root = root("swap");
+        for (name, text) in [("x", "X"), ("y", "Y")] {
+            std::fs::create_dir_all(root.join("c").join(name).join("s")).unwrap();
+            std::fs::write(root.join("c").join(name).join("k"), text).unwrap();
+            std::fs::write(root.join("c").join(name).join("s/k"), text).unwrap();
+        }
+        let drives = Drives::default();
+        drives.set(b'C', root.join("c"));
+        let folder = open(&drives, &dos(r"C:\x"), READ).unwrap();
+        // 找到了、还没动手的时候换
+        let found = find(&drives, &below(&folder, r"s\k")).unwrap();
+        let place = locate_itself(&drives, &below(&folder, "new")).unwrap();
+        let swap = || {
+            for (from, to) in [("x", "t"), ("y", "x"), ("t", "y")] {
+                std::fs::rename(root.join("c").join(from), root.join("c").join(to)).unwrap();
+            }
+        };
+        swap();
+        let read = |path: &str| std::fs::read_to_string(root.join("c").join(path)).ok();
+        let file = open_existing(&found, how(DELETE), false, false).unwrap().unwrap();
+        assert_eq!(file.storage().mac_path().unwrap(), root.join("c/y/s/k"), "账上记的是现在的");
+        rename(&drives, &file, place, &"new".encode_utf16().collect::<Vec<_>>(), Default::default()).unwrap();
+        assert_eq!((read("y/new"), read("y/s/k"), read("x/s/k")), (Some("X".into()), None, Some("Y".into())));
+        swap();
+        let Place::Missing { folder: at, name, within, .. } = locate_itself(&drives, &below(&folder, "made")).unwrap()
+        else {
+            panic!("还没有");
+        };
+        swap();
+        let at = Inside { folder: &at, direct: true, within: within.as_ref() };
+        let made = make(at, &name, false, how(WRITE | DELETE), true, 0).unwrap();
+        assert!(root.join("c/y/made").exists() && !root.join("c/x/made").exists());
+        swap();
+        drop(made);
+        assert!(!root.join("c/x/made").exists(), "关掉时删的也在它里面");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 护着的跟着句柄走：从只读的地方开来的，照它再开、照它自己再开，一样不给写、不给删
+    #[test]
+    fn what_is_kept_stays_kept_through_a_handle() {
+        let root = root("kept");
+        for (file, text) in [("system/a.dll", "dll"), ("mac/font.ttf", "font"), ("c/windows/Fonts/mine.ttf", "mine")] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        symlink(root.join("mac/font.ttf"), root.join("c/windows/Fonts/font.ttf")).unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', root.join("c"));
+        drives.mount_read_only(b'C', r"windows\system32", root.join("system"));
+        drives.guard_links(b'C', r"windows\Fonts", root.join("c/windows/Fonts"));
+        for (folder, name) in [(r"C:\windows\system32", "a.dll"), (r"C:\windows\Fonts", "font.ttf")] {
+            let whole = open(&drives, &dos(&format!(r"{folder}\{name}")), READ).unwrap();
+            let folder = open(&drives, &dos(folder), READ).unwrap();
+            let near = open(&drives, &below(&folder, name), READ).unwrap();
+            for access in [WRITE, DELETE] {
+                for below in [below(&folder, name), below(&whole, ""), below(&near, "")] {
+                    assert_eq!(open(&drives, &below, access).err(), Some(Status::ACCESS_DENIED), "{name} {access:#x}");
+                }
+            }
+        }
+        // 从盘的根、从上一层的句柄往下走到挂着的地方，也是只读的那一份；程序自己放的字体照样能动
+        for (at, name) in [(r"C:\", r"windows\system32\a.dll"), (r"C:\windows", r"System32\a.dll")] {
+            let folder = open(&drives, &dos(at), READ).unwrap();
+            assert!(find(&drives, &below(&folder, name)).unwrap().read_only, "{at} {name}");
+        }
+        let fonts = open(&drives, &dos(r"C:\windows\Fonts"), READ).unwrap();
+        assert!(open(&drives, &below(&fonts, "mine.ttf"), WRITE).is_ok());
+        assert_eq!(std::fs::read_to_string(root.join("mac/font.ttf")).unwrap(), "font");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 句柄开的是链接自己（真 Windows Server 2025，`linkroot.c`）；一段链接都不许经过的
+    #[test]
+    fn links_themselves_and_paths_without_links() {
+        let root = root("links");
+        std::fs::create_dir_all(root.join("c/d")).unwrap();
+        std::fs::write(root.join("c/d/in"), "in").unwrap();
+        symlink("d", root.join("c/to")).unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', root.join("c"));
+        let link = open_existing(&find_itself(&drives, &dos(r"C:\to")).unwrap(), how(READ), false, false).unwrap();
+        let link = Arc::new(link.unwrap());
+        assert_eq!(find(&drives, &below(&link, "in")).err(), Some(Status::OBJECT_PATH_NOT_FOUND));
+        assert_eq!(find(&drives, &below(&link, "")).err(), Some(Status::IO_REPARSE_DATA_INVALID));
+        assert!(find_itself(&drives, &below(&link, "")).unwrap().symlink);
+        let folder = open(&drives, &dos(r"C:\"), READ).unwrap();
+        let (whole, near) = (dos(r"C:\to\in"), below(&folder, r"to\in"));
+        for from in [From::Drive(&whole), From::Open(&near)] {
+            assert!(find(&drives, Asked { from, dont_reparse: false }).is_ok());
+            let asked = Asked { from, dont_reparse: true };
+            assert_eq!(find(&drives, asked).err(), Some(Status::REPARSE_POINT_ENCOUNTERED));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

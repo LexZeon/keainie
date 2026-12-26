@@ -246,6 +246,14 @@ crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
 crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
 relopen.c	relopen/windows-2025.tsv	100	-
 relopen.c	relopen32/windows-2025.tsv	100	-m32
+linkroot.c	linkroot/windows-2025.tsv	139	-lntdll
+linkroot.c	linkroot32/windows-2025.tsv	139	-m32 -lntdll
+devnames.c	devnames/windows-2025.tsv	282	-lntdll
+devnames.c	devnames32/windows-2025.tsv	282	-m32 -lntdll
+swap.c	swap/windows-2025.tsv	22	-lntdll
+swap.c	swap32/windows-2025.tsv	22	-m32 -lntdll
+tree.c	tree/windows-2025.tsv	8	-lntdll
+tree.c	tree32/windows-2025.tsv	8	-m32 -lntdll
 placement.c	placement/windows-2025.tsv	24	-luser32
 placement.c	placement32/windows-2025.tsv	24	-m32 -luser32
 conopen.c	conopen/windows-2025.tsv	97	-

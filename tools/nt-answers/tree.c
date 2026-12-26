@@ -3,7 +3,7 @@
  * 每一步拿程序自己记的那棵树对：句柄说的是树上哪个文件夹，它后来叫什么、在哪都不影响。对不上就说是哪一步、停下。
  *   tree.exe [文件夹，写成 Z:\…\ 那样] [种子，默认 1] [走多少个五百步，默认 8]
  * 树记对了没有，拿真 Windows 验：那里也要一步都对得上。每行一个答案：Tree/<第几个五百步>\t对了几步、树上剩几样。
- * 名字分三种：a、b、c 只给文件夹，f、g、h 只给文件，L、M、N、O、P 是链接（真 Windows 的链接自己记着指的是不是文件夹，混着用就问成别的事了）。
+ * 名字分四种：a、b、c 只给文件夹，f、g、h 只给文件，L、M 是指着文件夹的链接，N、O、P 是指着文件的（真 Windows 的链接自己记着指的是不是文件夹，混着用就问成别的事了）。
  * 链接有就用现成的（底座上由 tree.links 先摆好），没有的自己建；它们会给改名、挪走，不删。库：-lntdll */
 #include <windows.h>
 #include <winternl.h>
@@ -16,6 +16,7 @@ NT(NTSTATUS, NtSetInformationFile, HANDLE, IO_STATUS_BLOCK *, void *, ULONG, int
 NT(NTSTATUS, NtQueryInformationFile, HANDLE, IO_STATUS_BLOCK *, void *, ULONG, int);
 NT(NTSTATUS, NtQueryDirectoryFile, HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, void *, ULONG, int, BOOLEAN, UNICODE_STRING *, BOOLEAN);
 
+#define ALL 4000
 #define DONT 0x1000 /* OBJ_DONT_REPARSE */
 #define NO_NAME ((NTSTATUS)0xC0000034)
 #define EXISTS ((NTSTATUS)0xC0000035)
@@ -26,7 +27,7 @@ NT(NTSTATUS, NtQueryDirectoryFile, HANDLE, HANDLE, void *, void *, IO_STATUS_BLO
 
 /* 记的树。0 是 tree_work，1 是它里面的 t，别的都在 t 里（有的链接指着 t 外面） */
 enum { FOLDER, FILE_, LINK };
-static struct { int used, kind, parent, token; char name; const char *to; } node[400];
+static struct { int used, kind, parent, token; char name; const char *to; } node[ALL];
 static struct { HANDLE h; int node; } held[5];
 static WCHAR here[300];
 static int last_token;
@@ -37,7 +38,7 @@ static unsigned rnd(unsigned n) { seed = seed * 6364136223846793005ull + 1442695
 static int child(int folder, char name)
 {
     int i;
-    for (i = 1; i < 400; i++) if (node[i].used && node[i].parent == folder && node[i].name == name) return i;
+    for (i = 1; i < ALL; i++) if (node[i].used && node[i].parent == folder && node[i].name == name) return i;
     return -1;
 }
 
@@ -139,7 +140,7 @@ static NTSTATUS same_list(HANDLE h, int folder)
         if (at->name[0] != '.') { count++; if (at->length != 2 || child(folder, (char)at->name[0]) < 0) return 1; }
         if (!at->next) break;
     }
-    for (i = 1; i < 400; i++) if (node[i].used && node[i].parent == folder && i != folder) count--;
+    for (i = 1; i < ALL; i++) if (node[i].used && node[i].parent == folder && i != folder) count--;
     return count ? 2 : 0;
 }
 
@@ -165,6 +166,13 @@ static void say(const char *what, const struct asked *a, const struct asked *b)
     if (b) sprintf(said + strlen(said), "，到 %d 起 %s", b->from, b->path);
 }
 
+static void show(int which)
+{
+    char path[200] = "", more[200];
+    for (; which > 1; which = node[which].parent) { sprintf(more, "%c%s", node[which].name, path); strcpy(path, more); }
+    printf(" %s", *path ? path : ".");
+}
+
 static int depth_of(int which) { int n = 0; for (; which > 0; which = node[which].parent) n++; return n; }
 
 /* 一步。答对不对；这一步没法问的答 2 */
@@ -181,7 +189,8 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         a = ask(folders);
         say("开文件夹", &a, NULL);
         *want = where(&a, 1), there = found.node;
-        *got = create(&h, &a, GENERIC_READ | FILE_TRAVERSE | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, FILE_OPEN, FILE_DIRECTORY_FILE);
+        /* 经链接的不说只要文件夹：那头没有时，真 Windows 照链接自己记的种类答，Mac 的链接不记种类 */
+        *got = create(&h, &a, GENERIC_READ | FILE_TRAVERSE | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, FILE_OPEN, strpbrk(a.path + strlen(a.path) - 1, "LM") ? 0 : FILE_DIRECTORY_FILE);
         if (*got != *want) return 0;
         if (*got) return 1;
         if (held[slot].h) CloseHandle(held[slot].h);
@@ -227,7 +236,7 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         return 1;
     }
     if (op < 13) { /* 建文件夹 */
-        a = ask(folders);
+        a = ask("abc"); /* 经那头还没有的链接建文件夹，也看链接记的种类 */
         say("建文件夹", &a, NULL);
         *want = where(&a, 1), folder = found.folder, name = found.name;
         if (*want == NO_NAME && depth_of(folder) > 5) return 2;
@@ -247,7 +256,7 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         for (i = 0; !*want && i < 5; i++) if (held[i].h && held[i].node == there) return 2; /* 还开着的，关了才没：另一回事 */
         *got = pNtDeleteFile(of(&a));
         if (*got != *want) return 0;
-        for (i = 1; !*want && i < 400; i++) if (node[i].used && node[i].parent == there && node[there].kind == FOLDER) return 1;
+        for (i = 1; !*want && i < ALL; i++) if (node[i].used && node[i].parent == there && node[there].kind == FOLDER) return 1;
         if (!*want) node[there].used = 0;
         return 1;
     }
@@ -269,7 +278,7 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         a.dont = 0;
         kind = strchr("abc", a.path[strlen(a.path) - 1]) ? FOLDER : strchr("fgh", a.path[strlen(a.path) - 1]) ? FILE_ : LINK;
         if (hard && kind != FILE_) return 2;
-        b = ask(kind == FOLDER ? "abc" : kind == FILE_ ? "fgh" : "LMNOP");
+        b = ask(kind == FOLDER ? "abc" : kind == FILE_ ? "fgh" : strchr("LM", a.path[strlen(a.path) - 1]) ? "LM" : "NOP");
         b.dont = 0;
         say(hard ? (over ? "建硬链接、盖掉" : "建硬链接") : over ? "改名、盖掉" : "改名", &a, &b);
         *want = where(&a, 0), there = found.node;
@@ -280,11 +289,13 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         /* 盖掉链接的不问（底座上补不回来）；文件夹往自己里面挪的不问 */
         if (!*want && node[i].kind == LINK && i != there && over) { CloseHandle(h); return 2; }
         if ((!*want || *want == NO_NAME) && node[there].kind == FOLDER && is_in(folder, there)) { CloseHandle(h); return 2; }
+        /* 到同一个文件的另一个硬链接名上，是另一套规矩（rename.c 问过） */
+        if (!*want && i != there && kind == FILE_ && node[i].token == node[there].token) { CloseHandle(h); return 2; }
         if (*want == NO_NAME) *want = 0;
         else if (!*want && i != there) *want = over ? node[i].kind == FOLDER ? DENIED : 0 : EXISTS;
         else if (!*want && hard) *want = over ? 0 : EXISTS;
-        /* 里面有开着的，文件夹改不了名 */
-        if (!*want && !hard && node[there].kind == FOLDER && i != there)
+        /* 里面有开着的，文件夹改不了名；那里已经有了的、改成原来的名字的，也先答这个 */
+        if ((!*want || *want == EXISTS) && !hard && node[there].kind == FOLDER)
             for (n = 0; n < 5; n++) if (held[n].h && held[n].node != there && is_in(held[n].node, there)) *want = DENIED;
         memset(&to, 0, sizeof to);
         to.flags = over;
@@ -292,7 +303,6 @@ static int step(NTSTATUS *got, NTSTATUS *want)
         if (b.from < 0) wsprintfW(to.name, L"\\??\\%s\\t\\%hs", here, b.path); else wsprintfW(to.name, L"%hs", b.path);
         to.length = lstrlenW(to.name) * 2;
         *got = pNtSetInformationFile(h, &io, &to, sizeof to, hard ? 11 : 10);
-        if (*got == *want && !*got && !hard && node[there].kind == FOLDER) node[there].name = node[there].name;
         CloseHandle(h);
         if (*got != *want) return 0;
         if (*got || i == there) return 1;
@@ -309,13 +319,15 @@ int main(int argc, char **argv)
     HMODULE ntdll = GetModuleHandleA("ntdll");
     int first = 1, blocks = 8, i, block, done, all, r;
     WCHAR name[4] = L"t\\?";
+    char folder[20] = "tree_work";
 #define GET(name) p##name = (name##_t)(void *)GetProcAddress(ntdll, #name)
     GET(NtDeleteFile); GET(NtQueryAttributesFile); GET(NtSetInformationFile); GET(NtQueryInformationFile); GET(NtQueryDirectoryFile);
     if (argc > 1 && argv[1][1] == ':') { SetCurrentDirectoryA(argv[1]); argc--; argv++; }
     if (argc > 1) first = atoi(argv[1]);
     if (argc > 2) blocks = atoi(argv[2]);
-    CreateDirectoryA("tree_work", NULL);
-    SetCurrentDirectoryA("tree_work");
+    if (first > 1) sprintf(folder, "tree_work%d", first); /* 真机上几个种子一起跑，各用各的 */
+    CreateDirectoryA(folder, NULL);
+    SetCurrentDirectoryA(folder);
     CreateDirectoryA("t", NULL);
     GetCurrentDirectoryW(300, here);
     node[0].used = node[1].used = 1, node[1].name = 't';
@@ -332,12 +344,16 @@ int main(int argc, char **argv)
             NTSTATUS got, want;
             r = step(&got, &want);
             if (!r) {
-                printf("Tree/%d\t第 %d 步不对：%s：答 %08lx，该是 %08lx\n", block, done, said, (ULONG)got, (ULONG)want);
+                printf("Tree/%d\t第 %d 步不对：%s：答 %08lx，该是 %08lx。那时的句柄", block, done, said, (ULONG)got, (ULONG)want);
+                for (i = 0; i < 5; i++) if (held[i].h) show(held[i].node);
+                printf("，树");
+                for (i = 2; i < ALL; i++) if (node[i].used) show(i);
+                printf("\n");
                 return 1;
             }
             if (r == 2) done--;
         }
-        for (all = i = 0; i < 400; i++) all += node[i].used;
+        for (all = i = 0; i < ALL; i++) all += node[i].used;
         printf("Tree/%d\t%d %d\n", block, done, all);
         fflush(stdout);
     }
