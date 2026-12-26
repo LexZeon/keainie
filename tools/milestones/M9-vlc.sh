@@ -263,7 +263,10 @@ if wait_place 0 '偏好设置' 8; then
     stage "wait 500" "shot $work/pref.bmp" >/dev/null
     where=$(place '偏好设置')
     read -r px py pw ph <<<"$where"
-    tabs=$("$work/screen" find "$work/pref.bmp" "$px" "$py" "$pw" 130 界面 音频 视频 字幕 输入 热键)
+    # 同一张图换个裁法，认字的就可能漏掉另一个小字：三种裁法各认一遍，有一遍认得出就算
+    tabs=$(for high in 124 130 160; do
+        "$work/screen" find "$work/pref.bmp" "$px" "$py" "$pw" "$high" 界面 音频 视频 字幕 输入 热键
+    done)
     wrong=
     for page in "${pages[@]}"; do
         page=${page%% *}
