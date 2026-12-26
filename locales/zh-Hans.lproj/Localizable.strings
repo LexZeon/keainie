@@ -1095,6 +1095,8 @@
 /* 无参数 */
 "cli.action.log.success" = "退出码 0";
 /* 无参数 */
+"cli.action.log.stopped" = "被停掉的：停了环境，或者在 Mac 上强制退出";
+/* 无参数 */
 "cli.action.log.wait_failed" = "等待程序退出失败";
 /* 运行日志的最后一行，两头的框由代码加。%1$@：怎么结束的（cli.action.log.exit_code 这些），%2$@：运行了多少秒，一位小数 */
 "cli.action.log.footer" = "程序结束：%1$@，运行 %2$@ 秒";

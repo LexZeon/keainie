@@ -381,6 +381,18 @@ check "它的也存了盘" "query(0,80000000) end(1,80000000) helper=1" "$(tr -d
 of "$two" --wait; check "没有的时候马上等到" 0 $?
 of "$one" --stop 一会儿 2>/dev/null; check "说不清几秒的不做" 126 $?
 
+# 从 Mac 上开的，人要它停，不当它失败：keainie run 看的就是它的 Mac 退出码。快捷方式、批处理经 start /wait 开，它把孩子的退出码带出来，也一样；
+# 它没有窗口，也可能先给收掉了（137），那边认得（crates/keainie/src/main.rs 的 was_stopped）
+for how in 'leave.exe' 'start /wait C:\leave\leave.exe'; do
+    rm -f "$one/drive_c/leave/mine.txt" "$one/drive_c/leave/mine.txt.ready"
+    # shellcheck disable=SC2086
+    (cd "$one/drive_c/leave" && KEAINIE_BASE_HOME=$one exec "$base" --ntdll-start "$ntdll" $how save 'C:\leave\mine.txt' < /dev/null >> "$work/err.txt" 2>&1) & mine=$!
+    for _ in $(seq 300); do [ -e "$one/drive_c/leave/mine.txt.ready" ] && break; sleep 0.1; done
+    of "$one" --stop; wait $mine; code=$?
+    [ "$how" = leave.exe ] || code=${code/137/0}
+    check "从 Mac 上开的有窗口的（${how%% *}），停了不当它失败" "0 query(0,80000000) end(1,80000000) helper=1" "$code $(tr -d '\r' < "$one/drive_c/leave/mine.txt")"
+done
+
 # 正在开门的：环境头一回开要从头登记，门最慢。看得见它就停，一次比一次晚；说停了的，不许接着开起来
 new="$work/new"
 for late in 0 0.02 0.1 0.5 0 0.02 0.1 0.5; do
