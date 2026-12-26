@@ -312,6 +312,9 @@ struct EndSession {
 /// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
 /// （`EndSession/stay_force`）是 0
 const END_SESSION_EXIT: u32 = 0;
+/// 从来没有过窗口的程序给停掉时的退出码（STATUS_CONTROL_C_EXIT）：真 Windows 2025 上关掉控制台、CTRL_BREAK、重启管理器停掉的都是它
+/// （tools/nt-answers/endcode.c）。没有控制台的也用它：重启管理器强制的给 0，可是开它的程序见 0 就当做成了，去删原件
+pub(crate) const STOPPED_EXIT: u32 = 0xC000_013A;
 /// 只关这个程序时，发过 WM_CLOSE 以后等程序自己退多久（ADR 0279）：重启管理器等 30 秒（`EndSession/stay`、`stay_force`）。
 /// 注销、关机不等：文档「WM_ENDSESSION」，程序处理完这条消息以后随时可以结束
 const END_SESSION_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -780,6 +783,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Range`]），不和别的进程的重。要在开第一个窗口以前
     pub fn set_window_ranges(&self, claim: base_nt::window::Claim) {
         self.windows.claim_from(claim);
+    }
+
+    /// 头一回开顶层窗口的时候叫 `tell` 一声。只能设一次
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub fn on_first_window(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        self.windows.on_first(tell);
     }
 
     /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
@@ -4761,7 +4770,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut parting = self.parting();
         if last && if parting.busy() { hard && parting.hard() } else { nothing_to_do() } {
             drop(parting);
-            self.this.exit(END_SESSION_EXIT);
+            self.this.exit(if nothing_to_do() { STOPPED_EXIT } else { END_SESSION_EXIT });
         }
         let (caller, round) = parting.join(hard, last);
         if let Some(round) = round {

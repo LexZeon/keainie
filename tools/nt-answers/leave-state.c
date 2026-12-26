@@ -14,11 +14,12 @@
  * - dlg：开一个对话框当主窗口，没有人答；box:秒（8）：弹框问用户，过这么久有人点「是」；
  * - nurse：开一个子进程（自己，睡 12 秒），看着它，没了就再开一个（Chromium 这样看着它的帮手）；
  * - kid：开一个子进程（自己，做 + 后面的词，文件是 <文件>.kid），等它都摆好；shell：同上，中间隔一层 cmd /c；
- *   kwait：睡到 kid、shell、feed 开的那个结束；kmwait：同上，一边等一边取消息；
+ *   batch：同上，隔的是一个批处理，子进程没了它的下一行写 <文件>.next；loop：同上，子进程没了就再开一个，每开一个在 <文件>.opened 里加一行；
+ *   kwait：睡到 kid、shell、batch、loop、feed 开的那个结束；kmwait：同上，一边等一边取消息；judge：它的退出码是 0 就建一个 <文件>.trusted（当它做成了）；
  * - wait：睡到第一条 pump 完了的线程；join：等别的线程都完；mjoin：同上，一边等一边取消息；
  *   ejoin：同 mjoin，等的不是线程，是它们做完时响的事件；eping：在同一个事件上等 200 毫秒，早先等过它的；
  * - save、psave、rsave、fsave:秒（8）：一行行写 <文件>（第二份起后面加 .2、.3），末行 DONE；psave 每写一行取一下消息，rsave 隔 3 秒取一下，
- *   fsave 每写一行把刚建的窗口收起来、放出来一回；cook 不停地算，每 0.3 秒写 64 KB（压缩、转码的）；
+ *   fsave 每写一行把刚建的窗口收起来、放出来一回；cook 不停地算，每 0.3 秒写 64 KB（压缩、转码的）；drip 每 2.5 秒写 64 KB，中间睡着（等网络的）；
  *   feed 每算 2.5 秒从管道喂 64 KB 给一个没有窗口的子进程，由它写（导出视频的），喂完了等它走；sink：做那个子进程；
  * 下面几个说的是以后这条线程上的窗口怎么答：
  * - no：问它结不结束，答不；说「不结束了」时忙 2 秒；ask:秒（8）：问它时弹框，过这么久有人点「是」，再答应；
@@ -116,7 +117,7 @@ static void relay(FILE *f, int seconds)
     SetEvent(turns[0]);
     WaitForMultipleObjects(8, all, TRUE, INFINITE);
 }
-/* how：save、psave、rsave、fsave、cook、sink（feed）的头一个字母；h、g、t 是交给别的线程的 hand（pool）、grind、relay */
+/* how：save、psave、rsave、fsave、cook、drip 的头一个字母，> 是 feed；h、g、t 是交给别的线程的 hand（pool）、grind、relay */
 static BOOL write_slowly(char how, int seconds)
 {
     BOOL lent = how == 'h' || how == 'g' || how == 't'; char name[MAX_PATH]; const char *begins = lent ? "lend" : "save", *ends = lent ? "lent" : "done"; int n, which = InterlockedIncrement(&files); FILE *f;
@@ -127,9 +128,11 @@ static BOOL write_slowly(char how, int seconds)
     if (how == 't') { relay(f, seconds); seconds = 0; }
     for (n = 0; n < seconds * 10; n++) {
         if (how == 'c') { compute(300); fprintf(f, "%65535d\n", n); fflush(f); n += 2; continue; }
+        if (how == 'd') { fprintf(f, "%65535d\n", n); fflush(f); Sleep(2500); n += 24; continue; }
         if (how == 'h') { fprintf(f, "%4095d\n", n); fflush(f); Sleep(200); n++; continue; }
         if (how == 'g') { compute(1800); fprintf(f, "%65535d\n", n); fflush(f); n += 17; continue; }
         fprintf(f, "line %d\n", n); fflush(f);
+        if (how == 'f' && !n && IsWindow(last) && !IsWindowVisible(last)) note("reveal %p", last);
         if (how == 'f') { ShowWindow(last, SW_HIDE); Sleep(50); ShowWindow(last, SW_SHOW); Sleep(50); } else Sleep(100);
         if (how == 'p' || (how == 'r' && n % 30 == 29)) drain();
     }
@@ -206,13 +209,20 @@ static INT_PTR CALLBACK ask(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_ENDSESSION || m == PING) proc(h, m, w, l);
     return m == WM_INITDIALOG;
 }
-/* 开一个子进程：自己，做 what 这些词，文件是 <文件>.<as> */
-static HANDLE start_kid(const char *shell, const char *as, char **what)
+/* 开一个子进程：自己，做 what 这些词，文件是 <文件>.<as>。how 是 shell、batch、loop 的，中间隔一层 cmd */
+static HANDLE start_kid(const char *how, const char *as, char **what)
 {
-    char self[MAX_PATH], line[4 * MAX_PATH]; int n; HANDLE p;
+    char self[MAX_PATH], line[4 * MAX_PATH], script[MAX_PATH + 4]; int n; HANDLE p; FILE *f;
     GetModuleFileNameA(NULL, self, sizeof self);
-    n = snprintf(line, sizeof line, "%s%s %s.%s", shell, self, file, as);
+    n = snprintf(line, sizeof line, "%s%s %s.%s", *how == 's' ? "cmd.exe /c " : "", self, file, as);
     for (; *what; what++) n += snprintf(line + n, sizeof line - n, " %s", *what);
+    if (*how == 'b' || *how == 'l') {
+        snprintf(script, sizeof script, "%s.bat", file);
+        if (!(f = fopen(script, "w"))) return NULL;
+        if (*how == 'b') fprintf(f, "@%s\n@echo second> %s.next\n", line, file);
+        else fprintf(f, ":again\n@echo one>> %s.opened\n@%s\n@goto again\n", file, line);
+        fclose(f); snprintf(line, sizeof line, "cmd.exe /c %s", script);
+    }
     if ((p = start(line, NULL, strcmp(as, "kid") ? NULL : notes))) note("%s %lu", as, GetProcessId(p));
     return p;
 }
@@ -244,9 +254,9 @@ static DWORD WINAPI act(void *first)
         if (IS("message")) { CreateWindowA("state", "", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL); continue; }
         if (IS("show")) { open_window(number ? "other" : "main", TRUE); continue; }
         if (IS("hidden")) { open_window("helper", FALSE); continue; }
-        if (IS("kid") || IS("shell")) {
+        if (IS("kid") || IS("shell") || IS("batch") || IS("loop")) {
             HANDLE up = kid_is_up();
-            if ((kid = start_kid(*word == 's' ? "cmd.exe /c " : "", "kid", kid_words))) WaitForSingleObject(up, 20000);
+            if ((kid = start_kid(word, "kid", kid_words))) WaitForSingleObject(up, 20000);
             continue;
         }
         if (IS("drop")) { DestroyWindow(last); PeekMessageA(&m, NULL, WM_QUIT, WM_QUIT, PM_REMOVE); continue; }
@@ -292,6 +302,12 @@ static DWORD WINAPI act(void *first)
         else if (IS("box")) ask_user(NULL, seconds);
         else if (IS("kwait")) WaitForSingleObject(kid, INFINITE);
         else if (IS("kmwait")) while (kid && MsgWaitForMultipleObjects(1, &kid, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) drain();
+        else if (IS("judge")) {
+            DWORD code = 1; FILE *f;
+            GetExitCodeProcess(kid, &code); note("code %lX", code);
+            snprintf(word, sizeof word, "%s.trusted", file);
+            if (!code && (f = fopen(word, "w"))) fclose(f);
+        }
         else if (IS("wait")) WaitForSingleObject(closed, INFINITE);
         else if (IS("join")) WaitForMultipleObjects(others, threads, TRUE, INFINITE);
         else if (IS("mjoin")) while (MsgWaitForMultipleObjects(others, threads, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + (DWORD)others) drain();
@@ -299,7 +315,7 @@ static DWORD WINAPI act(void *first)
         else if (IS("eping")) { MsgWaitForMultipleObjects(1, &over, FALSE, 200, QS_ALLINPUT); drain(); }
         else if (IS("feed")) { if (!write_slowly('>', seconds)) return 1; }
         else if (IS("sink")) sink();
-        else if (IS("save") || IS("psave") || IS("rsave") || IS("fsave") || IS("cook")) { if (!write_slowly(*word, seconds)) return 1; }
+        else if (IS("save") || IS("psave") || IS("rsave") || IS("fsave") || IS("cook") || IS("drip")) { if (!write_slowly(*word, seconds)) return 1; }
         else { note(number ? "over" : "quits"); if (number) { InterlockedIncrement(&finished); SetEvent(over); } return *word ? 2 : 0; }
     }
 }

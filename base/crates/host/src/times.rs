@@ -34,14 +34,32 @@ pub fn parent(mac: u32) -> Option<u32> {
     about(mac).map(|info| info.pbi_ppid)
 }
 
-/// 它开的（`proc_listchildpids`，libproc.h），不一定是底座的进程
+/// 它开的、还在的（`proc_listchildpids`，libproc.h），还没露面的也在里面
 pub fn children(mac: u32) -> Vec<u32> {
     let mut kids = vec![0i32; 1024];
     // 安全：给的是自己的一块内存和它多大
     let count =
         unsafe { libc::proc_listchildpids(mac as i32, kids.as_mut_ptr().cast(), size_of_val(&kids[..]) as i32) };
     kids.truncate(usize::try_from(count).unwrap_or(0));
-    kids.into_iter().filter_map(|kid| u32::try_from(kid).ok().filter(|&kid| kid != 0)).collect()
+    // 结束了、还没收尾的不算：问不到它的样子
+    kids.into_iter().filter_map(|kid| u32::try_from(kid).ok().filter(|&kid| kid != 0 && about(kid).is_some())).collect()
+}
+
+/// 它开的、它们又开的，从外到里。`apart` 认得的不算，它下面的也不算
+pub fn below(mac: u32, apart: impl Fn(u32) -> bool) -> Vec<u32> {
+    let mut all = vec![mac];
+    let mut at = 0;
+    while let Some(&parent) = all.get(at) {
+        all.extend(children(parent).into_iter().filter(|&kid| !apart(kid)));
+        at += 1;
+    }
+    all.split_off(1)
+}
+
+/// 叫它停住（SIGSTOP）以后，真停住了没有：还有线程在跑、在 Mac 内核里等着盘的不算，它正在开的子进程、正在写的这一笔还没完。
+/// 已经没了的也答停住了
+pub fn stopped(mac: u32) -> bool {
+    about(mac).is_none_or(|info| info.pbi_status == libc::SSTOP && !runs(mac))
 }
 
 fn about(mac: u32) -> Option<libc::proc_bsdinfo> {

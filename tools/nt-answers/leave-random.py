@@ -18,7 +18,7 @@ STARTS = .1  # 叫停的要这么久才开得起来，这以前关了的窗口�
 WAYS = {'app': 8, 'soft': 4, 'hard': 5, 'twice': 4, 'both': 2, 'logout': 5, 'soft-logout': 3, 'quit': 2, 'quit-soft': 1}
 
 # 做完就往下走的词；别的一直做下去，要等别人（窗口关了、别的线程完了）才往下
-SHORT = 'com message show hidden hide reveal drop bye swap tuck fold later stuck no mind heavy ask late endfeed hand pool grind relay kid shell long nap doze glance events eping box save psave rsave fsave cook feed'.split()
+SHORT = 'com message show hidden hide reveal drop bye swap tuck fold later stuck no mind heavy ask late endfeed hand pool grind relay kid shell batch long nap doze glance events eping box save psave rsave fsave cook feed'.split()
 SAVES = ('save', 'psave', 'rsave', 'fsave', 'cook', 'feed')
 # 睡着只等消息的，和取着消息、可看不出闲不闲的
 IDLE, TAKES = ('pump', 'stay', 'cwait'), ('pump', 'epump', 'stay', 'cwait', 'poll', 'mwait', 'mjoin', 'ejoin', 'kmwait', 'dlg')
@@ -69,7 +69,7 @@ def thread(rng, lead, more):
         words = rng.choice([[], ['show', 'drop'], ['hidden'], ['show', 'pump'], ['show', 'epump'], ['show', 'eping', 'pump']]) + [rng.choice(JOINS)] + tail(rng)
     else:
         some = SHORT + ['pump', 'epump', 'stay', 'poll', 'mwait', 'cwait', 'sleep', 'dlg'] + ['wait', *JOINS] * (more and lead) + ['wait'] * (not lead)
-        words = [w + f':{rng.choice([2, 5, 8, 14])}' if w in (*SAVES, *LENDS, 'box', 'late', 'endfeed', 'ask') else w for w in rng.choices([w for w in some if w not in ('long', 'kid', 'shell', 'stuck')], k=rng.randint(2, 8))]
+        words = [w + f':{rng.choice([2, 5, 8, 14])}' if w in (*SAVES, *LENDS, 'box', 'late', 'endfeed', 'ask') else w for w in rng.choices([w for w in some if w not in ('long', 'kid', 'shell', 'batch', 'stuck')], k=rng.randint(2, 8))]
     # 主线程走完，整个程序就没了，别的线程存到一半的也断：多半像真程序那样等它们
     if lead and more and rng.random() < .8 and words[-1] not in ('stay', 'poll', 'mwait', 'cwait', 'sleep', 'dlg'):
         words.append(pick(rng, join=3, ejoin=1))
@@ -78,7 +78,7 @@ def thread(rng, lead, more):
 
 def launcher(rng):
     """开一个子进程，等它走了再收拾"""
-    return rng.choices([['show', 'drop'], ['show', 'hide'], ['hidden'], []], [5, 2, 2, 1])[0] + [pick(rng, kid=2, shell=1), pick(rng, kwait=4, kmwait=3, stay=2)] + tail(rng)
+    return rng.choices([['show', 'drop'], ['show', 'hide'], ['hidden'], []], [5, 2, 2, 1])[0] + [pick(rng, kid=2, shell=1, batch=2), pick(rng, kwait=4, kmwait=3, stay=2)] + tail(rng)
 
 
 class Case:
@@ -168,7 +168,9 @@ class Told:
         if popped and popped <= max(began, (self.kid_died or 0) + STARTS):
             return True
         words = self.words[thread]
-        flips = [(line[0], n) for n, line in enumerate(self.lines) if line[1:3] == (thread, 'word') and ' '.join(words[int(line[3].split()[0]):]).startswith('fsave')]
+        # fsave 从头到尾一直在收、在放：做到什么时候，就收到什么时候
+        steps = [(int(line[3].split()[0]), line[0], n) for n, line in enumerate(self.lines) if line[1:3] == (thread, 'word')]
+        flips = [after[1:] for (word, *_), after in zip(steps, steps[1:] + [(0, self.lines[-1][0] + 60, len(self.lines))]) if word < len(words) and words[word].startswith('fsave')]
         shut = max(self.shuts(thread) + flips, default=(0, 0))
         # 说的时候看得见的都算说过：弹着的框没记句柄。同一趟里刚跟别的窗口说过、它才开的是收尾用的，不算
         there = {n: Told(self.words, self.lines[:n]).seen(thread) for n, line in enumerate(self.lines) if line[1:3] == (thread, 'told')}
@@ -262,6 +264,9 @@ class Told:
             if self.saving(t):
                 return None
             if doing in KIDS and idle_kid and not self.seen(t) and not self.in_end(t):
+                # 停的当口才没了窗口，程序还有别的窗口开着：看不出它等到了要做什么，不理人（脚注六）
+                if any_seen(self) and any(line[0] >= began for line in self.of(t, 'hide', 'gone')):
+                    return None
                 continue
             if self.of(t, 'over'):
                 # 收过窗口、说过的线程没了，换看主线程
@@ -456,7 +461,7 @@ class Run:
         for told in (mine, *kids):
             if told.died and not told.of(0, 'quits'):
                 # 注销、Cmd-Q 到了点的只是它自己，子进程没有谁叫它走
-                self.check_one(told.until(told.died), began, late and (not waits if told is mine else self.hard_at))
+                self.check_one(told.until(told.died), began, late and not waits if told is mine else self.hard_at and told.died - self.hard_at >= ENOUGH - 1)
 
     def check_one(self, told, began, late):
         who = '子进程' if told.opener else ''
@@ -512,7 +517,8 @@ class Run:
         open(self.file + '.ping', 'w').close()
         asked = time.time()
         waits = {t for t in told.threads if told.doing(t) in TAKES and (told.seen(t) or told.hidden(t)) and not told.left_loop(t) and not told.in_end(t)}
-        while waits and time.time() < asked + 4:
+        # 后台优先级的，机器忙的时候好几秒才排得上号
+        while waits and time.time() < asked + (20 if self.case.low else 4):
             time.sleep(.1)
             now = self.told()
             waits = {t for t in waits if now.doing(t) == told.doing(t) and not now.in_end(t) and not any(line[0] >= asked - 1 for line in now.of(t, 'pong')) and (now.seen(t) or now.hidden(t))}
@@ -596,6 +602,10 @@ class Run:
             self.timer.cancel()
         subprocess.run([self.base, '--stop', '0'], env=self.env, capture_output=True, timeout=60)
         self.gone(5) or self.program.kill()
+        # 没有窗口的子进程没做完，批处理的下一行不能跑。有窗口的是问过它、它答应了自己走的
+        kid = Told(self.case.kid, list(self.lines[1]))
+        if os.path.exists(self.file + '.next') and kid.windowless() and not kid.of(0, 'quits'):
+            self.bad('子进程没做完，批处理接着跑了下一行')
         shutil.rmtree(self.home)
         return sorted([(at, str(t), kind, what) for at, t, kind, what in self.lines[0]] + [(at, f'k{t}', kind, what) for at, t, kind, what in self.lines[1]], key=lambda line: line[0])
 

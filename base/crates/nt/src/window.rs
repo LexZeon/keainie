@@ -776,6 +776,8 @@ pub struct Windows {
     put_away: Mutex<(BTreeMap<u64, u64>, Option<std::time::Instant>)>,
     /// 有过顶层窗口，看得见看不见都算（[`Windows::had_any`]）
     had: AtomicBool,
+    /// 开出头一个顶层窗口时叫一声，见 [`Windows::on_first`]
+    first: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// 向谁要段；没有的（测试）就是整个桌面只有这一张表，一段接一段
     claim: std::sync::OnceLock<Claim>,
 }
@@ -798,6 +800,11 @@ impl Windows {
     /// 以后句柄的段向 `claim` 要。只能设一次，要在放进第一个窗口以前
     pub fn claim_from(&self, claim: Claim) {
         let _ = self.claim.set(claim);
+    }
+
+    /// 头一回有顶层窗口的时候叫 `tell` 一声（[`Windows::had_any`]），窗口还没放进来。只能设一次
+    pub fn on_first(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.first.set(tell);
     }
 
     /// 要一段新的，接在 `slots` 后面
@@ -842,8 +849,8 @@ impl Windows {
         }
         let at = slots.iter().position(|slot| slot.window.is_none())?;
         let parent = window.parent;
-        if window.is_top() {
-            self.had.store(true, Ordering::Relaxed);
+        if window.is_top() && !self.had.swap(true, Ordering::Relaxed) {
+            self.first.get().inspect(|tell| tell());
         }
         let slot = &mut slots[at];
         slot.uses = slot.uses.wrapping_add(1).max(1);
@@ -2315,6 +2322,9 @@ mod tests {
     #[test]
     fn who_put_their_windows_away() {
         let windows = Windows::new();
+        let told = std::sync::Arc::new(AtomicU64::new(0));
+        let tell = std::sync::Arc::clone(&told);
+        windows.on_first(Box::new(move || _ = tell.fetch_add(1, Ordering::Relaxed)));
         let away = || windows.on_screen().1.into_iter().collect::<Vec<_>>();
         let of = |thread: u64| Window { thread, ..plain() };
         let show = |hwnd: u32, on: bool| {
@@ -2323,9 +2333,10 @@ mod tests {
         let remove = |hwnd: u32| windows.remove(u64::from(hwnd));
         // 只有消息窗口的线程没有可问的，显示、藏起来也不算有过窗口；子窗口也不算
         let com = windows.add(Window { message: true, ..of(4) }).unwrap();
-        assert!(!windows.had_any());
+        assert!(!windows.had_any() && told.load(Ordering::Relaxed) == 0);
         let hidden = windows.add(of(8)).unwrap();
-        assert!(windows.had_any());
+        remove(windows.add(of(8)).unwrap());
+        assert!(windows.had_any() && told.load(Ordering::Relaxed) == 1, "只说一声");
         let child = windows.add(Window { parent: hidden, style: WS_CHILD, ..of(12) }).unwrap();
         for hwnd in [com, child] {
             show(hwnd, true);
