@@ -454,7 +454,7 @@ pub struct Calls<H: Host, P> {
     leaving: AtomicU8,
     parting: std::sync::Mutex<Parting>,
     parting_changed: std::sync::Condvar,
-    /// 用户最后一次在这个程序里按键、点鼠标（[`counter`]）
+    /// 用户最后一次在这个程序里按键、点鼠标（[`counter`]，[`crate::mac_input::MacInput::is_a_new_press`]）
     touched: AtomicU64,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
@@ -4870,7 +4870,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Self: Send + Sync + 'static,
     {
         use crate::mac_input::MacInput;
-        if matches!(input, MacInput::Key { .. } | MacInput::Unit { .. } | MacInput::Button { .. }) {
+        if input.is_a_new_press(&self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys) {
             self.touched.store(counter(), Ordering::Release);
         }
         match input {

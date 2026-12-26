@@ -159,6 +159,17 @@ patient & waiter=$!
 sleep 2.5; echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "答应以后有一条窗口线程没了：照样走得掉" "0||words|" "$(cat "$work/stopped")|$(cat "$work/left")|$(tr -d '\r' < "$one/drive_c/leave/words.txt")|$(here_now "$one")"
 
+# 用键盘答的：按住 90 毫秒才松开，按住时又重复了一回，接着碰了 Shift。都不是答应以后又动过，两个都只问一遍
+rm -f "$stage/in"
+KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'; mv "$one/ask.out" "$one/first.out"; open "$one" ask 'C:\leave\more.txt'
+patient & waiter=$!
+sleep 1.5; printf 'key 4E down\nwait 60\nkey 4E down\nwait 30\nkey 4E up\nkey 10 down\nkey 10 up\n' >> "$stage/in"
+sleep 1; echo 6 > "$one/drive_c/leave/more.txt.answer"
+for _ in $(seq 30); do [ -e "$work/stopped" ] && break; sleep 0.1; done
+check "用键盘答的，两个都只问一遍" "0||1 1" "$(cat "$work/stopped" 2>/dev/null)|$(cat "$work/left")|$(grep -c asked "$one/first.out") $(grep -c asked "$one/ask.out")"
+# 又弹出来的替它答了，后面的题才接得上
+[ -e "$work/stopped" ] || echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
+
 # 用户自己按 Cmd-Q 的、Mac 注销的，存盘存得久也等
 for how in quit logout; do
     rm -f "$one/slow.out" "$one/drive_c/leave/late.txt" "$stage/in"
