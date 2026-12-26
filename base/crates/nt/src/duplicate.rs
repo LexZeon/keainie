@@ -78,6 +78,10 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     fn read_picture(&self, _process: u32, _top: u32, _r: Rect, _out: &mut Vec<u32>) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// `process` 的顶层窗口 `top` 在屏幕上 `area` 那块（屏幕坐标）看着是什么，单独一层：乘过透明度的 0xAARRGGBB，一行行放进 `out`
+    fn read_layer(&self, _process: u32, _top: u32, _area: Rect, _out: &mut Vec<u32>) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 把 `pixels`（`r` 那块，一行行）写进那张画面，只写 `parts` 这几块（都在 `r` 里），马上上屏
     fn write_picture(
         &self,

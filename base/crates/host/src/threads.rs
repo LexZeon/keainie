@@ -154,6 +154,13 @@ pub(crate) fn open(process: u32, id: u64) -> Option<Arc<Thread>> {
     }
 }
 
+/// 外壳的那条线程（[`crate::progman`]）：没有真的线程，一直在跑
+pub(crate) fn progman() -> Option<Arc<Thread>> {
+    let created = crate::progman::times().created;
+    let (process, id) = (crate::progman::process(), crate::progman::THREAD.into());
+    unpack(About { process, id, start: 0, teb: 0, created, over: None }, None).ok()
+}
+
 /// 对象没了：断开，等着的那条 Mac 线程就走了
 struct Tie(Arc<UnixStream>);
 impl Drop for Tie {

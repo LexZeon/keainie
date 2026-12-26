@@ -722,6 +722,8 @@ const CHILD_Z: u64 = u64::MAX / 2;
 /// 桌面窗口的句柄（GetDesktopWindow，ADR 0286）：不在窗口表里（表里的句柄低 16 位从 0x20 起），
 /// 真 Windows 的 `Window/desktop_window`
 pub const DESKTOP: u32 = 0x1_0010;
+/// 外壳的窗口（文档「GetShellWindow」：Progman，铺满整个屏幕，在所有窗口下面）。和桌面窗口一样不在窗口表里，牌由宿主给（[`Others::shell`]）
+pub const SHELL: u32 = 0x1_0012;
 
 /// GetWindow 的几种关系（文档「GetWindow」）
 pub const GW_HWNDFIRST: u32 = 0;
@@ -916,6 +918,10 @@ pub trait Others: Send + Sync {
     fn blocks(&self) -> Vec<usize>;
     /// 第 `block` 段是不是它们哪一个占着
     fn hold(&self, block: usize) -> bool;
+    /// [`SHELL`] 的牌；没有外壳的答 None
+    fn shell(&self) -> Option<Card> {
+        None
+    }
 }
 
 /// [`Windows::with`] 给的窗口，和有没有拿去改：只看不改的不用重写牌（[`Windows::show`]）
@@ -1045,6 +1051,9 @@ impl Windows {
 
     /// 别的进程的窗口 `handle` 的牌；这个进程自己的、没有的、那个进程已经没了的答 None
     pub fn card(&self, handle: u64) -> Option<Card> {
+        if handle as u32 == SHELL {
+            return self.others.get()?.shell();
+        }
         self.others.get().filter(|others| block_of(handle).is_some_and(|block| others.hold(block)))?;
         self.last_seen(handle)
     }
@@ -1347,6 +1356,30 @@ impl Windows {
 
     /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None。别的进程的窗口也答
     pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
+        // 外壳的窗口在顶层窗口的最下面（tools/nt-answers/progman.c 的 `walked to`）
+        let shell = || self.card(SHELL.into());
+        let above = |desktop| self.everywhere_on(desktop);
+        if handle as u32 == SHELL {
+            let desktop = shell()?.desktop;
+            return Some(match relation {
+                GW_HWNDFIRST => above(desktop).first().copied().unwrap_or(SHELL),
+                GW_HWNDPREV => above(desktop).last().copied().unwrap_or(0),
+                GW_HWNDLAST | GW_ENABLEDPOPUP => SHELL,
+                GW_HWNDNEXT | GW_OWNER | GW_CHILD => 0,
+                _ => return None,
+            });
+        }
+        let found = self.relative_in_table(handle, relation)?;
+        if relation == GW_HWNDLAST || relation == GW_HWNDNEXT && found == 0 {
+            let on = self.see(handle, |w| (w.parent == 0 && !w.message).then_some(w.desktop)).flatten();
+            if on.is_some() && shell().map(|shell| shell.desktop) == on {
+                return Some(SHELL);
+            }
+        }
+        Some(found)
+    }
+
+    fn relative_in_table(&self, handle: u64, relation: u32) -> Option<u32> {
         type Better = fn(&Place, &Place) -> bool;
         let (me, parent, owner, at, beside) = self.see(handle, |w| {
             let owner = if w.parent == 0 { w.owner } else { 0 };
@@ -2139,6 +2172,45 @@ mod tests {
     }
 
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+
+    /// 外壳的窗口：在顶层窗口的最下面，看得到、数得到，不在窗口表里（改不了它），挑下一个前台也轮不到；没有外壳的（测试）什么也没有
+    #[test]
+    fn the_shell_is_under_every_window() {
+        struct Shelled;
+        impl Others for Shelled {
+            fn changes(&self) -> u64 {
+                0
+            }
+            fn blocks(&self) -> Vec<usize> {
+                Vec::new()
+            }
+            fn hold(&self, _: usize) -> bool {
+                false
+            }
+            fn shell(&self) -> Option<Card> {
+                Some(Card { hwnd: SHELL, thread: 92, style: WS_VISIBLE, desktop: 0, ..Card::default() })
+            }
+        }
+        let windows = Windows::new();
+        let top = windows.add(plain()).unwrap();
+        let shell = u64::from(SHELL);
+        assert_eq!((windows.peek(shell), windows.relative(top.into(), GW_HWNDNEXT)), (None, Some(0)));
+        windows.share(Arc::default(), Box::new(Shelled));
+        let under = windows.add(plain()).unwrap();
+        let (first, last) = (windows.everywhere_on(0)[0], windows.everywhere_on(0)[1]);
+        assert_eq!([first, last].iter().filter(|w| [top, under].contains(w)).count(), 2);
+        let step = |hwnd: u32, how| windows.relative(hwnd.into(), how);
+        assert_eq!(
+            [GW_HWNDNEXT, GW_HWNDLAST, GW_HWNDFIRST].map(|how| step(first, how)),
+            [last, SHELL, first].map(Some)
+        );
+        assert_eq!(step(last, GW_HWNDNEXT), Some(SHELL));
+        assert_eq!([GW_HWNDPREV, GW_HWNDNEXT, GW_HWNDFIRST].map(|how| step(SHELL, how)), [last, 0, first].map(Some));
+        assert_eq!(windows.peek(shell).map(|card| card.thread), Some(92));
+        assert!(windows.with(shell, |_| ()).is_none() && windows.full(shell).is_none());
+        let kid = windows.add(Window { parent: first, ..plain() }).unwrap();
+        assert_eq!((step(kid, GW_HWNDNEXT), step(kid, GW_HWNDLAST)), (Some(0), Some(kid)));
+    }
 
     /// 两个进程各一张窗口表，合用一块桌面
     struct Pair {

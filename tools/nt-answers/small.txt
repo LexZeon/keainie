@@ -141,6 +141,7 @@ attrs.c	small32/attrs.windows-2025.txt	151	-m32 -lntdll -ladvapi32
 dllat.c	small32/dllat.windows-2025.txt	10	-m32
 narrow.c	narrow/windows-2025.tsv	77	-lgdi32 -luser32
 narrow.c	narrow32/windows-2025.tsv	79	-m32 -lgdi32 -luser32
+two/capture.c	two/capture.windows-2025.txt	13	-luser32 -lgdi32
 two/fore.c	two/fore.windows-2025.txt	54	-luser32
 two/full.c	two/full.windows-2025.txt	6	-luser32
 two/newkeys.c	two/newkeys.windows-2025.txt	19	-luser32
@@ -379,9 +380,11 @@ edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
 subthread.c	subthread/windows-2025.txt	54	-lgdi32
 subthread.c	subthread/windows-2025.txt	54	-m32 -lgdi32
 boxfront.c	boxfront/windows-2025.txt	16	-luser32
-evrpresenter.c	evrpresenter/windows-2025.txt	14	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
-evrpresenter.c	evrpresenter/windows-2025.txt	14	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
-nofront.c	nofront/windows-2025.txt	2	-luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	21	-ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+evrpresenter.c	evrpresenter/windows-2025.txt	21	-m32 -ld3d9 -ldxva2 -levr -lmf -lmfplat -lstrmiids -lmfuuid -lole32 -luuid -luser32
+nofront.c	nofront/windows-2025.txt	8	-luser32
+progman.c	progman/windows-2025.txt	63	-luser32 -ldwmapi
+progman.c	progman/windows-2025.txt	63	-m32 -luser32 -ldwmapi
 ownstack.c	ownstack/windows-2025.txt	57	-
 piperoot.c	piperoot/windows-2025.txt	104	-lntdll
 devtype.c	devtype/windows-2025.txt	108	-lntdll

@@ -81,6 +81,8 @@ const WRITE_PICTURE: u8 = 14;
 const ABOUT: u8 = 16;
 /// 等你的一条线程结束：线程号 → 它是什么样（[`base_nt::thread::About`]），没有这条线程不答；以后这条连接上只会再来一次退出码
 const WATCH_THREAD: u8 = 17;
+/// 你的顶层窗口在屏幕的一块里是什么样：顶层窗口、哪一块（屏幕坐标）、放在哪儿的 fd → 放好了（[`Owner::read_layer`]）
+const READ_LAYER: u8 = 18;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -437,7 +439,28 @@ impl Other {
         open.push(Arc::downgrade(&other));
         other
     }
+    /// 外壳（[`crate::progman`]）：没有真的进程，一直在跑
+    fn shell() -> Arc<Other> {
+        static SHELL: OnceLock<Arc<Other>> = OnceLock::new();
+        let new = || {
+            Arc::new(Other {
+                mac: crate::progman::MAC,
+                peb: 0,
+                watched: Mutex::default(),
+                line: Line::default(),
+                parent: crate::progman::PARENT,
+                image: crate::progman::IMAGE.into(),
+                exit: Mutex::default(),
+                look: Mutex::new(Look::NEW),
+                times: Mutex::new(crate::progman::times()),
+            })
+        };
+        Arc::clone(SHELL.get_or_init(new))
+    }
     fn open(mac: u32) -> Option<Arc<Other>> {
+        if mac == crate::progman::MAC {
+            return Some(Other::shell());
+        }
         Other::find_or(mac, || ask_to_watch(mac).ok())
     }
     /// 开着的里有就用它，没有才要一条等它结束的连接
@@ -503,7 +526,7 @@ impl Other {
     }
     /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
     pub fn look(&self) -> Look {
-        if self.exit_code().is_none() {
+        if self.exit_code().is_none() && self.mac != crate::progman::MAC {
             if let Some((look, _)) = ask_about(self.mac) {
                 // 问的当口结束了的，那时交来的才是最后的
                 let exit = lock(&self.exit);
@@ -519,7 +542,8 @@ impl Other {
         *lock(&self.look) = look;
     }
     pub fn times(&self) -> base_nt::process::Times {
-        let asked = if self.exit_code().is_none() { crate::times::cpu_of(self.mac) } else { None };
+        let there = self.exit_code().is_none() && self.mac != crate::progman::MAC;
+        let asked = if there { crate::times::cpu_of(self.mac) } else { None };
         let mut times = lock(&self.times);
         if let Some((kernel, user)) = asked {
             (times.kernel, times.user) = (kernel, user);
@@ -530,6 +554,9 @@ impl Other {
     pub fn end(&self, code: u32) -> Result<(), Status> {
         if self.exit_code().is_some() {
             return Err(Status::PROCESS_IS_TERMINATING);
+        }
+        if self.mac == crate::progman::MAC {
+            return Err(Status::ACCESS_DENIED);
         }
         let line = connect(self.mac).map_err(|_| Status::PROCESS_IS_TERMINATING)?;
         send(&line, &Body::default().byte(END).number(code).0, None).map_err(|_| Status::PROCESS_IS_TERMINATING)
@@ -582,6 +609,9 @@ pub(crate) fn ask_about(mac: u32) -> Option<(Look, String)> {
 
 /// 进程号是 `mac` 的进程的映像：结束了、句柄还开着的也答得出（chromium/secname3.c 的 `ended_all`、secname5.c 的 `sibling_over`）
 pub(crate) fn image_of(mac: u32) -> Option<String> {
+    if mac == crate::progman::MAC {
+        return Some(crate::progman::IMAGE.into());
+    }
     if let Some(child) = crate::child::known(mac) {
         return Some(child.image().to_string());
     }
@@ -739,6 +769,8 @@ pub trait Owner: Send + Sync {
     fn look(&self, window: u32, whole: bool) -> Option<View>;
     /// 顶层窗口画面里的 `r`，一行行放进 `out`
     fn read_picture(&self, top: u32, r: Rect, out: &mut [u32]);
+    /// 顶层窗口在屏幕上 `area` 那块里的样子（[`Elsewhere::read_layer`]）
+    fn read_layer(&self, top: u32, area: Rect, out: &mut [u32]);
     /// `pixels` 是 `r` 那块，写进画面里的 `parts`，上屏
     fn write_picture(&self, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]);
 }
@@ -1228,18 +1260,18 @@ fn answer(line: &UnixStream, owner: &impl Owner, kind: u8, mut from: Fields, fd:
                 }
             }
         }
-        READ_PICTURE | WRITE_PICTURE => {
+        READ_PICTURE | READ_LAYER | WRITE_PICTURE => {
             let read = || {
                 let (top, r) = (from.number()?, rect_in(&mut from)?);
                 let count = pixels_of(&r)?;
-                let parts = if kind == READ_PICTURE { Some(Vec::new()) } else { rects_in(&mut from, &r) };
+                let parts = if kind == WRITE_PICTURE { rects_in(&mut from, &r) } else { Some(Vec::new()) };
                 Some((top, r, parts?, Sheet::received(fd?, count).ok()?))
             };
             let (top, r, parts, mut sheet) = read().ok_or_else(garbled)?;
-            if kind == READ_PICTURE {
-                owner.read_picture(top, r, sheet.pixels());
-            } else {
-                owner.write_picture(top, r, &parts, sheet.pixels());
+            match kind {
+                READ_PICTURE => owner.read_picture(top, r, sheet.pixels()),
+                READ_LAYER => owner.read_layer(top, r, sheet.pixels()),
+                _ => owner.write_picture(top, r, &parts, sheet.pixels()),
             }
             reply(Ok(0))
         }
@@ -1614,6 +1646,18 @@ impl Peers {
         }
         done
     }
+
+    /// 要 `process` 把顶层窗口 `top` 的 `r` 那块像素放进共享内存（`kind` 是 [`READ_PICTURE`] 或 [`READ_LAYER`]），抄进 `out`
+    fn read_pixels(&self, kind: u8, process: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
+        let count = pixels_of(&r).ok_or(Status::INVALID_PARAMETER)?;
+        let mut slot = lock(&self.sheet);
+        let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
+        let body = with_rect(Body::default().byte(kind).number(top), &r);
+        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))?;
+        out.clear();
+        out.extend_from_slice(&sheet.pixels()[..count]);
+        Ok(())
+    }
 }
 
 /// 进程单子里的一条（[`LISTED`]）
@@ -1722,14 +1766,11 @@ impl Elsewhere<Mac> for Peers {
     }
 
     fn read_picture(&self, process: u32, top: u32, r: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
-        let count = pixels_of(&r).ok_or(Status::INVALID_PARAMETER)?;
-        let mut slot = lock(&self.sheet);
-        let sheet = Sheet::room(&mut slot, count).map_err(|_| Status::NO_MEMORY)?;
-        let body = with_rect(Body::default().byte(READ_PICTURE).number(top), &r);
-        self.ask_mac(process, &body.0, Some(sheet.fd()), |_, _, _| Ok(()))?;
-        out.clear();
-        out.extend_from_slice(&sheet.pixels()[..count]);
-        Ok(())
+        self.read_pixels(READ_PICTURE, process, top, r, out)
+    }
+
+    fn read_layer(&self, process: u32, top: u32, area: Rect, out: &mut Vec<u32>) -> Result<(), Status> {
+        self.read_pixels(READ_LAYER, process, top, area, out)
     }
 
     fn write_picture(&self, process: u32, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]) -> Result<(), Status> {
@@ -1890,6 +1931,7 @@ mod tests {
             None
         }
         fn read_picture(&self, _: u32, _: Rect, _: &mut [u32]) {}
+        fn read_layer(&self, _: u32, _: Rect, _: &mut [u32]) {}
         fn write_picture(&self, _: u32, _: Rect, _: &[Rect], _: &[u32]) {}
     }
     /// 这个进程开始听

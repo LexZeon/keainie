@@ -2785,6 +2785,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         ];
         let mut ours = self.elsewhere.get().map_or_else(Vec::new, |elsewhere| elsewhere.everyone());
         ours.push(self.listed());
+        ours.push(crate::progman::listed());
         ours.sort_by_key(|one| one.id);
         all.extend(ours);
         all
@@ -4569,6 +4570,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(abroad::ERROR_MESSAGE_SYNC_ONLY);
             return Status(0);
         }
+        if self.is_shell(hwnd) {
+            return Status(1);
+        }
         if self.post(hwnd, message, abroad::posted(message, a.get(2)), a.get(3)) {
             Status(1)
         } else {
@@ -6151,6 +6155,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 wide(self.scroll_bar_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u64)
             }
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
+            crate::wine::MESSAGE_CALL_SEND_MESSAGE if self.is_shell(a.get(0)) => self.sent_to_shell(a),
+            crate::wine::MESSAGE_CALL_SEND_NOTIFY | crate::wine::MESSAGE_CALL_SEND_CALLBACK
+                if self.is_shell(a.get(0)) =>
+            {
+                Status(1)
+            }
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => self.send_message_timeout(a),
             crate::wine::MESSAGE_CALL_SEND_NOTIFY => self.send_notify(a),
@@ -6628,6 +6638,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
             CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT => there(hwnd).then_some(crate::wine::DPI_UNAWARE),
             // 文档「GetWindowTextLengthW」给别的进程的窗口用的：直接数窗口记着的字，不发 WM_GETTEXTLENGTH
+            CALL_HWND_GET_WINDOW_TEXT_LENGTH if self.is_shell(hwnd) => Some(crate::progman::TITLE.len() as u32),
             CALL_HWND_GET_WINDOW_TEXT_LENGTH => {
                 self.window_or_1400(hwnd).and_then(|_| self.windows.with(hwnd, |w| w.text.len() as u32))
             }
@@ -6738,7 +6749,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if a.get(0) as u32 == base_nt::window::DESKTOP {
                     let top = self.windows.everywhere_on(self.desktop_id());
                     return Status(if relation == base_nt::window::GW_CHILD {
-                        top.first().copied().unwrap_or(0)
+                        // 一扇也没有的，外壳的那扇在最上面
+                        let shell = || self.windows.card(base_nt::window::SHELL.into()).map(|shell| shell.hwnd);
+                        top.first().copied().or_else(shell).unwrap_or(0)
                     } else {
                         0
                     });
@@ -8464,6 +8477,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 别的用屏幕坐标；子窗口照父窗口的客户区）。答要从屏幕坐标减掉的
     fn placement_origin(&self, hwnd: u64) -> Option<(i32, i32)> {
         use base_nt::window::*;
+        if self.is_shell(hwnd) {
+            return Some((0, 0));
+        }
         let (parent, ex_style, window) = self.windows.with(hwnd, |w| (w.parent, w.ex_style, w.window))?;
         if parent != 0 {
             return self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top));
@@ -8488,12 +8504,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let hwnd = a.get(0);
+        let shell = || {
+            let card = self.windows.card(hwnd).filter(|_| self.is_shell(hwnd))?;
+            Some((card.style, card.window, (-1, -1), false))
+        };
         let Some(((style, window, min, restore_max), (dx, dy))) = self
             .windows
             .with(hwnd, |w| {
                 let normal = w.style & (WS_MINIMIZE | WS_MAXIMIZE) == 0;
                 (w.style, if normal { w.window } else { w.normal }, w.min_position, w.restore_max)
             })
+            .or_else(shell)
             .zip(self.placement_origin(hwnd))
         else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -9291,6 +9312,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let abroad = !self.is_there(top);
             (!abroad || self.home_of(top).is_some()).then_some((top, abroad))
         };
+        if a.get(0) as u32 == base_nt::window::SHELL && self.windows.card(a.get(0)).is_some() {
+            return self.front_to_shell();
+        }
         let Some((top, abroad)) = self.windows.root(a.get(0)).and_then(there) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
@@ -9337,7 +9361,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 别的进程的窗口：它那条线程的活动窗口写在合用的桌面上（two/fore.c 的 `first`、`deaf`）
             None => {
-                let Some((front, _, _)) = self.front_window() else { return Status(0) };
+                // 谁都不在前台时，前台是外壳的窗口（progman.c 的 `hidden front`、`destroyed front`）
+                let front = self.front_window().map_or(base_nt::window::SHELL, |(front, _, _)| front);
+                if front == base_nt::window::SHELL {
+                    let there = self.windows.see(front.into(), |w| w.desktop) == Some(self.desktop_id());
+                    return Status(if there { front } else { 0 });
+                }
                 let desktop = self.windows.see(front.into(), |w| w.desktop).unwrap_or(0);
                 (desktop, self.input.desk().active(front))
             }
