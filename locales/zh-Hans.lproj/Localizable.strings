@@ -908,6 +908,7 @@
 
 /* 1 为运行时 id，2 为附件的名字，3 为 MB */
 "cli.cmd.addon_download" = "运行时 %1$@ 还缺 %2$@，正在下载（约 %3$@ MB）…";
+"cli.cmd.addon_waits" = "后台已经在下这一份了，先等它下完…";
 
 /* %@ 为运行时 id */
 "cli.cmd.addons_complete" = "运行时 %@ 的附件都齐了";

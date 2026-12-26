@@ -259,7 +259,12 @@ fn real_main() -> Result<ExitCode> {
                     println!("{}", tr!("cli.cmd.addon_download", id, addon.name, addon.pin.size_bytes >> 20));
                 }
             }
-            let added = keainie_wine::addons::add(&home, id, None, json, &w)?;
+            let waits = || {
+                if !json {
+                    println!("{}", tr!("cli.cmd.addon_waits"));
+                }
+            };
+            let added = keainie_wine::addons::add(&home, id, None, json, waits, &w)?;
             if json {
                 println!("{}", serde_json::json!({ "id": id, "added": added }));
             } else {
@@ -1194,7 +1199,8 @@ fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<(
         return Ok(());
     }
     println!("{}", tr!("cli.cmd.addon_download", cfg.runtime, addon.name, addon.pin.size_bytes >> 20));
-    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, &w)
+    let waits = || println!("{}", tr!("cli.cmd.addon_waits"));
+    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, waits, &w)
         .with_context(|| tr!("cli.action.run.dotnet_missing"))?;
     Ok(())
 }

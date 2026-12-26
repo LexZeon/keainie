@@ -83,9 +83,16 @@ pub fn missing(home: &Home, id: &str, sub: Option<&str>, w: &Words) -> Result<Ve
 }
 
 /// 把缺的补上，答补了哪几样。后台补着的时候又来一个要同一样的（正好开了 .NET 程序），后来的等前头的下完、不再下一遍。
-/// 下载时不拿装运行时的那把锁：别的安装、开程序都不用等它；只在解开、挪进去那几秒拿。
-pub fn add(home: &Home, id: &str, sub: Option<&str>, quiet: bool, w: &Words) -> Result<Vec<&'static str>> {
-    add_with(home, id, sub, w, |a| fetch(home, &a.pin, quiet, w))
+/// 下载时不拿装运行时的那把锁：别的安装、开程序都不用等它；只在解开、挪进去那几秒拿。前头有人在下、要等它的先叫一声 `waits`
+pub fn add(
+    home: &Home,
+    id: &str,
+    sub: Option<&str>,
+    quiet: bool,
+    waits: impl Fn(),
+    w: &Words,
+) -> Result<Vec<&'static str>> {
+    add_with(home, id, sub, w, waits, |a| fetch(home, &a.pin, quiet, w))
 }
 
 fn add_with(
@@ -93,6 +100,7 @@ fn add_with(
     id: &str,
     sub: Option<&str>,
     w: &Words,
+    waits: impl Fn(),
     get: impl Fn(&Addon) -> Result<PathBuf>,
 ) -> Result<Vec<&'static str>> {
     let mut added = Vec::new();
@@ -100,7 +108,10 @@ fn add_with(
         // 一样一样地排：前头那个补完一样就放手，等着要 mono 的不用陪着等 gecko
         std::fs::create_dir_all(home.cache())?;
         let turn = std::fs::File::open(home.cache())?;
-        turn.lock().with_context(|| fill(&w.lock_failed, &[]))?;
+        if turn.try_lock().is_err() {
+            waits();
+            turn.lock().with_context(|| fill(&w.lock_failed, &[]))?;
+        }
         if missing(home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name) {
             continue;
         }
@@ -214,7 +225,7 @@ mod tests {
             pack(&home, a.name)
         };
         // 开 .NET 程序时只等它要的那一样
-        assert_eq!(add_with(&home, "base", Some("mono"), &w, get).unwrap(), ["wine-mono-10.4.1"]);
+        assert_eq!(add_with(&home, "base", Some("mono"), &w, || (), get).unwrap(), ["wine-mono-10.4.1"]);
         let share = base.join("share/wine");
         assert_eq!(std::fs::read_to_string(share.join("mono/wine-mono-10.4.1/inside")).unwrap(), "wine-mono-10.4.1");
         assert!(!share.join("gecko").exists());
@@ -222,9 +233,9 @@ mod tests {
         assert!(!crate::data_writable(&share));
         assert_eq!(std::fs::read_dir(home.cache()).unwrap().count(), 0);
 
-        assert_eq!(add_with(&home, "base", None, &w, get).unwrap().len(), 2);
+        assert_eq!(add_with(&home, "base", None, &w, || (), get).unwrap().len(), 2);
         assert!(missing(&home, "base", None, &w).unwrap().is_empty());
-        assert!(add_with(&home, "base", None, &w, get).unwrap().is_empty());
+        assert!(add_with(&home, "base", None, &w, || (), get).unwrap().is_empty());
         assert_eq!(asked.borrow().len(), 3);
     }
 
@@ -235,10 +246,12 @@ mod tests {
         let w = Words::default();
         let base = runtime(&home, "base", "base");
         let times = std::sync::atomic::AtomicUsize::new(0);
+        let waited = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
-                    let got = add_with(&home, "base", Some("mono"), &w, |a| {
+                    let waits = || _ = waited.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let got = add_with(&home, "base", Some("mono"), &w, waits, |a| {
                         times.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         std::thread::sleep(std::time::Duration::from_millis(100));
                         pack(&home, a.name)
@@ -249,6 +262,7 @@ mod tests {
             }
         });
         assert_eq!(times.into_inner(), 1);
+        assert!(waited.into_inner() > 0, "等着别人下的要说一声");
     }
 
     /// 坏包、下到一半运行时没了：说得出错，不留半份
@@ -262,7 +276,7 @@ mod tests {
             std::fs::write(&file, "not a package")?;
             Ok(file)
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, bad).is_err());
+        assert!(add_with(&home, "base", Some("mono"), &w, || (), bad).is_err());
         assert!(!base.join("share/wine/mono").exists());
         // 断在半路的：头几个文件解得开，后面的没有了
         let cut = |a: &Addon| {
@@ -281,13 +295,13 @@ mod tests {
             std::fs::File::options().write(true).open(&archive)?.set_len(whole / 2)?;
             Ok(archive)
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, cut).is_err());
+        assert!(add_with(&home, "base", Some("mono"), &w, || (), cut).is_err());
         assert!(!base.join("share/wine/mono").exists());
         let gone = |a: &Addon| {
             std::fs::remove_dir_all(&base)?;
             pack(&home, a.name)
         };
-        assert!(add_with(&home, "base", Some("mono"), &w, gone).is_err());
+        assert!(add_with(&home, "base", Some("mono"), &w, || (), gone).is_err());
         let left: Vec<_> = std::fs::read_dir(home.runtimes()).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
     }
