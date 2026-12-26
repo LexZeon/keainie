@@ -218,6 +218,8 @@ impl Status {
     /// 放的互斥体不是调用的线程拥有的（文档「ReleaseMutex」，NtReleaseMutant/free、/other_thread）
     pub const MUTANT_NOT_OWNED: Status = Status(0xC000_0046);
     /// 等到的互斥体是被放弃的（STATUS_ABANDONED_WAIT_0，文档「WaitForSingleObject」的 WAIT_ABANDONED；/mutant_abandoned）。
+    /// 这样的东西说不出名字（[MS-ERREF] 的 NTSTATUS 表 STATUS_OBJECT_PATH_INVALID，没有名字的管道，piperoot.c 的 `nameless_object`）
+    pub const OBJECT_PATH_INVALID: Status = Status(0xC000_0039);
     /// 任意一个时加上第几个（/any_abandoned_second 是 0x81）。不算失败
     pub const ABANDONED: Status = Status(0x80);
     pub const OBJECT_NAME_INVALID: Status = Status(0xC000_0033);

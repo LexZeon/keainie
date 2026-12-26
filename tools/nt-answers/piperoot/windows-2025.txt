@@ -1,0 +1,145 @@
+open_device_slash	00000000 info=1
+open_device	00000000 info=1
+device_object	00000000 \Device\NamedPipe
+device_name	c000000d 
+device_device	00000000 type=11 more=20000 filetype=3
+device_class_4	c000000d info=0
+device_class_5	c000000d info=0
+device_class_6	c000000d info=0
+device_class_8	00000000 info=4
+device_class_14	c000000d info=0
+device_class_16	00000000 info=4
+device_class_18	c000000d info=0
+device_class_23	c000000d info=0
+device_class_24	c000000d info=0
+device_class_35	c000000d info=0
+under_the_device	c0000033 info=0
+open_under_the_device	c0000033 info=0
+open_dos_slash	00000000 info=1
+under_dos	00000000 info=2
+open_dos	00000000 info=1
+open_lower	00000000 info=1
+open_read	00000000 info=1
+open_x	c0000034 info=0
+root_object	00000000 \Device\NamedPipe\
+root_name	00000000 \
+root_device	00000000 type=11 more=20000 filetype=3
+root_class_4	00000000 info=28
+root_class_5	00000000 info=18
+root_class_6	00000000 info=8
+root_class_8	00000000 info=4
+root_class_14	00000000 info=8
+root_class_16	00000000 info=4
+root_class_18	00000000 info=66
+root_class_23	c000000d info=0
+root_class_24	c000000d info=0
+root_class_35	c000000d info=0
+under_root	00000000 info=2
+open_other	00000000 info=1
+write	1 3
+read	1 3 abc
+server_object	00000000 \Device\NamedPipe\KeainieRootA
+server_name	00000000 \KeainieRootA
+server_device	00000000 type=11 more=20000 filetype=3
+server_class_4	00000000 info=28
+server_class_5	00000000 info=18
+server_class_6	00000000 info=8
+server_class_8	00000000 info=4
+server_class_14	00000000 info=8
+server_class_16	00000000 info=4
+server_class_18	00000000 info=7e
+server_class_23	00000000 info=8
+server_class_24	00000000 info=28
+server_class_35	c000000d info=0
+client_object	00000000 \Device\NamedPipe\KeainieRootA
+client_name	00000000 \KeainieRootA
+client_device	00000000 type=11 more=20000 filetype=3
+client_class_4	00000000 info=28
+client_class_5	00000000 info=18
+client_class_6	00000000 info=8
+client_class_8	00000000 info=4
+client_class_14	00000000 info=8
+client_class_16	00000000 info=4
+client_class_18	00000000 info=7e
+client_class_23	00000000 info=8
+client_class_24	00000000 info=28
+client_class_35	c000000d info=0
+named_from_server	c00000ac info=0
+named_from_client	c00000ac info=0
+free_server	00000000 info=2
+free_from_server	00000000 info=1
+open_again	c00000ac info=0
+under_root_again	c00000ab info=0
+under_root_slash	c0000033 info=0
+nameless	00000000 info=2
+nameless_object	c0000039 
+nameless_name	00000000 
+nameless_device	00000000 type=11 more=20000 filetype=3
+nameless_class_4	00000000 info=28
+nameless_class_5	00000000 info=18
+nameless_class_6	00000000 info=8
+nameless_class_8	00000000 info=4
+nameless_class_14	00000000 info=8
+nameless_class_16	00000000 info=4
+nameless_class_18	00000000 info=64
+nameless_class_23	00000000 info=8
+nameless_class_24	00000000 info=28
+nameless_class_35	c000000d info=0
+nameless_open_disposition	c0000034 info=0
+nameless_other	00000000 info=1
+nameless_second	00000000 info=2
+nameless_client_object	c0000039 
+nameless_client_name	00000000 
+nameless_client_device	00000000 type=11 more=20000 filetype=3
+nameless_client_class_4	00000000 info=28
+nameless_client_class_5	00000000 info=18
+nameless_client_class_6	00000000 info=8
+nameless_client_class_8	00000000 info=4
+nameless_client_class_14	00000000 info=8
+nameless_client_class_16	00000000 info=4
+nameless_client_class_18	00000000 info=64
+nameless_client_class_23	00000000 info=8
+nameless_client_class_24	00000000 info=28
+nameless_client_class_35	c000000d info=0
+nameless_write	1 3
+nameless_read	1 3 xyz
+nameless_other_again	c00000ac info=0
+nameless_from_client	c00000ac info=0
+nameless_named	c0000033 info=0
+nameless_other_read	00000000 info=1
+nameless_other_of_second	c00000ac info=0
+under_root_inside	00000000 info=2
+inside_object	00000000 \Device\NamedPipe\Keainie\RootC
+inside_name	00000000 \Keainie\RootC
+inside_device	00000000 type=11 more=20000 filetype=3
+inside_class_4	00000000 info=28
+inside_class_5	00000000 info=18
+inside_class_6	00000000 info=8
+inside_class_8	00000000 info=4
+inside_class_14	00000000 info=8
+inside_class_16	00000000 info=4
+inside_class_18	00000000 info=80
+inside_class_23	00000000 info=8
+inside_class_24	00000000 info=28
+inside_class_35	c000000d info=0
+open_root_empty	00000000 info=1
+open_root_missing	c0000034 info=0
+open_root_leading	c00000ac info=0
+whole_device	00000000 info=2
+whole_device_other	00000000 info=1
+null_device	00000000 info=0
+null_device_object	00000000 \Device\Null
+null_device_name	c0000003 
+null_device_device	00000000 type=15 more=100 filetype=2
+null_device_class_4	c0000003 info=0
+null_device_class_5	00000000 info=18
+null_device_class_6	c0000003 info=0
+null_device_class_8	00000000 info=4
+null_device_class_14	c0000003 info=0
+null_device_class_16	00000000 info=4
+null_device_class_18	c0000003 info=0
+null_device_class_23	c0000003 info=0
+null_device_class_24	c0000003 info=0
+null_device_class_35	c0000003 info=0
+null_device_slash	00000000 info=0
+null_dos	00000000 info=0
