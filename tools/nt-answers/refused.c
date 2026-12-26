@@ -13,7 +13,7 @@
 #endif
 struct rto { USHORT rtt; UCHAR times; };
 
-static int port = 48350;
+static int port = sizeof(void *) == 8 ? 48350 : 48450; /* 两种位数同时跑，不抢同一个端口 */
 static LONGLONG hz, from;
 static LONGLONG now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart * 1000 / hz; }
 static void start(void) { from = now(); }
