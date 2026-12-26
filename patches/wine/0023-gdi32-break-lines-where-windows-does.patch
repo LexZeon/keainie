@@ -38,7 +38,19 @@ for half as much again. A cluster of more than twenty characters would have writ
 behind an array on the stack (not seen happening). A joiner next to a space was looked
 for outside of the text.
 
-tools/nt-answers/edit: pairs.c, softbreaks.c, items.c, marks.c; tools/nt-answers: shapemarks.c.
+One character may become several glyphs: a Thai U+0E33 becomes two or three, vowels of
+the Indic scripts two or three. That was not looked at, either, when glyphs were replaced
+by more of them (GSUB) or the parts of a vowel were put in. ScriptShape wrote behind the
+arrays of the caller; thirteen U+0E33 in a row, which is a key held down, crashed edit
+controls, DrawText and ScriptStringAnalyse. How much room there is goes along to every
+place that makes more glyphs now. What does not fit is not written and ScriptShape
+answers E_OUTOFMEMORY, as it is documented and as Windows does, also when a dotted circle
+does not fit. ScriptStringAnalyse makes its arrays larger then and shapes again, as
+ExtTextOut did already. A substitution whose result is looked up again stops after 64
+times, and a font that wants more than 64 glyphs for a character gets E_FAIL.
+A substitution by nothing copied the glyphs behind it in the wrong order.
+
+tools/nt-answers/edit: pairs.c, softbreaks.c, items.c, marks.c; tools/nt-answers: shapemarks.c, shaperoom.c.
 
 License: LGPL-2.1-or-later, the same as the files it changes.
 
@@ -584,9 +596,297 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    free(break_before);
 -    free(break_class);
  }
+--- a/dlls/gdi32/uniscribe/opentype.c
++++ b/dlls/gdi32/uniscribe/opentype.c
+@@ -813,7 +813,7 @@
+ /**********
+  * GSUB
+  **********/
+-static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count);
++static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count, INT *room);
+ 
+ static int GSUB_is_glyph_covered(const void *table, unsigned int glyph)
+ {
+@@ -924,7 +924,7 @@
+     return GSUB_E_NOGLYPH;
+ }
+ 
+-static INT GSUB_apply_MultipleSubst(const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count)
++static INT GSUB_apply_MultipleSubst(const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count, INT *room)
+ {
+     int j;
+     TRACE("Multiple Substitution Subtable\n");
+@@ -947,8 +947,13 @@
+             sub_count = GET_BE_WORD(seq->GlyphCount);
+             TRACE("  Glyph 0x%x (+%i)->",glyphs[glyph_index],(sub_count-1));
+ 
+-            for (j = (*glyph_count)+(sub_count-1); j > glyph_index; j--)
+-                    glyphs[j] =glyphs[j-(sub_count-1)];
++            if (*glyph_count + sub_count - 1 > *room)
++            {
++                *room = -1;
++                return GSUB_E_NOGLYPH;
++            }
++            memmove(&glyphs[glyph_index + sub_count], &glyphs[glyph_index + 1],
++                    (*glyph_count - glyph_index - 1) * sizeof(*glyphs));
+ 
+             for (j = 0; j < sub_count; j++)
+                     if (write_dir < 0)
+@@ -1070,7 +1075,7 @@
+     return GSUB_E_NOGLYPH;
+ }
+ 
+-static INT GSUB_apply_ContextSubst(const OT_LookupList* lookup, const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count)
++static INT GSUB_apply_ContextSubst(const OT_LookupList* lookup, const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count, INT *room)
+ {
+     int j;
+     TRACE("Context Substitution Subtable\n");
+@@ -1137,7 +1142,7 @@
+                         }
+ 
+                         TRACE("   SUBST: %u -> %u %u.\n", l, sequence_index, lookup_index);
+-                        newIndex = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count);
++                        newIndex = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count, room);
+                         if (newIndex == GSUB_E_NOGLYPH)
+                         {
+                             ERR("   Chain failed to generate a glyph\n");
+@@ -1224,7 +1229,7 @@
+                         }
+ 
+                         TRACE("   SUBST: %u -> %u %u.\n", l, sequence_index, lookup_index);
+-                        newIndex = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count);
++                        newIndex = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count, room);
+                         if (newIndex == GSUB_E_NOGLYPH)
+                         {
+                             ERR("   Chain failed to generate a glyph\n");
+@@ -1241,7 +1246,7 @@
+     return GSUB_E_NOGLYPH;
+ }
+ 
+-static INT GSUB_apply_ChainContextSubst(const OT_LookupList* lookup, const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count)
++static INT GSUB_apply_ChainContextSubst(const OT_LookupList* lookup, const OT_LookupTable *look, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count, INT *room)
+ {
+     int j;
+ 
+@@ -1384,7 +1389,7 @@
+                     }
+ 
+                     TRACE("SUBST: %u -> %u %u.\n", k, sequence_index, lookup_index);
+-                    new_index = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count);
++                    new_index = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count, room);
+                     if (new_index == GSUB_E_NOGLYPH)
+                         ERR("Chain failed to generate a glyph.\n");
+                 }
+@@ -1471,7 +1476,7 @@
+                 }
+ 
+                 TRACE("SUBST: %u -> %u %u.\n", k, sequence_index, lookup_index);
+-                new_index = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count);
++                new_index = GSUB_apply_lookup(lookup, lookup_index, glyphs, g, write_dir, glyph_count, room);
+                 if (new_index == GSUB_E_NOGLYPH)
+                     ERR("Chain failed to generate a glyph.\n");
+             }
+@@ -1481,7 +1486,7 @@
+     return GSUB_E_NOGLYPH;
+ }
+ 
+-static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count)
++static INT GSUB_apply_lookup(const OT_LookupList* lookup, INT lookup_index, WORD *glyphs, INT glyph_index, INT write_dir, INT *glyph_count, INT *room)
+ {
+     int offset;
+     enum gsub_lookup_type type;
+@@ -1518,15 +1523,15 @@
+         case GSUB_LOOKUP_SINGLE:
+             return GSUB_apply_SingleSubst(look, glyphs, glyph_index, write_dir, glyph_count);
+         case GSUB_LOOKUP_MULTIPLE:
+-            return GSUB_apply_MultipleSubst(look, glyphs, glyph_index, write_dir, glyph_count);
++            return GSUB_apply_MultipleSubst(look, glyphs, glyph_index, write_dir, glyph_count, room);
+         case GSUB_LOOKUP_ALTERNATE:
+             return GSUB_apply_AlternateSubst(look, glyphs, glyph_index, write_dir, glyph_count);
+         case GSUB_LOOKUP_LIGATURE:
+             return GSUB_apply_LigatureSubst(look, glyphs, glyph_index, write_dir, glyph_count);
+         case GSUB_LOOKUP_CONTEXT:
+-            return GSUB_apply_ContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
++            return GSUB_apply_ContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count, room);
+         case GSUB_LOOKUP_CONTEXT_CHAINED:
+-            return GSUB_apply_ChainContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count);
++            return GSUB_apply_ChainContextSubst(lookup, look, glyphs, glyph_index, write_dir, glyph_count, room);
+         case GSUB_LOOKUP_EXTENSION:
+             FIXME("Extension Substitution types not valid here\n");
+             break;
+@@ -1536,13 +1541,17 @@
+     return GSUB_E_NOGLYPH;
+ }
+ 
++/* One glyph may become several. *room is how many glyphs there is room for. When a
++ * substitution does not fit it is left out, and *room is -1 from then on: nothing else
++ * fits, and the caller can tell. */
+ int OpenType_apply_GSUB_lookup(const void *table, unsigned int lookup_index, WORD *glyphs,
+-        unsigned int glyph_index, int write_dir, int *glyph_count)
++        unsigned int glyph_index, int write_dir, int *glyph_count, int *room)
+ {
+     const GSUB_Header *header = (const GSUB_Header *)table;
+     const OT_LookupList *lookup = (const OT_LookupList*)((const BYTE*)header + GET_BE_WORD(header->LookupList));
+ 
+-    return GSUB_apply_lookup(lookup, lookup_index, glyphs, glyph_index, write_dir, glyph_count);
++    if ((int)glyph_index >= *glyph_count) return GSUB_E_NOGLYPH;
++    return GSUB_apply_lookup(lookup, lookup_index, glyphs, glyph_index, write_dir, glyph_count, room);
+ }
+ 
+ /**********
 --- a/dlls/gdi32/uniscribe/shape.c
 +++ b/dlls/gdi32/uniscribe/shape.c
-@@ -895,8 +895,8 @@
+@@ -39,28 +39,28 @@
+ #define LAST_ARABIC_CHAR  0x06ff
+ 
+ typedef VOID (*ContextualShapingProc)(HDC, ScriptCache*, SCRIPT_ANALYSIS*,
+-                                      WCHAR*, INT, WORD*, INT*, INT, WORD*);
++                                      WCHAR*, INT, WORD*, INT*, INT*, WORD*);
+ 
+-static void ContextualShape_Control(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Hebrew(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Syriac(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Thaana(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Phags_pa(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Thai(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Lao(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Devanagari(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Gurmukhi(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Gujarati(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
+-static void ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust);
++static void ContextualShape_Control(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Hebrew(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Syriac(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Thaana(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Phags_pa(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Thai(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Lao(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Devanagari(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Gurmukhi(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Gujarati(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
++static void ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust);
+ 
+ typedef VOID (*ShapeCharGlyphPropProc)( HDC , ScriptCache*, SCRIPT_ANALYSIS*, const WCHAR*, const INT, const WORD*, const INT, WORD*, SCRIPT_CHARPROP*, SCRIPT_GLYPHPROP*);
+ 
+@@ -546,27 +546,25 @@
+ extern scriptData scriptInformation[];
+ 
+ static int GSUB_apply_feature_all_lookups(const void *header, LoadedFeature *feature,
+-        WORD *glyphs, unsigned int glyph_index, int write_dir, int *glyph_count)
++        WORD *glyphs, unsigned int glyph_index, int write_dir, int *glyph_count, int *room)
+ {
+-    int i;
+     int out_index = GSUB_E_NOGLYPH;
++    int i, pass;
+ 
+     TRACE("%i lookups\n", feature->lookup_count);
+-    for (i = 0; i < feature->lookup_count; i++)
++    /* what comes out is looked up again; a font may turn a glyph into itself and another one for ever */
++    for (pass = 0; pass < 64; pass++)
+     {
+-        out_index = OpenType_apply_GSUB_lookup(header, feature->lookups[i], glyphs, glyph_index, write_dir, glyph_count);
+-        if (out_index != GSUB_E_NOGLYPH)
++        int next = GSUB_E_NOGLYPH;
++
++        for (i = 0; i < feature->lookup_count && next == GSUB_E_NOGLYPH; i++)
++            next = OpenType_apply_GSUB_lookup(header, feature->lookups[i], glyphs, glyph_index, write_dir, glyph_count, room);
++        if (next == GSUB_E_NOGLYPH)
+             break;
++        out_index = next;
+     }
+     if (out_index == GSUB_E_NOGLYPH)
+         TRACE("lookups found no glyphs\n");
+-    else
+-    {
+-        int out2;
+-        out2 = GSUB_apply_feature_all_lookups(header, feature, glyphs, glyph_index, write_dir, glyph_count);
+-        if (out2!=GSUB_E_NOGLYPH)
+-            out_index = out2;
+-    }
+     return out_index;
+ }
+ 
+@@ -653,7 +651,7 @@
+     return feature;
+ }
+ 
+-static INT apply_GSUB_feature_to_glyph(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache* psc, WORD *glyphs, INT index, INT write_dir, INT* glyph_count, const char* feat)
++static INT apply_GSUB_feature_to_glyph(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache* psc, WORD *glyphs, INT index, INT write_dir, INT* glyph_count, INT *room, const char* feat)
+ {
+     LoadedFeature *feature;
+ 
+@@ -662,7 +660,7 @@
+         return GSUB_E_NOFEATURE;
+ 
+     TRACE("applying feature %s\n",feat);
+-    return GSUB_apply_feature_all_lookups(psc->GSUB_Table, feature, glyphs, index, write_dir, glyph_count);
++    return GSUB_apply_feature_all_lookups(psc->GSUB_Table, feature, glyphs, index, write_dir, glyph_count, room);
+ }
+ 
+ static VOID *load_gsub_table(HDC hdc)
+@@ -718,12 +716,12 @@
+         const WCHAR *chars, int write_dir, int count, const char *feature)
+ {
+     WORD *glyphs;
+-    INT glyph_count = count;
++    INT glyph_count = count, room = 2 * count;
+     INT rc;
+ 
+     glyphs = calloc(count, 2 * sizeof(*glyphs));
+     NtGdiGetGlyphIndicesW(hdc, chars, count, glyphs, 0);
+-    rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &glyph_count, feature);
++    rc = apply_GSUB_feature_to_glyph(hdc, psa, psc, glyphs, 0, write_dir, &glyph_count, &room, feature);
+     if (rc > GSUB_E_NOGLYPH)
+         rc = count - glyph_count;
+     else
+@@ -822,7 +820,7 @@
+     }
+ }
+ 
+-static int apply_GSUB_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache* psc, WORD *pwOutGlyphs, int write_dir, INT* pcGlyphs, INT cChars, const char* feat, WORD *pwLogClust )
++static int apply_GSUB_feature(HDC hdc, SCRIPT_ANALYSIS *psa, ScriptCache* psc, WORD *pwOutGlyphs, int write_dir, INT* pcGlyphs, INT *room, INT cChars, const char* feat, WORD *pwLogClust )
+ {
+     if (psc->GSUB_Table)
+     {
+@@ -848,7 +846,7 @@
+                 INT nextIndex;
+                 INT prevCount = *pcGlyphs;
+ 
+-                nextIndex = OpenType_apply_GSUB_lookup(psc->GSUB_Table, feature->lookups[lookup_index], pwOutGlyphs, i, write_dir, pcGlyphs);
++                nextIndex = OpenType_apply_GSUB_lookup(psc->GSUB_Table, feature->lookups[lookup_index], pwOutGlyphs, i, write_dir, pcGlyphs, room);
+                 if (*pcGlyphs != prevCount)
+                 {
+                     UpdateClusters(nextIndex, *pcGlyphs - prevCount, write_dir, cChars, pwLogClust);
+@@ -892,11 +890,19 @@
+     return(SUCCEEDED(hr));
+ }
+ 
++/* whether there is room for more glyphs; once there is not, it stays so, and ScriptShape tells */
++static BOOL glyph_fits(const INT *pcGlyphs, INT more, INT *room)
++{
++    if (*pcGlyphs + more <= *room) return TRUE;
++    *room = -1;
++    return FALSE;
++}
++
  static void insert_glyph(WORD *pwGlyphs, INT *pcGlyphs, INT cChars, INT write_dir, WORD glyph, INT index, WORD *pwLogClust)
  {
      int i;
@@ -597,80 +897,690 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      pwGlyphs[index] = glyph;
      *pcGlyphs = *pcGlyphs+1;
      if (write_dir < 0)
-@@ -905,7 +905,7 @@
+@@ -905,7 +911,7 @@
          UpdateClusters(index, 1, write_dir, cChars, pwLogClust);
  }
  
 -static void mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cChars, WORD *pwGlyphs, INT *pcGlyphs, INT write_dir, WORD *pwLogClust, combining_lexical_function lex)
-+static void mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cChars, WORD *pwGlyphs, INT *pcGlyphs, INT cMaxGlyphs, INT write_dir, WORD *pwLogClust, combining_lexical_function lex)
++static void mark_invalid_combinations(HDC hdc, const WCHAR* pwcChars, INT cChars, WORD *pwGlyphs, INT *pcGlyphs, INT *room, INT write_dir, WORD *pwLogClust, combining_lexical_function lex)
  {
      CHAR *context_type;
      int i,g;
-@@ -921,7 +921,8 @@
+@@ -921,7 +927,7 @@
      NtGdiGetGlyphIndicesW(hdc, &invalid, 1, &invalid_glyph, 0);
      for (i = 1, g=1; i < cChars - 1; i++, g++)
      {
 -        if (context_type[i] != 0 && context_type[i+write_dir]==context_type[i])
-+        /* what there is no room for stays without its circle */
-+        if (context_type[i] != 0 && context_type[i+write_dir]==context_type[i] && *pcGlyphs < cMaxGlyphs)
++        if (context_type[i] != 0 && context_type[i+write_dir]==context_type[i] && glyph_fits(pcGlyphs, 1, room))
          {
              insert_glyph(pwGlyphs, pcGlyphs, cChars, write_dir, invalid_glyph, g, pwLogClust);
              g++;
-@@ -1176,7 +1177,7 @@
+@@ -931,7 +937,7 @@
+     free(context_type);
+ }
+ 
+-static void ContextualShape_Control(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Control(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int i;
+     for (i=0; i < cChars; i++)
+@@ -1054,7 +1060,7 @@
+ /*
+  * ContextualShape_Arabic
+  */
+-static void ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Arabic(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     CHAR *context_type;
+     INT *context_shape;
+@@ -1120,7 +1126,7 @@
+             INT prevCount = *pcGlyphs;
+ 
+             /* Apply CCMP first */
+-            apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, "ccmp");
++            apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, "ccmp");
+ 
+             if (prevCount != *pcGlyphs)
+             {
+@@ -1130,7 +1136,7 @@
+             }
+ 
+             /* Apply the contextual feature */
+-            nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, contextual_features[context_shape[char_index]]);
++            nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, contextual_features[context_shape[char_index]]);
+ 
+             if (nextIndex > GSUB_E_NOGLYPH)
+             {
+@@ -1176,7 +1182,7 @@
      free(context_shape);
      free(context_type);
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Arabic);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Arabic);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Arabic);
  }
  
  static int combining_lexical_Hebrew(WCHAR c)
-@@ -1251,7 +1252,7 @@
+@@ -1236,7 +1242,7 @@
+     }
+ }
+ 
+-static void ContextualShape_Hebrew(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Hebrew(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT dirL;
+ 
+@@ -1251,7 +1257,7 @@
      else
          dirL = 1;
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Hebrew);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Hebrew);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Hebrew);
  }
  
  /*
-@@ -1424,7 +1425,7 @@
+@@ -1310,7 +1316,7 @@
+ #define DALATH 0x715
+ #define RISH 0x72A
+ 
+-static void ContextualShape_Syriac(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Syriac(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     CHAR *context_type;
+     INT *context_shape;
+@@ -1391,7 +1397,7 @@
+         INT prevCount = *pcGlyphs;
+ 
+         /* Apply CCMP first */
+-        apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, "ccmp");
++        apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, "ccmp");
+ 
+         if (prevCount != *pcGlyphs)
+         {
+@@ -1401,7 +1407,7 @@
+         }
+ 
+         /* Apply the contextual feature */
+-        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, contextual_features[context_shape[char_index]]);
++        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, contextual_features[context_shape[char_index]]);
+         if (nextIndex > GSUB_E_NOGLYPH)
+         {
+             UpdateClusters(nextIndex, *pcGlyphs - prevCount, dirL, cChars, pwLogClust);
+@@ -1424,7 +1430,7 @@
      free(context_shape);
      free(context_type);
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Syriac);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Syriac);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Syriac);
  }
  
  static int combining_lexical_Thaana(WCHAR c)
-@@ -1462,7 +1463,7 @@
+@@ -1447,7 +1453,7 @@
+     }
+ }
+ 
+-static void ContextualShape_Thaana(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Thaana(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT dirL;
+ 
+@@ -1462,7 +1468,7 @@
      else
          dirL = 1;
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Thaana);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Thaana);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Thaana);
  }
  
  /*
-@@ -1605,7 +1606,7 @@
+@@ -1473,7 +1479,7 @@
+ #define phags_pa_START 0xA840
+ #define phags_pa_END  0xA87F
+ 
+-static void ContextualShape_Phags_pa(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Phags_pa(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT *context_shape;
+     INT dirR, dirL;
+@@ -1539,7 +1545,7 @@
+         {
+             INT nextIndex;
+             INT prevCount = *pcGlyphs;
+-            nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, contextual_features[context_shape[char_index]]);
++            nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, contextual_features[context_shape[char_index]]);
+ 
+             if (nextIndex > GSUB_E_NOGLYPH)
+             {
+@@ -1590,7 +1596,7 @@
+     }
+ }
+ 
+-static void ContextualShape_Thai(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Thai(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT dirL;
+ 
+@@ -1605,7 +1611,7 @@
      else
          dirL = 1;
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Thai);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Thai);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Thai);
  }
  
  static int combining_lexical_Lao(WCHAR c)
-@@ -1649,7 +1650,7 @@
+@@ -1634,7 +1640,7 @@
+     }
+ }
+ 
+-static void ContextualShape_Lao(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Lao(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT dirL;
+ 
+@@ -1649,7 +1655,7 @@
      else
          dirL = 1;
  
 -    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, dirL, pwLogClust, combining_lexical_Lao);
-+    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, dirL, pwLogClust, combining_lexical_Lao);
++    mark_invalid_combinations(hdc, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, dirL, pwLogClust, combining_lexical_Lao);
  }
  
  static void ReplaceInsertChars(HDC hdc, INT cWalk, INT* pcChars, WCHAR *pwOutChars, const WCHAR *replacements)
-@@ -2919,7 +2920,8 @@
+@@ -1994,7 +2000,7 @@
+         glyph_index->pref+= shift;
+ }
+ 
+-static void Apply_Indic_BasicForm(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, LoadedFeature *feature )
++static void Apply_Indic_BasicForm(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, LoadedFeature *feature )
+ {
+     int index = glyph_index->start;
+ 
+@@ -2005,7 +2011,7 @@
+     {
+             INT nextIndex;
+             INT prevCount = *pcGlyphs;
+-            nextIndex = GSUB_apply_feature_all_lookups(psc->GSUB_Table, feature, pwOutGlyphs, index, 1, pcGlyphs);
++            nextIndex = GSUB_apply_feature_all_lookups(psc->GSUB_Table, feature, pwOutGlyphs, index, 1, pcGlyphs, room);
+             if (nextIndex > GSUB_E_NOGLYPH)
+             {
+                 UpdateClusters(nextIndex, *pcGlyphs - prevCount, 1, cChars, pwLogClust);
+@@ -2028,7 +2034,7 @@
+         return -1;
+ }
+ 
+-static void Apply_Indic_PreBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, const char* feature)
++static void Apply_Indic_PreBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, const char* feature)
+ {
+     INT index, nextIndex;
+     INT count,g_offset;
+@@ -2040,7 +2046,7 @@
+     while (index >= 0 && index + g_offset < (glyph_index->base - glyph_index->start))
+     {
+         INT prevCount = *pcGlyphs;
+-        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, index+glyph_index->start+g_offset, 1, pcGlyphs, feature);
++        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, index+glyph_index->start+g_offset, 1, pcGlyphs, room, feature);
+         if (nextIndex > GSUB_E_NOGLYPH)
+         {
+             UpdateClusters(nextIndex, *pcGlyphs - prevCount, 1, cChars, pwLogClust);
+@@ -2053,14 +2059,14 @@
+     }
+ }
+ 
+-static void Apply_Indic_Rphf(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index)
++static void Apply_Indic_Rphf(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index)
+ {
+     INT nextIndex;
+     INT prevCount = *pcGlyphs;
+ 
+     if (syllable->ralf >= 0)
+     {
+-        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index->ralf, 1, pcGlyphs, "rphf");
++        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index->ralf, 1, pcGlyphs, room, "rphf");
+         if (nextIndex > GSUB_E_NOGLYPH)
+         {
+             UpdateClusters(nextIndex, *pcGlyphs - prevCount, 1, cChars, pwLogClust);
+@@ -2082,7 +2088,7 @@
+         return -1;
+ }
+ 
+-static void Apply_Indic_PostBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, BOOL modern, const char* feat)
++static void Apply_Indic_PostBase(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllable, WORD *pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust, lexical_function lexical, IndicSyllable *glyph_index, BOOL modern, const char* feat)
+ {
+     INT index, nextIndex;
+     INT count, g_offset=0;
+@@ -2108,7 +2114,7 @@
+             pwOutGlyphs[index+glyph_index->base+g_offset+1] = g;
+         }
+ 
+-        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, index+glyph_index->base+g_offset, 1, pcGlyphs, feat);
++        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, index+glyph_index->base+g_offset, 1, pcGlyphs, room, feat);
+         if (nextIndex > GSUB_E_NOGLYPH)
+         {
+             UpdateClusters(nextIndex, *pcGlyphs - prevCount, 1, cChars, pwLogClust);
+@@ -2127,7 +2133,7 @@
+     }
+ }
+ 
+-static void ShapeIndicSyllables(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllables, INT syllable_count, WORD *pwOutGlyphs, INT* pcGlyphs, WORD *pwLogClust, lexical_function lexical, second_reorder_function second_reorder, BOOL modern)
++static void ShapeIndicSyllables(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwChars, INT cChars, IndicSyllable *syllables, INT syllable_count, WORD *pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust, lexical_function lexical, second_reorder_function second_reorder, BOOL modern)
+ {
+     int c;
+     int overall_shift = 0;
+@@ -2154,52 +2160,52 @@
+         if (locl)
+         {
+             TRACE("applying feature locl\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, locl);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, locl);
+         }
+         if (nukt)
+         {
+             TRACE("applying feature nukt\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, nukt);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, nukt);
+         }
+         if (akhn)
+         {
+             TRACE("applying feature akhn\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, akhn);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, akhn);
+         }
+ 
+         if (rphf)
+-            Apply_Indic_Rphf(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices);
++            Apply_Indic_Rphf(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices);
+         if (rkrf)
+         {
+             TRACE("applying feature rkrf\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, rkrf);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, rkrf);
+         }
+         if (pref)
+-            Apply_Indic_PostBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, modern, "pref");
++            Apply_Indic_PostBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, modern, "pref");
+         if (blwf)
+         {
+             if (!modern)
+-                Apply_Indic_PreBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, "blwf");
++                Apply_Indic_PreBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, "blwf");
+ 
+-            Apply_Indic_PostBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, modern, "blwf");
++            Apply_Indic_PostBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, modern, "blwf");
+ 
+         }
+         if (half)
+-            Apply_Indic_PreBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, "half");
++            Apply_Indic_PreBase(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, "half");
+         if (pstf)
+         {
+             TRACE("applying feature pstf\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, pstf);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, pstf);
+         }
+         if (vatu)
+         {
+             TRACE("applying feature vatu\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, vatu);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, vatu);
+         }
+         if (cjct)
+         {
+             TRACE("applying feature cjct\n");
+-            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, pwLogClust, lexical, &glyph_indices, cjct);
++            Apply_Indic_BasicForm(hdc, psc, psa, pwChars, cChars, &syllables[c], pwOutGlyphs, pcGlyphs, room, pwLogClust, lexical, &glyph_indices, cjct);
+         }
+ 
+         if (second_reorder)
+@@ -2284,7 +2290,7 @@
+             {0x0DDE, {0x0DD9,0x0DDE,0x0}},
+             {0x0000, {0x0000,0x0000,0x0}}};
+ 
+-static void ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Sinhala(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     int i;
+@@ -2320,9 +2326,16 @@
+     }
+ 
+     /* Step 4: Base Form application to syllables */
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, sinhala_lex, NULL, TRUE);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, sinhala_lex, NULL, TRUE);
+ 
+     free(input);
+     free(syllables);
+@@ -2352,7 +2365,7 @@
+     {{0x092F, 0x093C, 0x00000}, 0x095F},
+     {{0x0000, 0x0000, 0x00000}, 0x0000}};
+ 
+-static void ContextualShape_Devanagari(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Devanagari(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2376,11 +2389,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, devanagari_lex, Reorder_Like_Devanagari, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, devanagari_lex, NULL, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, devanagari_lex, NULL, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2408,7 +2428,7 @@
+             {{0x09AF,0x09BC,0x0000}, 0x09DF},
+             {{0x0000,0x0000,0x0000}, 0x0000}};
+ 
+-static void ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Bengali(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2433,6 +2453,13 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, bengali_lex, Reorder_Like_Bengali, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+@@ -2442,15 +2469,16 @@
+         if (cCount == 0 || input[cCount] == 0x0020) /* space */
+         {
+             int index = cCount;
+-            int gCount = 1;
++            int gCount = 1, gRoom = 1;
+             if (index > 0) index++;
+ 
+-            apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &gCount, "init");
++            if (index < *pcGlyphs)
++                apply_GSUB_feature_to_glyph(hdc, psa, psc, &pwOutGlyphs[index], 0, 1, &gCount, &gRoom, "init");
+         }
+     }
+ 
+     /* Step 4: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, bengali_lex, NULL, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, bengali_lex, NULL, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2472,7 +2500,7 @@
+             {{0x0A2B,0x0A3C,0x0000}, 0x0A5E},
+             {{0x0000,0x0000,0x0000}, 0x0000}};
+ 
+-static void ContextualShape_Gurmukhi(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Gurmukhi(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2496,11 +2524,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, gurmukhi_lex, Reorder_Like_Bengali, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, gurmukhi_lex, NULL, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, gurmukhi_lex, NULL, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2516,7 +2551,7 @@
+     }
+ }
+ 
+-static void ContextualShape_Gujarati(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Gujarati(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2536,11 +2571,18 @@
+     /* Step 1: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, gujarati_lex, Reorder_Like_Devanagari, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 2: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, gujarati_lex, NULL, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, gujarati_lex, NULL, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2567,7 +2609,7 @@
+             {{0x0B22,0x0B3C,0x0000}, 0x0B5D},
+             {{0x0000,0x0000,0x0000}, 0x0000}};
+ 
+-static void ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Oriya(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2592,11 +2634,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, oriya_lex, Reorder_Like_Bengali, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, oriya_lex, NULL, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, oriya_lex, NULL, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2617,7 +2666,7 @@
+             {{0x0B92,0x0BD7,0x0000}, 0x0B94},
+             {{0x0000,0x0000,0x0000}, 0x0000}};
+ 
+-static void ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Tamil(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2642,11 +2691,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, tamil_lex, Reorder_Like_Bengali, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, tamil_lex, SecondReorder_Like_Tamil, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, tamil_lex, SecondReorder_Like_Tamil, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2667,7 +2723,7 @@
+             {0x0C48, {0x0C46,0x0C56,0x0000}},
+             {0x0000, {0x0000,0x0000,0x0000}}};
+ 
+-static void ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Telugu(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2691,11 +2747,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, telugu_lex, Reorder_Like_Bengali, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, telugu_lex, SecondReorder_Like_Telugu, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, telugu_lex, SecondReorder_Like_Telugu, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2719,7 +2782,7 @@
+             {0x0CCB, {0x0CC6,0x0CC2,0x0CD5}},
+             {0x0000, {0x0000,0x0000,0x0000}}};
+ 
+-static void ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Kannada(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2743,11 +2806,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, kannada_lex, Reorder_Like_Kannada, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, kannada_lex, SecondReorder_Like_Telugu, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, kannada_lex, SecondReorder_Like_Telugu, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2764,7 +2834,7 @@
+             {0x0D4C, {0x0D46,0x0D57,0x0000}},
+             {0x0000, {0x0000,0x0000,0x0000}}};
+ 
+-static void ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Malayalam(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2788,11 +2858,18 @@
+     /* Step 2: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, malayalam_lex, Reorder_Like_Devanagari, modern);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 3: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, malayalam_lex, SecondReorder_Like_Tamil, modern);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, malayalam_lex, SecondReorder_Like_Tamil, modern);
+ 
+     free(input);
+     free(syllables);
+@@ -2803,7 +2880,7 @@
+     return unicode_lex(c);
+ }
+ 
+-static void ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Khmer(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     int cCount = cChars;
+     WCHAR *input;
+@@ -2822,11 +2899,18 @@
+     /* Step 1: Reorder within Syllables */
+     Indic_ReorderCharacters( hdc, psa, psc, input, cCount, &syllables, &syllable_count, khmer_lex, Reorder_Like_Devanagari, FALSE);
+     TRACE("reordered string %s\n",debugstr_wn(input,cCount));
++    *pcGlyphs = 0;
++    if (!glyph_fits(pcGlyphs, cCount, room))
++    {
++        free(input);
++        free(syllables);
++        return;
++    }
+     NtGdiGetGlyphIndicesW(hdc, input, cCount, pwOutGlyphs, 0);
+     *pcGlyphs = cCount;
+ 
+     /* Step 2: Base Form application to syllables */
+-    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, pwLogClust, khmer_lex, NULL, FALSE);
++    ShapeIndicSyllables(hdc, psc, psa, input, cChars, syllables, syllable_count, pwOutGlyphs, pcGlyphs, room, pwLogClust, khmer_lex, NULL, FALSE);
+ 
+     free(input);
+     free(syllables);
+@@ -2837,7 +2921,7 @@
+     return ((chr == 0x0020) || (chr == 0x200C) || (chr == 0x202F) || (chr == 0x180E) || (chr == 0x1800) || (chr == 0x1802) || (chr == 0x1803) || (chr == 0x1805) || (chr == 0x1808) || (chr == 0x1809) || (chr == 0x1807));
+ }
+ 
+-static void ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++static void ContextualShape_Mongolian(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     INT *context_shape;
+     INT dirL;
+@@ -2889,7 +2973,7 @@
+     {
+         INT nextIndex;
+         INT prevCount = *pcGlyphs;
+-        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, contextual_features[context_shape[char_index]]);
++        nextIndex = apply_GSUB_feature_to_glyph(hdc, psa, psc, pwOutGlyphs, glyph_index, dirL, pcGlyphs, room, contextual_features[context_shape[char_index]]);
+ 
+         if (nextIndex > GSUB_E_NOGLYPH)
+         {
+@@ -2919,7 +3003,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -680,7 +1590,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3009,7 +3011,8 @@
+@@ -3009,7 +3094,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -690,7 +1600,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3087,7 +3090,8 @@
+@@ -3087,7 +3173,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -700,7 +1610,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3133,7 +3137,8 @@
+@@ -3133,7 +3220,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -710,7 +1620,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3158,7 +3163,8 @@
+@@ -3158,7 +3246,8 @@
      /* Do not allow justification between marks and their base */
      for (i = 0; i < cGlyphs; i++)
      {
@@ -720,7 +1630,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              pGlyphProp[i-dirL].sva.uJustification = SCRIPT_JUSTIFY_NONE;
      }
  }
-@@ -3175,7 +3181,8 @@
+@@ -3175,7 +3264,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -730,7 +1640,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3206,7 +3213,8 @@
+@@ -3206,7 +3296,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -740,7 +1650,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3248,7 +3256,8 @@
+@@ -3248,7 +3339,8 @@
          k = USP10_FindGlyphInLogClust(pwLogClust, cChars, i);
          if (k>=0)
          {
@@ -750,7 +1660,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  char_index[char_count++] = k;
          }
  
-@@ -3287,7 +3296,8 @@
+@@ -3287,7 +3379,8 @@
                  case lex_ZWJ:
                  case lex_ZWNJ:
                      /* check for dangling joiners */
@@ -760,6 +1670,45 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                          pGlyphProp[i].sva.fClusterStart = 1;
                      else
                          k = char_count;
+@@ -3391,15 +3484,15 @@
+         ShapeCharGlyphProp_Default(psc, psa, pwcChars, cChars, pwGlyphs, cGlyphs, pwLogClust, pCharProp, pGlyphProp);
+ }
+ 
+-void SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, WORD *pwLogClust)
++void SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars, INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, WORD *pwLogClust)
+ {
+     load_ot_tables(hdc, psc);
+ 
+     if (ShapingData[psa->eScript].contextProc)
+-        ShapingData[psa->eScript].contextProc(hdc, psc, psa, pwcChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
++        ShapingData[psa->eScript].contextProc(hdc, psc, psa, pwcChars, cChars, pwOutGlyphs, pcGlyphs, room, pwLogClust);
+ }
+ 
+-static void SHAPE_ApplyOpenTypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, INT cChars, const TEXTRANGE_PROPERTIES *rpRangeProperties, WORD *pwLogClust)
++static void SHAPE_ApplyOpenTypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, INT cChars, const TEXTRANGE_PROPERTIES *rpRangeProperties, WORD *pwLogClust)
+ {
+     int i;
+     INT dirL;
+@@ -3420,16 +3513,16 @@
+     for (i = 0; i < rpRangeProperties->cotfRecords; i++)
+     {
+         if (rpRangeProperties->potfRecords[i].lParameter > 0)
+-        apply_GSUB_feature(hdc, psa, psc, pwOutGlyphs, dirL, pcGlyphs, cChars, (const char*)&rpRangeProperties->potfRecords[i].tagFeature, pwLogClust);
++        apply_GSUB_feature(hdc, psa, psc, pwOutGlyphs, dirL, pcGlyphs, room, cChars, (const char*)&rpRangeProperties->potfRecords[i].tagFeature, pwLogClust);
+     }
+ }
+ 
+-void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs, INT cChars, WORD *pwLogClust)
++void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room, INT cChars, WORD *pwLogClust)
+ {
+ const TEXTRANGE_PROPERTIES *rpRangeProperties;
+ rpRangeProperties = &ShapingData[psa->eScript].defaultTextRange;
+ 
+-    SHAPE_ApplyOpenTypeFeatures(hdc, psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, rpRangeProperties, pwLogClust);
++    SHAPE_ApplyOpenTypeFeatures(hdc, psc, psa, pwOutGlyphs, pcGlyphs, room, cChars, rpRangeProperties, pwLogClust);
+ }
+ 
+ void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, const WORD* pwGlyphs, INT cGlyphs, int *piAdvance, GOFFSET *pGoffset )
 --- a/dlls/gdi32/uniscribe/usp10.c
 +++ b/dlls/gdi32/uniscribe/usp10.c
 @@ -1277,7 +1277,8 @@
@@ -772,18 +1721,18 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      WORD layoutRTL = 0;
      BOOL forceLevels = FALSE;
      unsigned int consumed = 0;
-@@ -1552,6 +1553,11 @@
+@@ -1551,6 +1552,11 @@
+         cnt = 0;
          New_Script = scripts[cnt];
      }
- 
++
 +    /* A control character has an item of its own, blanks beside it are not part of that: they would lose their width
 +     * (keainie tools/nt-answers/edit/items.c). */
 +    if (cnt && scripts[cnt] == Script_Control)
 +        scripts[cnt = 0] = Script_Punctuation;
-+
+ 
      pItems[index].iCharPos = 0;
      pItems[index].a = scriptInformation[scripts[cnt]].a;
-     if (pScriptTags)
 @@ -1609,7 +1615,23 @@
                  New_Script = scripts[cnt+j];
              else
@@ -843,7 +1792,52 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  
      if (!(analysis->logical2visual = calloc(analysis->numItems, sizeof(*analysis->logical2visual))))
-@@ -2394,9 +2426,12 @@
+@@ -2000,7 +2032,7 @@
+             int *piAdvance = calloc(numGlyphs, sizeof(*piAdvance));
+             SCRIPT_VISATTR *psva = calloc(numGlyphs, sizeof(*psva));
+             GOFFSET *pGoffset = calloc(numGlyphs, sizeof(*pGoffset));
+-            int numGlyphsReturned;
++            int numGlyphsReturned = 0;
+             HFONT originalFont = 0x0;
+ 
+             /* FIXME: non unicode strings */
+@@ -2044,8 +2076,33 @@
+             if ((dwFlags & SSA_LINK) && !analysis->glyphs[i].fallbackFont && !scriptInformation[analysis->pItem[i].a.eScript].props.fComplex && !analysis->pItem[i].a.fRTL)
+                 analysis->pItem[i].a.fNoGlyphIndex = TRUE;
+ 
+-            ScriptShape(hdc, sc, &pStr[analysis->pItem[i].iCharPos], cChar, numGlyphs,
+-                        &analysis->pItem[i].a, glyphs, pwLogClust, psva, &numGlyphsReturned);
++            while (ScriptShape(hdc, sc, &pStr[analysis->pItem[i].iCharPos], cChar, numGlyphs, &analysis->pItem[i].a,
++                               glyphs, pwLogClust, psva, &numGlyphsReturned) == E_OUTOFMEMORY)
++            {
++                /* one character may become several glyphs */
++                numGlyphs *= 2;
++                free(glyphs);
++                free(piAdvance);
++                free(psva);
++                free(pGoffset);
++                glyphs = calloc(numGlyphs, sizeof(*glyphs));
++                piAdvance = calloc(numGlyphs, sizeof(*piAdvance));
++                psva = calloc(numGlyphs, sizeof(*psva));
++                pGoffset = calloc(numGlyphs, sizeof(*pGoffset));
++                if (!glyphs || !piAdvance || !psva || !pGoffset)
++                {
++                    if (originalFont)
++                        SelectObject(hdc, originalFont);
++                    free(BidiLevel);
++                    free(glyphs);
++                    free(pwLogClust);
++                    free(piAdvance);
++                    free(psva);
++                    free(pGoffset);
++                    hr = E_OUTOFMEMORY;
++                    goto error;
++                }
++            }
+             hr = ScriptPlace(hdc, sc, glyphs, numGlyphsReturned, psva, &analysis->pItem[i].a,
+                         piAdvance, pGoffset, &analysis->glyphs[i].abc);
+             if (originalFont)
+@@ -2394,9 +2451,12 @@
      /* out of range */
      if(iX < 0)
      {
@@ -858,7 +1852,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              *piTrailing = FALSE;
          }
          else
-@@ -2444,6 +2479,14 @@
+@@ -2444,6 +2504,14 @@
      }
  
      /* out of range */
@@ -873,7 +1867,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      *piCh = analysis->pItem[analysis->numItems].iCharPos;
      *piTrailing = FALSE;
  
-@@ -2550,6 +2593,25 @@
+@@ -2550,6 +2618,25 @@
      }
  
      return advance;
@@ -899,7 +1893,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /***********************************************************************
-@@ -2585,6 +2647,14 @@
+@@ -2585,6 +2672,14 @@
  
      if (fTrailing)
          iCP++;
@@ -914,7 +1908,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      if (rtl)
      {
-@@ -2853,8 +2923,9 @@
+@@ -2853,8 +2948,9 @@
          {
              /* Check trailing */
              if (glyph_index != cluster_index ||
@@ -926,7 +1920,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  *piTrailing = cluster_size;
          }
          else
-@@ -2929,6 +3000,13 @@
+@@ -2929,6 +3025,13 @@
                  i++;
              else
                  *piTrailing = 1;
@@ -940,7 +1934,34 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          }
      }
  
-@@ -3714,7 +3792,7 @@
+@@ -3042,6 +3145,7 @@
+     HRESULT hr;
+     int i;
+     unsigned int g;
++    INT room = cMaxGlyphs;
+     BOOL rtl;
+     int cluster;
+     static int once = 0;
+@@ -3148,8 +3252,16 @@
+         }
+         *pcGlyphs = g;
+ 
+-        SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, pcGlyphs, cMaxGlyphs, pwLogClust);
+-        SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, pwLogClust);
++        SHAPE_ContextualShaping(hdc, (ScriptCache *)*psc, psa, rChars, cChars, pwOutGlyphs, pcGlyphs, &room, pwLogClust);
++        if (room >= 0)
++            SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, &room, cChars, pwLogClust);
++        if (room < 0)
++        {
++            free(rChars);
++            /* Callers make the arrays larger and try again. No text needs this many glyphs; that is a
++             * font that does not come to an end, and so must they. */
++            return (cMaxGlyphs - 16384) / 64 < cChars ? E_OUTOFMEMORY : E_FAIL;
++        }
+         SHAPE_CharGlyphProp(hdc, (ScriptCache *)*psc, psa, pwcChars, cChars, pwOutGlyphs, *pcGlyphs, pwLogClust, pCharProps, pOutGlyphProps);
+ 
+         for (i = 0; i < cChars; ++i)
+@@ -3714,7 +3826,7 @@
   */
  HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piDx)
  {
@@ -949,17 +1970,17 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      StringAnalysis *analysis = ssa;
  
      TRACE("%p, %p\n", ssa, piDx);
-@@ -3724,27 +3802,11 @@
+@@ -3724,27 +3836,11 @@
  
      for (i = 0; i < analysis->numItems; i++)
      {
 -        int cChar = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
 -        int direction = 1;
--
--        if (analysis->pItem[i].a.fRTL && ! analysis->pItem[i].a.fLogicalOrder)
--            direction = -1;
 +        int start = analysis->pItem[i].iCharPos;
  
+-        if (analysis->pItem[i].a.fRTL && ! analysis->pItem[i].a.fLogicalOrder)
+-            direction = -1;
+-
 -        for (j = 0; j < cChar; j++)
 -        {
 -            int k;
@@ -981,7 +2002,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
      return S_OK;
  }
-@@ -3910,30 +3972,10 @@
+@@ -3910,30 +4006,10 @@
                                        const int *advances, const WORD *log_clust,
                                        const SCRIPT_VISATTR *sva, int *widths)
  {
@@ -1015,7 +2036,20 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
 --- a/dlls/gdi32/uniscribe/usp10_internal.h
 +++ b/dlls/gdi32/uniscribe/usp10_internal.h
-@@ -292,6 +292,7 @@
+@@ -261,10 +261,10 @@
+ INT BIDI_ReorderV2lLevel(int level, int *pIndices, const BYTE* plevel, int cch, BOOL fReverse);
+ INT BIDI_ReorderL2vLevel(int level, int *pIndices, const BYTE* plevel, int cch, BOOL fReverse);
+ void SHAPE_ContextualShaping(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa, WCHAR* pwcChars,
+-                             INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs,
++                             INT cChars, WORD* pwOutGlyphs, INT* pcGlyphs, INT *room,
+                              WORD *pwLogClust);
+ void SHAPE_ApplyDefaultOpentypeFeatures(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+-                                        WORD *pwOutGlyphs, INT* pcGlyphs, INT cMaxGlyphs,
++                                        WORD *pwOutGlyphs, INT* pcGlyphs, INT *room,
+                                         INT cChars, WORD *pwLogClust);
+ void SHAPE_ApplyOpenTypePositions(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+                                   const WORD *glyphs, INT cGlyphs, int *piAdvance, GOFFSET *goffset );
+@@ -292,12 +292,13 @@
                            lexical_function lex, BOOL modern);
  
  void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
@@ -1023,3 +2057,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, LPWORD pgi, DWORD flags);
  void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, const WORD cGlyphs,
+                                     WORD *pwLogClust, const WORD cChars, SCRIPT_GLYPHPROP *pGlyphProp);
+ int OpenType_apply_GSUB_lookup(const void *table, unsigned int lookup_index, WORD *glyphs,
+-                               unsigned int glyph_index, int write_dir, int *glyph_count);
++                               unsigned int glyph_index, int write_dir, int *glyph_count, int *room);
+ unsigned int OpenType_apply_GPOS_lookup(const ScriptCache *psc, const OUTLINETEXTMETRICW *otm,
+         const LOGFONTW *logfont, const SCRIPT_ANALYSIS *analysis, int *advance, unsigned int lookup_index,
+         const WORD *glyphs, unsigned int glyph_index, unsigned int glyph_count, GOFFSET *goffset);

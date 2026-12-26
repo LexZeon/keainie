@@ -51,6 +51,9 @@ again and says whether the window is still there, and takes what it needs anew:
                            open, WM_CUT leaves the text alone, it was deleted before
   EM_GETHANDLE             a message leaves the text locked or not as it found it
 
+A line that is merged with the one before when the control gets wider lost what Uniscribe
+knew about it: resizing took more memory every time.
+
 The memory of the control stays until the last message in it is done. WM_PASTE
 answers 1, Alt+Backspace takes back in single line controls only, Enter does nothing
 in a read-only one, a character by WM_UNICHAR is not taken, EM_LINESCROLL stops at
@@ -550,7 +553,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	do {
  		if (current_line != start_line)
  		{
-@@ -556,167 +827,84 @@
+@@ -540,6 +811,7 @@
+ 			{
+ 				/* The previous line merged with this line so we delete this extra entry */
+ 				previous_line->next = current_line->next;
++				EDIT_InvalidateUniscribeData_linedef(current_line);
+ 				HeapFree(GetProcessHeap(), 0, current_line);
+ 				current_line = previous_line->next;
+ 				es->line_count--;
+@@ -556,167 +828,84 @@
  		current_line->index = current_position - es->text;
  		orig_net_length = current_line->net_length;
  
@@ -763,7 +774,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		es->text_width = max(es->text_width, current_line->width);
  		current_position += current_line->length;
  		previous_line = current_line;
-@@ -728,6 +916,7 @@
+@@ -728,6 +917,7 @@
  		current_line = current_line->next;
  		line_index++;
  	} while (previous_line->ending != END_0);
@@ -771,7 +782,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	/* Finish adjusting line indexes by delta or remove hanging lines */
  	if (previous_line->ending == END_0)
-@@ -809,6 +998,8 @@
+@@ -809,6 +999,8 @@
  	}
  	else
  		es->text_width = 0;
@@ -780,7 +791,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -838,13 +1029,10 @@
+@@ -838,13 +1030,10 @@
  		}
  
  		x += es->x_offset - es->format_rect.left;
@@ -796,7 +807,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			return line_index + line_def->net_length;
  		}
  		if (x <= 0 || !line_def->ssa) {
-@@ -857,17 +1045,15 @@
+@@ -857,17 +1046,15 @@
  		if (trailing) index++;
  		index += line_index;
  		if (after_wrap)
@@ -820,7 +831,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		if (!es->x_offset)
  		{
  			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
-@@ -876,54 +1062,14 @@
+@@ -876,54 +1063,14 @@
  			else if (es->style & ES_CENTER)
  				x -= indent / 2;
  		}
@@ -881,7 +892,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  	}
  	return index;
-@@ -1047,6 +1193,25 @@
+@@ -1047,6 +1194,25 @@
  
  /*********************************************************************
   *
@@ -907,7 +918,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   *	EM_POSFROMCHAR
   *
   */
-@@ -1058,7 +1223,6 @@
+@@ -1058,7 +1224,6 @@
  	INT x = 0;
  	INT y = 0;
  	INT w;
@@ -915,7 +926,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	LINEDEF *line_def;
  
  	index = min(index, len);
-@@ -1075,7 +1239,7 @@
+@@ -1075,7 +1240,7 @@
  				line_def = line_def->next;
  				l2--;
  			}
@@ -924,7 +935,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				l--;
  				y -= es->line_height;
  				li = EDIT_EM_LineIndex(es, l);
-@@ -1086,75 +1250,18 @@
+@@ -1086,75 +1251,18 @@
  		while (line_def->index != li)
  			line_def = line_def->next;
  
@@ -1009,7 +1020,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		y = 0;
  	}
-@@ -1238,10 +1345,7 @@
+@@ -1238,10 +1346,7 @@
   */
  static void EDIT_LockBuffer(EDITSTATE *es)
  {
@@ -1021,7 +1032,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              if(es->hloc32A)
              {
                  CHAR *textA = LocalLock(es->hloc32A);
-@@ -1271,68 +1375,62 @@
+@@ -1271,68 +1376,62 @@
  }
  
  
@@ -1131,7 +1142,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1348,6 +1446,8 @@
+@@ -1348,6 +1447,8 @@
  
  	if (size <= es->buffer_size)
  		return TRUE;
@@ -1140,7 +1151,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	TRACE("trying to ReAlloc to %d+1 characters\n", size);
  
-@@ -1402,21 +1502,6 @@
+@@ -1402,21 +1503,6 @@
  		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
  		return FALSE;
  	}
@@ -1162,7 +1173,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1427,10 +1512,6 @@
+@@ -1427,10 +1513,6 @@
   */
  static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
  {
@@ -1173,7 +1184,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      NtUserInvalidateRect(es->hwndSelf, rc, bErase);
  }
  
-@@ -1635,6 +1716,7 @@
+@@ -1635,6 +1717,7 @@
  	TRACE("SB_VERT, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
  		si.nMin, si.nMax, si.nPage, si.nPos);
  	NtUserSetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
@@ -1181,7 +1192,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  
      if ((es->style & WS_HSCROLL) && !(es->flags & EF_HSCROLL_TRACK))
-@@ -1644,11 +1726,12 @@
+@@ -1644,11 +1727,12 @@
  	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
  	si.nMin		= 0;
  	si.nMax		= es->text_width - 1;
@@ -1195,7 +1206,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  }
  
-@@ -1665,7 +1748,6 @@
+@@ -1665,7 +1749,6 @@
  static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
  {
  	INT nyoff;
@@ -1203,15 +1214,14 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT lines_per_page;
  
  	if (!es->line_height || !es->char_width)
-@@ -1675,18 +1757,16 @@
+@@ -1675,18 +1758,16 @@
  
  	if (es->style & ES_MULTILINE)
  	{
 -	    x_offset_in_pixels = es->x_offset;
--	}
 +	    /* a control that wraps its lines never moves sideways, not even for a blank that hangs over the edge */
 +	    if (!(es->style & ES_AUTOHSCROLL)) dx = 0;
-+	}
+ 	}
  	else
 -	{
  	    dy = 0;
@@ -1229,7 +1239,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	nyoff = max(0, es->y_offset + dy);
  	if (nyoff >= es->line_count - lines_per_page)
  		nyoff = max(0, es->line_count - lines_per_page);
-@@ -1696,10 +1776,7 @@
+@@ -1696,10 +1777,7 @@
  		RECT rc;
  
  		es->y_offset = nyoff;
@@ -1241,7 +1251,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  		GetClientRect(es->hwndSelf, &rc1);
  		IntersectRect(&rc, &rc1, &es->format_rect);
-@@ -1708,8 +1785,8 @@
+@@ -1708,8 +1786,8 @@
  		/* force scroll info update */
  		EDIT_UpdateScrollInfo(es);
  	}
@@ -1252,7 +1262,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	if (dy && !(es->flags & EF_VSCROLL_TRACK))
  		notify_parent(es, EN_VSCROLL);
  	return TRUE;
-@@ -1727,8 +1804,12 @@
+@@ -1727,8 +1805,12 @@
  	if (!(es->style & ES_MULTILINE))
  		return FALSE;
  
@@ -1266,7 +1276,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1794,6 +1875,7 @@
+@@ -1794,6 +1876,7 @@
      HIMC himc = ImmGetContext(es->hwndSelf);
      ImmSetCompositionWindow(himc, &form);
      ImmReleaseContext(es->hwndSelf, himc);
@@ -1274,7 +1284,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1806,12 +1888,23 @@
+@@ -1806,12 +1889,23 @@
  			     BOOL after_wrap)
  {
  	LRESULT res;
@@ -1299,7 +1309,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
  	}
  }
-@@ -1824,59 +1917,54 @@
+@@ -1824,59 +1918,54 @@
   */
  static void EDIT_EM_ScrollCaret(EDITSTATE *es)
  {
@@ -1397,7 +1407,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			/* FIXME: use ScrollWindow() somehow to improve performance */
  			EDIT_UpdateText(es, NULL, TRUE);
  		}
-@@ -1891,7 +1979,7 @@
+@@ -1891,7 +1980,7 @@
   *	EDIT_MoveBackward
   *
   */
@@ -1406,7 +1416,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  {
  	INT e = es->selection_end;
  
-@@ -1904,6 +1992,13 @@
+@@ -1904,6 +1993,13 @@
  				e--;
  		}
  	}
@@ -1420,7 +1430,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -1940,17 +2035,22 @@
+@@ -1940,17 +2036,22 @@
   *	EDIT_MoveEnd
   *
   */
@@ -1450,7 +1460,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, after_wrap);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -1961,7 +2061,7 @@
+@@ -1961,7 +2062,7 @@
   *	EDIT_MoveForward
   *
   */
@@ -1459,7 +1469,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  {
  	INT e = es->selection_end;
  
-@@ -1974,6 +2074,13 @@
+@@ -1974,6 +2075,13 @@
  				e += 2;
  		}
  	}
@@ -1473,7 +1483,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -2224,20 +2331,13 @@
+@@ -2224,20 +2332,13 @@
  		if (es->style & ES_RIGHT || es->style & ES_CENTER)
  		{
  			LINEDEF *line_def = es->first_line_def;
@@ -1495,7 +1505,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		x += es->format_rect.left;
  	}
-@@ -2276,13 +2376,12 @@
+@@ -2276,13 +2377,12 @@
  {
  	RECT ClientRect;
  
@@ -1510,7 +1520,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	    /* correct es->x_offset */
  	    fw = es->format_rect.right - es->format_rect.left;
-@@ -2300,29 +2399,16 @@
+@@ -2300,31 +2400,18 @@
  	    /* force scroll info update */
  	    EDIT_UpdateScrollInfo(es);
  	}
@@ -1529,8 +1539,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
 -	
  	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
--}
--
+ }
+ 
 -static int EDIT_is_valid_format_rect(const EDITSTATE *es, const RECT *rc)
 -{
 -    if (IsRectEmpty(rc))
@@ -1538,10 +1548,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    if (es->text_width > (rc->right - rc->left) || (es->line_height * es->line_count) > (rc->bottom - rc->top))
 -        return 0;
 -    return 1;
- }
- 
+-}
+-
  /*********************************************************************
-@@ -2333,48 +2419,55 @@
+  *
+  *	EDIT_SetRectNP
+@@ -2333,48 +2420,55 @@
   *		it is also used to set the rect of a single line control
   *
   */
@@ -1602,7 +1614,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -                InflateRect(&es->format_rect, -bw, 0);
 -                if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
 -                    InflateRect(&es->format_rect, 0, -bh);
-+	}
+ 	}
+-	
+-	es->format_rect.left += es->left_margin;
+-	es->format_rect.right -= es->right_margin;
+-	EDIT_AdjustFormatRect(es);
 +	InflateRect(&rect, -bw, 0);
 +	if (rect.bottom - rect.top >= es->line_height + 2 * bh)
 +		InflateRect(&rect, 0, -bh);
@@ -1610,11 +1626,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +	{
 +		rect.left += es->left_margin;
 +		rect.right -= es->right_margin;
- 	}
--	
--	es->format_rect.left += es->left_margin;
--	es->format_rect.right -= es->right_margin;
--	EDIT_AdjustFormatRect(es);
++	}
 +
 +	if (!(es->style & ES_MULTILINE) ||
 +	    (rect.right - rect.left >= es->char_width && rect.bottom - rect.top >= es->line_height))
@@ -1630,7 +1642,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2394,6 +2487,7 @@
+@@ -2394,6 +2488,7 @@
  	POINT pt;
  	RECT rc;
  	INT index;
@@ -1638,7 +1650,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	pt.x = x;
  	pt.y = y;
-@@ -2401,8 +2495,9 @@
+@@ -2401,8 +2496,9 @@
  	if (!PtInRect(&rc, pt))
  		return -1;
  
@@ -1650,7 +1662,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2544,216 +2639,406 @@
+@@ -2544,216 +2640,406 @@
  }
  
  
@@ -2231,7 +2243,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2798,6 +3083,8 @@
+@@ -2798,6 +3084,8 @@
  	    if(!(hloc32W_new = LocalAlloc(LMEM_MOVEABLE | LMEM_ZEROINIT, countW * sizeof(WCHAR))))
  	    {
  		ERR("Could not allocate new unicode buffer\n");
@@ -2240,7 +2252,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		return;
  	    }
  	    textW = LocalLock(hloc32W_new);
-@@ -2824,7 +3111,7 @@
+@@ -2824,7 +3112,7 @@
  	es->selection_start = es->selection_end = 0;
  	EDIT_EM_EmptyUndoBuffer(es);
  	es->flags &= ~EF_MODIFIED;
@@ -2249,7 +2261,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
  	EDIT_UpdateText(es, NULL, TRUE);
  	EDIT_EM_ScrollCaret(es);
-@@ -2865,14 +3152,11 @@
+@@ -2865,14 +3153,11 @@
              (fs.fsCsb[0] & FS_DBCS_MASK));
  }
  
@@ -2268,7 +2280,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  struct char_width_info {
-@@ -2893,6 +3177,9 @@
+@@ -2893,6 +3178,9 @@
   * When EC_USEFONTINFO is used, the margins only change if the edit control is
   * equal to or larger than a certain size. The empty client rect is treated as
   * 80 pixels width.
@@ -2278,7 +2290,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   */
  static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
  			       WORD left, WORD right, BOOL repaint)
-@@ -2908,28 +3195,20 @@
+@@ -2908,28 +3196,20 @@
              LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
              RECT rc;
  
@@ -2319,7 +2331,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
              SelectObject(dc, old_font);
              NtUserReleaseDC( es->hwndSelf, dc );
-@@ -2983,6 +3262,7 @@
+@@ -2983,6 +3263,7 @@
              SetWindowLongW( es->hwndSelf, GWL_STYLE, style & ~ES_PASSWORD );
              es->style &= ~ES_PASSWORD;
  	}
@@ -2327,7 +2339,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_InvalidateUniscribeData(es);
  	EDIT_UpdateText(es, NULL, TRUE);
  	return TRUE;
-@@ -3018,15 +3298,8 @@
+@@ -3018,15 +3299,8 @@
   */
  static void EDIT_EM_SetWordBreakProc(EDITSTATE *es, void *wbp)
  {
@@ -2344,7 +2356,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3037,34 +3310,10 @@
+@@ -3037,34 +3311,10 @@
   */
  static BOOL EDIT_EM_Undo(EDITSTATE *es)
  {
@@ -2383,7 +2395,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	return TRUE;
  }
  
-@@ -3090,16 +3339,18 @@
+@@ -3090,16 +3340,18 @@
  static void EDIT_WM_Paste(EDITSTATE *es)
  {
  	HGLOBAL hsrc;
@@ -2407,7 +2419,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  len = lstrlenW(src);
  		/* Protect single-line edit against pasting new line character */
  		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
-@@ -3107,14 +3358,20 @@
+@@ -3107,14 +3359,20 @@
  			if (len && src[len - 1] == '\r')
  				--len;
  		}
@@ -2434,7 +2446,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3123,27 +3380,33 @@
+@@ -3123,27 +3381,33 @@
   *	WM_COPY
   *
   */
@@ -2482,7 +2494,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3158,7 +3421,7 @@
+@@ -3158,7 +3422,7 @@
  	if(es->style & ES_READONLY)
  	    return;
  
@@ -2491,7 +2503,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3169,8 +3432,8 @@
+@@ -3169,8 +3433,8 @@
   */
  static inline void EDIT_WM_Cut(EDITSTATE *es)
  {
@@ -2502,7 +2514,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3198,21 +3461,16 @@
+@@ -3198,21 +3462,16 @@
                  if (EDIT_IsInsideDialog(es))
                      break;
  	case '\n':
@@ -2528,7 +2540,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		break;
  	case VK_BACK:
-@@ -3220,9 +3478,8 @@
+@@ -3220,9 +3479,8 @@
  			if (es->selection_start != es->selection_end)
  				EDIT_WM_Clear(es);
  			else {
@@ -2540,7 +2552,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				EDIT_WM_Clear(es);
  			}
  		}
-@@ -3250,7 +3507,7 @@
+@@ -3250,7 +3508,7 @@
  			break;
  			
  		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
@@ -2549,7 +2561,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	}
      return 1;
-@@ -3356,7 +3613,7 @@
+@@ -3356,7 +3614,7 @@
  	cmd = TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
  			     x, y, 0, es->hwndSelf, NULL);
  
@@ -2558,7 +2570,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	    EDIT_ContextMenuCommand(es, cmd);
  
          NtUserDestroyMenu(menu);
-@@ -3521,16 +3778,19 @@
+@@ -3521,16 +3779,19 @@
  				else
  					EDIT_WM_Clear(es);
  			} else {
@@ -2582,7 +2594,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				EDIT_WM_Clear(es);
  			}
  		}
-@@ -3603,14 +3863,16 @@
+@@ -3603,14 +3864,16 @@
  static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
  {
  	INT s;
@@ -2600,7 +2612,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	l = EDIT_EM_LineFromChar(es, e);
  	li = EDIT_EM_LineIndex(es, l);
  	ll = EDIT_EM_LineLength(es, e);
-@@ -3634,6 +3896,7 @@
+@@ -3634,6 +3897,7 @@
  
  	es->bCaptureState = TRUE;
  	NtUserSetCapture(es->hwndSelf);
@@ -2608,7 +2620,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_ConfinePoint(es, &x, &y);
  	e = EDIT_CharFromPos(es, x, y, &after_wrap);
  	EDIT_EM_SetSel(es, (keys & MK_SHIFT) ? es->selection_start : e, e, after_wrap);
-@@ -3715,19 +3978,19 @@
+@@ -3715,19 +3979,19 @@
  	HBRUSH brush;
  	HBRUSH old_brush;
  	INT bw, bh;
@@ -2634,7 +2646,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	/* paint the border and the background */
  	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
  	
-@@ -3787,6 +4050,7 @@
+@@ -3787,6 +4051,7 @@
  	if (es->font)
  		SelectObject(dc, old_font);
  
@@ -2642,7 +2654,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (!hdc)
              NtUserEndPaint( es->hwndSelf, &ps );
  }
-@@ -3812,10 +4076,13 @@
+@@ -3812,10 +4077,13 @@
              NtUserReleaseDC( es->hwndSelf, hdc );
          }
  
@@ -2660,7 +2672,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	notify_parent(es, EN_SETFOCUS);
  }
  
-@@ -3826,7 +4093,7 @@
+@@ -3826,7 +4094,7 @@
  	UINT i;
  
  	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
@@ -2669,7 +2681,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	if (unicode) {
  		if (!is_cjk_charset(hdc) && !is_cjk_font(hdc))
-@@ -3856,6 +4123,7 @@
+@@ -3856,6 +4124,7 @@
      GetObjectW(es->font, sizeof(LOGFONTW), &composition_font);
      ImmSetCompositionFontW(himc, &composition_font);
      ImmReleaseContext(es->hwndSelf, himc);
@@ -2677,7 +2689,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -3872,7 +4140,6 @@
+@@ -3872,7 +4141,6 @@
  	TEXTMETRICW tm;
  	HDC dc;
  	HFONT old_font = 0;
@@ -2685,7 +2697,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	DWORD margins;
  
  	es->font = font;
-@@ -3882,21 +4149,25 @@
+@@ -3882,21 +4150,25 @@
  		old_font = SelectObject(dc, font);
  	GetTextMetricsW(dc, &tm);
  	es->line_height = tm.tmHeight;
@@ -2716,7 +2728,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	else
  	    EDIT_CalcLineWidth_SL(es);
  
-@@ -3939,25 +4210,19 @@
+@@ -3939,25 +4211,19 @@
  	text = textW;
      }
  
@@ -2744,7 +2756,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      es->flags &= ~EF_MODIFIED;
      EDIT_EM_SetSel(es, 0, 0, FALSE);
  
-@@ -3967,7 +4232,7 @@
+@@ -3967,7 +4233,7 @@
       */
      if( !((es->style & ES_MULTILINE) || es->hwndListBox))
      {
@@ -2753,7 +2765,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (!notify_parent(es, EN_CHANGE)) return;
      }
      EDIT_EM_ScrollCaret(es);
-@@ -3984,9 +4249,7 @@
+@@ -3984,9 +4250,7 @@
  static void EDIT_WM_Size(EDITSTATE *es, UINT action)
  {
  	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
@@ -2764,7 +2776,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateText(es, NULL, TRUE);
  	}
  }
-@@ -4056,10 +4319,11 @@
+@@ -4056,10 +4320,11 @@
   */
  static LRESULT EDIT_WM_SysKeyDown(EDITSTATE *es, INT key, DWORD key_data)
  {
@@ -2778,7 +2790,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	} else if (key == VK_UP || key == VK_DOWN) {
  		if (EDIT_CheckCombo(es, WM_SYSKEYDOWN, key))
  			return 0;
-@@ -4099,12 +4363,12 @@
+@@ -4099,12 +4364,12 @@
  	case SB_PAGELEFT:
  		TRACE("SB_PAGELEFT\n");
  		if (es->x_offset)
@@ -2793,7 +2805,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	case SB_LEFT:
  		TRACE("SB_LEFT\n");
-@@ -4355,7 +4619,7 @@
+@@ -4355,7 +4620,7 @@
      }
  
      ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
@@ -2802,7 +2814,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      HeapFree(GetProcessHeap(),0,lpResultStr);
  }
  
-@@ -4398,7 +4662,9 @@
+@@ -4398,7 +4663,9 @@
          *            WM_XXX messages before WM_NCCREATE is completed.
          */
  
@@ -2813,7 +2825,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	es->style = lpcs->style;
  
          es->bEnableState = !(es->style & WS_DISABLED);
-@@ -4461,20 +4727,16 @@
+@@ -4461,20 +4728,16 @@
  	es->line_count = 1;
  
  	/*
@@ -2842,7 +2854,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	return TRUE;
  
-@@ -4497,8 +4759,6 @@
+@@ -4497,8 +4760,6 @@
   */
  static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
  {
@@ -2851,7 +2863,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	TRACE("%s\n", debugstr_w(name));
         /*
          *	To initialize some final structure members, we call some helper
-@@ -4511,11 +4771,10 @@
+@@ -4511,11 +4772,10 @@
  
          /* We need to calculate the format rect
             (applications may send EM_SETMARGINS before the control gets visible) */
@@ -2865,7 +2877,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	   /* if we insert text to the editline, the text scrolls out
              * of the window, as the caret is placed after the insert
              * pos normally; thus we reset es->selection... to 0 and
-@@ -4547,8 +4806,7 @@
+@@ -4547,8 +4807,7 @@
   */
  static LRESULT EDIT_WM_NCDestroy(EDITSTATE *es)
  {
@@ -2875,7 +2887,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          /* The app can own the text buffer handle */
          if (es->hloc32W && (es->hloc32W != es->hlocapp)) {
  		LocalFree(es->hloc32W);
-@@ -4557,17 +4815,18 @@
+@@ -4557,17 +4816,18 @@
  		LocalFree(es->hloc32A);
  	}
  	EDIT_InvalidateUniscribeData(es);
@@ -2903,7 +2915,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	return 0;
  }
-@@ -4592,6 +4851,7 @@
+@@ -4592,6 +4852,7 @@
  {
  	EDITSTATE *es = (EDITSTATE *)GetWindowLongPtrW( hwnd, 0 );
  	LRESULT result = 0;
@@ -2911,7 +2923,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	POINT pt;
  
          TRACE("hwnd=%p msg=%x (%s) wparam=%Ix lparam=%Ix\n", hwnd, msg, SPY_GetMsgName(msg, hwnd), wParam, lParam);
-@@ -4608,7 +4868,11 @@
+@@ -4608,7 +4869,11 @@
  
  	case EM_SETSEL:
  		EDIT_EM_SetSel(es, wParam, lParam, FALSE);
@@ -2924,7 +2936,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		result = 1;
  		break;
  
-@@ -4618,14 +4882,14 @@
+@@ -4618,14 +4883,14 @@
  		break;
  
  	case EM_SETRECT:
@@ -2941,7 +2953,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			EDIT_SetRectNP(es, (LPRECT)lParam);
  		break;
  
-@@ -4639,7 +4903,7 @@
+@@ -4639,7 +4904,7 @@
  
  	case EM_SCROLLCARET:
  		EDIT_EM_ScrollCaret(es);
@@ -2950,7 +2962,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case EM_GETMODIFY:
-@@ -4650,7 +4914,7 @@
+@@ -4650,7 +4915,7 @@
  		if (wParam)
  			es->flags |= EF_MODIFIED;
  		else
@@ -2959,7 +2971,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case EM_GETLINECOUNT:
-@@ -4700,7 +4964,7 @@
+@@ -4700,7 +4965,7 @@
                      MultiByteToWideChar(CP_ACP, 0, textA, -1, textW, countW);
  		}
  
@@ -2968,7 +2980,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		result = 1;
  
  		if(!unicode)
-@@ -4758,7 +5022,7 @@
+@@ -4758,7 +5023,7 @@
  		break;
  
  	case EM_GETFIRSTVISIBLELINE:
@@ -2977,7 +2989,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case EM_SETREADONLY:
-@@ -4914,24 +5178,6 @@
+@@ -4914,24 +5179,6 @@
  		result = EDIT_WM_Char(es, charW);
  		break;
  	}
@@ -3002,7 +3014,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	case WM_CLEAR:
  		EDIT_WM_Clear(es);
-@@ -5030,6 +5276,7 @@
+@@ -5030,6 +5277,7 @@
  
  	case WM_PASTE:
  		EDIT_WM_Paste(es);
@@ -3010,7 +3022,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case WM_SETFOCUS:
-@@ -5110,10 +5357,12 @@
+@@ -5110,10 +5358,12 @@
  		break;
  
  	case WM_IME_COMPOSITION:
@@ -3025,7 +3037,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	case WM_IME_SELECT:
  		break;
-@@ -5147,8 +5396,9 @@
+@@ -5147,8 +5397,9 @@
  		break;
  	}
  
@@ -3393,10 +3405,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   *	Build linked list of text lines.
   *	Lines can end with '\0' (last line), a character (if it is wrapped),
   *	a soft return '\r\r\n' or a hard return '\r\n'
-+ *
+  *
 + *	A word break procedure of the program that changes the text sets up all of the lines from
 + *	inside of this. What was being done here is out of date then and is left (lines_made).
-  *
++ *
   */
  static void EDIT_BuildLineDefs_ML(EDITSTATE *es, INT istart, INT iend, INT delta, HRGN hrgn)
  {
@@ -3472,7 +3484,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	do {
  		if (current_line != start_line)
  		{
-@@ -505,167 +767,87 @@
+@@ -489,6 +751,7 @@
+ 			{
+ 				/* The previous line merged with this line so we delete this extra entry */
+ 				previous_line->next = current_line->next;
++				EDIT_InvalidateUniscribeData_linedef(current_line);
+ 				Free(current_line);
+ 				current_line = previous_line->next;
+ 				es->line_count--;
+@@ -505,167 +768,87 @@
  		current_line->index = current_position - es->text;
  		orig_net_length = current_line->net_length;
  
@@ -3688,7 +3708,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		es->text_width = max(es->text_width, current_line->width);
  		current_position += current_line->length;
  		previous_line = current_line;
-@@ -677,6 +859,7 @@
+@@ -677,6 +860,7 @@
  		current_line = current_line->next;
  		line_index++;
  	} while (previous_line->ending != END_0);
@@ -3696,7 +3716,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	/* Finish adjusting line indexes by delta or remove hanging lines */
  	if (previous_line->ending == END_0)
-@@ -758,6 +941,8 @@
+@@ -758,6 +942,8 @@
  	}
  	else
  		es->text_width = 0;
@@ -3705,7 +3725,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -787,13 +972,10 @@
+@@ -787,13 +973,10 @@
  		}
  
  		x += es->x_offset - es->format_rect.left;
@@ -3721,7 +3741,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			return line_index + line_def->net_length;
  		}
  		if (x <= 0 || !line_def->ssa) {
-@@ -806,17 +988,15 @@
+@@ -806,17 +989,15 @@
  		if (trailing) index++;
  		index += line_index;
  		if (after_wrap)
@@ -3745,7 +3765,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		if (!es->x_offset)
  		{
  			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
-@@ -825,54 +1005,14 @@
+@@ -825,54 +1006,14 @@
  			else if (es->style & ES_CENTER)
  				x -= indent / 2;
  		}
@@ -3806,7 +3826,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  	}
  	return index;
-@@ -996,6 +1136,25 @@
+@@ -996,6 +1137,25 @@
  
  /*********************************************************************
   *
@@ -3832,7 +3852,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   *	EM_POSFROMCHAR
   *
   */
-@@ -1007,7 +1166,6 @@
+@@ -1007,7 +1167,6 @@
  	INT x = 0;
  	INT y = 0;
  	INT w;
@@ -3840,7 +3860,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	LINEDEF *line_def;
  
  	index = min(index, len);
-@@ -1024,7 +1182,7 @@
+@@ -1024,7 +1183,7 @@
  				line_def = line_def->next;
  				l2--;
  			}
@@ -3849,7 +3869,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				l--;
  				y -= es->line_height;
  				li = EDIT_EM_LineIndex(es, l);
-@@ -1035,76 +1193,19 @@
+@@ -1035,76 +1194,19 @@
  		while (line_def->index != li)
  			line_def = line_def->next;
  
@@ -3935,7 +3955,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		y = 0;
  	}
  	x += es->format_rect.left;
-@@ -1187,60 +1288,46 @@
+@@ -1187,60 +1289,46 @@
   */
  static void EDIT_LockBuffer(EDITSTATE *es)
  {
@@ -4014,7 +4034,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1256,6 +1343,8 @@
+@@ -1256,6 +1344,8 @@
  
  	if (size <= es->buffer_size)
  		return TRUE;
@@ -4023,7 +4043,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	TRACE("trying to ReAlloc to %d+1 characters\n", size);
  
-@@ -1313,21 +1402,6 @@
+@@ -1313,21 +1403,6 @@
  		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
  		return FALSE;
  	}
@@ -4045,7 +4065,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1338,10 +1412,6 @@
+@@ -1338,10 +1413,6 @@
   */
  static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
  {
@@ -4056,7 +4076,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      InvalidateRect(es->hwndSelf, rc, bErase);
  }
  
-@@ -1551,6 +1621,7 @@
+@@ -1551,6 +1622,7 @@
  	TRACE("SB_VERT, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
  		si.nMin, si.nMax, si.nPage, si.nPos);
  	SetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
@@ -4064,7 +4084,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  
      if ((es->style & WS_HSCROLL) && !(es->flags & EF_HSCROLL_TRACK))
-@@ -1560,11 +1631,12 @@
+@@ -1560,11 +1632,12 @@
  	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
  	si.nMin		= 0;
  	si.nMax		= es->text_width - 1;
@@ -4078,7 +4098,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      }
  }
  
-@@ -1581,7 +1653,6 @@
+@@ -1581,7 +1654,6 @@
  static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
  {
  	INT nyoff;
@@ -4086,7 +4106,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT lines_per_page;
  
  	if (!es->line_height || !es->char_width)
-@@ -1591,18 +1662,16 @@
+@@ -1591,18 +1663,16 @@
  
  	if (es->style & ES_MULTILINE)
  	{
@@ -4111,7 +4131,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	nyoff = max(0, es->y_offset + dy);
  	if (nyoff >= es->line_count - lines_per_page)
  		nyoff = max(0, es->line_count - lines_per_page);
-@@ -1612,10 +1681,7 @@
+@@ -1612,10 +1682,7 @@
  		RECT rc;
  
  		es->y_offset = nyoff;
@@ -4123,7 +4143,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  		GetClientRect(es->hwndSelf, &rc1);
  		IntersectRect(&rc, &rc1, &es->format_rect);
-@@ -1624,8 +1690,8 @@
+@@ -1624,8 +1691,8 @@
  		/* force scroll info update */
  		EDIT_UpdateScrollInfo(es);
  	}
@@ -4134,7 +4154,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	if (dy && !(es->flags & EF_VSCROLL_TRACK))
  		notify_parent(es, EN_VSCROLL);
  	return TRUE;
-@@ -1643,8 +1709,12 @@
+@@ -1643,8 +1710,12 @@
  	if (!(es->style & ES_MULTILINE))
  		return FALSE;
  
@@ -4148,7 +4168,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1710,6 +1780,7 @@
+@@ -1710,6 +1781,7 @@
      HIMC himc = ImmGetContext(es->hwndSelf);
      ImmSetCompositionWindow(himc, &form);
      ImmReleaseContext(es->hwndSelf, himc);
@@ -4156,7 +4176,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1722,12 +1793,23 @@
+@@ -1722,12 +1794,23 @@
  			     BOOL after_wrap)
  {
      LRESULT res;
@@ -4181,7 +4201,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
      }
  }
-@@ -1740,61 +1822,56 @@
+@@ -1740,61 +1823,56 @@
   */
  static void EDIT_EM_ScrollCaret(EDITSTATE *es)
  {
@@ -4281,7 +4301,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  	}
  
-@@ -1807,7 +1884,7 @@
+@@ -1807,7 +1885,7 @@
   *	EDIT_MoveBackward
   *
   */
@@ -4290,7 +4310,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  {
  	INT e = es->selection_end;
  
-@@ -1820,6 +1897,13 @@
+@@ -1820,6 +1898,13 @@
  				e--;
  		}
  	}
@@ -4304,7 +4324,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -1856,17 +1940,22 @@
+@@ -1856,17 +1941,22 @@
   *	EDIT_MoveEnd
   *
   */
@@ -4334,7 +4354,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, after_wrap);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -1877,7 +1966,7 @@
+@@ -1877,7 +1967,7 @@
   *	EDIT_MoveForward
   *
   */
@@ -4343,7 +4363,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  {
  	INT e = es->selection_end;
  
-@@ -1890,6 +1979,13 @@
+@@ -1890,6 +1980,13 @@
  				e += 2;
  		}
  	}
@@ -4357,7 +4377,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
  	EDIT_EM_ScrollCaret(es);
  }
-@@ -2140,20 +2236,13 @@
+@@ -2140,20 +2237,13 @@
  		if (es->style & ES_RIGHT || es->style & ES_CENTER)
  		{
  			LINEDEF *line_def = es->first_line_def;
@@ -4379,7 +4399,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		x += es->format_rect.left;
  	}
-@@ -2198,13 +2287,13 @@
+@@ -2198,13 +2288,13 @@
  {
  	RECT ClientRect;
  
@@ -4395,7 +4415,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	    /* correct es->x_offset */
  	    fw = es->format_rect.right - es->format_rect.left;
-@@ -2222,31 +2311,18 @@
+@@ -2222,31 +2312,18 @@
  	    /* force scroll info update */
  	    EDIT_UpdateScrollInfo(es);
  	}
@@ -4428,7 +4448,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  /*********************************************************************
   *
   *	EDIT_SetRectNP
-@@ -2255,48 +2331,53 @@
+@@ -2255,48 +2332,53 @@
   *		it is also used to set the rect of a single line control
   *
   */
@@ -4514,7 +4534,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2316,6 +2397,7 @@
+@@ -2316,6 +2398,7 @@
  	POINT pt;
  	RECT rc;
  	INT index;
@@ -4522,7 +4542,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	pt.x = x;
  	pt.y = y;
-@@ -2323,8 +2405,9 @@
+@@ -2323,8 +2406,9 @@
  	if (!PtInRect(&rc, pt))
  		return -1;
  
@@ -4534,7 +4554,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2433,218 +2516,381 @@
+@@ -2433,218 +2517,381 @@
  }
  
  
@@ -5090,7 +5110,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2678,7 +2924,7 @@
+@@ -2678,7 +2925,7 @@
      es->selection_start = es->selection_end = 0;
      EDIT_EM_EmptyUndoBuffer(es);
      es->flags &= ~EF_MODIFIED;
@@ -5099,7 +5119,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
      EDIT_UpdateText(es, NULL, TRUE);
      EDIT_EM_ScrollCaret(es);
-@@ -2715,14 +2961,11 @@
+@@ -2715,14 +2962,11 @@
      }
  }
  
@@ -5118,7 +5138,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  struct char_width_info {
-@@ -2743,6 +2986,9 @@
+@@ -2743,6 +2987,9 @@
   * When EC_USEFONTINFO is used, the margins only change if the edit control is
   * equal to or larger than a certain size. The empty client rect is treated as
   * 80 pixels width.
@@ -5128,7 +5148,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   */
  static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
  			       WORD left, WORD right, BOOL repaint)
-@@ -2758,27 +3004,20 @@
+@@ -2758,27 +3005,20 @@
              LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
              RECT rc;
  
@@ -5168,7 +5188,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
              SelectObject(dc, old_font);
              ReleaseDC(es->hwndSelf, dc);
-@@ -2832,6 +3071,7 @@
+@@ -2832,6 +3072,7 @@
              SetWindowLongW( es->hwndSelf, GWL_STYLE, style & ~ES_PASSWORD );
              es->style &= ~ES_PASSWORD;
  	}
@@ -5176,7 +5196,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_InvalidateUniscribeData(es);
  	EDIT_UpdateText(es, NULL, TRUE);
  	return TRUE;
-@@ -2865,17 +3105,10 @@
+@@ -2865,17 +3106,10 @@
   *	EM_SETWORDBREAKPROC
   *
   */
@@ -5196,7 +5216,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2886,35 +3119,10 @@
+@@ -2886,35 +3120,10 @@
   */
  static BOOL EDIT_EM_Undo(EDITSTATE *es)
  {
@@ -5236,7 +5256,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	return TRUE;
  }
  
-@@ -2940,16 +3148,18 @@
+@@ -2940,16 +3149,18 @@
  static void EDIT_WM_Paste(EDITSTATE *es)
  {
  	HGLOBAL hsrc;
@@ -5260,7 +5280,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                  len = lstrlenW(src);
  		/* Protect single-line edit against pasting new line character */
  		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
-@@ -2957,14 +3167,20 @@
+@@ -2957,14 +3168,20 @@
  			if (len && src[len - 1] == '\r')
  				--len;
  		}
@@ -5287,7 +5307,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2973,27 +3189,33 @@
+@@ -2973,27 +3190,33 @@
   *	WM_COPY
   *
   */
@@ -5335,7 +5355,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3008,7 +3230,7 @@
+@@ -3008,7 +3231,7 @@
  	if(es->style & ES_READONLY)
  	    return;
  
@@ -5344,7 +5364,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3019,8 +3241,8 @@
+@@ -3019,8 +3242,8 @@
   */
  static inline void EDIT_WM_Cut(EDITSTATE *es)
  {
@@ -5355,7 +5375,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3048,20 +3270,16 @@
+@@ -3048,20 +3271,16 @@
                  if (EDIT_IsInsideDialog(es))
                      break;
  	case '\n':
@@ -5380,7 +5400,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		break;
  	case VK_BACK:
-@@ -3069,9 +3287,8 @@
+@@ -3069,9 +3288,8 @@
  			if (es->selection_start != es->selection_end)
  				EDIT_WM_Clear(es);
  			else {
@@ -5392,7 +5412,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				EDIT_WM_Clear(es);
  			}
  		}
-@@ -3099,7 +3316,7 @@
+@@ -3099,7 +3317,7 @@
  			break;
  
  		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
@@ -5401,7 +5421,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	}
      return 1;
-@@ -3199,7 +3416,7 @@
+@@ -3199,7 +3417,7 @@
      cmd = TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
              pt.x, pt.y, 0, es->hwndSelf, NULL);
  
@@ -5410,7 +5430,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          EDIT_ContextMenuCommand(es, cmd);
  
      DestroyMenu(menu);
-@@ -3355,16 +3572,19 @@
+@@ -3355,16 +3573,19 @@
  				else
  					EDIT_WM_Clear(es);
  			} else {
@@ -5434,7 +5454,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				EDIT_WM_Clear(es);
  			}
  		}
-@@ -3451,14 +3671,16 @@
+@@ -3451,14 +3672,16 @@
  static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
  {
  	INT s;
@@ -5452,7 +5472,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	l = EDIT_EM_LineFromChar(es, e);
  	li = EDIT_EM_LineIndex(es, l);
  	ll = EDIT_EM_LineLength(es, e);
-@@ -3482,6 +3704,7 @@
+@@ -3482,6 +3705,7 @@
  
  	es->bCaptureState = TRUE;
  	SetCapture(es->hwndSelf);
@@ -5460,7 +5480,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_ConfinePoint(es, &x, &y);
  	e = EDIT_CharFromPos(es, x, y, &after_wrap);
  	EDIT_EM_SetSel(es, (keys & MK_SHIFT) ? es->selection_start : e, e, after_wrap);
-@@ -3563,18 +3786,18 @@
+@@ -3563,18 +3787,18 @@
  	HBRUSH brush;
  	HBRUSH old_brush;
  	INT bw, bh;
@@ -5485,7 +5505,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	/* paint the border and the background */
  	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
-@@ -3635,6 +3858,7 @@
+@@ -3635,6 +3859,7 @@
  	if (es->font)
  		SelectObject(dc, old_font);
  
@@ -5493,7 +5513,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (!hdc)
              EndPaint(es->hwndSelf, &ps);
  }
-@@ -3718,7 +3942,7 @@
+@@ -3718,7 +3943,7 @@
  	UINT i;
  
  	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
@@ -5502,7 +5522,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	if (!is_cjk(hdc))
  		return MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
-@@ -3741,6 +3965,7 @@
+@@ -3741,6 +3966,7 @@
      GetObjectW(es->font, sizeof(LOGFONTW), &composition_font);
      ImmSetCompositionFontW(himc, &composition_font);
      ImmReleaseContext(es->hwndSelf, himc);
@@ -5510,7 +5530,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -3757,7 +3982,6 @@
+@@ -3757,7 +3983,6 @@
  	TEXTMETRICW tm;
  	HDC dc;
  	HFONT old_font = 0;
@@ -5518,7 +5538,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	DWORD margins;
  
  	es->font = font;
-@@ -3767,21 +3991,25 @@
+@@ -3767,21 +3992,25 @@
  		old_font = SelectObject(dc, font);
  	GetTextMetricsW(dc, &tm);
  	es->line_height = tm.tmHeight;
@@ -5549,7 +5569,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	else
  	    EDIT_CalcLineWidth_SL(es);
  
-@@ -3813,23 +4041,17 @@
+@@ -3813,23 +4042,17 @@
   */
  static void EDIT_WM_SetText(EDITSTATE *es, LPCWSTR text)
  {
@@ -5575,7 +5595,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      es->flags &= ~EF_MODIFIED;
      EDIT_EM_SetSel(es, 0, 0, FALSE);
  
-@@ -3839,7 +4061,7 @@
+@@ -3839,7 +4062,7 @@
       */
      if( !((es->style & ES_MULTILINE) || es->hwndListBox))
      {
@@ -5584,7 +5604,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          if (!notify_parent(es, EN_CHANGE)) return;
      }
      EDIT_EM_ScrollCaret(es);
-@@ -3857,9 +4079,7 @@
+@@ -3857,9 +4080,7 @@
  static void EDIT_WM_Size(EDITSTATE *es, UINT action)
  {
  	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
@@ -5595,7 +5615,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateText(es, NULL, TRUE);
  	}
  }
-@@ -3929,10 +4149,11 @@
+@@ -3929,10 +4150,11 @@
   */
  static LRESULT EDIT_WM_SysKeyDown(EDITSTATE *es, INT key, DWORD key_data)
  {
@@ -5609,7 +5629,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	} else if (key == VK_UP || key == VK_DOWN) {
  		if (EDIT_CheckCombo(es, WM_SYSKEYDOWN, key))
  			return 0;
-@@ -3972,12 +4193,12 @@
+@@ -3972,12 +4194,12 @@
  	case SB_PAGELEFT:
  		TRACE("SB_PAGELEFT\n");
  		if (es->x_offset)
@@ -5624,7 +5644,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	case SB_LEFT:
  		TRACE("SB_LEFT\n");
-@@ -4269,7 +4490,7 @@
+@@ -4269,7 +4491,7 @@
      }
  
      ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
@@ -5633,7 +5653,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      Free(lpResultStr);
  }
  
-@@ -4373,20 +4594,16 @@
+@@ -4373,20 +4595,16 @@
  	es->line_count = 1;
  
  	/*
@@ -5662,7 +5682,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	return TRUE;
  
-@@ -4409,8 +4626,6 @@
+@@ -4409,8 +4627,6 @@
   */
  static LRESULT EDIT_WM_Create(EDITSTATE *es, const WCHAR *name)
  {
@@ -5671,7 +5691,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      TRACE("%s\n", debugstr_w(name));
  
      /*
-@@ -4424,12 +4639,11 @@
+@@ -4424,12 +4640,11 @@
  
      /* We need to calculate the format rect
         (applications may send EM_SETMARGINS before the control gets visible) */
@@ -5686,7 +5706,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          /* if we insert text to the editline, the text scrolls out
           * of the window, as the caret is placed after the insert
           * pos normally; thus we reset es->selection... to 0 and
-@@ -4464,35 +4678,34 @@
+@@ -4464,35 +4679,34 @@
   */
  static LRESULT EDIT_WM_NCDestroy(EDITSTATE *es)
  {
@@ -5742,7 +5762,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      LRESULT result = 0;
      RECT *rect;
      POINT pt;
-@@ -4512,8 +4725,12 @@
+@@ -4512,8 +4726,12 @@
          break;
  
      case EM_SETSEL:
@@ -5757,7 +5777,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          result = 1;
          break;
  
-@@ -4524,7 +4741,7 @@
+@@ -4524,7 +4742,7 @@
          break;
  
      case EM_SETRECT:
@@ -5766,7 +5786,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          {
              EDIT_SetRectNP(es, (RECT *)lParam);
              EDIT_UpdateText(es, NULL, TRUE);
-@@ -4532,7 +4749,7 @@
+@@ -4532,7 +4750,7 @@
          break;
  
      case EM_SETRECTNP:
@@ -5775,7 +5795,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              EDIT_SetRectNP(es, (LPRECT)lParam);
          break;
  
-@@ -4546,7 +4763,7 @@
+@@ -4546,7 +4764,7 @@
  
      case EM_SCROLLCARET:
          EDIT_EM_ScrollCaret(es);
@@ -5784,7 +5804,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case EM_GETMODIFY:
-@@ -4557,7 +4774,7 @@
+@@ -4557,7 +4775,7 @@
          if (wParam)
              es->flags |= EF_MODIFIED;
          else
@@ -5793,7 +5813,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case EM_GETLINECOUNT:
-@@ -4597,7 +4814,7 @@
+@@ -4597,7 +4815,7 @@
      {
          const WCHAR *textW = (const WCHAR *)lParam;
  
@@ -5802,7 +5822,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          result = 1;
          break;
      }
-@@ -4640,7 +4857,7 @@
+@@ -4640,7 +4858,7 @@
          break;
  
      case EM_GETFIRSTVISIBLELINE:
@@ -5811,7 +5831,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case EM_SETREADONLY:
-@@ -4772,21 +4989,6 @@
+@@ -4772,21 +4990,6 @@
          result = EDIT_WM_Char(es, charW);
          break;
      }
@@ -5833,7 +5853,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case WM_CLEAR:
          EDIT_WM_Clear(es);
-@@ -4826,7 +5028,7 @@
+@@ -4826,7 +5029,7 @@
  
      case WM_GETOBJECT:
          if ((LONG)lParam == OBJID_QUERYCLASSNAMEIDX)
@@ -5842,7 +5862,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case WM_GETTEXT:
-@@ -4880,6 +5082,7 @@
+@@ -4880,6 +5083,7 @@
  
      case WM_PASTE:
          EDIT_WM_Paste(es);
@@ -5850,7 +5870,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case WM_SETFOCUS:
-@@ -4962,10 +5165,12 @@
+@@ -4962,10 +5166,12 @@
          break;
  
      case WM_IME_COMPOSITION:
@@ -5865,7 +5885,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
      case WM_IME_SELECT:
          break;
-@@ -4995,15 +5200,17 @@
+@@ -4995,15 +5201,17 @@
          break;
  
      case WM_THEMECHANGED:
