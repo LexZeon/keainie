@@ -250,3 +250,69 @@ pub(super) fn settled(path: &Path) -> PathBuf {
         _ => path.to_path_buf(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 路上有链接的每一样都答 ELOOP、什么都没动；同样的事经真正的位置都做得成
+    #[test]
+    fn nothing_is_done_through_a_link() {
+        let root = std::env::temp_dir().join(format!("keainie-nolinks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("real/empty")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let (real, link) = (root.join("real"), root.join("link"));
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        std::os::unix::fs::symlink("file", real.join("last")).unwrap();
+        for name in ["file", "spare"] {
+            std::fs::write(real.join(name), name).unwrap();
+        }
+        let source = std::fs::File::open(real.join("file")).unwrap();
+        let empty = |path: &Path, direct| {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(when(direct)).open(path)
+        };
+        // 次序有讲究：后面的用前面做出来的
+        type Step<'a> = (&'a str, Box<dyn Fn(&Path) -> io::Result<()> + 'a>);
+        let steps: Vec<Step> = vec![
+            ("看信息", Box::new(|at| Metadata::direct(&at.join("file")).map(drop))),
+            ("开", Box::new(|at| open_itself(&at.join("file")).map(drop))),
+            ("读链接", Box::new(|at| read_link(&at.join("last")).map(drop))),
+            ("问准不准", Box::new(|at| may(&at.join("file"), libc::R_OK, true))),
+            ("建文件", Box::new(|at| empty(&at.join("made"), true).map(drop))),
+            ("建文件夹", Box::new(|at| make_folder(&at.join("folder"), true).map(drop))),
+            ("占位的链接", Box::new(|at| symlink("file".as_ref(), &at.join("held")))),
+            ("克隆", Box::new(|at| clone_of(source.as_raw_fd(), &at.join("clone")))),
+            ("改名，源头在里面", Box::new(|at| rename(&at.join("spare"), &root.join("out"), 0))),
+            ("改名，改到里面", Box::new(|at| rename(&root.join("out"), &at.join("back"), libc::RENAME_EXCL))),
+            ("多一个名字，源头在里面", Box::new(|at| super::link(&at.join("file"), &root.join("second")))),
+            ("多一个名字，建在里面", Box::new(|at| super::link(&root.join("second"), &at.join("third")))),
+            ("删", Box::new(|at| remove_file(&at.join("back")))),
+            ("删文件夹", Box::new(|at| remove_folder(&at.join("empty")))),
+        ];
+        let list = || {
+            let names = |folder: &Path| folder.read_dir().unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>();
+            let mut all = [names(&root), names(&real)].concat();
+            all.sort();
+            all
+        };
+        for (what, step) in &steps {
+            let before = list();
+            assert_eq!(step(&link).err().and_then(|e| e.raw_os_error()), Some(libc::ELOOP), "{what}");
+            assert_eq!(list(), before, "{what}");
+            assert!(step(&real).is_ok(), "{what}");
+        }
+        // 最后一段是链接的，动的是它自己
+        let last = real.join("last");
+        assert!(Metadata::direct(&last).unwrap().is_symlink());
+        super::link(&last, &real.join("another")).unwrap();
+        assert_eq!(read_link(&real.join("another")).unwrap(), Path::new("file"));
+        rename(&last, &real.join("moved"), 0).unwrap();
+        remove_file(&real.join("moved")).unwrap();
+        assert_eq!(std::fs::read(real.join("file")).unwrap(), b"file");
+        assert_eq!(settled(&link.join("another")), real.join("another"));
+        assert_eq!(settled(&link.join("none")), real.join("none"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

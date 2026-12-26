@@ -5272,6 +5272,62 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 不拦链接的（盘符不是环境给的，Z: 是整个 Mac），经链接去的地方改名、建链接、删、换掉链接自己都照旧做得成
+    #[test]
+    fn plain_drives_still_work_through_links() {
+        let root = empty_folder("plain-links");
+        std::fs::create_dir_all(root.join("real/sub")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let real = root.join("real");
+        let drives = Drives::default();
+        drives.set(b'D', root.clone());
+        let how = |want| base_nt::file::Open { access: 0x1F_01FF, keeps_position: true, want, share: 7, mode: 0x20 };
+        let either = base_nt::file::Want::Either;
+        let open = |at: &str| open_found(&find_itself(&drives, &dos(at)).unwrap(), how(either)).unwrap();
+        let flags = |flags| LinkHow::from_flags(flags, base_nt::file::LINK_FLAGS);
+        let last = |at: &str| at.rsplit('\\').next().unwrap().encode_utf16().collect::<Vec<u16>>();
+        let to = |at: &str| locate_target(&drives, &dos(at)).unwrap();
+        for (name, text) in [("a", "a"), ("b", "b"), ("c", "c")] {
+            std::fs::write(real.join(name), text).unwrap();
+        }
+        for (from, at, replace) in [("a", r"D:\link\sub\new", 0), ("b", r"D:\link\sub\new", 1), ("c", r"D:\link\C", 0)]
+        {
+            let file = open(&format!(r"D:\link\{from}"));
+            assert_eq!(rename(&drives, &file, to(at), &last(at), flags(replace)), Ok(()), "{from}");
+        }
+        let names = |folder: &str| {
+            let mut all: Vec<_> = real.join(folder).read_dir().unwrap().flatten().map(|e| e.file_name()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!((names(""), names("sub")), (vec!["C".into(), "sub".into()], vec!["new".into()]));
+        assert_eq!(std::fs::read(real.join("sub/new")).unwrap(), b"b");
+        // 建链接，新的和换掉已有的；关了就删的
+        for replace in [0, 1] {
+            assert_eq!(super::link(&open(r"D:\link\C"), to(r"D:\link\sub\more"), flags(replace)), Ok(()));
+        }
+        assert_eq!(super::link(&open(r"D:\link\sub\new"), to(r"D:\link\sub\more"), flags(1)), Ok(()));
+        assert_eq!(std::fs::read(real.join("sub/more")).unwrap(), b"b");
+        let gone = open(r"D:\link\sub\new");
+        gone.storage().dispose(DELETE).unwrap();
+        drop(gone);
+        assert_eq!(names("sub"), ["more"]);
+        let Ok(Place::Missing { folder, name, direct, .. }) = locate(&drives, &dos(r"D:\link\sub\made")) else {
+            panic!()
+        };
+        drop(make((&folder, direct), &name, false, how(either), true, 0x80).unwrap());
+        drop(make((&folder, direct), &name, false, how(base_nt::file::Want::Folder), true, 0x10).unwrap());
+        assert_eq!(names("sub"), ["more"], "带关了就删建的");
+        // 链接自己换成空文件（CREATE_ALWAYS 带 FILE_FLAG_OPEN_REPARSE_POINT）
+        std::os::unix::fs::symlink("more", real.join("sub/soft")).unwrap();
+        let soft = find_itself(&drives, &dos(r"D:\link\sub\soft")).unwrap();
+        drop(open_existing(&soft, how(either), true, false).unwrap().unwrap());
+        assert_eq!(std::fs::read(real.join("sub/soft")).unwrap(), b"");
+        assert!(!real.join("sub/soft").symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read(real.join("sub/more")).unwrap(), b"b");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 文件有几个名字，经链接开到其中一个的，记的就是那一个：系统一次问来的说不准是哪个
     /// （`man 2 getattrlist` 的 ATTR_CMN_FULLPATH），记错了删、改名动的就是另一个
     #[test]
