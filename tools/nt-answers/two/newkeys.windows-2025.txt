@@ -1,0 +1,20 @@
+front 1
+seen 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 24 90 91 a0 a1 a2 a3 a4 a5 f0 f1 f2 f3 f4 f5 f6 fa fb
+unseen after a repeat e4
+thread before, no queue: N 00 enter 10
+queue before, never asked: N 11 enter 11
+asked before: N 10 enter 10
+let go: N 00 enter 00
+held, then queue: N 00
+repeats before the first question: N 00
+repeats before the first question, queue: N 11
+turned: here N 01 enter 01, new N 00 enter 01
+turned, O tapped: N 00
+turned,child 4e=00 0d=01
+first: N 00 O 00
+N again, P tapped: N 10 O 00 P 00
+O again, N again: N 10 O 11
+held,child 4e=00 4f=00 0d=01
+shift down: N 00 O 00 shift 10
+O up: N 00 O 01
+let go after: N 00

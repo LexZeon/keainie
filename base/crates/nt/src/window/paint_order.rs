@@ -76,12 +76,12 @@ impl Windows {
             return false;
         };
         let Some((parent, thread)) = slots[me].window.as_ref().map(|w| (w.parent, w.thread)) else { return false };
-        slots.iter().any(|slot| {
-            let pending = |w: &Window| {
-                w.parent == parent && w.thread == thread && w.style & WS_VISIBLE != 0 && w.update.pending()
-            };
-            slot.window.as_ref().is_some_and(pending) && !slot.is_transparent() && slot.rank() < slots[me].rank()
-        })
+        let rank = slots[me].rank();
+        let first = slots.live().find(|(slot, w)| {
+            let pending = w.parent == parent && w.thread == thread && w.style & WS_VISIBLE != 0 && w.update.pending();
+            pending && !slot.is_transparent() && slot.rank() < rank
+        });
+        first.is_some()
     }
 }
 

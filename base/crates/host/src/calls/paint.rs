@@ -50,6 +50,11 @@ const DCX_USESTYLE: u32 = 0x1_0000;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 
+thread_local! {
+    /// 正在 [`Calls::put_off_paint`] 里头：该看队列里要不要 WM_PAINT 的窗口
+    static PUT_OFF: std::cell::RefCell<Option<Vec<u32>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 底座记着的一个 DC
 #[derive(Clone, Copy, Debug, Default)]
 struct Dc {
@@ -525,6 +530,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 取的时候照窗口的先后算（[`base_nt::queue::PaintOrder`]）
     pub(super) fn sync_paint(&self, hwnd: u32) {
         let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
+        if PUT_OFF.with_borrow_mut(|list| list.as_mut().map(|list| list.push(full))).is_some() {
+            return;
+        }
         let fresh = {
             // 要不要画在队列的锁里看：别的线程同时标了要画、画完了，最后写进队列的总是当时的样子。次序是先队列、再窗口表，
             // 窗口表的锁里头不拿队列的
@@ -542,6 +550,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 做 `mark`，里头该 [`Self::sync_paint`] 的窗口先攒着，答出来以后再叫：要画的记在窗口上了，别的线程还取不到 WM_PAINT
+    pub(super) fn put_off_paint<R>(&self, mark: impl FnOnce() -> R) -> (R, Vec<u32>) {
+        let outer = PUT_OFF.replace(Some(Vec::new()));
+        let done = mark();
+        (done, PUT_OFF.replace(outer).unwrap_or_default())
+    }
+
     /// 窗口和它下面所有子窗口（显示、隐藏以后看不看得见跟着变）
     pub(super) fn sync_paint_tree(&self, hwnd: u32) {
         self.sync_paint(hwnd);
@@ -552,7 +567,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 窗口和它下面看得见的子窗口还没画的都不画了
     pub(super) fn forget_updates(&self, hwnd: u32) {
-        self.windows.with(u64::from(hwnd), |w| w.update.clear());
+        self.windows.with(u64::from(hwnd), |w| w.off_card().update.clear());
         for child in self.windows.children(hwnd) {
             self.forget_updates(child);
         }
@@ -581,6 +596,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if let Some(client) = self.client_size(u64::from(child)) {
                 self.windows.with(u64::from(child), |w| {
+                    let w = w.off_card();
                     w.update.invalidate(client, true);
                     w.update.owe_whole_frame();
                 });
@@ -641,8 +657,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // （`Whole/redraw_*`、`nocopy_*`，tools/nt-answers/repaint.c；只画露出来的照样去掉，`Whole/grow`）
         let apart = clips && !matches!(edge, Edge::Whole);
         let (own, parts) = base_nt::paint::share(inside, apart, &children);
-        self.windows
-            .with(u64::from(hwnd), |w| w.update.invalidate_region(&own.offset(-client.left, -client.top), true));
+        self.windows.with(u64::from(hwnd), |w| {
+            w.off_card().update.invalidate_region(&own.offset(-client.left, -client.top), true)
+        });
         self.sync_paint(hwnd);
         if let Some(at_once) = &mut at_once {
             at_once.push(hwnd);
@@ -668,7 +685,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut at = hwnd;
         // 父窗口不会绕成圈，没了的答 None
         while let Some(outer) = self.windows.with(u64::from(at), |w| w.parent).filter(|&outer| outer != 0) {
-            let over = |w: &mut base_nt::window::Window| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
+            let over = |w: &mut base_nt::window::Held| w.style & WS_CLIPCHILDREN == 0 && !w.update.region.is_empty();
             if self.windows.with(u64::from(outer), over) == Some(true) {
                 return true;
             }
@@ -694,14 +711,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn pay_owed(&self, hwnd: u32) -> Option<()> {
         if self.owns(hwnd) {
             let handle = u64::from(hwnd);
-            if let Some(border) = self.windows.with(handle, |w| w.update.take_frame())? {
+            if let Some(border) = self.windows.with(handle, |w| w.off_card().update.take_frame())? {
                 self.sync_paint(hwnd);
                 // 没有边框的窗口去掉过要画的以后只剩个记号，什么也不欠
                 let owed = border.as_ref().is_none_or(|border| !border.is_empty());
                 self.send_border(hwnd, border)?;
                 // 要擦、可没有要画的地方：照样有 WM_ERASEBKGND，DC 什么也画不到（`Window/out_far_frame`）
-                let nothing =
-                    self.windows.with(handle, |w| w.update.region.is_empty() && std::mem::take(&mut w.update.erase))?;
+                let nothing = self
+                    .windows
+                    .with(handle, |w| w.update.region.is_empty() && std::mem::take(&mut w.off_card().update.erase))?;
                 if owed && nothing {
                     self.send_erase_in(hwnd, Some(Rect::default()), None)?;
                 }
@@ -718,7 +736,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let update = self.windows.with(u64::from(hwnd), |w| w.update.clone())?;
         if update.erases() {
-            self.windows.with(u64::from(hwnd), |w| w.update.erase = false);
+            self.windows.with(u64::from(hwnd), |w| w.off_card().update.erase = false);
             self.send_erase_in(hwnd, Some(update.rect()), Some(&update.region))?;
         }
         Some(())
@@ -738,7 +756,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.free_dc(u64::from(hdc));
         }
         if let Some(answer) = answer {
-            self.windows.with(u64::from(hwnd), |w| w.update.unerased = answer == 0);
+            self.windows.with(u64::from(hwnd), |w| w.off_card().update.unerased = answer == 0);
         }
         answer
     }
@@ -924,7 +942,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let hwnd = u64::from(full);
         let mut update = self.windows.with(hwnd, |w| {
             let update = w.update.clone();
-            w.update.clear();
+            w.off_card().update.clear();
             // 画面是程序交来的窗口：WM_PAINT 照来，可是没有能画的地方，也不擦背景（真 Windows 的 `Window/layered_update_begin`）
             if w.layer.is_updated() {
                 base_nt::paint::Update::default()
@@ -997,7 +1015,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != 0 && self.pay_owed(full).is_none() {
             return Status(0);
         }
-        let look = |w: &mut base_nt::window::Window| {
+        let look = |w: &mut base_nt::window::Held| {
             let window = offset(&w.window, -w.client.left, -w.client.top);
             (w.update.asked(w.window, w.client), w.update.owes_border(), window)
         };

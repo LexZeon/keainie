@@ -153,14 +153,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done("NtUserQueryWindow", class, Some("默认的输入法窗口"));
             return Status(0);
         }
-        let Some(thread) = self.windows.with(hwnd, |w| w.thread) else {
+        let Some((process, thread)) = self.maker_of(hwnd) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
+        match class {
+            0 | 1 => return Status(process),
+            2 => return Status(thread),
+            _ => {}
+        }
+        // 别的几样，别的进程的窗口在分派的地方交到那边去问（[`abroad`]）
+        let thread = u64::from(thread);
         let foreground = || self.windows.with(u64::from(self.input.foreground()), |w| w.thread);
         match class {
-            0 | 1 => Status(base_nt::process::this_id()),
-            2 => Status(thread as u32),
             3 => Status(self.input.of(thread).active),
             4 => Status(self.input.of(thread).focus),
             5 => Status(self.looks_hung(thread).into()),

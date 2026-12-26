@@ -49,7 +49,8 @@ pub trait Elsewhere<H: Host>: Send + Sync {
         parcel: &Parcel,
         section: Option<&Opened<Object<H>>>,
     ) -> Result<Outcome, Status>;
-    /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的答 None
+    /// 窗口句柄 `window` 在别的进程占着的那一段里（[`crate::window::BLOCK`]）：是哪个进程（Mac 的进程号）。自己的、没人占的、
+    /// 占着它的进程已经没了的答 None
     fn window_owner(&self, _window: u64) -> Option<u32> {
         None
     }
@@ -63,6 +64,10 @@ pub trait Elsewhere<H: Host>: Send + Sync {
     }
     /// 同 `run`，进程是 [`Elsewhere::window_owner`] 答的。`patient` 是可能要等很久的（发消息，等窗口过程答）
     fn run_in(&self, _process: u32, _name: &str, _parcel: &Parcel, _patient: bool) -> Result<Outcome, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 同 `run_in`，说一声就走：那边停住了（被挂起、正在调试）的不等，话留着，它接着跑时照次序做，这时答 None
+    fn tell(&self, _process: u32, _name: &str, _parcel: &Parcel) -> Result<Option<Outcome>, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 往 `process` 的窗口上画以前问它（[`crate::view::View`]）；`whole` 是整个窗口的 DC。窗口不在了答错

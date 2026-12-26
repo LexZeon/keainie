@@ -39,16 +39,12 @@ pub enum Kind {
     Extended(usize),
     /// 同 `Out`，说的是有几个 UTF-16 的字
     OutUnits(usize),
-    /// 同 `Out`，说的是有几格，一格 8 个字节
-    OutHandles(usize),
     /// 指着以 0 结尾的 UTF-16 的字，只读；比 0x10000 小的是原子，照原样交
     Text,
     /// 同上，一个字一个字节的
     NarrowText,
     /// 指着 UNICODE_STRING，它的 Buffer 有 Length 那么长（比 0x10000 小的是原子），只读
     Text16,
-    /// 指着 16 个字节的结构，它的头 8 个字节又指着这么多字节，要写回
-    Points(u32),
     /// 指着 UNICODE_STRING，它的 Buffer 有 MaximumLength 那么长，要写回
     Name,
     /// 指着 COPYDATASTRUCT（文档：dwData、cbData、lpData），lpData 指着 cbData 个字节，只读
@@ -305,11 +301,7 @@ pub fn shape(name: &str) -> Option<&'static [Kind]> {
 /// 读、写别人的内存（[`Parcel::copy`]）的参数。`Memory` 的两个调用自己一块块搬，不走 [`shape`]
 pub const READ_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::OutWide(3), Kind::Value, Kind::Both(8)];
 pub const WRITE_SHAPE: &[Kind] = &[Kind::Process, Kind::Value, Kind::InWide(3), Kind::Value, Kind::Both(8)];
-/// [`Parcel::listing`]、[`Parcel::named`] 的参数
-pub const LISTING_SHAPE: &[Kind] = &{
-    use Kind::*;
-    [Value, Value, Value, Value, Value, Value, OutHandles(5), Both(4)]
-};
+/// [`Parcel::named`] 的参数
 pub const NAMED_SHAPE: &[Kind] = &[Kind::Text16];
 
 /// 参数指着的一块。`points` 是里头哪几个 8 字节又指着别的哪块（扩展参数指着它的要求）
@@ -357,6 +349,8 @@ pub enum Argument {
 pub struct Parcel {
     pub arguments: Vec<Argument>,
     pub pieces: Vec<Piece>,
+    /// 哪条线程在问（线程号），0 是没说：摆窗口、换前台时那边要知道前台在不在它那里
+    pub asker: u64,
 }
 
 /// 读、写别人的内存一次搬多少。真 Windows（tools/nt-answers/firefox/xpart.c，自己的、别的进程的都一样）从头起每 14 页一块：
@@ -388,10 +382,8 @@ impl Parcel {
                 Kind::OutWide(which) => parcel.piece(value, wide(which), true, memory)?,
                 Kind::Extended(which) => parcel.extended(value, short(which), memory)?,
                 Kind::OutUnits(which) => parcel.piece(value, short(which) * 2, true, memory)?,
-                Kind::OutHandles(which) => parcel.piece(value, short(which) * 8, true, memory)?,
                 Kind::Text => parcel.text(value, 2, memory)?,
                 Kind::NarrowText => parcel.text(value, 1, memory)?,
-                Kind::Points(size) => parcel.pointing(value, 16, 0, true, memory, |_| size.into())?,
                 Kind::Name => parcel.pointing(value, 16, 8, true, memory, |head| u16_at(head, 2).into())?,
                 Kind::Text16 => parcel.pointing(value, 16, 8, false, memory, |head| match u64_at(head, 8) {
                     0..0x1_0000 => 0,
@@ -440,7 +432,7 @@ impl Parcel {
         let done = Piece { bytes: vec![0; 8], writes: true, ..Piece::default() };
         let arguments =
             vec![Argument::Process, Argument::Value(at), Argument::Piece(0), Argument::Value(size), Argument::Piece(1)];
-        Parcel { arguments, pieces: vec![content, done] }
+        Parcel { arguments, pieces: vec![content, done], asker: 0 }
     }
 
     /// `NtUserRegisterWindowMessage(UNICODE_STRING *)` 的参数：指着 `name`
@@ -450,22 +442,7 @@ impl Parcel {
         let head = [&length[..], &length, &[0; 12]].concat();
         let head = Piece { bytes: head, points: vec![(8, 1)], ..Piece::default() };
         let pieces = vec![head, Piece { bytes, ..Piece::default() }];
-        Parcel { arguments: vec![Argument::Piece(0)], pieces }
-    }
-
-    /// `NtUserBuildHwndList` 的参数：前 5 个照原样，再是有几格、那些格（一格 8 个字节）、实际几格
-    pub fn listing(first: [u64; 5], room: usize) -> Parcel {
-        let out = |size: usize| Piece { bytes: vec![0; size], writes: true, ..Piece::default() };
-        let tail = [Argument::Value(room as u64), Argument::Piece(0), Argument::Piece(1)];
-        let arguments = first.into_iter().map(Argument::Value).chain(tail).collect();
-        Parcel { arguments, pieces: vec![out(room * 8), out(4)] }
-    }
-
-    /// `NtUserCallHwndParam(窗口, POINT *, 子号)` 的参数，点是 (0, 0)
-    pub fn point(window: u64, code: u64) -> Parcel {
-        let point = Piece { bytes: vec![0; 8], writes: true, ..Piece::default() };
-        let arguments = vec![Argument::Value(window), Argument::Piece(0), Argument::Value(code)];
-        Parcel { arguments, pieces: vec![point] }
+        Parcel { arguments: vec![Argument::Piece(0)], pieces, asker: 0 }
     }
 
     /// `at` 起的 `length` 个字节单独放一块。空指针、长度是 0 的照原样交过去，那边的处理函数去说
@@ -635,6 +612,7 @@ impl Parcel {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let number = |out: &mut Vec<u8>, value: usize| out.extend_from_slice(&(value as u32).to_le_bytes());
+        out.extend_from_slice(&self.asker.to_le_bytes());
         number(&mut out, self.arguments.len());
         for argument in &self.arguments {
             let (kind, value) = match *argument {
@@ -671,7 +649,7 @@ impl Parcel {
             take(from).map(u32::from_le_bytes)
         }
         let from = &mut from;
-        let mut parcel = Parcel::default();
+        let mut parcel = Parcel { asker: u64::from_le_bytes(take(from)?), ..Parcel::default() };
         for _ in 0..number(from)? {
             let ([kind], value) = (take::<1>(from)?, u64::from_le_bytes(take(from)?));
             parcel.arguments.push(match kind {
@@ -1147,17 +1125,10 @@ mod tests {
         assert!(numbers.iter().all(|&m| !needs_place(m, false)));
     }
 
-    /// 矩形、类名这些：结构自己不写回，里头指着的写回；名字是原子（不是指针）的照原样
+    /// 类名这些：结构自己不写回，里头指着的写回；名字是原子（不是指针）的照原样
     #[test]
     fn what_a_structure_points_at_comes_back() {
         let memory = Fake::new(BASE, 0x200);
-        memory.put(BASE, &(BASE + 0x40).to_le_bytes());
-        let parcel = Parcel::pack(&[Kind::Points(16)], &[BASE], &memory).unwrap();
-        parcel.settle(vec![(0x7000_1000, vec![5; 16])], &memory).unwrap();
-        assert_eq!(
-            (memory.get(BASE + 0x40, 16), memory.get(BASE, 8)),
-            (vec![5; 16], (BASE + 0x40).to_le_bytes().to_vec())
-        );
         let string = |length: u16, room: u16, buffer: u64| {
             memory.put(BASE + 0x80, &[length.to_le_bytes(), room.to_le_bytes(), [0; 2], [0; 2]].concat());
             memory.put(BASE + 0x88, &buffer.to_le_bytes());
@@ -1176,7 +1147,7 @@ mod tests {
         assert_eq!(atom.0.pieces[0].bytes[8..], 0x8002u64.to_le_bytes());
     }
 
-    /// 自己摆的几种：名字、列窗口、一个点
+    /// 自己摆的：指着名字的
     #[test]
     fn hand_made_parcels_unfold_like_the_real_calls() {
         let units: Vec<u16> = "Registered".encode_utf16().collect();
@@ -1185,14 +1156,6 @@ mod tests {
         assert_eq!(named.pieces[0].bytes[..4], [20, 0, 20, 0]);
         assert_eq!(named.pieces[0].bytes[8..], places[1].to_le_bytes());
         assert_eq!(named.pieces[1].bytes.len(), 20);
-        let (list, places, values) = there(&Parcel::listing([1, 2, 3, 4, 5], 6));
-        assert_eq!(values, [1, 2, 3, 4, 5, 6, places[0], places[1]]);
-        assert_eq!(
-            list.pieces.iter().map(|piece| (piece.bytes.len(), piece.writes)).collect::<Vec<_>>(),
-            [(48, true), (4, true)]
-        );
-        let (_, places, values) = there(&Parcel::point(0x1_0020, 0));
-        assert_eq!(values, [0x1_0020, places[0], 0]);
     }
 
     /// 交过来的和参数说的对不上的都不收：每种打包的办法来一个好的，再一处处弄坏
@@ -1223,13 +1186,11 @@ mod tests {
             pack(&[OutWide(1), Value, OutUnits(3), Value], &[BASE, 5, BASE + 0x20, 7]),
             pack(&[Extended(1), Value], &[BASE + 0x40, 1]),
             pack(&[Text, NarrowText, Text, Both(8)], &[BASE + 0xa0, BASE + 0xb0, 0xc123, 0]),
-            pack(&[Text16, Name, Points(16)], &[BASE + 0x80, BASE + 0x80, BASE + 0xc0]),
+            pack(&[Text16, Name], &[BASE + 0x80, BASE + 0x80]),
             pack(&[CopyData], &[BASE + 0x100]),
             (reads, Parcel::copy(0x5000, 0x10, None)),
             (writes, Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]))),
-            (LISTING_SHAPE.to_vec(), Parcel::listing([1, 2, 3, 4, 5], 6)),
             (NAMED_SHAPE.to_vec(), Parcel::named(&units)),
-            (vec![Value, Both(8), Value], Parcel::point(0x1_0020, 0)),
         ];
         let fits = |kinds: &[Kind], parcel: &Parcel| {
             let (mut parcel, places) = (parcel.clone(), places_of(parcel));
@@ -1267,7 +1228,7 @@ mod tests {
             }
             for (which, kind) in kinds.iter().enumerate() {
                 let long = match *kind {
-                    In(size) | InWide(size) | Out(size) | OutWide(size) | OutUnits(size) | OutHandles(size) => size,
+                    In(size) | InWide(size) | Out(size) | OutWide(size) | OutUnits(size) => size,
                     Extended(size) => size,
                     _ => continue,
                 };
@@ -1285,17 +1246,17 @@ mod tests {
     fn garbled_parcels_are_refused() {
         let read = Parcel::copy(0x5000, 0x10, None);
         assert_eq!((read.pieces[0].bytes.len(), read.pieces[0].writes, read.pieces[1].writes), (0x10, true, true));
-        let write = Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]));
+        let write = Parcel { asker: 0x1_0000_0007, ..Parcel::copy(0x5000, 3, Some(vec![1, 2, 3])) };
         assert_eq!((write.pieces[0].bytes.clone(), write.pieces[0].writes), (vec![1, 2, 3], false));
         let whole = write.encode();
         assert_eq!(Parcel::decode(&whole), Some(write));
         assert!((0..whole.len()).all(|length| Parcel::decode(&whole[..length]).is_none()));
         assert_eq!(Parcel::decode(&[&whole[..], &[0]].concat()), None);
         let mut kind = whole;
-        kind[4] = 9;
+        kind[12] = 9; // 头 8 个是哪条线程在问，再是几个参数
         assert_eq!(Parcel::decode(&kind), None);
         // 指着没有的那块
-        let mut wild = Parcel { arguments: vec![Argument::Piece(3)], pieces: vec![] };
+        let mut wild = Parcel { arguments: vec![Argument::Piece(3)], pieces: vec![], asker: 0 };
         assert_eq!(wild.unfold(&[], 0, 0), None);
     }
 }

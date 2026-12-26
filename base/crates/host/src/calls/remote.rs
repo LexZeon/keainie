@@ -124,7 +124,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             status
         };
-        let (status, error) = abroad::for_another(|| values.map_or(Status::INVALID_PARAMETER, run));
+        let (status, error) = abroad::for_another(parcel.asker, || values.map_or(Status::INVALID_PARAMETER, run));
         for start in low {
             let _ = self.space.free(start, 0, base_nt::space::MEM_RELEASE);
         }

@@ -214,6 +214,8 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
+    // 前台交给别的进程，自己的窗口从桌面上收掉
+    crate::front::leave();
     // 等着它结束的人看到以前：关掉时要删的文件先删了；从这里起别的线程动不了名字
     let _still = crate::files::finish();
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
@@ -668,8 +670,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_image(start.image);
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
-    let weak = Arc::downgrade(&calls);
-    crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
+    crate::calls::stage::start(&calls);
     let inherited = place_inherited(&calls, parent.inherited, parent.fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
@@ -819,6 +820,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
     calls.set_elsewhere(Box::new(crate::peer::Peers::default()));
     calls.set_window_ranges(Box::new(crate::shared::claim_windows));
+    if let Some(shared) = crate::shared::shared() {
+        calls.share_desk(shared.desk(), Box::new(crate::shared::Neighbours(shared)));
+    }
     base_nt::thread::ids_from(crate::shared::thread_ids);
     base_nt::thread::tell_elsewhere(crate::peer::threads::tell);
     // 子进程用同一个 ntdll.dll（ADR 0211）

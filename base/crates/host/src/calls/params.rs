@@ -15,6 +15,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.double_click.store(params::double_click_time(a.get(1) as u32), Ordering::Relaxed);
             return Status(1);
         }
+        // 前台锁的时间几个进程一份；能换前台的才设得了，新的数就是 pvParam（文档；two/fore.c 的 `time1`）
+        if action == params::SPI_GETFOREGROUNDLOCKTIMEOUT {
+            let now = self.input.desk().lock_timeout();
+            return self.give_parameter(Answer::Write(now.to_le_bytes().to_vec()), at);
+        }
+        if action == params::SPI_SETFOREGROUNDLOCKTIMEOUT {
+            if !self.may_take_front() {
+                self.set_last_error(params::ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+            self.input.desk().set_lock_timeout(at as u32);
+            return Status(1);
+        }
         let size = self.parameter_size(action, at);
         let screen = self.screen.get_or_init(crate::display::screen);
         let empty = if action == params::SPI_GETHIGHCONTRAST { self.empty_string() } else { 0 };

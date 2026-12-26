@@ -30,6 +30,9 @@ pub const SPI_GETDEFAULTINPUTLANG: u32 = 0x59;
 pub const SPI_GETWHEELSCROLLLINES: u32 = 0x68;
 /// 文档「SPI_SETDOUBLECLICKTIME」（SetDoubleClickTime 经它交过来）
 pub const SPI_SETDOUBLECLICKTIME: u32 = 0x20;
+/// 前台锁的时间，几个进程一份（[`crate::desk::Desk::lock_timeout`]）
+pub const SPI_GETFOREGROUNDLOCKTIMEOUT: u32 = 0x2000;
+pub const SPI_SETFOREGROUNDLOCKTIMEOUT: u32 = 0x2001;
 
 /// SetDoubleClickTime 设了以后 GetDoubleClickTime 答几（真 Windows 的 `Window/dm_dblclk_set`，ADR 0291）：0 是默认的 500，
 /// 多过 5000 的当 5000，别的照给的
@@ -98,7 +101,7 @@ const INTS: [(u32, u32); 24] = [
 /// 0x1000～0x104C 里答 1 的（别的答 0）：渐变标题栏、热跟踪、菜单渐隐、提示渐隐、鼠标隐身、扁平菜单、界面效果、ClearType
 const EFFECTS_ON: [u32; 8] = [0x1008, 0x100E, 0x1012, 0x1018, 0x1020, 0x1022, 0x103E, 0x1048];
 
-/// 0x2000～0x2020 的 DWORD：前台锁的超时（2025 答 2147483647，照文档的默认和 2022 的）、光标宽、字的平滑、焦点框、提示时间这些
+/// 0x2000～0x2020 的 DWORD：前台锁的时间（没改过的；2025 答 2147483647，照文档的默认和 2022 的）、光标宽、字的平滑、焦点框、提示时间这些
 #[rustfmt::skip]
 const DWORDS: [u32; 17] = [200_000, 0, 7, 1, 1200, 2, 1200, 1, 1, 1, 0, 5, 1, 31, 2, 35, 3];
 

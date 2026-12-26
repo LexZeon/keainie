@@ -62,7 +62,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let found = self.windows.children(full).into_iter().find(|&child| {
-            let hit = |w: &mut Window| w.has(x, y) && !skip(w.style, w.ex_style, w.class);
+            let hit = |w: &mut Held| w.has(x, y) && !skip(w.style, w.ex_style, w.class);
             self.windows.with(u64::from(child), hit) == Some(true)
         });
         Status(found.unwrap_or(full))

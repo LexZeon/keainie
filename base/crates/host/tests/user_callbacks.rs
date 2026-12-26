@@ -174,7 +174,7 @@ fn answer(number: u32, a: Arguments) -> u32 {
             let free = EVEN_ARE_FREE.load(Ordering::SeqCst) && id.is_multiple_of(2);
             match if free { uncounted(open) } else { open() } {
                 Ok((status, data)) => {
-                    LOG.lock().unwrap_or_else(PoisonError::into_inner).push((id, status, data));
+                    LOG.lock().unwrap_or_else(PoisonError::into_inner).push((id, status, data.to_vec()));
                     status
                 }
                 Err(status) => {
@@ -192,11 +192,11 @@ fn answer(number: u32, a: Arguments) -> u32 {
         RETURN => {
             let (at, length) = (a.get(0), a.get(1) as u32 as usize);
             let data = match length {
-                0 => Vec::new(),
+                0 => &[][..],
                 // 安全：分派代码给的是它自己栈上的 8 个字节
-                _ => unsafe { std::slice::from_raw_parts(at as *const u8, length) }.to_vec(),
+                _ => unsafe { std::slice::from_raw_parts(at as *const u8, length) },
             };
-            callback_return(a.get(2) as u32, data).0
+            callback_return(a.get(2) as u32, data.into()).0
         }
         TERMINATE => {
             EXIT_CODES.lock().unwrap_or_else(PoisonError::into_inner).push(a.get(1) as u32);
@@ -378,7 +378,7 @@ fn without_a_dispatcher_there_are_no_callbacks() {
 #[test]
 fn outside_a_system_call_there_are_no_callbacks() {
     assert_eq!(user_callback(0, &[]).unwrap_err().0, NOT_IMPLEMENTED);
-    assert_eq!(callback_return(0, vec![]).0, NO_CALLBACK_ACTIVE);
+    assert_eq!(callback_return(0, (&[][..]).into()).0, NO_CALLBACK_ACTIVE);
 }
 
 /// 一条新开的线程（[`Thread::run_until_exit`]）照 `start` 进 Windows，结束以后看：回到了 Mac 这一侧，没有挂着的回调；

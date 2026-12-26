@@ -203,6 +203,42 @@ unsafe fn activate_app(runtime: &Runtime, application: Id) {
     }
 }
 
+/// 前台这就换给 Mac 进程 `process` 的窗口：这个程序在 Mac 上也在前面的，让给它，再替它请一回到前面来（AppKit 文档「NSApplication」的
+/// `yieldActivationToApplication:`、「NSRunningApplication」的 `activateFromApplication:options:`，都是 macOS 14 起；以前的系统不用让，
+/// 它自己 [`activate_app`] 就成）。没让的，Mac 上还是这个程序在前面，用户接着打的字又进了这边；只让、等它自己请的，它没被用户点过的时候
+/// 系统照样不理（two-fronts.py 头一回换就是）
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub fn yield_to(process: u32) {
+    on_main(move |runtime| {
+        // 安全：在主线程上；三个方法照 AppKit 文档「NSApplication」「NSRunningApplication」，进程号是 32 位的 pid_t
+        unsafe {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            let (yields, responds) =
+                (sel(runtime, c"yieldActivationToApplication:"), send::<extern "C" fn(Id, Id, Id) -> u8>(runtime));
+            if !answer_bool(runtime, application, c"isActive")
+                || responds(application, sel(runtime, c"respondsToSelector:"), yields) == 0
+            {
+                return;
+            }
+            let other = send::<extern "C" fn(Id, Id, i32) -> Id>(runtime)(
+                class(runtime, c"NSRunningApplication"),
+                sel(runtime, c"runningApplicationWithProcessIdentifier:"),
+                process as i32,
+            );
+            if !other.is_null() {
+                with_object(runtime, application, c"yieldActivationToApplication:", other);
+                let me = object(runtime, class(runtime, c"NSRunningApplication"), c"currentApplication");
+                send::<extern "C" fn(Id, Id, Id, u64) -> u8>(runtime)(
+                    other,
+                    sel(runtime, c"activateFromApplication:options:"),
+                    me,
+                    0,
+                );
+            }
+        }
+    });
+}
+
 /// 答 `NSRect` 的（`bounds`、`frame`）
 ///
 /// 安全：同 [`send`]
@@ -400,6 +436,22 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
         // 安全：AppKit 在主线程上叫
         unsafe { apply_levels(runtime, true) }
     }
+    let Some(runtime) = runtime() else { return };
+    // 键盘只给前面那个程序：这个程序在后面时按下、松开的，问 AppKit 此刻的（文档「modifierFlags」「pressedMouseButtons」：不看事件）
+    // 安全：NSEvent 的两个类属性，都是 NSUInteger
+    let now = |name: &CStr| unsafe {
+        send::<extern "C" fn(Id, Id) -> u64>(runtime)(class(runtime, c"NSEvent"), sel(runtime, name))
+    };
+    let held = with_modifiers(|modifiers| modifiers.align(now(c"modifierFlags"), now(c"pressedMouseButtons")));
+    crate::mac_input::deliver(crate::mac_input::MacInput::Active { held });
+}
+
+/// 这个程序里修饰键按没按着；只有主线程碰
+fn with_modifiers<R>(f: impl FnOnce(&mut crate::mac_input::Modifiers) -> R) -> R {
+    use crate::mac_input::Modifiers;
+    static MODIFIERS: std::sync::Mutex<Option<Modifiers>> = std::sync::Mutex::new(None);
+    let mut modifiers = MODIFIERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(modifiers.get_or_insert_with(Modifiers::default))
 }
 
 /// `applicationDidResignActive:`（[`application_delegate`]）
@@ -498,10 +550,14 @@ unsafe fn quit_reason(runtime: &Runtime) -> u32 {
     send::<extern "C" fn(Id, Id) -> u32>(runtime)(reason, sel(runtime, c"enumCodeValue"))
 }
 
-/// 让人注意这个程序（FlashWindowEx）：程序坞的图标跳一下（`requestUserAttention:`，程序在前台时系统自己不跳）
+/// [`ask_attention`] 叫过几回：不开窗口时看这个（`KEAINIE_BASE_STAGE` 的 `attention`）
+pub(crate) static ASKED_ATTENTION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 让人注意这个程序（FlashWindowEx、不许换前台的 SetForegroundWindow）：程序坞的图标跳一下（`requestUserAttention:`，程序在前台时系统自己不跳）
 pub fn ask_attention() {
     /// `NSInformationalRequest`
     const INFORMATIONAL: usize = 10;
+    ASKED_ATTENTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if headless() {
         return;
     }
@@ -1430,7 +1486,6 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     use event_type::*;
     use std::sync::Mutex;
     // 只有主线程碰
-    static MODIFIERS: Mutex<Option<Modifiers>> = Mutex::new(None);
     static WHEEL: Mutex<[Option<Wheel>; 2]> = Mutex::new([None, None]);
     let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
     let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
@@ -1451,11 +1506,7 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             false
         }
         FLAGS_CHANGED => {
-            let changes = MODIFIERS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_or_insert_with(Modifiers::default)
-                .changed(key_code(), unsigned(c"modifierFlags"));
+            let changes = with_modifiers(|modifiers| modifiers.changed(key_code(), unsigned(c"modifierFlags")));
             for (code, up) in changes {
                 deliver(MacInput::Key { code, up });
             }

@@ -18,10 +18,10 @@ static PERIOD: AtomicU64 = AtomicU64::new(base_nt::info::TICK);
 /// （ADR 0271：按这一刻现算的比页里的快一格，真 Windows 的 `Window/input_left_fields` 抓到了）
 static LAST_TICK: AtomicU64 = AtomicU64::new(0);
 
-/// 程序此刻读 GetTickCount 会读到的；共享页还没开始写时按这一刻现算（[`tick_count`]）
-pub fn shared_tick_count(interrupt: u64) -> u64 {
+/// 程序此刻读 GetTickCount 会读到的；共享页还没开始写时按这一刻现算（[`tick_count`]），那时才去问 `interrupt`
+pub fn shared_tick_count(interrupt: impl FnOnce() -> u64) -> u64 {
     match LAST_TICK.load(Ordering::Acquire) {
-        0 => tick_count(interrupt),
+        0 => tick_count(interrupt()),
         tick => tick,
     }
 }
