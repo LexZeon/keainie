@@ -133,7 +133,7 @@ fn run(
         }
         for path in &mut candidates {
             let inspected = pe::inspect(path)?;
-            if inspected.uninstaller || inspected.installer() {
+            if inspected.uninstaller || inspected.installer_among_programs() {
                 continue;
             }
             if !open::refuse(&inspected).is_ok_and(|p| p.gui()) || !inspected.anti_cheat_remind.is_empty() {
@@ -240,6 +240,41 @@ pub(crate) mod tests {
         data[0x94..0x96].copy_from_slice(&240u16.to_le_bytes());
         data[0x98..0x9a].copy_from_slice(&0x20bu16.to_le_bytes());
         data[0x98 + 68] = 2;
+        data
+    }
+
+    // 同上，再加一份版本资源，说明（FileDescription）写着 `said`。格式见公开文档「PE Format」「VS_VERSIONINFO」
+    fn described_pe(said: &str) -> Vec<u8> {
+        fn block(name: &str, letters: usize, inside: &[u8]) -> Vec<u8> {
+            let mut all = vec![0; 6];
+            all.extend(name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+            all.resize(all.len().next_multiple_of(4), 0);
+            all.extend(inside);
+            let head = [all.len() as u16, letters as u16, 1].map(u16::to_le_bytes).concat();
+            all[..6].copy_from_slice(&head);
+            all
+        }
+        let said: Vec<u8> = said.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        let version = block("FileDescription", said.len() / 2, &said);
+        let version =
+            ["040904b0", "StringFileInfo", "VS_VERSION_INFO"].iter().fold(version, |v, name| block(name, 0, &v));
+        // 类型 16、编号 1、语言 1033，三层目录各 24 字节，然后是叶子
+        let mut section: Vec<u32> = Vec::new();
+        for (id, to) in [(16, 1 << 31 | 24), (1, 1 << 31 | 48), (1033, 72)] {
+            section.extend([0, 0, 0, 1 << 16, id, to]);
+        }
+        section.extend([0x1000 + 88, version.len() as u32, 0, 0]);
+        let mut section: Vec<u8> = section.into_iter().flat_map(u32::to_le_bytes).collect();
+        section.extend(version);
+        let mut data = gui_pe();
+        let (size, optional) = (section.len() as u32, 0x98);
+        data[0x86] = 1;
+        data[optional + 240..][..5].copy_from_slice(b".rsrc");
+        for (at, value) in [(108, 16), (128, 0x1000), (132, size), (248, size), (252, 0x1000), (256, size), (260, 512)]
+        {
+            data[optional + at..][..4].copy_from_slice(&u32::to_le_bytes(value));
+        }
+        data.extend(section);
         data
     }
 
@@ -469,6 +504,14 @@ pub(crate) mod tests {
             fs::remove_file(programs.join("Other.exe")).unwrap();
         }
         assert!(!folder.join("Other.app").exists());
+        // 做安装包的软件，说明里也写着 Setup：它是主程序。文件名写着 setup 的（带来的运行库）才不是
+        let studio = || {
+            fs::write(programs.join("Compiler.exe"), described_pe("Foo Setup Studio"))?;
+            assert!(pe::inspect(&programs.join("Compiler.exe"))?.installer(), "用户双击它的时候还算安装包");
+            file("runtime-setup")
+        };
+        run(&home, "demo", true, true, false, dst, studio, BASE).unwrap();
+        assert!(folder.join("Foo Setup Studio.app").is_dir());
         fs::remove_dir_all(root).unwrap();
     }
 }

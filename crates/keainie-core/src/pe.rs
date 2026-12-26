@@ -719,6 +719,17 @@ impl Inspection {
     pub fn installer(&self) -> bool {
         !self.uninstaller && (self.pe().is_some_and(|p| p.installer.is_some()) || self.named_like_installer)
     }
+
+    /// 装完多出来的程序里，这一个是不是安装包（带来的运行库、更新包），不是主程序。只看格式和文件名，不看版本信息：
+    /// 做安装包的软件，说明里也写着 Setup
+    pub fn installer_among_programs(&self) -> bool {
+        self.installer() && (self.pe().is_some_and(|p| p.installer.is_some()) || sounds_like_setup(&stem(&self.path)))
+    }
+}
+
+/// 小写的文件名，不带扩展名
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
 /// 小写的 `text` 里写着 setup、install
@@ -736,7 +747,7 @@ fn described_as_setup(exe: &Exe) -> bool {
 
 pub fn inspect(path: &Path) -> Result<Inspection> {
     let exe = read(path)?;
-    let stem = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let stem = stem(path);
     let graphics_apis = match &exe {
         Exe::Pe(p) => p.graphics_apis(),
         _ => Vec::new(),
@@ -1536,6 +1547,15 @@ mod tests {
         std::fs::write(&setup, Fake::default().build()).unwrap();
         let i = inspect(&setup).unwrap();
         assert!(i.named_like_installer && i.installer() && !i.uninstaller && i.anti_cheat.is_empty());
+        // 只有说明里写着的：用户双击的那一个算，装出来的程序里不算
+        for (name, said) in [("7z2606-x64.exe", "7-Zip Installer"), ("Compiler.exe", "Foo Setup Studio")] {
+            let exe = root.join("Other").join(name);
+            std::fs::write(&exe, Fake { version: vec![("FileDescription", said)], ..Default::default() }.build())
+                .unwrap();
+            let i = inspect(&exe).unwrap();
+            assert!(i.named_like_installer && i.installer() && !i.installer_among_programs(), "{name}");
+        }
+        assert!(i.installer_among_programs());
         // 卸载程序不算安装程序，哪怕文件头是安装包格式（Steam 的 uninstall.exe 是 NSIS）
         let mut overlay = vec![0u8; 1024];
         overlay[4..20].copy_from_slice(b"\xef\xbe\xad\xdeNullsoftInst");
