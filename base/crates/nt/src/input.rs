@@ -106,6 +106,80 @@ impl Keys {
     }
 }
 
+/// 256 个键按没按着、翻没翻，一个键两位：几个进程合用的那份（[`crate::desk::Desk::held`]）就是这样放的，抄一份、比两份都只有八个字
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyBits(pub [u64; KEY_WORDS]);
+
+pub(crate) const KEY_WORDS: usize = 8;
+const TURNED: u64 = 1;
+const DOWN: u64 = 2;
+
+impl KeyBits {
+    /// `vk` 在第几个字、从第几位起
+    #[inline]
+    pub(crate) fn place(vk: u8) -> (usize, u32) {
+        (usize::from(vk / 32), u32::from(vk % 32) * 2)
+    }
+    /// 从第 `at` 位起的那个键按下、松开以后的字：按着不放再来的不翻（文档「GetKeyState」）
+    #[inline]
+    pub(crate) fn turn(word: u64, at: u32, down: bool) -> u64 {
+        match (down, KeyBits::down_in(word, at)) {
+            (true, false) => (word ^ TURNED << at) | DOWN << at,
+            (true, true) => word,
+            (false, _) => word & !(DOWN << at),
+        }
+    }
+    #[inline]
+    pub(crate) fn down_in(word: u64, at: u32) -> bool {
+        word >> at & DOWN != 0
+    }
+    #[inline]
+    pub fn down(&self, vk: u8) -> bool {
+        let (word, at) = KeyBits::place(vk);
+        KeyBits::down_in(self.0[word], at)
+    }
+    /// [`Keys`] 里的那个字节：按着最高位是 1，最低位是翻转位
+    pub fn byte(&self, vk: u8) -> u8 {
+        let (word, at) = KeyBits::place(vk);
+        let bits = self.0[word] >> at;
+        ((bits & DOWN) << 6 | bits & TURNED) as u8
+    }
+    /// 同 [`Keys::set`]
+    pub fn set(&mut self, vk: u8, down: bool) {
+        let mut one = |vk: u8, down: bool| {
+            let (word, at) = KeyBits::place(vk);
+            self.0[word] = KeyBits::turn(self.0[word], at, down);
+        };
+        one(vk, down);
+        if let Some((both, left, right)) = sides(vk) {
+            if down || !(self.down(left) || self.down(right)) {
+                let (word, at) = KeyBits::place(both);
+                self.0[word] = KeyBits::turn(self.0[word], at, down);
+            }
+        }
+    }
+    /// `vk` 照 `from` 的
+    pub(crate) fn copy(&mut self, vk: u8, from: &KeyBits) {
+        let (word, at) = KeyBits::place(vk);
+        let one = (DOWN | TURNED) << at;
+        self.0[word] = self.0[word] & !one | from.0[word] & one;
+    }
+    /// 和 `other` 不一样的键
+    pub(crate) fn unlike(self, other: KeyBits) -> impl Iterator<Item = u8> {
+        (0..KEY_WORDS).flat_map(move |word| {
+            let mut unlike = self.0[word] ^ other.0[word];
+            std::iter::from_fn(move || {
+                let at = (unlike != 0).then(|| unlike.trailing_zeros() / 2)?;
+                unlike &= !((DOWN | TURNED) << (at * 2));
+                Some(word as u8 * 32 + at as u8)
+            })
+        })
+    }
+    pub fn keys(&self) -> Keys {
+        Keys(std::array::from_fn(|vk| self.byte(vk as u8)))
+    }
+}
+
 impl crate::desk::Desk {
     /// 文档「GetAsyncKeyState」：按着最高位是 1（「上次问过以后按过」那一位文档说别靠它，不给）
     pub fn async_state(&self, vk: u8) -> u16 {
@@ -297,7 +371,7 @@ pub fn key_lparam(key: &Key, alt: bool, was_down: bool) -> u64 {
 #[derive(Default, Debug)]
 pub struct Keyboard {
     /// 这一下以前按着的（几个进程合用的一份，[`crate::desk::Desk::held`]），这一下以后跟着变
-    pub keys: Keys,
+    pub keys: KeyBits,
     /// 按下 Alt 以后还没来过别的键的系统键消息：这时松开 Alt 是 WM_SYSKEYUP，来过了是 WM_KEYUP
     alt_alone: bool,
 }
@@ -340,10 +414,12 @@ impl Keyboard {
 
 /// 线程取到一条按键或鼠标按键消息时，更新它自己看到的键（GetKeyState，文档：跟着线程从队列里读到的按键消息变）；
 /// `key` 是按键消息分左右的那个键（[`crate::queue::Queue::post_input`] 带着的）
-pub fn take(keys: &mut Keys, message: u32, key: u8) {
-    if let Some((vk, down)) = moves(message, key) {
+pub fn take(keys: &mut Keys, message: u32, key: u8) -> Option<(u8, bool)> {
+    let moved = moves(message, key);
+    if let Some((vk, down)) = moved {
         keys.set(vk, down);
     }
+    moved
 }
 
 /// 这条消息说的是哪个键按下（true）、松开；不是按键、鼠标按键的答 None
@@ -612,13 +688,13 @@ mod tests {
         let mut board = Keyboard::default();
         // A：扫描码 0x1E；按下 0x001E0001，松开第 30、31 位都是 1（`input_key_vk_scan`）
         assert_eq!(board.key(key(b'A', false)), (WM_KEYDOWN, 0x41, 0x001E_0001));
-        assert_eq!(board.keys.state(b'A'), 0xFF81);
+        assert_eq!(board.keys.byte(b'A'), 0x81);
         assert_eq!(board.key(key(b'A', true)), (WM_KEYUP, 0x41, 0xC01E_0001));
-        assert_eq!(board.keys.state(b'A'), 0x0001);
+        assert_eq!(board.keys.byte(b'A'), 0x01);
         // 按住不放再来一次：第 30 位是 1，翻转位不再翻（`input_repeat`）
         board.key(bare(b'A', false));
         assert_eq!(board.key(bare(b'A', false)).2, 0x4000_0001);
-        assert_eq!(board.keys.state(b'A'), 0xFF80);
+        assert_eq!(board.keys.byte(b'A'), 0x80);
         board.key(bare(b'A', true));
         // 扩展位只看给的（`input_key_right`、`input_key_right_extended`）
         assert_eq!(board.key(bare(0x27, false)).2, 0x0000_0001);

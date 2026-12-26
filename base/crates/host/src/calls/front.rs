@@ -41,7 +41,7 @@ const SETTLES: u64 = 500;
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 毫秒，几个进程一样（GetTickCount64）
     pub(super) fn now() -> u64 {
-        crate::clock::shared_tick_count(counter())
+        crate::clock::shared_tick_count(counter)
     }
 
     /// 窗口是哪个别的进程的；这个进程自己的、没有的、那边已经没了的答 None。正在替别人跑的也答得出
@@ -134,15 +134,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 键盘焦点 `target` 在别的进程里的，按键消息交到那边去。答是不是
-    pub(super) fn type_abroad(&self, target: u32, message: u32, wparam: u64, lparam: u64, key: u8) -> bool {
-        let Some((process, elsewhere)) = self.home_of(target).zip(self.elsewhere.get()) else { return false };
+    /// 键盘焦点在别的进程 `process` 里：按键消息交到那边去
+    pub(super) fn type_abroad(&self, process: u32, message: u32, wparam: u64, lparam: u64, key: u8) {
+        let Some(elsewhere) = self.elsewhere.get() else { return };
         // 从别的进程交来、这一会儿前台又走了的，不再转手
         if !abroad::is_for_another() {
             let typed = parcel([TYPED, message.into(), wparam, lparam, key.into()]);
             let _ = elsewhere.tell(process, NAME, &typed);
         }
-        true
     }
 
     /// [`NAME`]：别的进程换了前台，和这边的一个窗口有关；或者在那边按了键，前台在这边
@@ -222,10 +221,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.input.desk().locked() && matches!(self.front_window(), Some((_, _, Some(_)))) && self.front_locked()
     }
 
-    /// 用户按了一下键、鼠标键（SendInput 发的也算），给窗口 `target`（没有的是 0）：谁能到前台来跟着变（[`base_nt::desk::Desk::pressed`]）
-    pub(super) fn pressed(&self, target: u32) {
+    /// 用户按了一下键、鼠标键（SendInput 发的也算），给窗口 `target`（没有的是 0），它在别的进程 `home` 里：谁能到前台来跟着变（[`base_nt::desk::Desk::pressed`]）
+    pub(super) fn pressed(&self, target: u32, home: Option<u32>) {
         let me = base_nt::process::this_id();
-        let to = if target == 0 { 0 } else { self.home_of(target).map_or(me, base_nt::process::id_from_mac) };
+        let to = if target == 0 { 0 } else { home.map_or(me, base_nt::process::id_from_mac) };
         self.input.desk().pressed(to, me, Self::now());
     }
 

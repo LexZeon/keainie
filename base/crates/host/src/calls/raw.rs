@@ -37,7 +37,7 @@ impl Came {
     /// 现在、在这条线程上来的：Mac 的键盘鼠标在输入线程上来，不是程序的线程；程序的线程上来的是它自己送的（SendInput）
     pub(super) fn now() -> Came {
         let origin = if base_nt::thread::Thread::current().is_some() { Origin::Injected } else { Origin::Hardware };
-        Came { origin, time: crate::clock::shared_tick_count(counter()) as u32, extra: 0 }
+        Came { origin, time: crate::clock::shared_tick_count(counter) as u32, extra: 0 }
     }
 
     /// 系统自己补的鼠标移动
@@ -287,6 +287,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 按下、松开一个键：先给原始输入，再照常（不要老消息的只记下按着没有）
     pub(super) fn mouse_pressed(&self, button: base_nt::input::Button, up: bool, came: Came) {
+        let _changing = self.desk().changing_keys();
         if self.raw_mouse(Mouse::button(button, up), MAC_MOUSE) {
             self.button_changed(button, up, came);
             self.swallowed(button.vk(), !up);

@@ -32,7 +32,13 @@ pub(crate) fn leave() {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn process_gone(mac: u32) {
     if let Some(shared) = crate::shared::already_open() {
-        shared.desk().keyboard_leaves(base_nt::process::id_from_mac(mac), true);
+        let desk = shared.desk();
+        desk.keyboard_leaves(base_nt::process::id_from_mac(mac), true);
+        // 正按着键被杀的，那一次变不完；别人的一次几微秒，过一会儿数还一样的就是它
+        if let Some(stuck) = desk.still_changing() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            desk.give_up(stuck);
+        }
         if shared.bury(mac) {
             pass_on(shared, shared.desk());
         }

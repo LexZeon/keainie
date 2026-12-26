@@ -23,7 +23,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     pub(super) fn button_changed(&self, button: Button, up: bool, came: Came) {
-        let _changing = self.desk().changing_keys();
         self.desk().hold(button.vk(), !up, came.origin == Origin::Hardware);
     }
 
@@ -52,7 +51,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 see(queue.keys())
             }
             // 还没有队列的，建起来时照此刻的
-            None => see(&self.desk().held()),
+            None => see(&self.desk().held().keys()),
         }
     }
     pub(super) fn down_here<const N: usize>(&self, vks: [u8; N]) -> [bool; N] {

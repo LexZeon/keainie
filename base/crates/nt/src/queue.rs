@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::desk::Desk;
-use crate::input::{Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
+use crate::input::{KeyBits, Keys, Origin, QS_KEY, QS_MOUSEBUTTON, QS_MOUSEMOVE, VK_PACKET};
 use crate::letter::Letter;
 use crate::window::WindowPos;
 
@@ -329,7 +329,7 @@ pub struct Queue {
     /// 这条线程看到的键（GetKeyState、GetKeyboardState）：取走按键、鼠标按键消息时更新
     keys: Keys,
     /// 照合用的那一份（[`Desk::held`]）对到哪了：此后别处按下、松开的才照它改，SetKeyboardState 改的不动（[`Queue::catch_up`]）
-    known: Keys,
+    known: KeyBits,
     /// 那时它变过几回
     caught_up: u64,
     /// 最近取走的一条是真从键盘来的：哪种消息、哪个键（DefWindowProc 靠它认菜单键、F1，[`crate::defproc`]）
@@ -549,16 +549,14 @@ impl Queue {
     /// （two/fore.c 的 `mod5`；`Window/input_*`：没取走，看到的不变）
     #[inline]
     pub fn catch_up(&mut self, desk: &Desk) {
-        if let Some(changes) = desk.key_changes().filter(|&changes| changes != self.caught_up) {
-            self.catch_up_to(desk, changes);
+        if desk.keys_changed_since(self.caught_up) {
+            self.catch_up_to(desk);
         }
     }
 
     #[cold]
-    fn catch_up_to(&mut self, desk: &Desk, changes: u64) {
-        if self.waits_for_input() {
-            return;
-        }
+    fn catch_up_to(&mut self, desk: &Desk) {
+        let Some(changes) = desk.key_changes().filter(|_| !self.waits_for_input()) else { return };
         let held = desk.held();
         // 看的当口又变了的，下回再说：那一下的消息可能正往这条队列里来
         if desk.key_changes() == Some(changes) {
@@ -575,8 +573,8 @@ impl Queue {
             return;
         }
         let mut held = desk.held();
-        for vk in [vk, crate::input::generic(vk)].map(usize::from) {
-            held.0[vk] = self.known.0[vk];
+        for vk in [vk, crate::input::generic(vk)] {
+            held.copy(vk, &self.known);
         }
         self.learn(held);
     }
@@ -593,11 +591,9 @@ impl Queue {
     }
 
     /// 合用的那一份现在是 `held`：和上回知道的不一样的，照它改
-    fn learn(&mut self, held: Keys) {
-        for ((mine, known), now) in self.keys.0.iter_mut().zip(&self.known.0).zip(&held.0) {
-            if known != now {
-                *mine = *now;
-            }
+    fn learn(&mut self, held: KeyBits) {
+        for vk in self.known.unlike(held) {
+            self.keys.0[usize::from(vk)] = held.byte(vk);
         }
         self.known = held;
     }
@@ -802,8 +798,9 @@ impl Queue {
             if !remove {
                 return Some((taken, true));
             }
-            crate::input::take(&mut self.keys, taken.message, key);
-            crate::input::take(&mut self.known, taken.message, key);
+            if let Some((vk, down)) = crate::input::take(&mut self.keys, taken.message, key) {
+                self.known.set(vk, down);
+            }
             self.typed = (crate::input::kind(taken.message) == crate::input::QS_KEY)
                 .then_some((taken.message, taken.wparam as u8));
             return Some((taken, true));
@@ -1596,7 +1593,7 @@ mod tests {
         assert!(there.keys().down(VK_SHIFT), "还有没取的");
         assert!(there.take(any, true).is_some());
         there.catch_up(&desk);
-        assert_eq!(*there.keys(), desk.held());
+        assert_eq!(*there.keys(), desk.held().keys());
         let mut set = Keys::default();
         set.set(b'Q', true);
         here.set_keys(set);
@@ -1631,6 +1628,10 @@ mod tests {
         assert!(here.take(any, true).is_some());
         here.catch_up(&desk);
         assert!(!here.keys().down(b'G') && !here.waits_for_input());
+        // 别处按下 D，跟着这边来了 E：D 按着，E 取到才算
+        press(b'D', true, None);
+        press(b'E', true, Some(&mut here));
+        assert!(here.keys().down(b'D') && !here.keys().down(b'E'));
     }
 
     /// 直接送的字跟着消息排队，各是各的，程序看到的 lParam 里没有（真 Windows 2025 的 `PK/three`）；只看不取也算看见（`PK/peeked`），

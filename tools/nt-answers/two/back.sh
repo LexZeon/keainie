@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 用户在 Mac 上切回一个程序，到前面来的是最近用过的那扇（主人禁用着的是它的对话框），不是浮在上面的工具窗口；后台的程序要前台不许的，
-# 每回都请人注意；按着 Ctrl 切走、在别处松开的，回来就不按着了，在别处按下的回来就按着（back.c）。不开窗口，切换由「舞台」（KEAINIE_BASE_STAGE）的 switch 来。
+# 每回都请人注意；按着 Ctrl 切走、在别处松开的，回来就不按着了，在别处按下的回来就按着，按着的那个程序没了也放开（back.c）。不开窗口，切换由「舞台」（KEAINIE_BASE_STAGE）的 switch 来。
 # 用法：tools/nt-answers/two/back.sh <keainie-base> <运行时文件夹> <工作文件夹>
 set -euo pipefail
 base=${1:?keainie-base} runtime=${2:?运行时文件夹}
@@ -31,6 +31,8 @@ seen "BACK/pressed away"
 echo "switch $hwnd A0" >> stage/in
 seen "BACK/pressed ctrl"
 echo "switch $hwnd 0" >> stage/in
+seen BACK/theirs
+echo "switch $(sed -n 's/^BACK\/theirs //p' said.txt) A2" >> stage/in
 wait
 want="BACK/used away c
 BACK/used back m1 active m1
@@ -49,6 +51,7 @@ BACK/pressed away c
 BACK/pressed back m2 active m2
 BACK/pressed ctrl 0 0 shift 1 1 types 41 front m2
 BACK/here ctrl 0 0 shift 0 0 types 61 front m2
+BACK/gone ctrl 1 then 0
 attention 3"
-got=$(grep -v hwnd said.txt; grep '^attention' stage/out || true)
-if [ "$got" = "$want" ]; then echo "切回来 18 / 18"; else diff <(echo "$want") <(echo "$got"); exit 1; fi
+got=$(grep -v "hwnd\|theirs" said.txt; grep '^attention' stage/out || true)
+if [ "$got" = "$want" ]; then echo "切回来 19 / 19"; else diff <(echo "$want") <(echo "$got"); exit 1; fi

@@ -358,7 +358,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         .filter_map(|&vk| code_of(vk))
                         .fold(0, |all, code| all | 1 << code),
                     buttons: buttons.filter(|(_, vk)| held.contains(vk)).fold(0, |all, (which, _)| all | 1 << which),
-                    caps: now.state(0x14) & 1 != 0,
+                    caps: now.byte(0x14) & 1 != 0,
                 };
                 deliver(MacInput::Active { held });
                 String::new()

@@ -4640,6 +4640,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let mut done = 0;
+        // 键先变、消息后到，两步之间别的线程先不照它补（[`base_nt::desk::Desk::changing_keys`]）；一批记一回
+        let _changing = self.desk().changing_keys();
         for index in 0..u64::from(count) {
             let mut input = [0u8; INPUT_SIZE];
             if !self.memory.read(at + index * INPUT_SIZE as u64, &mut input) {
@@ -4687,11 +4689,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up, packet: None }, extra, 0);
     }
 
-    /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里；`device` 是原始输入里的设备句柄
+    /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里，叫它以前先拿
+    /// [`base_nt::desk::Desk::changing_keys`]；`device` 是原始输入里的设备句柄
     /// （SendInput 的是 0），`extra` 是 SendInput 给的 dwExtraInfo
     fn press(&self, key: base_nt::input::Key, extra: u64, device: u64) {
-        // 键先变、消息后到，两步之间别的线程先不照它补（[`base_nt::desk::Desk::changing_keys`]）
-        let _changing = self.desk().changing_keys();
         let (message, wparam, lparam) = self.key_changed(key, device == raw::MAC_KEYBOARD);
         // lParam 第 30 位：本来就按着
         if !key.up && self.hot_key(wparam as u8, lparam & 1 << 30 != 0) {
@@ -4715,18 +4716,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 按键消息给键盘焦点，前台在别的进程里的交到那边去（文档「SendInput」：和真键盘一样，给前台那条线程）
     fn key_typed(&self, message: u32, wparam: u64, lparam: u64, key: u8) {
-        let target = self.key_target();
+        let (target, home) = self.key_home();
         // 别的进程交过来的，那边已经记过了
         if !abroad::is_for_another()
             && matches!(message, base_nt::keyboard::WM_KEYDOWN | base_nt::keyboard::WM_SYSKEYDOWN)
         {
-            self.pressed(target);
+            self.pressed(target, home);
             if matches!(key, 0x12 | 0xa4 | 0xa5) {
                 self.input.desk().unlock();
             }
         }
-        if target != 0 && !self.type_abroad(target, message, wparam, lparam, key) {
-            self.post_input(target, message, wparam, lparam, key);
+        match home {
+            Some(process) => self.type_abroad(process, message, wparam, lparam, key),
+            None if target != 0 => self.post_input(target, message, wparam, lparam, key),
+            None => {}
         }
     }
 
@@ -4744,12 +4747,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             MacInput::Key { code, up } => {
                 self.shown_by_mac();
+                let _changing = self.desk().changing_keys();
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
                     self.press(base_nt::input::Key { vk, scan, extended, up, packet: None }, 0, raw::MAC_KEYBOARD);
                 }
             }
             MacInput::Unit { unit, up } => {
                 self.shown_by_mac();
+                let _changing = self.desk().changing_keys();
                 self.press(base_nt::input::Key::packet(unit, up), 0, 0);
             }
             MacInput::Move { x, y } => {
@@ -5035,13 +5040,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 按键给谁：前台窗口那条线程的焦点，没有焦点给前台窗口；没有前台窗口答 0。前台那个进程刚没了的，先交给下一个（two/fore.c 的 `gone4`）
     fn key_target(&self) -> u32 {
-        let Some((foreground, thread, home)) = self.front_window() else { return 0 };
+        self.key_home().0
+    }
+
+    /// 同 [`Calls::key_target`]，连它在哪个别的进程（自己的是 None）
+    fn key_home(&self) -> (u32, Option<u32>) {
+        let Some((foreground, thread, home)) = self.front_window() else { return (0, None) };
         let focus = if home.is_none() { self.input.of(thread).focus } else { 0 };
-        if focus != 0 {
-            focus
-        } else {
-            foreground
-        }
+        (if focus != 0 { focus } else { foreground }, home)
     }
 
     /// 放一条输入消息进 `hwnd` 那条线程的队列；`key` 是按键分左右的那个键
@@ -5345,14 +5351,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.pressed_in.store(0, Ordering::Relaxed);
         }
         let held = before || !up;
-        let _changing = self.desk().changing_keys();
         self.button_changed(button, up, came);
         let flags = self.desk().mouse_flags();
         if let Some((hwnd, cx, cy)) = self.mouse_target(held) {
             if !up {
                 let thread = self.windows.with(u64::from(hwnd), |w| w.thread).unwrap_or(0);
                 self.pressed_in.store(thread, Ordering::Relaxed);
-                self.pressed(hwnd);
+                self.pressed(hwnd, self.home_of(hwnd));
             }
             // 两个侧键的消息号一样：分开算双击（真 Windows 的 `Window/sd_x_both`）
             let message = if up {
@@ -5620,7 +5625,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// GetTickCount 现在答的（共享数据页里那一格，[`crate::clock::shared_tick_count`]）
     fn tick_count() -> u32 {
-        crate::clock::shared_tick_count(counter()) as u32
+        crate::clock::shared_tick_count(counter) as u32
     }
 
     fn message_call(&self, a: &Arguments) -> Status {

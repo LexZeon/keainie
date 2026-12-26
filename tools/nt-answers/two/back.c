@@ -77,5 +77,10 @@ int main(int argc, char **argv)
     printf("BACK/refused %d front %s\n", no, name(GetForegroundWindow())); fflush(stdout); pump(700);
     /* 回来时按着 Ctrl；再切走，回来时松开了；再切走，回来时按着 Shift；没切走，松开了 */
     away(c, "held"); keys("held"); away(c, "let go"); keys("let go"); away(c, "pressed"); keys("pressed"); pump(500); keys("here");
-    TerminateProcess(pi.hProcess, 0); return 0;
+    /* 前台给 c，在它那里按着 Ctrl，它被结束了：放开 */
+    printf("BACK/theirs %lx\n", (unsigned long)(ULONG_PTR)c); fflush(stdout); SetForegroundWindow(c);
+    for (int i = 0; i < 100 && GetAsyncKeyState(VK_CONTROL) >= 0; i++) pump(50);
+    int held = GetAsyncKeyState(VK_CONTROL) < 0; TerminateProcess(pi.hProcess, 0); WaitForSingleObject(pi.hProcess, 5000);
+    printf("BACK/gone ctrl %d then %d\n", held, GetAsyncKeyState(VK_CONTROL) < 0); fflush(stdout);
+    return 0;
 }
