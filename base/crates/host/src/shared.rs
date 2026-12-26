@@ -152,6 +152,8 @@ pub(crate) struct Shared {
     free: Mutex<Vec<usize>>,
     /// 等过、没等到动完的（[`Shared::moves_over`]）：是哪个槽的哪一次
     stuck: AtomicU64,
+    /// 动名字的锁各等过、没等到的是哪一次（字里写着的）：拿着的给人停住了，同一次不再等第二回
+    waited: [AtomicU64; NAMES_BYTES as usize],
 }
 
 /// 拿着的「动名字」的锁（[`Shared::lock_names`]），丢掉就放：先放进程之间的，再放进程里的
@@ -347,6 +349,7 @@ impl Shared {
             goings: Mutex::new(()),
             free: Mutex::new(Vec::new()),
             stuck: AtomicU64::new(0),
+            waited: [const { AtomicU64::new(0) }; NAMES_BYTES as usize],
         })
     }
 
@@ -356,7 +359,7 @@ impl Shared {
 
     /// 要动 `folders`（设备号、inode）里的名字了：删、改名都要先认准名字在哪再动手，两步中间不许别的底座进程也动
     /// （Mac 没有「是这个文件才删」的调用）。真 Windows 一次改名、一次删除是一步。Mac 上别的程序不认这把锁，
-    /// 那一头见 [`crate::files`] 的 moves.rs。等不到（[`NAMES_WAIT`]）的 None，照没有这把锁那样接着做
+    /// 那一头见 [`crate::files`] 的 moves.rs。等不到（[`NAMES_WAIT`]，同一次只等一回）的 None，照没有这把锁那样接着做
     pub(crate) fn lock_names(&self, folders: [Option<(u64, u64)>; 2]) -> Option<NameLock<'_>> {
         let mut which = folders.map(|folder| folder.map(|id| (mix(id) >> 32) % NAMES_BYTES));
         // 都照从小到大拿：两个进程要同样两个，不会各拿一个互相等
