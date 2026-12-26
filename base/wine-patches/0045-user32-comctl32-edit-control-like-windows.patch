@@ -28,6 +28,34 @@ changes crashed. Find out first how much fits.
 The notifications come in the order they do on Windows, the text is what it is then
 when the parent looks at it in one of them, and EM_UNDO takes back all of it.
 
+Asking others. While a message is being done the control calls out in many places,
+and whoever is called may do anything: take the handle of the text, change the text,
+the selection, the font or the size, type, undo, destroy the window. The pointer to
+the text, positions and lines were used on afterwards. A parent that asked for the
+handle in EN_CHANGE made the control write through a null pointer when a selection
+was typed over in a multi-line one, and one that set the text there lost what was
+typed. Now every such place comes back through EDIT_ComeBack, which locks the text
+again and says whether the window is still there, and takes what it needs anew:
+
+  EN_UPDATE, EN_CHANGE     each half of a change goes to where the caret is then, and
+                           only stops when the window is gone; EM_UNDO goes to where
+                           the change was; text and positions are cut to the length
+  EN_MAXTEXT, EN_ERRSPACE  what is taken back is what there was before the notification
+  EN_HSCROLL, EN_VSCROLL   vertical first; the offsets are taken anew for the other
+  EN_SETFOCUS, EN_KILLFOCUS, WM_CTLCOLOR*  before anything is measured or drawn
+  the word break procedure the lines are whole while it runs (EDIT_ShowLines); if the
+                           text was changed inside of it, those lines count
+  WM_STYLECHANG*, WM_SIZE, WM_CAPTURECHANGED, the menu, the input method
+  WM_DESTROYCLIPBOARD, WM_RENDERFORMAT  the clipboard is opened and emptied first and
+                           the text is taken after that; when somebody else has it
+                           open, WM_CUT leaves the text alone, it was deleted before
+  EM_GETHANDLE             a message leaves the text locked or not as it found it
+
+The memory of the control stays until the last message in it is done. WM_PASTE
+answers 1, Alt+Backspace takes back in single line controls only, Enter does nothing
+in a read-only one, a character by WM_UNICHAR is not taken, EM_LINESCROLL stops at
+the end of the widest line: all as on Windows.
+
 Scrolling. EM_SETSEL does not scroll a multiline control: selecting all of a log no
 longer jumps to its end. The control scrolls until the caret is a quarter of the
 width from the edge, a single line control by pixels, the others by whole average
@@ -68,16 +96,76 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT line_height;		/* height of a screen line in pixels */
  	INT char_width;			/* average character width in pixels */
  	DWORD style;			/* sane version of wnd->dwStyle */
-@@ -92,6 +90,8 @@
+@@ -92,6 +90,7 @@
  	UINT undo_position;		/* character index of the insertion and deletion */
  	LPWSTR undo_text;		/* deleted text */
  	UINT undo_buffer_size;		/* size of the deleted text buffer */
-+	UINT changes;			/* counts the changes of the text */
 +	UINT undo_caret;		/* where EM_UNDO of an insertion leaves the caret of a single line control */
  	INT selection_start;		/* == selection_end if no selection */
  	INT selection_end;		/* == current caret position */
  	WCHAR password_char;		/* == 0 if no password char, and for multi line controls */
-@@ -168,6 +168,7 @@
+@@ -115,7 +114,14 @@
+ 	/*
+ 	 *	only for multi line controls
+ 	 */
+-	INT lock_count;			/* amount of re-entries in the EditWndProc */
++	INT lock_count;			/* how many messages the control is in */
++	BOOL gone;			/* the window is gone, but a message is not done yet: see EDIT_ComeBack */
++	UINT_PTR id;			/* what its identifier was */
++	WCHAR nothing[2];		/* its text then */
++	UINT lines_made;		/* counts how often the lines were set up */
++	LINEDEF *line_made;		/* the one being set up, and how many there are up to it; NULL when all are */
++	INT line_made_count;
++	LINEDEF *lines_rest;		/* what comes after it while the program is asked: see EDIT_ShowLines */
+ 	INT tabs_count;
+ 	LPINT tabs;
+ 	LINEDEF *first_line_def;	/* linked list of (soft) linebreaks */
+@@ -139,12 +145,39 @@
+ #define SWAP_UINT32(x,y) do { UINT temp = (UINT)(x); (x) = (UINT)(y); (y) = temp; } while(0)
+ #define ORDER_UINT(x,y) do { if ((UINT)(y) < (UINT)(x)) SWAP_UINT32((x),(y)); } while(0)
+ 
+-static inline BOOL notify_parent(const EDITSTATE *es, INT code)
+-{
+-    HWND hwnd = es->hwndSelf;
++static void EDIT_LockBuffer(EDITSTATE *es);
++
++/*********************************************************************
++ *
++ *	EDIT_ComeBack
++ *
++ *	Whatever the control calls outside of itself - a notification, WM_CTLCOLOR, a word break
++ *	procedure, the owner of the clipboard, a message that a system function sends on - may come
++ *	back with another text, selection, font or size, with the buffer unlocked (EM_GETHANDLE) or
++ *	without the window. This puts es->text right after each of them. Nothing else that was read
++ *	before is good after it: look again, and see that a place kept is still inside the text.
++ *	FALSE when the window is gone. Then es is that of an empty control, and lasts until the last
++ *	message in it is done. What the control goes on with: keainie tools/nt-answers/edit, nested.c
++ *	and around.c.
++ *
++ */
++static BOOL EDIT_ComeBack(EDITSTATE *es)
++{
++	if (!es->text && es->lock_count)
++	{
++		EDIT_LockBuffer(es);
++		es->lock_count--;
++	}
++	return !es->gone && IsWindow(es->hwndSelf);
++}
++
++static inline BOOL notify_parent(EDITSTATE *es, INT code)
++{
++    UINT_PTR id = es->gone ? es->id : GetWindowLongPtrW(es->hwndSelf, GWLP_ID);
++
+     TRACE("notification %d sent to %p.\n", code, es->hwndParent);
+-    SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(GetWindowLongPtrW(es->hwndSelf, GWLP_ID), code), (LPARAM)es->hwndSelf);
+-    return IsWindow(hwnd);
++    SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(id, code), (LPARAM)es->hwndSelf);
++    return EDIT_ComeBack(es);
+ }
+ 
+ static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap);
+@@ -168,6 +201,7 @@
  static inline void EDIT_EM_EmptyUndoBuffer(EDITSTATE *es)
  {
  	es->undo_insert_count = 0;
@@ -85,7 +173,83 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	*es->undo_text = '\0';
  }
  
-@@ -321,15 +322,20 @@
+@@ -221,6 +255,7 @@
+         hbrush = (HBRUSH)SendMessageW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
+         if (!hbrush)
+             hbrush = (HBRUSH)DefWindowProcW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
++        EDIT_ComeBack(es);
+         return hbrush;
+ }
+ 
+@@ -290,6 +325,48 @@
+ }
+ 
+ 
++/* The lines are half set up when the word break procedure of the program is asked where one of them ends. What it
++ * does may look at them (paint, move the caret, ask for a line): meanwhile the line that is being set up has all of
++ * the text that is left, and the ones after it, that are not where they belong yet, are put aside. */
++struct lines_shown
++{
++	LINEDEF *line, was;
++	INT line_count;
++	UINT lines_made;
++};
++
++static void EDIT_ShowLines(EDITSTATE *es, struct lines_shown *shown)
++{
++	LINEDEF *line = es->lines_rest ? NULL : es->line_made;
++
++	if (!(shown->line = line)) return;
++	shown->was = *line;
++	shown->line_count = es->line_count;
++	shown->lines_made = es->lines_made;
++	es->lines_rest = line->next;
++	es->line_count = es->line_made_count;
++	line->next = NULL;
++	line->ssa = NULL;
++	line->ending = END_0;
++	line->net_length = line->length = get_text_length(es) - line->index;
++}
++
++static void EDIT_HideLines(EDITSTATE *es, struct lines_shown *shown)
++{
++	LINEDEF *line = shown->line;
++
++	if (!line) return;
++	if (es->lines_made != shown->lines_made)	/* they were all set up anew */
++	{
++		if (shown->was.ssa) ScriptStringFree(&shown->was.ssa);
++		return;
++	}
++	if (line->ssa) ScriptStringFree(&line->ssa);
++	*line = shown->was;
++	es->line_count = shown->line_count;
++	es->lines_rest = NULL;
++}
++
+ /*********************************************************************
+  *
+  *	EDIT_CallWordBreakProc
+@@ -305,10 +382,17 @@
+  */
+ static INT EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action)
+ {
+-	INT ret;
++	INT ret, len = get_text_length(es);
++	struct lines_shown shown;
+ 
++	/* The one asked before may have changed the text */
++	start = min(start, len);
++	count = min(count, len - start);
++	index = min(index, len - start);
++
+         if (es->word_break_proc)
+         {
++            EDIT_ShowLines(es, &shown);
+ 	    if(es->is_unicode)
+ 	    {
+ 		EDITWORDBREAKPROCW wbpW = (EDITWORDBREAKPROCW)es->word_break_proc;
+@@ -321,18 +405,25 @@
  	    else
  	    {
  		EDITWORDBREAKPROCA wbpA = (EDITWORDBREAKPROCA)es->word_break_proc;
@@ -110,7 +274,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		HeapFree(GetProcessHeap(), 0, textA);
  		TRACE_(relay)("\1Ret wordbreakA %p retval=%d\n", es->word_break_proc, ret );
  	    }
-@@ -395,7 +401,7 @@
++	    EDIT_ComeBack(es);
++	    EDIT_HideLines(es, &shown);
+         }
+ 	else
+             ret = EDIT_WordBreakProc(es, es->text, index+start, count+start, action) - start;
+@@ -395,7 +486,7 @@
  		else
  			hr = ScriptStringAnalyse(udc, &es->text[index], line_def->net_length,
                                                    (1.5*line_def->net_length+16), -1,
@@ -119,7 +288,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                                                    NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
  
  		if (FAILED(hr))
-@@ -433,7 +439,7 @@
+@@ -433,7 +524,7 @@
  			if (es->style & ES_PASSWORD)
  				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
  			else
@@ -128,10 +297,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  			if (es->font)
  				SelectObject(udc, old_font);
-@@ -455,12 +461,130 @@
- 	}
- }
+@@ -453,6 +544,22 @@
  
+ 		return EDIT_UpdateUniscribeData_linedef(es,dc,line_def);
+ 	}
++}
++
 +/* How far from the left edge of a multiline control a line starts. One that is wider than the control, because of
 + * the blank that hangs over the edge, starts at the edge. */
 +static inline INT EDIT_LineIndent(const EDITSTATE *es, const LINEDEF *line)
@@ -146,14 +317,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +static inline BOOL EDIT_RunsOn(const LINEDEF *line)
 +{
 +	return line->ending != END_0 && line->length == line->net_length;
-+}
-+
+ }
+ 
  static inline INT get_vertical_line_count(EDITSTATE *es)
- {
- 	INT vlc = es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
+@@ -461,32 +568,184 @@
  	return max(1,vlc);
-+}
-+
+ }
+ 
 +/* a blank that does not fit stays on the line, outside */
 +static inline BOOL EDIT_IsBlank(WCHAR c)
 +{
@@ -164,8 +334,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +static inline BOOL EDIT_BreaksAnywhere(WCHAR c)
 +{
 +    return (c >= 0x3040 && c <= 0x30ff) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7a3);
- }
- 
++}
++
 +/* The line that starts at start has all characters to the end of its paragraph, of which the first fit (fewer than
 + * all) fit on it. attr says where text may be broken, NULL if that is not known. Returns how many go on the line. From
 + * what Windows Server 2025 answers (keainie tools/nt-answers/edit: wrap.c, break.c, ends.c, lines.c). */
@@ -179,6 +349,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
 +         * the character before it one, and if neither is, where does the word start. */
 +        INT count = get_text_length(es), word;
++        UINT made = es->lines_made;
 +
 +        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
 +            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
@@ -186,6 +357,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
 +            if (word > start) at = min(word - start, all);
 +        }
++        if (es->lines_made != made) return fit; /* the procedure changed the text, see EDIT_BuildLineDefs_ML */
++        text = es->text + start;
 +    }
 +    else if (es->style & ES_PASSWORD) ; /* there are no words in what is shown */
 +    else if (fit > 1 && text[fit - 1] == '\r' && !EDIT_IsBlank(text[fit])) at = fit - 1;
@@ -213,6 +386,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +{
 +    INT all = line->net_length, part = min(all, 2 * (max(fw, 0) / max(es->char_width, 1)) + 16);
 +    INT fit = 0, width = 0, i, *dx;
++    UINT made = es->lines_made;
 +    const WCHAR *text = es->text + line->index;
 +    const SCRIPT_LOGATTR *attr = NULL;
 +
@@ -246,7 +420,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +    }
 +
 +    /* one character goes on a line however narrow */
-+    line->net_length = fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    if (es->lines_made != made) return TRUE; /* the line is no more */
++    line->net_length = fit;
 +    if (fit != part)
 +    {
 +        EDIT_InvalidateUniscribeData_linedef(line);
@@ -258,13 +434,53 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +
  /*********************************************************************
   *
++ *	EDIT_ResetLines
++ *
++ *	Leaves one empty line.
++ *
++ */
++static void EDIT_ResetLines(EDITSTATE *es)
++{
++	LINEDEF *first = es->first_line_def, *line;
++
++	es->lines_made++;
++	es->line_count = 1;
++	es->text_width = 0;
++	if (!first) return;
++	while ((line = first->next))
++	{
++		first->next = line->next;
++		EDIT_InvalidateUniscribeData_linedef(line);
++		HeapFree(GetProcessHeap(), 0, line);
++	}
++	EDIT_InvalidateUniscribeData_linedef(first);
++	memset(first, 0, sizeof(*first));
++	while ((line = es->lines_rest))
++	{
++		es->lines_rest = line->next;
++		EDIT_InvalidateUniscribeData_linedef(line);
++		HeapFree(GetProcessHeap(), 0, line);
++	}
++	es->line_made = NULL;
++}
++
++/*********************************************************************
++ *
   *	EDIT_BuildLineDefs_ML
-@@ -472,21 +596,22 @@
+  *
+  *	Build linked list of text lines.
+  *	Lines can end with '\0' (last line), a character (if it is wrapped),
+  *	a soft return '\r\r\n' or a hard return '\r\n'
+  *
++ *	A word break procedure of the program that changes the text sets up all of the lines from
++ *	inside of this. What was being done here is out of date then and is left (lines_made).
++ *
   */
  static void EDIT_BuildLineDefs_ML(EDITSTATE *es, INT istart, INT iend, INT delta, HRGN hrgn)
  {
 -	LPWSTR current_position, cp;
-+	LPWSTR current_position, cp, paragraph_end = NULL;
++	LPWSTR current_position, cp, paragraph_end = NULL, text;
++	UINT made;
  	INT fw;
  	LINEDEF *current_line;
 -	LINEDEF *previous_line;
@@ -277,6 +493,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT vlc;
 +	HDC dc;
  
++	if (es->line_made)
++	{
++		EDIT_ResetLines(es);
++		istart = delta = 0;
++		iend = get_text_length(es);
++		if (hrgn) SetRectRgn(hrgn, es->format_rect.left, es->format_rect.top, es->format_rect.right, es->format_rect.bottom);
++	}
  	if (istart == iend && delta == 0)
  		return;
  
@@ -285,7 +508,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	current_line = es->first_line_def;
  
  	/* Find starting line. istart must lie inside an existing line or
-@@ -496,6 +621,7 @@
+@@ -496,6 +755,7 @@
  				current_line->ending == END_0)
  			break;
  
@@ -293,7 +516,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		previous_line = current_line;
  		current_line = current_line->next;
  		line_index++;
-@@ -511,18 +637,27 @@
+@@ -511,18 +771,29 @@
  	nstart_line = line_index;
  	nstart_index = current_line->index;
  
@@ -318,13 +541,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	start_line = current_line;
  
  	fw = es->format_rect.right - es->format_rect.left;
- 	current_position = es->text + current_line->index;
+-	current_position = es->text + current_line->index;
++	text = es->text;
++	current_position = text + current_line->index;
++	made = ++es->lines_made;
  	vlc = get_vertical_line_count(es);
 +	dc = NtUserGetDC(es->hwndSelf);
  	do {
  		if (current_line != start_line)
  		{
-@@ -556,167 +691,66 @@
+@@ -556,167 +827,84 @@
  		current_line->index = current_position - es->text;
  		orig_net_length = current_line->net_length;
  
@@ -435,7 +661,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -					count = ScriptString_pcOutChars(current_line->ssa);
 -					piDx = HeapAlloc(GetProcessHeap(),0,sizeof(INT) * (*count));
 -					ScriptStringGetLogicalWidths(current_line->ssa,piDx);
--
++		else
++		{
++			BOOL whole;
+ 
 -					prev = current_line->net_length-1;
 -					do {
 -						current_line->width -= piDx[prev];
@@ -457,23 +686,27 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			 * are re-calculating and it expanded */
 -			else if (current_line == start_line &&
 -					current_line->index != nstart_index && orig_net_length < prev)
--			{
++			es->line_made = current_line;
++			es->line_made_count = line_index + 1;
++			whole = EDIT_FitLine(es, dc, current_line, fw);
++			if (es->lines_made != made)
+ 			{
 -			  /* Line expanded due to an upwards line wrap so we must partially include
 -			   * previous line in update region */
 -				nstart_line = line_index;
 -				nstart_index = current_line->index;
 -				istart = current_line->index + orig_net_length;
--			}
++				NtUserReleaseDC( es->hwndSelf, dc );
++				if (hrgn) SetRectRgn(hrgn, es->format_rect.left, es->format_rect.top, es->format_rect.right, es->format_rect.bottom);
++				return;
+ 			}
 -
 -			current_line->net_length = prev;
-+		else if (!EDIT_FitLine(es, dc, current_line, fw))
-+		{
- 			current_line->ending = END_WRAP;
-+		}
-+		current_line->length = current_line->net_length;
- 
+-			current_line->ending = END_WRAP;
+-
 -			if (current_line->net_length > 0)
--			{
++			if (es->text != text)
+ 			{
 -				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
 -				if (current_line->ssa)
 -				{
@@ -482,7 +715,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -				}
 -				else
 -					current_line->width = 0;
--			}
++				current_position += es->text - text;
++				paragraph_end += es->text - text;
++				text = es->text;
+ 			}
 -			else current_line->width = 0;
 -		    }
 -		    else if (current_line == start_line &&
@@ -491,6 +727,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			/* The previous line expanded but it's still not as wide as the client rect */
 -			/* The expansion is due to an upwards line wrap so we must partially include
 -			   it in the update region */
++			es->line_made = NULL;
++			if (!whole) current_line->ending = END_WRAP;
++		}
++		current_line->length = current_line->net_length;
++
 +		/* A line before the modifications changed as well: it must be painted again */
 +		if (current_line->index < nstart_index && current_line->net_length != orig_net_length)
 +		{
@@ -522,7 +763,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		es->text_width = max(es->text_width, current_line->width);
  		current_position += current_line->length;
  		previous_line = current_line;
-@@ -728,6 +762,7 @@
+@@ -728,6 +916,7 @@
  		current_line = current_line->next;
  		line_index++;
  	} while (previous_line->ending != END_0);
@@ -530,7 +771,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	/* Finish adjusting line indexes by delta or remove hanging lines */
  	if (previous_line->ending == END_0)
-@@ -809,6 +844,8 @@
+@@ -809,6 +998,8 @@
  	}
  	else
  		es->text_width = 0;
@@ -539,7 +780,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -838,13 +875,10 @@
+@@ -838,13 +1029,10 @@
  		}
  
  		x += es->x_offset - es->format_rect.left;
@@ -555,7 +796,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			return line_index + line_def->net_length;
  		}
  		if (x <= 0 || !line_def->ssa) {
-@@ -857,17 +891,15 @@
+@@ -857,17 +1045,15 @@
  		if (trailing) index++;
  		index += line_index;
  		if (after_wrap)
@@ -579,7 +820,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		if (!es->x_offset)
  		{
  			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
-@@ -876,54 +908,14 @@
+@@ -876,54 +1062,14 @@
  			else if (es->style & ES_CENTER)
  				x -= indent / 2;
  		}
@@ -640,7 +881,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  	}
  	return index;
-@@ -1047,6 +1039,25 @@
+@@ -1047,6 +1193,25 @@
  
  /*********************************************************************
   *
@@ -666,7 +907,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   *	EM_POSFROMCHAR
   *
   */
-@@ -1058,7 +1069,6 @@
+@@ -1058,7 +1223,6 @@
  	INT x = 0;
  	INT y = 0;
  	INT w;
@@ -674,7 +915,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	LINEDEF *line_def;
  
  	index = min(index, len);
-@@ -1075,7 +1085,7 @@
+@@ -1075,7 +1239,7 @@
  				line_def = line_def->next;
  				l2--;
  			}
@@ -683,7 +924,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				l--;
  				y -= es->line_height;
  				li = EDIT_EM_LineIndex(es, l);
-@@ -1086,75 +1096,18 @@
+@@ -1086,75 +1250,18 @@
  		while (line_def->index != li)
  			line_def = line_def->next;
  
@@ -768,7 +1009,138 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		y = 0;
  	}
-@@ -1402,21 +1355,6 @@
+@@ -1238,10 +1345,7 @@
+  */
+ static void EDIT_LockBuffer(EDITSTATE *es)
+ {
+-	if (!es->text) {
+-
+-	    if(!es->hloc32W) return;
+-
++	if (!es->text && es->hloc32W) {
+             if(es->hloc32A)
+             {
+                 CHAR *textA = LocalLock(es->hloc32A);
+@@ -1271,68 +1375,62 @@
+ }
+ 
+ 
++static void EDIT_Free(EDITSTATE *es)
++{
++	HeapFree(GetProcessHeap(), 0, es->first_line_def);
++	HeapFree(GetProcessHeap(), 0, es->undo_text);
++	HeapFree(GetProcessHeap(), 0, es->tabs);
++	HeapFree(GetProcessHeap(), 0, es);
++}
++
+ /*********************************************************************
+  *
+  *	EDIT_UnlockBuffer
+  *
++ *	A message ends with this. force also gives the handle of the text free: for the program
++ *	(EM_GETHANDLE), or because the message found it like that.
++ *
+  */
+ static void EDIT_UnlockBuffer(EDITSTATE *es, BOOL force)
+ {
+-	/* Edit window might be already destroyed */
+-	if(!IsWindow(es->hwndSelf))
+-	{
+-	    WARN("edit hwnd %p already destroyed\n", es->hwndSelf);
+-	    return;
+-	}
+-
+ 	if (!es->lock_count) {
+ 		ERR("lock_count == 0 ... please report\n");
+ 		return;
+ 	}
+-	if (!es->text) {
+-		ERR("es->text == 0 ... please report\n");
+-		return;
+-	}
+-	if (force || (es->lock_count == 1)) {
+-	    if (es->hloc32W) {
+-		UINT countA = 0;
+-		UINT countW = get_text_length(es) + 1;
++	if (es->text && es->hloc32W && (force || es->lock_count == 1)) {
++	UINT countA = 0;
++	UINT countW = get_text_length(es) + 1;
+ 
+-		if(es->hloc32A)
+-		{
+-		    UINT countA_new = WideCharToMultiByte(CP_ACP, 0, es->text, countW, NULL, 0, NULL, NULL);
+-		    TRACE("Synchronizing with 32-bit ANSI buffer\n");
+-		    TRACE("%d WCHARs translated to %d bytes\n", countW, countA_new);
+-		    countA = LocalSize(es->hloc32A);
+-		    if(countA_new > countA)
+-		    {
+-			HLOCAL hloc32A_new;
+-			UINT alloc_size = ROUND_TO_GROW(countA_new);
+-			TRACE("Resizing 32-bit ANSI buffer from %d to %d bytes\n", countA, alloc_size);
+-			hloc32A_new = LocalReAlloc(es->hloc32A, alloc_size, LMEM_MOVEABLE | LMEM_ZEROINIT);
+-			if(hloc32A_new)
+-			{
+-			    es->hloc32A = hloc32A_new;
+-			    countA = LocalSize(hloc32A_new);
+-			    TRACE("Real new size %d bytes\n", countA);
+-			}
+-			else
+-			    WARN("FAILED! Will synchronize partially\n");
+-		    }
+-		    WideCharToMultiByte(CP_ACP, 0, es->text, countW,
+-                                        LocalLock(es->hloc32A), countA, NULL, NULL);
+-                    LocalUnlock(es->hloc32A);
++	if(es->hloc32A)
++	{
++	    UINT countA_new = WideCharToMultiByte(CP_ACP, 0, es->text, countW, NULL, 0, NULL, NULL);
++	    TRACE("Synchronizing with 32-bit ANSI buffer\n");
++	    TRACE("%d WCHARs translated to %d bytes\n", countW, countA_new);
++	    countA = LocalSize(es->hloc32A);
++	    if(countA_new > countA)
++	    {
++		HLOCAL hloc32A_new;
++		UINT alloc_size = ROUND_TO_GROW(countA_new);
++		TRACE("Resizing 32-bit ANSI buffer from %d to %d bytes\n", countA, alloc_size);
++		hloc32A_new = LocalReAlloc(es->hloc32A, alloc_size, LMEM_MOVEABLE | LMEM_ZEROINIT);
++		if(hloc32A_new)
++		{
++		    es->hloc32A = hloc32A_new;
++		    countA = LocalSize(hloc32A_new);
++		    TRACE("Real new size %d bytes\n", countA);
+ 		}
+-
+-		LocalUnlock(es->hloc32W);
+-		es->text = NULL;
++		else
++		    WARN("FAILED! Will synchronize partially\n");
+ 	    }
+-	    else {
+-		ERR("no buffer ... please report\n");
+-		return;
+-	    }
++	    WideCharToMultiByte(CP_ACP, 0, es->text, countW,
++                                        LocalLock(es->hloc32A), countA, NULL, NULL);
++                    LocalUnlock(es->hloc32A);
+ 	}
+-	es->lock_count--;
++
++	    LocalUnlock(es->hloc32W);
++	    es->text = NULL;
++	}
++	if (!--es->lock_count && es->gone) EDIT_Free(es);
+ }
+ 
+ 
+@@ -1348,6 +1446,8 @@
+ 
+ 	if (size <= es->buffer_size)
+ 		return TRUE;
++	if (es->gone)
++		return FALSE;
+ 
+ 	TRACE("trying to ReAlloc to %d+1 characters\n", size);
+ 
+@@ -1402,21 +1502,6 @@
  		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
  		return FALSE;
  	}
@@ -790,7 +1162,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1427,10 +1365,6 @@
+@@ -1427,10 +1512,6 @@
   */
  static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
  {
@@ -801,7 +1173,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      NtUserInvalidateRect(es->hwndSelf, rc, bErase);
  }
  
-@@ -1644,7 +1578,7 @@
+@@ -1635,6 +1716,7 @@
+ 	TRACE("SB_VERT, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
+ 		si.nMin, si.nMax, si.nPage, si.nPos);
+ 	NtUserSetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
++	if (!EDIT_ComeBack(es)) return;
+     }
+ 
+     if ((es->style & WS_HSCROLL) && !(es->flags & EF_HSCROLL_TRACK))
+@@ -1644,11 +1726,12 @@
  	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
  	si.nMin		= 0;
  	si.nMax		= es->text_width - 1;
@@ -810,7 +1190,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	si.nPos		= es->x_offset;
  	TRACE("SB_HORZ, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
  		si.nMin, si.nMax, si.nPage, si.nPos);
-@@ -1665,7 +1599,6 @@
+ 	NtUserSetScrollInfo(es->hwndSelf, SB_HORZ, &si, TRUE);
++	EDIT_ComeBack(es);
+     }
+ }
+ 
+@@ -1665,7 +1748,6 @@
  static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
  {
  	INT nyoff;
@@ -818,14 +1203,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT lines_per_page;
  
  	if (!es->line_height || !es->char_width)
-@@ -1675,18 +1608,16 @@
+@@ -1675,18 +1757,16 @@
  
  	if (es->style & ES_MULTILINE)
  	{
 -	    x_offset_in_pixels = es->x_offset;
+-	}
 +	    /* a control that wraps its lines never moves sideways, not even for a blank that hangs over the edge */
 +	    if (!(es->style & ES_AUTOHSCROLL)) dx = 0;
- 	}
++	}
  	else
 -	{
  	    dy = 0;
@@ -843,7 +1229,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	nyoff = max(0, es->y_offset + dy);
  	if (nyoff >= es->line_count - lines_per_page)
  		nyoff = max(0, es->line_count - lines_per_page);
-@@ -1696,10 +1627,7 @@
+@@ -1696,10 +1776,7 @@
  		RECT rc;
  
  		es->y_offset = nyoff;
@@ -855,7 +1241,40 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  		GetClientRect(es->hwndSelf, &rc1);
  		IntersectRect(&rc, &rc1, &es->format_rect);
-@@ -1806,12 +1734,23 @@
+@@ -1708,8 +1785,8 @@
+ 		/* force scroll info update */
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+-	if (dx && !(es->flags & EF_HSCROLL_TRACK))
+-		notify_parent(es, EN_HSCROLL);
++	if (dx && !(es->flags & EF_HSCROLL_TRACK) && !notify_parent(es, EN_HSCROLL))
++		return TRUE;
+ 	if (dy && !(es->flags & EF_VSCROLL_TRACK))
+ 		notify_parent(es, EN_VSCROLL);
+ 	return TRUE;
+@@ -1727,8 +1804,12 @@
+ 	if (!(es->style & ES_MULTILINE))
+ 		return FALSE;
+ 
++	/* First down, then sideways, and not past the end of the widest line and what it takes to see it (keainie tools/nt-answers/edit/around.c) */
++	EDIT_EM_LineScroll_internal(es, 0, dy);
+ 	dx *= es->char_width;
+-	return EDIT_EM_LineScroll_internal(es, dx, dy);
++	if (dx > 0)
++		dx = min(dx, max(0, es->text_width + 2 - (es->format_rect.right - es->format_rect.left) - es->x_offset));
++	return EDIT_EM_LineScroll_internal(es, dx, 0);
+ }
+ 
+ 
+@@ -1794,6 +1875,7 @@
+     HIMC himc = ImmGetContext(es->hwndSelf);
+     ImmSetCompositionWindow(himc, &form);
+     ImmReleaseContext(es->hwndSelf, himc);
++    EDIT_ComeBack(es);
+ }
+ 
+ 
+@@ -1806,12 +1888,23 @@
  			     BOOL after_wrap)
  {
  	LRESULT res;
@@ -880,7 +1299,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
  	}
  }
-@@ -1824,59 +1763,53 @@
+@@ -1824,59 +1917,54 @@
   */
  static void EDIT_EM_ScrollCaret(EDITSTATE *es)
  {
@@ -937,15 +1356,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			dx = es->text_width - ww - es->x_offset;
 -		    if(dx || dy || (es->y_offset && (es->line_count - es->y_offset < vlc)))
 -			EDIT_EM_LineScroll_internal(es, dx, dy);
--		}
++		    if (dx > 0 && es->x_offset + dx + fw > es->text_width + 1)
++			dx = es->text_width + 1 - fw - es->x_offset;
++		    EDIT_EM_LineScroll_internal(es, 0, dy);	/* the parent hears of this first */
++		    if (dx) EDIT_EM_LineScroll_internal(es, dx, 0);
+ 		}
 -	} else {
 -		INT x;
 -		INT goal;
 -		INT format_width;
-+		    if (dx > 0 && es->x_offset + dx + fw > es->text_width + 1)
-+			dx = es->text_width + 1 - fw - es->x_offset;
-+		    EDIT_EM_LineScroll_internal(es, dx, dy);
-+		}
 +	} else if (!(es->style & ES_MULTILINE) && (es->style & ES_AUTOHSCROLL)) {
 +		INT left = es->format_rect.left;	/* the stops count from the edge of the window, not of the text */
  
@@ -978,7 +1397,83 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			/* FIXME: use ScrollWindow() somehow to improve performance */
  			EDIT_UpdateText(es, NULL, TRUE);
  		}
-@@ -2224,20 +2157,13 @@
+@@ -1891,7 +1979,7 @@
+  *	EDIT_MoveBackward
+  *
+  */
+-static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
++static INT EDIT_Before(const EDITSTATE *es)
+ {
+ 	INT e = es->selection_end;
+ 
+@@ -1904,6 +1992,13 @@
+ 				e--;
+ 		}
+ 	}
++	return e;
++}
++
++static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
++{
++	INT e = EDIT_Before(es);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1940,17 +2035,22 @@
+  *	EDIT_MoveEnd
+  *
+  */
+-static void EDIT_MoveEnd(EDITSTATE *es, BOOL extend, BOOL ctrl)
++static INT EDIT_LineEnd(EDITSTATE *es, BOOL ctrl, BOOL *after_wrap)
+ {
+-	BOOL after_wrap = FALSE;
+-	INT e;
+-
++	*after_wrap = FALSE;
+ 	/* Pass a high value in x to make sure of receiving the end of the line */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+-		e = EDIT_CharFromPos(es, 0x3fffffff,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), &after_wrap);
++		return EDIT_CharFromPos(es, 0x3fffffff,
++			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), after_wrap);
+ 	else
+-		e = get_text_length(es);
++		return get_text_length(es);
++}
++
++static void EDIT_MoveEnd(EDITSTATE *es, BOOL extend, BOOL ctrl)
++{
++	BOOL after_wrap;
++	INT e = EDIT_LineEnd(es, ctrl, &after_wrap);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, after_wrap);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1961,7 +2061,7 @@
+  *	EDIT_MoveForward
+  *
+  */
+-static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
++static INT EDIT_After(const EDITSTATE *es)
+ {
+ 	INT e = es->selection_end;
+ 
+@@ -1974,6 +2074,13 @@
+ 				e += 2;
+ 		}
+ 	}
++	return e;
++}
++
++static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
++{
++	INT e = EDIT_After(es);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -2224,20 +2331,13 @@
  		if (es->style & ES_RIGHT || es->style & ES_CENTER)
  		{
  			LINEDEF *line_def = es->first_line_def;
@@ -1000,7 +1495,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		x += es->format_rect.left;
  	}
-@@ -2276,13 +2202,12 @@
+@@ -2276,13 +2376,12 @@
  {
  	RECT ClientRect;
  
@@ -1015,7 +1510,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	    /* correct es->x_offset */
  	    fw = es->format_rect.right - es->format_rect.left;
-@@ -2300,31 +2225,18 @@
+@@ -2300,29 +2399,16 @@
  	    /* force scroll info update */
  	    EDIT_UpdateScrollInfo(es);
  	}
@@ -1034,8 +1529,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
 -	
  	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
- }
- 
+-}
+-
 -static int EDIT_is_valid_format_rect(const EDITSTATE *es, const RECT *rc)
 -{
 -    if (IsRectEmpty(rc))
@@ -1043,12 +1538,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -    if (es->text_width > (rc->right - rc->left) || (es->line_height * es->line_count) > (rc->bottom - rc->top))
 -        return 0;
 -    return 1;
--}
--
+ }
+ 
  /*********************************************************************
-  *
-  *	EDIT_SetRectNP
-@@ -2333,47 +2245,54 @@
+@@ -2333,48 +2419,55 @@
   *		it is also used to set the rect of a single line control
   *
   */
@@ -1109,10 +1602,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -                InflateRect(&es->format_rect, -bw, 0);
 -                if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
 -                    InflateRect(&es->format_rect, 0, -bh);
- 	}
--	
--	es->format_rect.left += es->left_margin;
--	es->format_rect.right -= es->right_margin;
++	}
 +	InflateRect(&rect, -bw, 0);
 +	if (rect.bottom - rect.top >= es->line_height + 2 * bh)
 +		InflateRect(&rect, 0, -bh);
@@ -1120,7 +1610,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +	{
 +		rect.left += es->left_margin;
 +		rect.right -= es->right_margin;
-+	}
+ 	}
+-	
+-	es->format_rect.left += es->left_margin;
+-	es->format_rect.right -= es->right_margin;
+-	EDIT_AdjustFormatRect(es);
 +
 +	if (!(es->style & ES_MULTILINE) ||
 +	    (rect.right - rect.left >= es->char_width && rect.bottom - rect.top >= es->line_height))
@@ -1132,10 +1626,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +done:
 +	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
 +		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
- 	EDIT_AdjustFormatRect(es);
++	if (!es->gone) EDIT_AdjustFormatRect(es);
  }
  
-@@ -2394,6 +2313,7 @@
+ 
+@@ -2394,6 +2487,7 @@
  	POINT pt;
  	RECT rc;
  	INT index;
@@ -1143,7 +1638,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	pt.x = x;
  	pt.y = y;
-@@ -2401,8 +2321,9 @@
+@@ -2401,8 +2495,9 @@
  	if (!PtInRect(&rc, pt))
  		return -1;
  
@@ -1155,7 +1650,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2544,216 +2465,355 @@
+@@ -2544,216 +2639,406 @@
  }
  
  
@@ -1200,7 +1695,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
 -	TRACE("%s, can_undo %d, send_update %d\n",
 -	    debugstr_wn(lpsz_replace, strl), can_undo, send_update);
-+	es->changes++;
++	/* A word break procedure may have changed the text since the caller looked */
++	s = min(s, tl);
++	e = min(max(s, e), tl);
 +	memmove(es->text + s + strl, es->text + e, (tl - e + 1) * sizeof(WCHAR));
 +	memcpy(es->text + s, str, strl * sizeof(WCHAR));
 +	if (es->style & ES_UPPERCASE)
@@ -1208,6 +1705,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +	else if (es->style & ES_LOWERCASE)
 +		CharLowerBuffW(es->text + s, strl);
 +	text_buffer_changed(es);
++	/* and what is selected */
++	tl += strl - (e - s);
++	es->selection_start = min(es->selection_start, tl);
++	es->selection_end = min(es->selection_end, tl);
 +	if (es->style & ES_MULTILINE)
 +		EDIT_BuildLineDefs_ML(es, s, s + strl, (INT)strl - (INT)(e - s), hrgn);
 +	else
@@ -1217,34 +1718,23 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	s = es->selection_start;
 -	e = es->selection_end;
  
+-	EDIT_InvalidateUniscribeData(es);
+-	if ((s == e) && !strl)
+-		return;
 +/*********************************************************************
 + *
 + *	EDIT_Changed
 + *
-+ *	Draws a change and tells the parent. FALSE when the parent changed the text or the control
-+ *	is gone: then the text is not the one the caller knows.
++ *	Draws a change and tells the parent, which hears of it to the end also when the window went
++ *	away with EN_UPDATE. FALSE when the window is gone.
 + *
 + */
 +static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
 +{
-+	UINT changes = es->changes;
-+
-+	if (!notify_parent(es, EN_UPDATE)) return FALSE;
-+	if (es->style & ES_MULTILINE)
-+		NtUserInvalidateRgn(es->hwndSelf, hrgn, TRUE);
-+	else
-+		NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
-+	EDIT_EM_ScrollCaret(es);
-+	EDIT_UpdateScrollInfo(es);
-+	if (!notify_parent(es, EN_CHANGE)) return FALSE;
- 	EDIT_InvalidateUniscribeData(es);
--	if ((s == e) && !strl)
--		return;
-+	return es->changes == changes;
-+}
++	BOOL there = notify_parent(es, EN_UPDATE);
  
 -	ORDER_UINT(s, e);
- 
+-
 -	size = tl - (e - s) + strl;
 -	if (!size)
 -		es->text_width = 0;
@@ -1252,39 +1742,24 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	/* Issue the EN_MAXTEXT notification and continue with replacing text
 -         * so that buffer limit is honored. */
 -	if ((honor_limit) && (size > es->buffer_limit))
-+/*********************************************************************
-+ *
-+ *	EDIT_CutText
-+ *
-+ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
-+ *	out just before go with them.
-+ *
-+ */
-+static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
-+{
-+	UINT len = e - s, kept = 0, at = 0;
-+
-+	if (!es->undo_insert_count && *es->undo_text)
++	if (there)
  	{
 -		if (!notify_parent(es, EN_MAXTEXT)) return;
 -		/* Buffer limit can be smaller than the actual length of text in combobox */
 -		if (es->buffer_limit < (tl - (e-s)))
 -			strl = 0;
--		else
++		if (es->style & ES_MULTILINE)
++			NtUserInvalidateRgn(es->hwndSelf, hrgn, TRUE);
+ 		else
 -			strl = min(strl, es->buffer_limit - (tl - (e-s)));
-+		kept = lstrlenW(es->undo_text);
-+		if (s == es->undo_position) at = kept;	/* extended to the right */
-+		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
++			NtUserInvalidateRect(es->hwndSelf, NULL, TRUE);
++		EDIT_EM_ScrollCaret(es);
++		EDIT_UpdateScrollInfo(es);
  	}
-+	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
-+	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
-+	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
-+	es->undo_text[kept + len] = 0;
-+	es->undo_position = s;
-+	es->undo_insert_count = 0;
-+	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
-+	EDIT_EM_SetSel(es, s, s, FALSE);
-+	es->flags |= EF_MODIFIED;
++	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
++	if (es->style & ES_MULTILINE) es->flags |= EF_MODIFIED;
++	if (!notify_parent(es, EN_CHANGE)) return FALSE;
++	EDIT_InvalidateUniscribeData(es);
 +	return TRUE;
 +}
  
@@ -1320,24 +1795,34 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	if (es->style & ES_MULTILINE)
 +/*********************************************************************
 + *
-+ *	EDIT_RecordInsert
++ *	EDIT_CutText
 + *
-+ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
-+ *	typed, and with the selection it replaced.
++ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
++ *	out just before go with them.
 + *
 + */
-+static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
++static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
 +{
-+	if (s != es->undo_position + es->undo_insert_count)
++	UINT len = e - s, kept = 0, at = 0;
++
++	if (!es->undo_insert_count && *es->undo_text)
  	{
 -		INT st = min(es->selection_start, es->selection_end);
 -		INT vlc = get_vertical_line_count(es);
-+		if (*es->undo_text) es->undo_caret = s;
-+		*es->undo_text = 0;
-+		es->undo_insert_count = 0;
-+		es->undo_position = s;
++		kept = lstrlenW(es->undo_text);
++		if (s == es->undo_position) at = kept;	/* extended to the right */
++		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
 +	}
-+	es->undo_insert_count += count;
++	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
++	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
++	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
++	es->undo_text[kept + len] = 0;
++	es->undo_position = s;
++	es->undo_insert_count = 0;
++	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
++	EDIT_EM_SetSel(es, s, s, FALSE);
++	es->flags |= EF_MODIFIED;
++	return TRUE;
 +}
  
 -		hrgn = CreateRectRgn(0, 0, 0, 0);
@@ -1358,7 +1843,24 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			SetRectRgn(hrgn, 0, 0, 0, 0);
 -			if (!notify_parent(es, EN_MAXTEXT)) return;
 -		}
--	}
++
++/*********************************************************************
++ *
++ *	EDIT_RecordInsert
++ *
++ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
++ *	typed, and with the selection it replaced.
++ *
++ */
++static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
++{
++	if (s != es->undo_position + es->undo_insert_count)
++	{
++		if (*es->undo_text) es->undo_caret = s;
++		*es->undo_text = 0;
++		es->undo_insert_count = 0;
++		es->undo_position = s;
+ 	}
 -	else {
 -		INT fw = es->format_rect.right - es->format_rect.left;
 -		EDIT_InvalidateUniscribeData(es);
@@ -1425,6 +1927,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -		} else
 -			EDIT_EM_EmptyUndoBuffer(es);
 -	}
++	es->undo_insert_count += count;
++}
++
 +
 +/*********************************************************************
 + *
@@ -1489,15 +1994,44 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			n = middle;
 +			if (EDIT_LineWidth(es) <= fw) low = middle;
 +			else high = middle - 1;
-+		}
+ 		}
 +		EDIT_ChangeText(es, s, s + n, str, low, 0);
 +		n = low;
-+	}
+ 	}
+-
+-	EDIT_EM_SetSel(es, s, s, FALSE);
 +	if (!n) return 0;
 +	EDIT_RecordInsert(es, s, n);
 +	EDIT_EM_SetSel(es, s + n, s + n, FALSE);
-+	es->flags |= EF_MODIFIED;
+ 	es->flags |= EF_MODIFIED;
+-	if (send_update) es->flags |= EF_UPDATE;
+-	if (hrgn)
 +	return n;
++}
++
++
++/* A change that can be taken back */
++struct change
++{
++	UINT s;				/* where */
++	UINT count;			/* so many characters came in */
++	UINT caret;			/* see undo_caret */
++	UINT len;			/* and these went out */
++	WCHAR text[1];
++};
++
++static struct change *EDIT_LastChange(const EDITSTATE *es)
++{
++	UINT len = lstrlenW(es->undo_text);
++	struct change *last = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*last) + len * sizeof(WCHAR));
++
++	if (!last) return NULL;
++	last->s = es->undo_position;
++	last->count = es->undo_insert_count;
++	last->caret = es->undo_caret;
++	last->len = len;
++	memcpy(last->text, es->undo_text, len * sizeof(WCHAR));
++	return last;
 +}
 +
 +
@@ -1507,26 +2041,27 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 + *
 + *	Puts text in at the caret of a multi-line control and tells the parent. It comes out again
 + *	when there are more lines than show and the control does not scroll: the parent hears of a
-+ *	change then as well, and finds the text as it was. FALSE when the caller
-+ *	cannot go on, see EDIT_Changed.
++ *	change then as well, and finds the text as it was. When nothing went in, what there was to
++ *	take back before the parent hears of that is put into before. FALSE when the window is gone or
++ *	there is no memory.
 + *
 + */
-+static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, UINT *put)
++static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, struct change **before)
 +{
 +	UINT tl = get_text_length(es), s = es->selection_end, n;
-+	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count, changes;
++	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count;
 +	WCHAR undo_first = *es->undo_text;
 +	BOOL full, ret;
 +	HRGN hrgn;
 +
-+	*put = 0;
 +	if (!strl) return TRUE;
 +	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
 +	/* Half a line break does not go in */
 +	if (n && n < strl && str[n - 1] == '\r' && str[n] == '\n') n--;
 +	if (n && !EDIT_MakeFit(es, tl + n)) return FALSE;
 +	if (n)
-+	{
+ 	{
+-		EDIT_UpdateTextRegion(es, hrgn, TRUE);
 +		hrgn = CreateRectRgn(0, 0, 0, 0);
 +		EDIT_ChangeText(es, s, s, str, n, hrgn);
 +		if ((full = !(es->style & ES_AUTOVSCROLL) && es->line_count > get_vertical_line_count(es)))
@@ -1536,7 +2071,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
 +		es->flags |= EF_MODIFIED;
 +		ret = EDIT_Changed(es, hrgn);
-+		DeleteObject(hrgn);
+ 		DeleteObject(hrgn);
 +		if (!ret) return FALSE;
 +		if (full)
 +		{
@@ -1544,70 +2079,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			es->undo_position = undo_position;
 +			es->undo_insert_count = undo_insert_count;
 +			n = 0;
- 		}
- 	}
-+	*put = n;
-+	if (n == strl) return TRUE;
-+	changes = es->changes;
-+	return notify_parent(es, EN_MAXTEXT) && es->changes == changes;
-+}
- 
-+
-+/*********************************************************************
-+ *
-+ *	EDIT_TakeBack
-+ *
-+ *	What EM_UNDO does. The change that takes back is one that can be taken back.
-+ *
-+ */
-+static BOOL EDIT_TakeBack(EDITSTATE *es)
-+{
-+	UINT s = es->undo_position, count = es->undo_insert_count, len = lstrlenW(es->undo_text), changes, n, caret = es->undo_caret;
-+	WCHAR *text;
-+	HRGN hrgn;
-+	BOOL ret = TRUE;
-+
-+	if (!count && !len) return TRUE;
-+	if (!(text = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (len + 1) * sizeof(WCHAR)))) return TRUE;
-+	memcpy(text, es->undo_text, (len + 1) * sizeof(WCHAR));
-+	EDIT_EM_EmptyUndoBuffer(es);
-+	es->undo_position = s;
-+	es->undo_caret = s;
-+	s = min(s, get_text_length(es));
-+	count = min(count, get_text_length(es) - s);
- 	EDIT_EM_SetSel(es, s, s, FALSE);
--	es->flags |= EF_MODIFIED;
--	if (send_update) es->flags |= EF_UPDATE;
--	if (hrgn)
-+	if (es->style & ES_MULTILINE)
- 	{
--		EDIT_UpdateTextRegion(es, hrgn, TRUE);
--		DeleteObject(hrgn);
-+		if (count)
-+		{
-+			hrgn = CreateRectRgn(0, 0, 0, 0);
-+			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
-+			DeleteObject(hrgn);
 +		}
-+		if (ret && len && (ret = EDIT_InsertLines(es, text, len, &n)))
-+			EDIT_EM_SetSel(es, s, s + len, FALSE);
  	}
- 	else
+-	else
 -            EDIT_UpdateText(es, NULL, TRUE);
-+	{
-+		if (count) EDIT_CutText(es, s, s + count, 0);
-+		if (len)
-+		{
-+			n = EDIT_InsertLine(es, text, len);
-+			changes = es->changes;
-+			if (n < len) ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
-+			if (ret) EDIT_EM_SetSel(es, s, s + len, FALSE);
-+		}
-+		else EDIT_EM_SetSel(es, caret, caret, FALSE);
-+		if (ret) ret = EDIT_Changed(es, 0);
-+	}
-+	HeapFree(GetProcessHeap(), 0, text);
-+	return ret;
++	if (n == strl) return TRUE;
++	if (!n && before) *before = EDIT_LastChange(es);
++	return notify_parent(es, EN_MAXTEXT);
 +}
  
 -	EDIT_EM_ScrollCaret(es);
@@ -1616,44 +2094,113 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	EDIT_UpdateScrollInfo(es);
 +/*********************************************************************
 + *
++ *	EDIT_TakeBack
++ *
++ *	What EM_UNDO does; last is freed. The change that takes back is one that can be taken back.
++ *	Both halves go where they were, wherever the parent put the caret, as far as the text reaches
++ *	(keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
++ *
++ */
++static BOOL EDIT_TakeBack(EDITSTATE *es, struct change *last)
++{
++	UINT s, count;
++	HRGN hrgn;
++	BOOL ret = TRUE;
+ 
+-
+-        if(send_update || (es->flags & EF_UPDATE))
++	if (!last) return TRUE;
++	EDIT_EM_EmptyUndoBuffer(es);
++	if (!last->count && !last->len) goto done;
++	es->undo_position = last->s;
++	es->undo_caret = last->s;
++	s = min(last->s, get_text_length(es));
++	count = min(last->count, get_text_length(es) - s);
++	if (es->style & ES_MULTILINE)
+ 	{
+-	    es->flags &= ~EF_UPDATE;
+-	    if (!notify_parent(es, EN_CHANGE)) return;
++		EDIT_EM_SetSel(es, s, s + count, FALSE);
++		EDIT_EM_ScrollCaret(es);
++		s = min(last->s, get_text_length(es));
++		count = min(last->count, get_text_length(es) - s);
++		/* A read-only one keeps what came in, but what went out comes in again (around.c) */
++		if (count && !(es->style & ES_READONLY))
++		{
++			hrgn = CreateRectRgn(0, 0, 0, 0);
++			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
++			DeleteObject(hrgn);
++		}
++		if (ret && last->len)
++		{
++			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
++			EDIT_EM_ScrollCaret(es);
++			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
++			es->undo_insert_count = 0;
++			if ((ret = EDIT_InsertLines(es, last->text, last->len, NULL)))
++			{
++				EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
++				EDIT_EM_ScrollCaret(es);
++			}
++		}
+ 	}
++	else
++	{
++		EDIT_EM_SetSel(es, s, s, FALSE);
++		if (count) EDIT_CutText(es, s, s + count, 0);
++		if (last->len)
++		{
++			if (EDIT_InsertLine(es, last->text, last->len) < last->len) ret = notify_parent(es, EN_MAXTEXT);
++			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
++		}
++		else EDIT_EM_SetSel(es, last->caret, last->caret, FALSE);
++		if (ret) ret = EDIT_Changed(es, 0);
++	}
++done:
++	HeapFree(GetProcessHeap(), 0, last);
++	return ret;
++}
++
++
++/*********************************************************************
++ *
 + *	EDIT_EM_ReplaceSel
 + *
-+ *	The new text takes the place of the selection. Used for all that changes the text; FALSE when
-+ *	the parent changed the text meanwhile or the control is gone.
++ *	The new text takes the place of the selection. Used for all that changes the text. The parent
++ *	may do what it wants when it is told of the first half: the new text goes in where the
++ *	caret is by then (keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
 + *
 + */
 +static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
 +{
-+	UINT s = es->selection_start, e = es->selection_end, put = 0, changes;
-+	BOOL cut, ret = TRUE;
++	UINT s = es->selection_start, e = es->selection_end, put = 0;
++	struct change *before = NULL;
++	BOOL cut, ret = TRUE, scrolled;
 +	HRGN hrgn;
- 
++
 +	TRACE("%s, can_undo %d, way %d\n", debugstr_wn(str, strl), can_undo, way);
- 
--        if(send_update || (es->flags & EF_UPDATE))
-+	EDIT_InvalidateUniscribeData(es);
++
+ 	EDIT_InvalidateUniscribeData(es);
 +	ORDER_UINT(s, e);
 +	cut = s != e;
-+	if (way == CHANGE_SENT) EDIT_EM_EmptyUndoBuffer(es);
++	if (way == CHANGE_SENT || way == CHANGE_SET) EDIT_EM_EmptyUndoBuffer(es);
 +
 +	if (way == CHANGE_SET)
- 	{
--	    es->flags &= ~EF_UPDATE;
--	    if (!notify_parent(es, EN_CHANGE)) return;
++	{
++		/* All of the text is another one: it is seen from its start, and nobody hears of that scrolling (around.c) */
 +		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return TRUE;
++		scrolled = es->x_offset || es->y_offset;
++		es->x_offset = es->y_offset = es->text_width = 0;
 +		hrgn = CreateRectRgn(0, 0, 0, 0);
 +		EDIT_ChangeText(es, s, e, str, strl, hrgn);
-+		EDIT_EM_EmptyUndoBuffer(es);
-+		EDIT_EM_SetSel(es, s + strl, s + strl, FALSE);
++		EDIT_EM_SetSel(es, 0, 0, FALSE);
 +		es->flags |= EF_MODIFIED;
-+		NtUserInvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) ? hrgn : 0, TRUE);
++		NtUserInvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) && !scrolled ? hrgn : 0, TRUE);
 +		DeleteObject(hrgn);
-+		EDIT_EM_ScrollCaret(es);
 +		EDIT_UpdateScrollInfo(es);
 +		EDIT_InvalidateUniscribeData(es);
-+		return TRUE;
- 	}
--	EDIT_InvalidateUniscribeData(es);
++		return !es->gone;
++	}
 +
 +	if (es->style & ES_MULTILINE)
 +	{
@@ -1664,35 +2211,45 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
 +			DeleteObject(hrgn);
 +		}
-+		if (ret) ret = EDIT_InsertLines(es, str, strl, &put);
-+		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
 +	}
 +	else
 +	{
 +		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
 +		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
 +		{
-+			changes = es->changes;
-+			ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
++			ret = notify_parent(es, EN_MAXTEXT);
 +		}
-+		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
-+		else if (ret && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
++		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl) || way == CHANGE_PASTED))
 +			ret = EDIT_Changed(es, 0);
 +	}
++	if (ret && before) ret = EDIT_TakeBack(es, before);
++	else HeapFree(GetProcessHeap(), 0, before);
 +	if (ret && !can_undo) EDIT_EM_EmptyUndoBuffer(es);
 +	return ret;
  }
  
  
-@@ -2824,7 +2884,6 @@
+@@ -2798,6 +3083,8 @@
+ 	    if(!(hloc32W_new = LocalAlloc(LMEM_MOVEABLE | LMEM_ZEROINIT, countW * sizeof(WCHAR))))
+ 	    {
+ 		ERR("Could not allocate new unicode buffer\n");
++		LocalUnlock(hloc);
++		EDIT_LockBuffer(es);
+ 		return;
+ 	    }
+ 	    textW = LocalLock(hloc32W_new);
+@@ -2824,7 +3111,7 @@
  	es->selection_start = es->selection_end = 0;
  	EDIT_EM_EmptyUndoBuffer(es);
  	es->flags &= ~EF_MODIFIED;
 -	es->flags &= ~EF_UPDATE;
++	EDIT_ResetLines(es);	/* an empty text sets none up */
  	EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
  	EDIT_UpdateText(es, NULL, TRUE);
  	EDIT_EM_ScrollCaret(es);
-@@ -2865,14 +2924,11 @@
+@@ -2865,14 +3152,11 @@
              (fs.fsCsb[0] & FS_DBCS_MASK));
  }
  
@@ -1711,7 +2268,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  struct char_width_info {
-@@ -2893,6 +2949,9 @@
+@@ -2893,6 +3177,9 @@
   * When EC_USEFONTINFO is used, the margins only change if the edit control is
   * equal to or larger than a certain size. The empty client rect is treated as
   * 80 pixels width.
@@ -1721,7 +2278,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   */
  static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
  			       WORD left, WORD right, BOOL repaint)
-@@ -2908,28 +2967,20 @@
+@@ -2908,28 +3195,20 @@
              LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
              RECT rc;
  
@@ -1762,7 +2319,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
              SelectObject(dc, old_font);
              NtUserReleaseDC( es->hwndSelf, dc );
-@@ -3018,15 +3069,8 @@
+@@ -2983,6 +3262,7 @@
+             SetWindowLongW( es->hwndSelf, GWL_STYLE, style & ~ES_PASSWORD );
+             es->style &= ~ES_PASSWORD;
+ 	}
++	EDIT_ComeBack(es);
+ 	EDIT_InvalidateUniscribeData(es);
+ 	EDIT_UpdateText(es, NULL, TRUE);
+ 	return TRUE;
+@@ -3018,15 +3298,8 @@
   */
  static void EDIT_EM_SetWordBreakProc(EDITSTATE *es, void *wbp)
  {
@@ -1779,18 +2344,18 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3037,34 +3081,13 @@
+@@ -3037,34 +3310,10 @@
   */
  static BOOL EDIT_EM_Undo(EDITSTATE *es)
  {
 -	INT ulength;
 -	LPWSTR utext;
 -
- 	/* As per MSDN spec, for a single-line edit control,
- 	   the return value is always TRUE */
- 	if( es->style & ES_READONLY )
-             return !(es->style & ES_MULTILINE);
- 
+-	/* As per MSDN spec, for a single-line edit control,
+-	   the return value is always TRUE */
+-	if( es->style & ES_READONLY )
+-            return !(es->style & ES_MULTILINE);
+-
 -	ulength = lstrlenW(es->undo_text);
 -
 -	utext = HeapAlloc(GetProcessHeap(), 0, (ulength + 1) * sizeof(WCHAR));
@@ -1811,27 +2376,113 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -
 -	TRACE("after UNDO:insertion length = %d, deletion buffer = %s\n",
 -			es->undo_insert_count, debugstr_w(es->undo_text));
++	/* As per MSDN spec, for a single-line edit control, the return value is always TRUE.
++	 * A read-only control takes back as well (keainie tools/nt-answers/edit/around.c). */
 +	if ((es->style & ES_MULTILINE) && !EDIT_EM_CanUndo(es)) return FALSE;
-+	EDIT_TakeBack(es);
++	EDIT_TakeBack(es, EDIT_LastChange(es));
  	return TRUE;
  }
  
-@@ -3107,12 +3130,12 @@
+@@ -3090,16 +3339,18 @@
+ static void EDIT_WM_Paste(EDITSTATE *es)
+ {
+ 	HGLOBAL hsrc;
+-	LPWSTR src, ptr;
+-	int len;
++	LPWSTR src, ptr, text = NULL;
++	BOOL open;
++	int len = 0;
+ 
+ 	/* Protect read-only edit control from modification */
+ 	if(es->style & ES_READONLY)
+ 	    return;
+ 
+-	OpenClipboard(es->hwndSelf);
+-	if ((hsrc = GetClipboardData(CF_UNICODETEXT))) {
+-		src = GlobalLock(hsrc);
++	/* Its owner may only now have to come up with it */
++	open = OpenClipboard(es->hwndSelf);
++	hsrc = open ? GetClipboardData(CF_UNICODETEXT) : 0;
++	if (EDIT_ComeBack(es) && hsrc && (src = GlobalLock(hsrc))) {
+                 len = lstrlenW(src);
+ 		/* Protect single-line edit against pasting new line character */
+ 		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
+@@ -3107,14 +3358,20 @@
  			if (len && src[len - 1] == '\r')
  				--len;
  		}
 -                EDIT_EM_ReplaceSel(es, TRUE, src, len, TRUE, TRUE);
-+                EDIT_EM_ReplaceSel(es, TRUE, src, len, CHANGE_PASTED);
++		/* The parent may put something else there when it hears of the first half */
++		if ((text = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR))))
++			memcpy(text, src, len * sizeof(WCHAR));
  		GlobalUnlock(hsrc);
  	}
-         else if (es->style & ES_PASSWORD) {
-             /* clear selected text in password edit box even with empty clipboard */
+-        else if (es->style & ES_PASSWORD) {
+-            /* clear selected text in password edit box even with empty clipboard */
 -            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
-+            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
-         }
- 	NtUserCloseClipboard();
+-        }
+-	NtUserCloseClipboard();
++	/* A single line control shuts the clipboard before it changes anything, and with nothing to paste
++	 * the selection goes; a multi-line one shuts it at the end (keainie tools/nt-answers/edit/around.c) */
++	if (open && !(es->style & ES_MULTILINE)) NtUserCloseClipboard();
++	if (text)
++		EDIT_EM_ReplaceSel(es, TRUE, text, len, CHANGE_PASTED);
++	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
++		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
++	HeapFree(GetProcessHeap(), 0, text);
++	if (open && (es->style & ES_MULTILINE)) NtUserCloseClipboard();
  }
-@@ -3158,7 +3181,7 @@
+ 
+ 
+@@ -3123,27 +3380,33 @@
+  *	WM_COPY
+  *
+  */
+-static void EDIT_WM_Copy(EDITSTATE *es)
++static BOOL EDIT_WM_Copy(EDITSTATE *es)
+ {
+-	INT s = min(es->selection_start, es->selection_end);
+-	INT e = max(es->selection_start, es->selection_end);
++	UINT s = min(es->selection_start, es->selection_end);
++	UINT len = max(es->selection_start, es->selection_end) - s;
++	BOOL ret = FALSE;
+ 	HGLOBAL hdst;
+ 	LPWSTR dst;
+-	DWORD len;
+ 
+-	if (e == s) return;
++	if (!len || !OpenClipboard(es->hwndSelf)) return FALSE;
+ 
+-	len = e - s;
+-	hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR));
+-	dst = GlobalLock(hdst);
+-	memcpy(dst, es->text + s, len * sizeof(WCHAR));
+-	dst[len] = 0; /* ensure 0 termination */
+-	TRACE("%s\n", debugstr_w(dst));
+-	GlobalUnlock(hdst);
+-	OpenClipboard(es->hwndSelf);
+ 	NtUserEmptyClipboard();
+-	SetClipboardData(CF_UNICODETEXT, hdst);
++	/* The one whose data that was hears of it and may change the text: as many characters go there from where the
++	 * selection is now (keainie tools/nt-answers/edit/around.c) */
++	if (EDIT_ComeBack(es)) {
++		s = min(es->selection_start, es->selection_end);
++		len = min(len, get_text_length(es) - s);
++		if ((hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR)))) {
++			dst = GlobalLock(hdst);
++			memcpy(dst, es->text + s, len * sizeof(WCHAR));
++			dst[len] = 0; /* ensure 0 termination */
++			TRACE("%s\n", debugstr_w(dst));
++			GlobalUnlock(hdst);
++			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
++		}
++	}
+ 	NtUserCloseClipboard();
++	return ret;
+ }
+ 
+ 
+@@ -3158,7 +3421,7 @@
  	if(es->style & ES_READONLY)
  	    return;
  
@@ -1840,16 +2491,35 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3203,7 +3226,7 @@
- 				EDIT_MoveHome(es, FALSE, FALSE);
- 				EDIT_MoveDown_ML(es, FALSE);
- 			} else {
+@@ -3169,8 +3432,8 @@
+  */
+ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ {
+-	EDIT_WM_Copy(es);
+-	EDIT_WM_Clear(es);
++	/* What did not get to the clipboard stays (keainie tools/nt-answers/edit/around.c) */
++	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es)) EDIT_WM_Clear(es);
+ }
+ 
+ 
+@@ -3198,21 +3461,16 @@
+                 if (EDIT_IsInsideDialog(es))
+                     break;
+ 	case '\n':
+-		if (es->style & ES_MULTILINE) {
+-			if (es->style & ES_READONLY) {
+-				EDIT_MoveHome(es, FALSE, FALSE);
+-				EDIT_MoveDown_ML(es, FALSE);
+-			} else {
 -				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, TRUE, TRUE);
-+				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
- 			}
- 		}
+-			}
+-		}
++		/* Nothing moves in a read-only one (keainie tools/nt-answers/edit/around.c) */
++		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
++			EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
  		break;
-@@ -3212,7 +3235,7 @@
+ 	case '\t':
+ 		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
  		{
                          if (EDIT_IsInsideDialog(es))
                              break;
@@ -1858,7 +2528,19 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		break;
  	case VK_BACK:
-@@ -3250,7 +3273,7 @@
+@@ -3220,9 +3478,8 @@
+ 			if (es->selection_start != es->selection_end)
+ 				EDIT_WM_Clear(es);
+ 			else {
+-				/* delete character left of caret */
+-				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
+-				EDIT_MoveBackward(es, TRUE);
++				/* delete character left of caret; it scrolls when that is done (keainie tools/nt-answers/edit/nested.c) */
++				EDIT_EM_SetSel(es, es->selection_end, EDIT_Before(es), FALSE);
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}
+@@ -3250,7 +3507,7 @@
  			break;
  			
  		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
@@ -1867,7 +2549,118 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	}
      return 1;
-@@ -3827,7 +3850,7 @@
+@@ -3356,7 +3613,7 @@
+ 	cmd = TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+ 			     x, y, 0, es->hwndSelf, NULL);
+ 
+-	if (cmd)
++	if (EDIT_ComeBack(es) && cmd)
+ 	    EDIT_ContextMenuCommand(es, cmd);
+ 
+         NtUserDestroyMenu(menu);
+@@ -3522,16 +3779,19 @@
+ 				else
+ 					EDIT_WM_Clear(es);
+ 			} else {
+-				EDIT_EM_SetSel(es, ~0u, 0, FALSE);
++				BOOL after_wrap = FALSE;
++				INT e;
++
+ 				if (shift)
+ 					/* delete character left of caret */
+-					EDIT_MoveBackward(es, TRUE);
++					e = EDIT_Before(es);
+ 				else if (control)
+ 					/* delete to end of line */
+-					EDIT_MoveEnd(es, TRUE, FALSE);
++					e = EDIT_LineEnd(es, FALSE, &after_wrap);
+ 				else
+ 					/* delete character right of caret */
+-					EDIT_MoveForward(es, TRUE);
++					e = EDIT_After(es);
++				EDIT_EM_SetSel(es, es->selection_end, e, after_wrap);
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}
+@@ -3604,14 +3864,16 @@
+ static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
+ {
+ 	INT s;
+-	INT e = es->selection_end;
++	INT e;
+ 	INT l;
+ 	INT li;
+ 	INT ll;
+ 
+ 	es->bCaptureState = TRUE;
+ 	NtUserSetCapture(es->hwndSelf);
++	if (!EDIT_ComeBack(es)) return 0;	/* the one that had it was told */
+ 
++	e = es->selection_end;
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+ 	ll = EDIT_EM_LineLength(es, e);
+@@ -3635,6 +3897,7 @@
+ 
+ 	es->bCaptureState = TRUE;
+ 	NtUserSetCapture(es->hwndSelf);
++	if (!EDIT_ComeBack(es)) return 0;	/* the one that had it was told */
+ 	EDIT_ConfinePoint(es, &x, &y);
+ 	e = EDIT_CharFromPos(es, x, y, &after_wrap);
+ 	EDIT_EM_SetSel(es, (keys & MK_SHIFT) ? es->selection_start : e, e, after_wrap);
+@@ -3716,19 +3979,19 @@
+ 	HBRUSH brush;
+ 	HBRUSH old_brush;
+ 	INT bw, bh;
+-	BOOL rev = es->bEnableState &&
+-				((es->flags & EF_FOCUSED) ||
+-					(es->style & ES_NOHIDESEL));
++	BOOL rev;
+         dc = hdc ? hdc : NtUserBeginPaint( es->hwndSelf, &ps );
+ 
++	/* get the background brush; the parent may change anything meanwhile (keainie tools/nt-answers/edit/around.c) */
++	brush = EDIT_ComeBack(es) ? EDIT_NotifyCtlColor(es, dc) : 0;
++	if (es->gone) goto done;
++
+ 	/* The dc we use for calculating may not be the one we paint into.
+ 	   This is the safest action. */
+ 	EDIT_InvalidateUniscribeData(es);
+ 	GetClientRect(es->hwndSelf, &rcClient);
++	rev = es->bEnableState && ((es->flags & EF_FOCUSED) || (es->style & ES_NOHIDESEL));
+ 
+-	/* get the background brush */
+-	brush = EDIT_NotifyCtlColor(es, dc);
+-
+ 	/* paint the border and the background */
+ 	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
+ 	
+@@ -3788,6 +4051,7 @@
+ 	if (es->font)
+ 		SelectObject(dc, old_font);
+ 
++done:
+         if (!hdc)
+             NtUserEndPaint( es->hwndSelf, &ps );
+ }
+@@ -3813,10 +4077,13 @@
+             NtUserReleaseDC( es->hwndSelf, hdc );
+         }
+ 
+-        NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
+-	EDIT_SetCaretPos(es, es->selection_end,
+-			 es->flags & EF_AFTER_WRAP);
+-        NtUserShowCaret( es->hwndSelf );
++	/* The parent hears of the focus also when the window went away while it was painted (around.c) */
++	if (!es->gone)
++	{
++		NtUserCreateCaret( es->hwndSelf, 0, 1, es->line_height );
++		EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
++		NtUserShowCaret( es->hwndSelf );
++	}
+ 	notify_parent(es, EN_SETFOCUS);
+ }
+ 
+@@ -3827,7 +4094,7 @@
  	UINT i;
  
  	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
@@ -1876,7 +2669,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	if (unicode) {
  		if (!is_cjk_charset(hdc) && !is_cjk_font(hdc))
-@@ -3873,7 +3896,6 @@
+@@ -3857,6 +4124,7 @@
+     GetObjectW(es->font, sizeof(LOGFONTW), &composition_font);
+     ImmSetCompositionFontW(himc, &composition_font);
+     ImmReleaseContext(es->hwndSelf, himc);
++    EDIT_ComeBack(es);
+ }
+ 
+ /*********************************************************************
+@@ -3873,7 +4141,6 @@
  	TEXTMETRICW tm;
  	HDC dc;
  	HFONT old_font = 0;
@@ -1884,7 +2685,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	DWORD margins;
  
  	es->font = font;
-@@ -3883,21 +3905,25 @@
+@@ -3883,21 +4150,25 @@
  		old_font = SelectObject(dc, font);
  	GetTextMetricsW(dc, &tm);
  	es->line_height = tm.tmHeight;
@@ -1915,7 +2716,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	else
  	    EDIT_CalcLineWidth_SL(es);
  
-@@ -3940,23 +3966,18 @@
+@@ -3940,25 +4211,19 @@
  	text = textW;
      }
  
@@ -1939,9 +2740,20 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, FALSE, FALSE);
 +	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
      }
-     es->x_offset = 0;
+-    es->x_offset = 0;
      es->flags &= ~EF_MODIFIED;
-@@ -3985,9 +4006,7 @@
+     EDIT_EM_SetSel(es, 0, 0, FALSE);
+ 
+@@ -3968,7 +4233,7 @@
+      */
+     if( !((es->style & ES_MULTILINE) || es->hwndListBox))
+     {
+-        if (!notify_parent(es, EN_UPDATE)) return;
++        notify_parent(es, EN_UPDATE);
+         if (!notify_parent(es, EN_CHANGE)) return;
+     }
+     EDIT_EM_ScrollCaret(es);
+@@ -3985,9 +4250,7 @@
  static void EDIT_WM_Size(EDITSTATE *es, UINT action)
  {
  	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
@@ -1952,7 +2764,21 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateText(es, NULL, TRUE);
  	}
  }
-@@ -4100,12 +4119,12 @@
+@@ -4057,10 +4320,11 @@
+  */
+ static LRESULT EDIT_WM_SysKeyDown(EDITSTATE *es, INT key, DWORD key_data)
+ {
+-	if ((key == VK_BACK) && (key_data & 0x2000)) {
++	if (key == VK_BACK && (key_data & 0x20000000) && !(es->style & ES_MULTILINE)) {
++		/* Not in a multi-line control (keainie tools/nt-answers/edit/around.c) */
+ 		if (EDIT_EM_CanUndo(es))
+ 			EDIT_EM_Undo(es);
+-		return 0;
++		return 1;
+ 	} else if (key == VK_UP || key == VK_DOWN) {
+ 		if (EDIT_CheckCombo(es, WM_SYSKEYDOWN, key))
+ 			return 0;
+@@ -4100,12 +4364,12 @@
  	case SB_PAGELEFT:
  		TRACE("SB_PAGELEFT\n");
  		if (es->x_offset)
@@ -1967,7 +2793,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	case SB_LEFT:
  		TRACE("SB_LEFT\n");
-@@ -4356,7 +4375,7 @@
+@@ -4356,7 +4620,7 @@
      }
  
      ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
@@ -1976,7 +2802,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      HeapFree(GetProcessHeap(),0,lpResultStr);
  }
  
-@@ -4400,7 +4419,9 @@
+@@ -4400,7 +4664,9 @@
          *            WM_XXX messages before WM_NCCREATE is completed.
          */
  
@@ -1987,7 +2813,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	es->style = lpcs->style;
  
          es->bEnableState = !(es->style & WS_DISABLED);
-@@ -4463,20 +4484,16 @@
+@@ -4463,20 +4729,16 @@
  	es->line_count = 1;
  
  	/*
@@ -2016,7 +2842,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	return TRUE;
  
-@@ -4499,8 +4516,6 @@
+@@ -4499,8 +4761,6 @@
   */
  static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
  {
@@ -2025,7 +2851,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	TRACE("%s\n", debugstr_w(name));
         /*
          *	To initialize some final structure members, we call some helper
-@@ -4513,11 +4528,10 @@
+@@ -4513,11 +4773,10 @@
  
          /* We need to calculate the format rect
             (applications may send EM_SETMARGINS before the control gets visible) */
@@ -2039,7 +2865,53 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	   /* if we insert text to the editline, the text scrolls out
              * of the window, as the caret is placed after the insert
              * pos normally; thus we reset es->selection... to 0 and
-@@ -4610,7 +4624,11 @@
+@@ -4549,8 +4808,7 @@
+  */
+ static LRESULT EDIT_WM_NCDestroy(EDITSTATE *es)
+ {
+-	LINEDEF *pc, *pp;
+-
++	if (es->text) LocalUnlock(es->hloc32W);	/* the window goes away from inside of a message */
+         /* The app can own the text buffer handle */
+         if (es->hloc32W && (es->hloc32W != es->hlocapp)) {
+ 		LocalFree(es->hloc32W);
+@@ -4559,17 +4817,18 @@
+ 		LocalFree(es->hloc32A);
+ 	}
+ 	EDIT_InvalidateUniscribeData(es);
+-	pc = es->first_line_def;
+-	while (pc)
+-	{
+-		pp = pc->next;
+-		HeapFree(GetProcessHeap(), 0, pc);
+-		pc = pp;
+-	}
++	EDIT_ResetLines(es);
+ 
+ 	NtUserSetPrivateData( es->hwndSelf, 0, sizeof(es), 0 );
+-	HeapFree(GetProcessHeap(), 0, es->undo_text);
+-	HeapFree(GetProcessHeap(), 0, es);
++	es->id = GetWindowLongPtrW(es->hwndSelf, GWLP_ID);
++	es->gone = TRUE;
++	es->hloc32W = es->hloc32A = es->hlocapp = 0;
++	es->text = es->nothing;
++	es->text_length = es->buffer_size = es->buffer_limit = 0;
++	es->selection_start = es->selection_end = es->x_offset = es->y_offset = 0;
++	es->flags &= ~EF_FOCUSED;
++	EDIT_EM_EmptyUndoBuffer(es);
++	if (!es->lock_count) EDIT_Free(es);
+ 
+ 	return 0;
+ }
+@@ -4594,6 +4853,7 @@
+ {
+ 	EDITSTATE *es = (EDITSTATE *)NtUserGetPrivateData( hwnd, 0, sizeof(EDITSTATE *) );
+ 	LRESULT result = 0;
++	BOOL unlocked = es && !es->text;
+ 	POINT pt;
+ 
+         TRACE("hwnd=%p msg=%x (%s) wparam=%Ix lparam=%Ix\n", hwnd, msg, SPY_GetMsgName(msg, hwnd), wParam, lParam);
+@@ -4610,7 +4870,11 @@
  
  	case EM_SETSEL:
  		EDIT_EM_SetSel(es, wParam, lParam, FALSE);
@@ -2052,7 +2924,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		result = 1;
  		break;
  
-@@ -4620,14 +4638,14 @@
+@@ -4620,14 +4884,14 @@
  		break;
  
  	case EM_SETRECT:
@@ -2069,7 +2941,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			EDIT_SetRectNP(es, (LPRECT)lParam);
  		break;
  
-@@ -4652,7 +4670,7 @@
+@@ -4641,7 +4905,7 @@
+ 
+ 	case EM_SCROLLCARET:
+ 		EDIT_EM_ScrollCaret(es);
+-		result = 1;
++		result = (es->style & ES_MULTILINE) != 0;
+ 		break;
+ 
+ 	case EM_GETMODIFY:
+@@ -4652,7 +4916,7 @@
  		if (wParam)
  			es->flags |= EF_MODIFIED;
  		else
@@ -2078,7 +2959,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case EM_GETLINECOUNT:
-@@ -4702,7 +4720,7 @@
+@@ -4702,7 +4966,7 @@
                      MultiByteToWideChar(CP_ACP, 0, textA, -1, textW, countW);
  		}
  
@@ -2087,7 +2968,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		result = 1;
  
  		if(!unicode)
-@@ -4760,7 +4778,7 @@
+@@ -4760,7 +5024,7 @@
  		break;
  
  	case EM_GETFIRSTVISIBLELINE:
@@ -2096,16 +2977,66 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  
  	case EM_SETREADONLY:
-@@ -5112,7 +5130,8 @@
+@@ -4916,24 +5180,6 @@
+ 		result = EDIT_WM_Char(es, charW);
+ 		break;
+ 	}
+-
+-        case WM_UNICHAR:
+-                if (unicode)
+-                {
+-                    if (wParam == UNICODE_NOCHAR) return TRUE;
+-                    if (wParam <= 0x000fffff)
+-                    {
+-                        if(wParam > 0xffff) /* convert to surrogates */
+-                        {
+-                            wParam -= 0x10000;
+-                            EDIT_WM_Char(es, (wParam >> 10) + 0xd800);
+-                            EDIT_WM_Char(es, (wParam & 0x03ff) + 0xdc00);
+-                        }
+-                        else EDIT_WM_Char(es, wParam);
+-                    }
+-                    return 0;
+-                }
+-                break;
+ 
+ 	case WM_CLEAR:
+ 		EDIT_WM_Clear(es);
+@@ -5032,6 +5278,7 @@
+ 
+ 	case WM_PASTE:
+ 		EDIT_WM_Paste(es);
++		result = 1;
+ 		break;
+ 
+ 	case WM_SETFOCUS:
+@@ -5112,10 +5359,12 @@
  		break;
  
  	case WM_IME_COMPOSITION:
 -		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
 +		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
-+		if (!IsWindow(hwnd)) return 0;
++		if (es->gone) break;
  		if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
  			EDIT_ImeComposition(hwnd, lParam, es);
- 		return DefWindowProcW(hwnd, msg, wParam, lParam);
+-		return DefWindowProcW(hwnd, msg, wParam, lParam);
++		result = DefWindowProcW(hwnd, msg, wParam, lParam);
++		break;
+ 
+ 	case WM_IME_SELECT:
+ 		break;
+@@ -5149,8 +5398,9 @@
+ 		break;
+ 	}
+ 
+-        if (IsWindow(hwnd) && es && msg != EM_GETHANDLE)
+-            EDIT_UnlockBuffer(es, FALSE);
++	/* Leaves the text locked or not as it was, for one who has its handle (EM_GETHANDLE) */
++	if (es && msg != EM_GETHANDLE)
++		EDIT_UnlockBuffer(es, unlocked);
+ 
+         TRACE("hwnd=%p msg=%x (%s) -- 0x%08Ix\n", hwnd, msg, SPY_GetMsgName(msg, hwnd), result);
+ 
 --- a/dlls/comctl32_v6/edit.c
 +++ b/dlls/comctl32_v6/edit.c
 @@ -50,14 +50,13 @@
@@ -2134,15 +3065,148 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT line_height;		/* height of a screen line in pixels */
  	INT char_width;			/* average character width in pixels */
  	DWORD style;			/* sane version of wnd->dwStyle */
-@@ -103,6 +101,7 @@
- 	UINT undo_position;		/* character index of the insertion and deletion */
- 	LPWSTR undo_text;		/* deleted text */
- 	UINT undo_buffer_size;		/* size of the deleted text buffer */
-+	UINT changes;			/* counts the changes of the text */
- 	INT selection_start;		/* == selection_end if no selection */
- 	INT selection_end;		/* == current caret position */
- 	WCHAR password_char;		/* == 0 if no password char, and for multi line controls */
-@@ -345,7 +344,7 @@
+@@ -128,7 +126,14 @@
+ 	/*
+ 	 *	only for multi line controls
+ 	 */
+-	INT lock_count;			/* amount of re-entries in the EditWndProc */
++	INT lock_count;			/* how many messages the control is in */
++	BOOL gone;			/* the window is gone, but a message is not done yet: see EDIT_ComeBack */
++	UINT_PTR id;			/* what its identifier was */
++	WCHAR nothing[2];		/* its text then */
++	UINT lines_made;		/* counts how often the lines were set up */
++	LINEDEF *line_made;		/* the one being set up, and how many there are up to it; NULL when all are */
++	INT line_made_count;
++	LINEDEF *lines_rest;		/* what comes after it while the program is asked: see EDIT_ShowLines */
+ 	INT tabs_count;
+ 	LPINT tabs;
+ 	LINEDEF *first_line_def;	/* linked list of (soft) linebreaks */
+@@ -150,12 +155,39 @@
+ #define SWAP_UINT32(x,y) do { UINT temp = (UINT)(x); (x) = (UINT)(y); (y) = temp; } while(0)
+ #define ORDER_UINT(x,y) do { if ((UINT)(y) < (UINT)(x)) SWAP_UINT32((x),(y)); } while(0)
+ 
+-static inline BOOL notify_parent(const EDITSTATE *es, INT code)
+-{
+-    HWND hwnd = es->hwndSelf;
++static void EDIT_LockBuffer(EDITSTATE *es);
++
++/*********************************************************************
++ *
++ *	EDIT_ComeBack
++ *
++ *	Whatever the control calls outside of itself - a notification, WM_CTLCOLOR, a word break
++ *	procedure, the owner of the clipboard, a message that a system function sends on - may come
++ *	back with another text, selection, font or size, with the buffer unlocked (EM_GETHANDLE) or
++ *	without the window. This puts es->text right after each of them. Nothing else that was read
++ *	before is good after it: look again, and see that a place kept is still inside the text.
++ *	FALSE when the window is gone. Then es is that of an empty control, and lasts until the last
++ *	message in it is done. What the control goes on with: keainie tools/nt-answers/edit, nested.c
++ *	and around.c.
++ *
++ */
++static BOOL EDIT_ComeBack(EDITSTATE *es)
++{
++	if (!es->text && es->lock_count)
++	{
++		EDIT_LockBuffer(es);
++		es->lock_count--;
++	}
++	return !es->gone && IsWindow(es->hwndSelf);
++}
++
++static inline BOOL notify_parent(EDITSTATE *es, INT code)
++{
++    UINT_PTR id = es->gone ? es->id : GetWindowLongPtrW(es->hwndSelf, GWLP_ID);
++
+     TRACE("notification %d sent to %p.\n", code, es->hwndParent);
+-    SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(GetWindowLongPtrW(es->hwndSelf, GWLP_ID), code), (LPARAM)es->hwndSelf);
+-    return IsWindow(hwnd);
++    SendMessageW(es->hwndParent, WM_COMMAND, MAKEWPARAM(id, code), (LPARAM)es->hwndSelf);
++    return EDIT_ComeBack(es);
+ }
+ 
+ static LRESULT EDIT_EM_PosFromChar(EDITSTATE *es, INT index, BOOL after_wrap);
+@@ -196,6 +228,7 @@
+     hbrush = (HBRUSH)SendMessageW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
+     if (!hbrush)
+         hbrush = (HBRUSH)DefWindowProcW(GetParent(es->hwndSelf), msg, (WPARAM)hdc, (LPARAM)es->hwndSelf);
++    EDIT_ComeBack(es);
+     return hbrush;
+ }
+ 
+@@ -265,6 +298,48 @@
+ }
+ 
+ 
++/* The lines are half set up when the word break procedure of the program is asked where one of them ends. What it
++ * does may look at them (paint, move the caret, ask for a line): meanwhile the line that is being set up has all of
++ * the text that is left, and the ones after it, that are not where they belong yet, are put aside. */
++struct lines_shown
++{
++	LINEDEF *line, was;
++	INT line_count;
++	UINT lines_made;
++};
++
++static void EDIT_ShowLines(EDITSTATE *es, struct lines_shown *shown)
++{
++	LINEDEF *line = es->lines_rest ? NULL : es->line_made;
++
++	if (!(shown->line = line)) return;
++	shown->was = *line;
++	shown->line_count = es->line_count;
++	shown->lines_made = es->lines_made;
++	es->lines_rest = line->next;
++	es->line_count = es->line_made_count;
++	line->next = NULL;
++	line->ssa = NULL;
++	line->ending = END_0;
++	line->net_length = line->length = get_text_length(es) - line->index;
++}
++
++static void EDIT_HideLines(EDITSTATE *es, struct lines_shown *shown)
++{
++	LINEDEF *line = shown->line;
++
++	if (!line) return;
++	if (es->lines_made != shown->lines_made)	/* they were all set up anew */
++	{
++		if (shown->was.ssa) ScriptStringFree(&shown->was.ssa);
++		return;
++	}
++	if (line->ssa) ScriptStringFree(&line->ssa);
++	*line = shown->was;
++	es->line_count = shown->line_count;
++	es->lines_rest = NULL;
++}
++
+ /*********************************************************************
+  *
+  *	EDIT_CallWordBreakProc
+@@ -280,10 +355,21 @@
+  */
+ static INT EDIT_CallWordBreakProc(EDITSTATE *es, INT start, INT index, INT count, INT action)
+ {
+-    INT ret;
++    INT ret, len = get_text_length(es);
++    struct lines_shown shown;
+ 
++    /* The one asked before may have changed the text */
++    start = min(start, len);
++    count = min(count, len - start);
++    index = min(index, len - start);
++
+     if (es->word_break_proc)
++    {
++        EDIT_ShowLines(es, &shown);
+         ret = es->word_break_proc(es->text + start, index, count, action);
++        EDIT_ComeBack(es);
++        EDIT_HideLines(es, &shown);
++    }
+     else
+         ret = EDIT_WordBreakProc(es, es->text, index + start, count + start, action) - start;
+ 
+@@ -345,7 +431,7 @@
  		else
  			hr = ScriptStringAnalyse(udc, &es->text[index], line_def->net_length,
                                                    (1.5*line_def->net_length+16), -1,
@@ -2151,7 +3215,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
                                                    NULL, NULL, NULL, &tabdef, NULL, &line_def->ssa);
  		if (FAILED(hr))
  		{
-@@ -382,7 +381,7 @@
+@@ -382,7 +468,7 @@
  			if (es->style & ES_PASSWORD)
  				ScriptStringAnalyse(udc, &es->password_char, length, (1.5*length+16), -1, SSA_LINK|SSA_FALLBACK|SSA_GLYPHS|SSA_PASSWORD, -1, NULL, NULL, NULL, NULL, NULL, &es->ssa);
  			else
@@ -2160,12 +3224,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  			if (es->font)
  				SelectObject(udc, old_font);
-@@ -402,12 +401,126 @@
- 
- 		return EDIT_UpdateUniscribeData_linedef(es,dc,line_def);
+@@ -404,38 +490,202 @@
  	}
-+}
-+
+ }
+ 
 +/* How far from the left edge of a multiline control a line starts. One that is wider than the control, because of
 + * the blank that hangs over the edge, starts at the edge. */
 +static inline INT EDIT_LineIndent(const EDITSTATE *es, const LINEDEF *line)
@@ -2174,8 +3236,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +
 +	if (rest <= 0) return 0;
 +	return es->style & ES_RIGHT ? rest : es->style & ES_CENTER ? rest / 2 : 0;
- }
- 
++}
++
 +/* Is the end of the line where the next one starts, with nothing between them? */
 +static inline BOOL EDIT_RunsOn(const LINEDEF *line)
 +{
@@ -2186,8 +3248,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  {
  	INT vlc = es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
  	return max(1,vlc);
-+}
-+
+ }
+ 
 +/* a blank that does not fit stays on the line, outside */
 +static inline BOOL EDIT_IsBlank(WCHAR c)
 +{
@@ -2213,6 +3275,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        /* The program's own procedure is asked about the whole text: is what does not fit any more a delimiter, is
 +         * the character before it one, and if neither is, where does the word start. */
 +        INT count = get_text_length(es), word;
++        UINT made = es->lines_made;
 +
 +        if (!EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_ISDELIMITER) &&
 +            !EDIT_CallWordBreakProc(es, 0, start + fit - 1, count, WB_ISDELIMITER))
@@ -2220,6 +3283,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +            word = EDIT_CallWordBreakProc(es, 0, start + fit, count, WB_LEFT);
 +            if (word > start) at = min(word - start, all);
 +        }
++        if (es->lines_made != made) return fit; /* the procedure changed the text, see EDIT_BuildLineDefs_ML */
++        text = es->text + start;
 +    }
 +    else if (fit > 1 && text[fit - 1] == '\r' && !EDIT_IsBlank(text[fit])) at = fit - 1;
 +    else if (!EDIT_IsBlank(text[fit]) && !EDIT_IsBlank(text[fit - 1]) && !EDIT_BreaksAnywhere(text[fit]) &&
@@ -2243,6 +3308,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +{
 +    INT all = line->net_length, part = min(all, 2 * (max(fw, 0) / max(es->char_width, 1)) + 16);
 +    INT fit = 0, width = 0, i, *dx;
++    UINT made = es->lines_made;
 +    const WCHAR *text = es->text + line->index;
 +    const SCRIPT_LOGATTR *attr = NULL;
 +
@@ -2276,7 +3342,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +    }
 +
 +    /* one character goes on a line however narrow */
-+    line->net_length = fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    fit = all > 1 ? EDIT_WrapAt(es, line->index, all, max(fit, 1), attr) : 1;
++    if (es->lines_made != made) return TRUE; /* the line is no more */
++    line->net_length = fit;
 +    if (fit != part)
 +    {
 +        EDIT_InvalidateUniscribeData_linedef(line);
@@ -2284,15 +3352,57 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +        line->width = line->ssa ? ScriptString_pSize(line->ssa)->cx : es->char_width * fit;
 +    }
 +    return fit == all;
- }
- 
++}
++
  /*********************************************************************
-@@ -421,21 +534,22 @@
+  *
++ *	EDIT_ResetLines
++ *
++ *	Leaves one empty line.
++ *
++ */
++static void EDIT_ResetLines(EDITSTATE *es)
++{
++	LINEDEF *first = es->first_line_def, *line;
++
++	es->lines_made++;
++	es->line_count = 1;
++	es->text_width = 0;
++	if (!first) return;
++	while ((line = first->next))
++	{
++		first->next = line->next;
++		EDIT_InvalidateUniscribeData_linedef(line);
++		Free(line);
++	}
++	EDIT_InvalidateUniscribeData_linedef(first);
++	memset(first, 0, sizeof(*first));
++	while ((line = es->lines_rest))
++	{
++		es->lines_rest = line->next;
++		EDIT_InvalidateUniscribeData_linedef(line);
++		Free(line);
++	}
++	es->line_made = NULL;
++}
++
++/*********************************************************************
++ *
+  *	EDIT_BuildLineDefs_ML
+  *
+  *	Build linked list of text lines.
+  *	Lines can end with '\0' (last line), a character (if it is wrapped),
+  *	a soft return '\r\r\n' or a hard return '\r\n'
++ *
++ *	A word break procedure of the program that changes the text sets up all of the lines from
++ *	inside of this. What was being done here is out of date then and is left (lines_made).
+  *
   */
  static void EDIT_BuildLineDefs_ML(EDITSTATE *es, INT istart, INT iend, INT delta, HRGN hrgn)
  {
 -	LPWSTR current_position, cp;
-+	LPWSTR current_position, cp, paragraph_end = NULL;
++	LPWSTR current_position, cp, paragraph_end = NULL, text;
++	UINT made;
  	INT fw;
  	LINEDEF *current_line;
 -	LINEDEF *previous_line;
@@ -2305,6 +3415,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT vlc;
 +	HDC dc;
  
++	if (es->line_made)
++	{
++		EDIT_ResetLines(es);
++		istart = delta = 0;
++		iend = get_text_length(es);
++		if (hrgn) SetRectRgn(hrgn, es->format_rect.left, es->format_rect.top, es->format_rect.right, es->format_rect.bottom);
++	}
  	if (istart == iend && delta == 0)
  		return;
  
@@ -2313,7 +3430,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	current_line = es->first_line_def;
  
  	/* Find starting line. istart must lie inside an existing line or
-@@ -445,6 +559,7 @@
+@@ -445,6 +695,7 @@
  				current_line->ending == END_0)
  			break;
  
@@ -2321,7 +3438,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		previous_line = current_line;
  		current_line = current_line->next;
  		line_index++;
-@@ -460,18 +575,27 @@
+@@ -460,18 +711,29 @@
  	nstart_line = line_index;
  	nstart_index = current_line->index;
  
@@ -2346,13 +3463,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	start_line = current_line;
  
  	fw = es->format_rect.right - es->format_rect.left;
- 	current_position = es->text + current_line->index;
+-	current_position = es->text + current_line->index;
++	text = es->text;
++	current_position = text + current_line->index;
++	made = ++es->lines_made;
  	vlc = get_vertical_line_count(es);
 +	dc = GetDC(es->hwndSelf);
  	do {
  		if (current_line != start_line)
  		{
-@@ -505,167 +629,69 @@
+@@ -505,167 +767,87 @@
  		current_line->index = current_position - es->text;
  		orig_net_length = current_line->net_length;
  
@@ -2411,23 +3531,14 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			else current_line->width = es->char_width * current_line->net_length;
  		}
 -		else current_line->width = 0;
--
++		else
++		{
++			BOOL whole;
+ 
 -		/* FIXME: check here for lines that are too wide even in AUTOHSCROLL (> 32767 ???) */
 -
 -/* Line breaks just look back from the end and find the next break and try that. */
-+		else if (!EDIT_FitLine(es, dc, current_line, fw))
-+		{
-+			current_line->ending = END_WRAP;
-+		}
-+		current_line->length = current_line->net_length;
-+		/* a line feed or a carriage return at the end is not counted */
-+		if (current_line->ending == END_RICH || (current_line->ending == END_WRAP &&
-+		    (current_position[current_line->length - 1] == '\n' || current_position[current_line->length - 1] == '\r')))
-+		{
-+			current_line->net_length--;
-+			EDIT_InvalidateUniscribeData_linedef(current_line);
-+		}
- 
+-
 -		if (!(es->style & ES_AUTOHSCROLL)) {
 -		   if (current_line->width > fw && fw > es->char_width) {
 -
@@ -2493,19 +3604,27 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			 * are re-calculating and it expanded */
 -			else if (current_line == start_line &&
 -					current_line->index != nstart_index && orig_net_length < prev)
--			{
++			es->line_made = current_line;
++			es->line_made_count = line_index + 1;
++			whole = EDIT_FitLine(es, dc, current_line, fw);
++			if (es->lines_made != made)
+ 			{
 -			  /* Line expanded due to an upwards line wrap so we must partially include
 -			   * previous line in update region */
 -				nstart_line = line_index;
 -				nstart_index = current_line->index;
 -				istart = current_line->index + orig_net_length;
--			}
++				ReleaseDC(es->hwndSelf, dc);
++				if (hrgn) SetRectRgn(hrgn, es->format_rect.left, es->format_rect.top, es->format_rect.right, es->format_rect.bottom);
++				return;
+ 			}
 -
 -			current_line->net_length = prev;
 -			current_line->ending = END_WRAP;
 -
 -			if (current_line->net_length > 0)
--			{
++			if (es->text != text)
+ 			{
 -				EDIT_UpdateUniscribeData_linedef(es, NULL, current_line);
 -				if (current_line->ssa)
 -				{
@@ -2514,7 +3633,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -				}
 -				else
 -					current_line->width = 0;
--			}
++				current_position += es->text - text;
++				paragraph_end += es->text - text;
++				text = es->text;
+ 			}
 -			else current_line->width = 0;
 -		    }
 -		    else if (current_line == start_line &&
@@ -2523,6 +3645,18 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			/* The previous line expanded but it's still not as wide as the client rect */
 -			/* The expansion is due to an upwards line wrap so we must partially include
 -			   it in the update region */
++			es->line_made = NULL;
++			if (!whole) current_line->ending = END_WRAP;
++		}
++		current_line->length = current_line->net_length;
++		/* a line feed or a carriage return at the end is not counted */
++		if (current_line->ending == END_RICH || (current_line->ending == END_WRAP &&
++		    (current_position[current_line->length - 1] == '\n' || current_position[current_line->length - 1] == '\r')))
++		{
++			current_line->net_length--;
++			EDIT_InvalidateUniscribeData_linedef(current_line);
++		}
++
 +		/* A line before the modifications changed as well: it must be painted again */
 +		if (current_line->index < nstart_index && current_line->net_length != orig_net_length)
 +		{
@@ -2554,7 +3688,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		es->text_width = max(es->text_width, current_line->width);
  		current_position += current_line->length;
  		previous_line = current_line;
-@@ -677,6 +703,7 @@
+@@ -677,6 +859,7 @@
  		current_line = current_line->next;
  		line_index++;
  	} while (previous_line->ending != END_0);
@@ -2562,7 +3696,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	/* Finish adjusting line indexes by delta or remove hanging lines */
  	if (previous_line->ending == END_0)
-@@ -758,6 +785,8 @@
+@@ -758,6 +941,8 @@
  	}
  	else
  		es->text_width = 0;
@@ -2571,7 +3705,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  /*********************************************************************
-@@ -787,13 +816,10 @@
+@@ -787,13 +972,10 @@
  		}
  
  		x += es->x_offset - es->format_rect.left;
@@ -2587,7 +3721,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  			return line_index + line_def->net_length;
  		}
  		if (x <= 0 || !line_def->ssa) {
-@@ -806,17 +832,15 @@
+@@ -806,17 +988,15 @@
  		if (trailing) index++;
  		index += line_index;
  		if (after_wrap)
@@ -2611,7 +3745,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		if (!es->x_offset)
  		{
  			INT indent = (es->format_rect.right - es->format_rect.left) - es->text_width;
-@@ -825,54 +849,14 @@
+@@ -825,54 +1005,14 @@
  			else if (es->style & ES_CENTER)
  				x -= indent / 2;
  		}
@@ -2672,7 +3806,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  	}
  	return index;
-@@ -996,6 +980,25 @@
+@@ -996,6 +1136,25 @@
  
  /*********************************************************************
   *
@@ -2698,7 +3832,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   *	EM_POSFROMCHAR
   *
   */
-@@ -1007,7 +1010,6 @@
+@@ -1007,7 +1166,6 @@
  	INT x = 0;
  	INT y = 0;
  	INT w;
@@ -2706,7 +3840,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	LINEDEF *line_def;
  
  	index = min(index, len);
-@@ -1024,7 +1026,7 @@
+@@ -1024,7 +1182,7 @@
  				line_def = line_def->next;
  				l2--;
  			}
@@ -2715,7 +3849,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  				l--;
  				y -= es->line_height;
  				li = EDIT_EM_LineIndex(es, l);
-@@ -1035,75 +1037,18 @@
+@@ -1035,76 +1193,19 @@
  		while (line_def->index != li)
  			line_def = line_def->next;
  
@@ -2778,7 +3912,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -				ScriptStringCPtoX(es->ssa, index, FALSE, &xi);
 -			else
 -				xi = 0;
--		}
++			if (es->style & ES_RIGHT)
++				x += w - es->text_width;
++			else if (es->style & ES_CENTER)
++				x += (w - es->text_width) / 2;
+ 		}
 -		x = xi - xoff;
 -
 -		if (index >= es->x_offset) {
@@ -2793,14 +3931,99 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -						x += (w - es->text_width) / 2;
 -				}
 -			}
-+			if (es->style & ES_RIGHT)
-+				x += w - es->text_width;
-+			else if (es->style & ES_CENTER)
-+				x += (w - es->text_width) / 2;
- 		}
+-		}
  		y = 0;
  	}
-@@ -1313,21 +1258,6 @@
+ 	x += es->format_rect.left;
+@@ -1187,60 +1288,46 @@
+  */
+ static void EDIT_LockBuffer(EDITSTATE *es)
+ {
+-    if (!es->text)
+-    {
+-        if (!es->hloc32W)
+-            return;
+-
++    if (!es->text && es->hloc32W)
+         es->text = LocalLock(es->hloc32W);
+-    }
+ 
+     es->lock_count++;
+ }
+ 
+ 
++static void EDIT_Free(EDITSTATE *es)
++{
++	Free(es->first_line_def);
++	Free(es->undo_text);
++	Free(es->tabs);
++	Free(es->cue_banner_text);
++	Free(es);
++}
++
+ /*********************************************************************
+  *
+  *	EDIT_UnlockBuffer
+  *
++ *	A message ends with this. force also gives the handle of the text free: for the program
++ *	(EM_GETHANDLE), or because the message found it like that.
++ *
+  */
+ static void EDIT_UnlockBuffer(EDITSTATE *es, BOOL force)
+ {
+-    /* Edit window might be already destroyed */
+-    if (!IsWindow(es->hwndSelf))
+-    {
+-        WARN("edit hwnd %p already destroyed\n", es->hwndSelf);
+-        return;
+-    }
+-
+     if (!es->lock_count)
+     {
+         ERR("lock_count == 0 ... please report\n");
+         return;
+     }
+ 
+-    if (!es->text)
++    if (es->text && es->hloc32W && (force || es->lock_count == 1))
+     {
+-        ERR("es->text == 0 ... please report\n");
+-        return;
+-    }
+-
+-    if (force || (es->lock_count == 1))
+-    {
+-        if (es->hloc32W)
+-        {
+-            LocalUnlock(es->hloc32W);
+-            es->text = NULL;
+-        }
+-        else
+-        {
+-            ERR("no buffer ... please report\n");
+-            return;
+-        }
+-
++        LocalUnlock(es->hloc32W);
++        es->text = NULL;
+     }
+ 
+-    es->lock_count--;
++    if (!--es->lock_count && es->gone)
++        EDIT_Free(es);
+ }
+ 
+ 
+@@ -1256,6 +1343,8 @@
+ 
+ 	if (size <= es->buffer_size)
+ 		return TRUE;
++	if (es->gone)
++		return FALSE;
+ 
+ 	TRACE("trying to ReAlloc to %d+1 characters\n", size);
+ 
+@@ -1313,21 +1402,6 @@
  		WARN("FAILED !  We now have %d+1\n", es->undo_buffer_size);
  		return FALSE;
  	}
@@ -2822,7 +4045,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -1338,10 +1268,6 @@
+@@ -1338,10 +1412,6 @@
   */
  static void EDIT_UpdateText(EDITSTATE *es, const RECT *rc, BOOL bErase)
  {
@@ -2833,7 +4056,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      InvalidateRect(es->hwndSelf, rc, bErase);
  }
  
-@@ -1560,7 +1486,7 @@
+@@ -1551,6 +1621,7 @@
+ 	TRACE("SB_VERT, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
+ 		si.nMin, si.nMax, si.nPage, si.nPos);
+ 	SetScrollInfo(es->hwndSelf, SB_VERT, &si, TRUE);
++	if (!EDIT_ComeBack(es)) return;
+     }
+ 
+     if ((es->style & WS_HSCROLL) && !(es->flags & EF_HSCROLL_TRACK))
+@@ -1560,11 +1631,12 @@
  	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
  	si.nMin		= 0;
  	si.nMax		= es->text_width - 1;
@@ -2842,7 +4073,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	si.nPos		= es->x_offset;
  	TRACE("SB_HORZ, nMin=%d, nMax=%d, nPage=%d, nPos=%d\n",
  		si.nMin, si.nMax, si.nPage, si.nPos);
-@@ -1581,7 +1507,6 @@
+ 	SetScrollInfo(es->hwndSelf, SB_HORZ, &si, TRUE);
++	EDIT_ComeBack(es);
+     }
+ }
+ 
+@@ -1581,7 +1653,6 @@
  static BOOL EDIT_EM_LineScroll_internal(EDITSTATE *es, INT dx, INT dy)
  {
  	INT nyoff;
@@ -2850,7 +4086,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	INT lines_per_page;
  
  	if (!es->line_height || !es->char_width)
-@@ -1591,18 +1516,16 @@
+@@ -1591,18 +1662,16 @@
  
  	if (es->style & ES_MULTILINE)
  	{
@@ -2875,7 +4111,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	nyoff = max(0, es->y_offset + dy);
  	if (nyoff >= es->line_count - lines_per_page)
  		nyoff = max(0, es->line_count - lines_per_page);
-@@ -1612,10 +1535,7 @@
+@@ -1612,10 +1681,7 @@
  		RECT rc;
  
  		es->y_offset = nyoff;
@@ -2887,7 +4123,40 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  		GetClientRect(es->hwndSelf, &rc1);
  		IntersectRect(&rc, &rc1, &es->format_rect);
-@@ -1722,12 +1642,23 @@
+@@ -1624,8 +1690,8 @@
+ 		/* force scroll info update */
+ 		EDIT_UpdateScrollInfo(es);
+ 	}
+-	if (dx && !(es->flags & EF_HSCROLL_TRACK))
+-		notify_parent(es, EN_HSCROLL);
++	if (dx && !(es->flags & EF_HSCROLL_TRACK) && !notify_parent(es, EN_HSCROLL))
++		return TRUE;
+ 	if (dy && !(es->flags & EF_VSCROLL_TRACK))
+ 		notify_parent(es, EN_VSCROLL);
+ 	return TRUE;
+@@ -1643,8 +1709,12 @@
+ 	if (!(es->style & ES_MULTILINE))
+ 		return FALSE;
+ 
++	/* First down, then sideways, and not past the end of the widest line and what it takes to see it (keainie tools/nt-answers/edit/around.c) */
++	EDIT_EM_LineScroll_internal(es, 0, dy);
+ 	dx *= es->char_width;
+-	return EDIT_EM_LineScroll_internal(es, dx, dy);
++	if (dx > 0)
++		dx = min(dx, max(0, es->text_width + 2 - (es->format_rect.right - es->format_rect.left) - es->x_offset));
++	return EDIT_EM_LineScroll_internal(es, dx, 0);
+ }
+ 
+ 
+@@ -1710,6 +1780,7 @@
+     HIMC himc = ImmGetContext(es->hwndSelf);
+     ImmSetCompositionWindow(himc, &form);
+     ImmReleaseContext(es->hwndSelf, himc);
++    EDIT_ComeBack(es);
+ }
+ 
+ 
+@@ -1722,12 +1793,23 @@
  			     BOOL after_wrap)
  {
      LRESULT res;
@@ -2912,7 +4181,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          EDIT_UpdateImmCompositionWindow(es, (short)LOWORD(res), (short)HIWORD(res));
      }
  }
-@@ -1740,59 +1671,53 @@
+@@ -1740,61 +1822,56 @@
   */
  static void EDIT_EM_ScrollCaret(EDITSTATE *es)
  {
@@ -2971,7 +4240,8 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			EDIT_EM_LineScroll_internal(es, dx, dy);
 +		    if (dx > 0 && es->x_offset + dx + fw > es->text_width + 1)
 +			dx = es->text_width + 1 - fw - es->x_offset;
-+		    EDIT_EM_LineScroll_internal(es, dx, dy);
++		    EDIT_EM_LineScroll_internal(es, 0, dy);	/* the parent hears of this first */
++		    if (dx) EDIT_EM_LineScroll_internal(es, dx, 0);
  		}
 -	} else {
 -		INT x;
@@ -2988,17 +4258,6 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -				es->x_offset--;
 -				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
 -			} while ((x < goal) && es->x_offset);
--			/* FIXME: use ScrollWindow() somehow to improve performance */
--			EDIT_UpdateText(es, NULL, TRUE);
--		} else if (x > es->format_rect.right) {
--			INT x_last;
--			INT len = get_text_length(es);
--			goal = es->format_rect.right - format_width / HSCROLL_FRACTION;
--			do {
--				es->x_offset++;
--				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
--				x_last = (short)LOWORD(EDIT_EM_PosFromChar(es, len, FALSE));
--			} while ((x > goal) && (x_last > es->format_rect.right));
 +		x = EDIT_LineX(es, es->selection_end) - es->x_offset;
 +		if (x < 0)
 +			dx = max(x + left - fw / HSCROLL_FRACTION, -es->x_offset);
@@ -3008,8 +4267,97 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			es->x_offset += dx;
  			/* FIXME: use ScrollWindow() somehow to improve performance */
  			EDIT_UpdateText(es, NULL, TRUE);
+-		} else if (x > es->format_rect.right) {
+-			INT x_last;
+-			INT len = get_text_length(es);
+-			goal = es->format_rect.right - format_width / HSCROLL_FRACTION;
+-			do {
+-				es->x_offset++;
+-				x = (short)LOWORD(EDIT_EM_PosFromChar(es, es->selection_end, FALSE));
+-				x_last = (short)LOWORD(EDIT_EM_PosFromChar(es, len, FALSE));
+-			} while ((x > goal) && (x_last > es->format_rect.right));
+-			/* FIXME: use ScrollWindow() somehow to improve performance */
+-			EDIT_UpdateText(es, NULL, TRUE);
  		}
-@@ -2140,20 +2065,13 @@
+ 	}
+ 
+@@ -1807,7 +1884,7 @@
+  *	EDIT_MoveBackward
+  *
+  */
+-static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
++static INT EDIT_Before(const EDITSTATE *es)
+ {
+ 	INT e = es->selection_end;
+ 
+@@ -1820,6 +1897,13 @@
+ 				e--;
+ 		}
+ 	}
++	return e;
++}
++
++static void EDIT_MoveBackward(EDITSTATE *es, BOOL extend)
++{
++	INT e = EDIT_Before(es);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1856,17 +1940,22 @@
+  *	EDIT_MoveEnd
+  *
+  */
+-static void EDIT_MoveEnd(EDITSTATE *es, BOOL extend, BOOL ctrl)
++static INT EDIT_LineEnd(EDITSTATE *es, BOOL ctrl, BOOL *after_wrap)
+ {
+-	BOOL after_wrap = FALSE;
+-	INT e;
+-
++	*after_wrap = FALSE;
+ 	/* Pass a high value in x to make sure of receiving the end of the line */
+ 	if (!ctrl && (es->style & ES_MULTILINE))
+-		e = EDIT_CharFromPos(es, 0x3fffffff,
+-			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), &after_wrap);
++		return EDIT_CharFromPos(es, 0x3fffffff,
++			HIWORD(EDIT_EM_PosFromChar(es, es->selection_end, es->flags & EF_AFTER_WRAP)), after_wrap);
+ 	else
+-		e = get_text_length(es);
++		return get_text_length(es);
++}
++
++static void EDIT_MoveEnd(EDITSTATE *es, BOOL extend, BOOL ctrl)
++{
++	BOOL after_wrap;
++	INT e = EDIT_LineEnd(es, ctrl, &after_wrap);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, after_wrap);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -1877,7 +1966,7 @@
+  *	EDIT_MoveForward
+  *
+  */
+-static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
++static INT EDIT_After(const EDITSTATE *es)
+ {
+ 	INT e = es->selection_end;
+ 
+@@ -1890,6 +1979,13 @@
+ 				e += 2;
+ 		}
+ 	}
++	return e;
++}
++
++static void EDIT_MoveForward(EDITSTATE *es, BOOL extend)
++{
++	INT e = EDIT_After(es);
++
+ 	EDIT_EM_SetSel(es, extend ? es->selection_start : e, e, FALSE);
+ 	EDIT_EM_ScrollCaret(es);
+ }
+@@ -2140,20 +2236,13 @@
  		if (es->style & ES_RIGHT || es->style & ES_CENTER)
  		{
  			LINEDEF *line_def = es->first_line_def;
@@ -3031,7 +4379,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		x += es->format_rect.left;
  	}
-@@ -2198,13 +2116,13 @@
+@@ -2198,13 +2287,13 @@
  {
  	RECT ClientRect;
  
@@ -3047,7 +4395,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	    /* correct es->x_offset */
  	    fw = es->format_rect.right - es->format_rect.left;
-@@ -2222,31 +2140,18 @@
+@@ -2222,31 +2311,18 @@
  	    /* force scroll info update */
  	    EDIT_UpdateScrollInfo(es);
  	}
@@ -3080,7 +4428,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  /*********************************************************************
   *
   *	EDIT_SetRectNP
-@@ -2255,47 +2160,52 @@
+@@ -2255,48 +2331,53 @@
   *		it is also used to set the rect of a single line control
   *
   */
@@ -3094,12 +4442,12 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	INT bw, bh;
 -        BOOL too_large = FALSE;
 -        RECT edit_rect;
+-
+-	ExStyle = GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE);
 +	RECT rect;
 +	INT bw = 0, bh = 0;
 +	BOOL margins = FALSE;
  
--	ExStyle = GetWindowLongPtrW(es->hwndSelf, GWL_EXSTYLE);
--
 -        if (EDIT_is_valid_format_rect(es, rc))
 -        {
 -            CopyRect(&es->format_rect, rc);
@@ -3153,6 +4501,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
 -	es->format_rect.left += es->left_margin;
 -	es->format_rect.right -= es->right_margin;
+-	EDIT_AdjustFormatRect(es);
 +	if (!(es->style & ES_MULTILINE) ||
 +	    (rect.right - rect.left >= es->char_width && rect.bottom - rect.top >= es->line_height))
 +	{
@@ -3161,10 +4510,11 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +done:
 +	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
 +		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
- 	EDIT_AdjustFormatRect(es);
++	if (!es->gone) EDIT_AdjustFormatRect(es);
  }
  
-@@ -2316,6 +2226,7 @@
+ 
+@@ -2316,6 +2397,7 @@
  	POINT pt;
  	RECT rc;
  	INT index;
@@ -3172,7 +4522,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	pt.x = x;
  	pt.y = y;
-@@ -2323,8 +2234,9 @@
+@@ -2323,8 +2405,9 @@
  	if (!PtInRect(&rc, pt))
  		return -1;
  
@@ -3184,7 +4534,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2433,218 +2345,332 @@
+@@ -2433,218 +2516,381 @@
  }
  
  
@@ -3229,7 +4579,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
 -	TRACE("%s, can_undo %d, send_update %d\n",
 -	    debugstr_wn(lpsz_replace, strl), can_undo, send_update);
-+	es->changes++;
++	/* A word break procedure may have changed the text since the caller looked */
++	s = min(s, tl);
++	e = min(max(s, e), tl);
 +	memmove(es->text + s + strl, es->text + e, (tl - e + 1) * sizeof(WCHAR));
 +	memcpy(es->text + s, str, strl * sizeof(WCHAR));
 +	if (es->style & ES_UPPERCASE)
@@ -3237,6 +4589,10 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +	else if (es->style & ES_LOWERCASE)
 +		CharLowerBuffW(es->text + s, strl);
 +	text_buffer_changed(es);
++	/* and what is selected */
++	tl += strl - (e - s);
++	es->selection_start = min(es->selection_start, tl);
++	es->selection_end = min(es->selection_end, tl);
 +	if (es->style & ES_MULTILINE)
 +		EDIT_BuildLineDefs_ML(es, s, s + strl, (INT)strl - (INT)(e - s), hrgn);
 +	else
@@ -3246,82 +4602,50 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	s = es->selection_start;
 -	e = es->selection_end;
  
+-	EDIT_InvalidateUniscribeData(es);
+-	if ((s == e) && !strl)
+-		return;
 +/*********************************************************************
 + *
 + *	EDIT_Changed
 + *
-+ *	Draws a change and tells the parent. FALSE when the parent changed the text or the control
-+ *	is gone: then the text is not the one the caller knows.
++ *	Draws a change and tells the parent, which hears of it to the end also when the window went
++ *	away with EN_UPDATE. FALSE when the window is gone.
 + *
 + */
 +static BOOL EDIT_Changed(EDITSTATE *es, HRGN hrgn)
 +{
-+	UINT changes = es->changes;
-+
-+	if (!notify_parent(es, EN_UPDATE)) return FALSE;
-+	if (es->style & ES_MULTILINE)
-+		InvalidateRgn(es->hwndSelf, hrgn, TRUE);
-+	else
-+		InvalidateRect(es->hwndSelf, NULL, TRUE);
-+	EDIT_EM_ScrollCaret(es);
-+	EDIT_UpdateScrollInfo(es);
-+	if (!notify_parent(es, EN_CHANGE)) return FALSE;
- 	EDIT_InvalidateUniscribeData(es);
--	if ((s == e) && !strl)
--		return;
-+	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
-+	return es->changes == changes;
-+}
++	BOOL there = notify_parent(es, EN_UPDATE);
  
 -	ORDER_UINT(s, e);
- 
+-
 -	size = tl - (e - s) + strl;
 -	if (!size)
 -		es->text_width = 0;
-+/*********************************************************************
-+ *
-+ *	EDIT_CutText
-+ *
-+ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
-+ *	out just before go with them.
-+ *
-+ */
-+static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
-+{
-+	UINT len = e - s, kept = 0, at = 0;
- 
+-
 -	/* Issue the EN_MAXTEXT notification and continue with replacing text
 -         * so that buffer limit is honored. */
 -	if ((honor_limit) && (size > es->buffer_limit))
-+	/* What was hidden is not remembered */
-+	if (es->style & ES_PASSWORD)
++	if (there)
  	{
 -		if (!notify_parent(es, EN_MAXTEXT)) return;
 -		/* Buffer limit can be smaller than the actual length of text in combobox */
 -		if (es->buffer_limit < (tl - (e-s)))
 -			strl = 0;
--		else
++		if (es->style & ES_MULTILINE)
++			InvalidateRgn(es->hwndSelf, hrgn, TRUE);
+ 		else
 -			strl = min(strl, es->buffer_limit - (tl - (e-s)));
-+		EDIT_EM_EmptyUndoBuffer(es);
-+		goto cut;
++			InvalidateRect(es->hwndSelf, NULL, TRUE);
++		EDIT_EM_ScrollCaret(es);
++		EDIT_UpdateScrollInfo(es);
  	}
-+	if (!es->undo_insert_count && *es->undo_text)
-+	{
-+		kept = lstrlenW(es->undo_text);
-+		if (s == es->undo_position) at = kept;	/* extended to the right */
-+		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
-+	}
-+	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
-+	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
-+	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
-+	es->undo_text[kept + len] = 0;
-+	es->undo_position = s;
-+	es->undo_insert_count = 0;
-+cut:
-+	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
-+	EDIT_EM_SetSel(es, s, s, FALSE);
-+	es->flags |= EF_MODIFIED;
-+	return TRUE;
++	/* Whatever the parent did, a multi-line control was modified (keainie tools/nt-answers/edit/nested.c) */
++	if (es->style & ES_MULTILINE) es->flags |= EF_MODIFIED;
++	if (!notify_parent(es, EN_CHANGE)) return FALSE;
++	EDIT_InvalidateUniscribeData(es);
++	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
++	return EDIT_ComeBack(es);
 +}
  
 -	if (!EDIT_MakeFit(es, tl - (e - s) + strl))
@@ -3338,7 +4662,24 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -		/* now delete */
 -		lstrcpyW(es->text + s, es->text + e);
 -                text_buffer_changed(es);
--	}
++/*********************************************************************
++ *
++ *	EDIT_CutText
++ *
++ *	Takes characters s to e out and remembers them for EM_UNDO. Characters next to those taken
++ *	out just before go with them.
++ *
++ */
++static BOOL EDIT_CutText(EDITSTATE *es, UINT s, UINT e, HRGN hrgn)
++{
++	UINT len = e - s, kept = 0, at = 0;
++
++	/* What was hidden is not remembered */
++	if (es->style & ES_PASSWORD)
++	{
++		EDIT_EM_EmptyUndoBuffer(es);
++		goto cut;
+ 	}
 -	if (strl) {
 -		/* there is an insertion */
 -		tl = get_text_length(es);
@@ -3354,17 +4695,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -                text_buffer_changed(es);
 -	}
 -	if (es->style & ES_MULTILINE)
-+/*********************************************************************
-+ *
-+ *	EDIT_RecordInsert
-+ *
-+ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
-+ *	typed, and with the selection it replaced.
-+ *
-+ */
-+static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
-+{
-+	if (s != es->undo_position + es->undo_insert_count)
++	if (!es->undo_insert_count && *es->undo_text)
  	{
 -		INT st = min(es->selection_start, es->selection_end);
 -		INT vlc = get_vertical_line_count(es);
@@ -3387,9 +4718,9 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -                        SetRectRgn(hrgn, 0, 0, 0, 0);
 -			if (!notify_parent(es, EN_MAXTEXT)) return;
 -		}
-+		*es->undo_text = 0;
-+		es->undo_insert_count = 0;
-+		es->undo_position = s;
++		kept = lstrlenW(es->undo_text);
++		if (s == es->undo_position) at = kept;	/* extended to the right */
++		else if (e != es->undo_position) kept = 0;	/* not extended to the left either */
  	}
 -	else {
 -		INT fw = es->format_rect.right - es->format_rect.left;
@@ -3408,7 +4739,17 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			if (!notify_parent(es, EN_MAXTEXT)) return;
 -		}
 -	}
-+	es->undo_insert_count += count;
++	if (!EDIT_MakeUndoFit(es, kept + len)) return FALSE;
++	if (!at) memmove(es->undo_text + len, es->undo_text, kept * sizeof(WCHAR));
++	memcpy(es->undo_text + at, es->text + s, len * sizeof(WCHAR));
++	es->undo_text[kept + len] = 0;
++	es->undo_position = s;
++	es->undo_insert_count = 0;
++cut:
++	EDIT_ChangeText(es, s, e, NULL, 0, hrgn);
++	EDIT_EM_SetSel(es, s, s, FALSE);
++	es->flags |= EF_MODIFIED;
++	return TRUE;
 +}
  
 -	if (e != s) {
@@ -3458,9 +4799,29 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -			}
 -		} else
 -			EDIT_EM_EmptyUndoBuffer(es);
--	}
++
++/*********************************************************************
++ *
++ *	EDIT_RecordInsert
++ *
++ *	Remembers for EM_UNDO that count characters came in at s. What is typed on goes with what was
++ *	typed, and with the selection it replaced.
++ *
++ */
++static void EDIT_RecordInsert(EDITSTATE *es, UINT s, UINT count)
++{
++	if (s != es->undo_position + es->undo_insert_count)
++	{
++		*es->undo_text = 0;
++		es->undo_insert_count = 0;
++		es->undo_position = s;
+ 	}
++	es->undo_insert_count += count;
++}
  
 -	Free(buf);
+ 
+-	s += strl;
 +/*********************************************************************
 + *
 + *	EDIT_InsertLine
@@ -3473,8 +4834,6 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +	UINT tl = get_text_length(es), s = es->selection_end, n;
 +	INT fw = es->format_rect.right - es->format_rect.left;
  
--	s += strl;
--
 -	/* If text has been deleted and we're right or center aligned then scroll rightward */
 -	if (es->style & (ES_RIGHT | ES_CENTER))
 +	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
@@ -3508,50 +4867,60 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	es->flags |= EF_MODIFIED;
 -	if (send_update) es->flags |= EF_UPDATE;
 -	if (hrgn)
--	{
--		EDIT_UpdateTextRegion(es, hrgn, TRUE);
--		DeleteObject(hrgn);
--	}
--	else
--            EDIT_UpdateText(es, NULL, TRUE);
 +	return n;
 +}
- 
--	EDIT_EM_ScrollCaret(es);
- 
--	/* force scroll info update */
--	EDIT_UpdateScrollInfo(es);
++
++
++/* A change that can be taken back */
++struct change
++{
++	UINT s;				/* where */
++	UINT count;			/* so many characters came in */
++	UINT len;			/* and these went out */
++	WCHAR text[1];
++};
++
++static struct change *EDIT_LastChange(const EDITSTATE *es)
++{
++	UINT len = lstrlenW(es->undo_text);
++	struct change *last = Alloc(sizeof(*last) + len * sizeof(WCHAR));
++
++	if (!last) return NULL;
++	last->s = es->undo_position;
++	last->count = es->undo_insert_count;
++	last->len = len;
++	memcpy(last->text, es->undo_text, len * sizeof(WCHAR));
++	return last;
++}
++
++
 +/*********************************************************************
 + *
 + *	EDIT_InsertLines
 + *
 + *	Puts text in at the caret of a multi-line control and tells the parent. It comes out again
 + *	when there are more lines than show and the control does not scroll: the parent hears of a
-+ *	change then as well, and finds the text as it was. FALSE when the caller
-+ *	cannot go on, see EDIT_Changed.
++ *	change then as well, and finds the text as it was. When nothing went in, what there was to
++ *	take back before the parent hears of that is put into before. FALSE when the window is gone or
++ *	there is no memory.
 + *
 + */
-+static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, UINT *put)
++static BOOL EDIT_InsertLines(EDITSTATE *es, const WCHAR *str, UINT strl, struct change **before)
 +{
 +	UINT tl = get_text_length(es), s = es->selection_end, n;
-+	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count, changes;
++	UINT undo_position = es->undo_position, undo_insert_count = es->undo_insert_count;
 +	WCHAR undo_first = *es->undo_text;
 +	BOOL full, ret;
 +	HRGN hrgn;
- 
--
--        if(send_update || (es->flags & EF_UPDATE))
--	{
--	    es->flags &= ~EF_UPDATE;
--	    if (!notify_parent(es, EN_CHANGE)) return;
-+	*put = 0;
++
 +	if (!strl) return TRUE;
 +	n = es->buffer_limit > tl ? min(strl, es->buffer_limit - tl) : 0;
 +	/* Half a line break does not go in */
 +	if (n && n < strl && str[n - 1] == '\r' && str[n] == '\n') n--;
 +	if (n && !EDIT_MakeFit(es, tl + n)) return FALSE;
 +	if (n)
-+	{
+ 	{
+-		EDIT_UpdateTextRegion(es, hrgn, TRUE);
 +		hrgn = CreateRectRgn(0, 0, 0, 0);
 +		EDIT_ChangeText(es, s, s, str, n, hrgn);
 +		if ((full = !(es->style & ES_AUTOVSCROLL) && es->line_count > get_vertical_line_count(es)))
@@ -3561,7 +4930,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +		if (!full) EDIT_EM_SetSel(es, s + n, s + n, FALSE);
 +		es->flags |= EF_MODIFIED;
 +		ret = EDIT_Changed(es, hrgn);
-+		DeleteObject(hrgn);
+ 		DeleteObject(hrgn);
 +		if (!ret) return FALSE;
 +		if (full)
 +		{
@@ -3571,59 +4940,81 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			n = 0;
 +		}
  	}
-+	*put = n;
+-	else
+-            EDIT_UpdateText(es, NULL, TRUE);
 +	if (n == strl) return TRUE;
-+	changes = es->changes;
-+	return notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++	if (!n && before) *before = EDIT_LastChange(es);
++	return notify_parent(es, EN_MAXTEXT);
 +}
-+
-+
+ 
+-	EDIT_EM_ScrollCaret(es);
+ 
+-	/* force scroll info update */
+-	EDIT_UpdateScrollInfo(es);
 +/*********************************************************************
 + *
 + *	EDIT_TakeBack
 + *
-+ *	What EM_UNDO does. The change that takes back is one that can be taken back.
++ *	What EM_UNDO does; last is freed. The change that takes back is one that can be taken back.
++ *	Both halves go where they were, wherever the parent put the caret, as far as the text reaches
++ *	(keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
 + *
 + */
-+static BOOL EDIT_TakeBack(EDITSTATE *es)
++static BOOL EDIT_TakeBack(EDITSTATE *es, struct change *last)
 +{
-+	UINT s = es->undo_position, count = es->undo_insert_count, len = lstrlenW(es->undo_text), changes, n;
-+	WCHAR *text;
++	UINT s, count;
 +	HRGN hrgn;
 +	BOOL ret = TRUE;
-+
-+	if (!count && !len) return TRUE;
-+	if (!(text = Alloc((len + 1) * sizeof(WCHAR)))) return TRUE;
-+	memcpy(text, es->undo_text, (len + 1) * sizeof(WCHAR));
+ 
+-
+-        if(send_update || (es->flags & EF_UPDATE))
++	if (!last) return TRUE;
 +	EDIT_EM_EmptyUndoBuffer(es);
-+	es->undo_position = s;
-+	s = min(s, get_text_length(es));
-+	count = min(count, get_text_length(es) - s);
-+	EDIT_EM_SetSel(es, s, s, FALSE);
++	if (!last->count && !last->len) goto done;
++	es->undo_position = last->s;
++	s = min(last->s, get_text_length(es));
++	count = min(last->count, get_text_length(es) - s);
 +	if (es->style & ES_MULTILINE)
-+	{
-+		if (count)
+ 	{
+-	    es->flags &= ~EF_UPDATE;
+-	    if (!notify_parent(es, EN_CHANGE)) return;
++		EDIT_EM_SetSel(es, s, s + count, FALSE);
++		EDIT_EM_ScrollCaret(es);
++		s = min(last->s, get_text_length(es));
++		count = min(last->count, get_text_length(es) - s);
++		/* A read-only one keeps what came in, but what went out comes in again (around.c) */
++		if (count && !(es->style & ES_READONLY))
 +		{
 +			hrgn = CreateRectRgn(0, 0, 0, 0);
 +			ret = !EDIT_CutText(es, s, s + count, hrgn) || EDIT_Changed(es, hrgn);
 +			DeleteObject(hrgn);
 +		}
-+		if (ret && len && (ret = EDIT_InsertLines(es, text, len, &n)))
-+			EDIT_EM_SetSel(es, s, s + len, FALSE);
-+	}
++		if (ret && last->len)
++		{
++			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
++			EDIT_EM_ScrollCaret(es);
++			EDIT_EM_SetSel(es, last->s, last->s, FALSE);
++			es->undo_insert_count = 0;
++			if ((ret = EDIT_InsertLines(es, last->text, last->len, NULL)))
++			{
++				EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
++				EDIT_EM_ScrollCaret(es);
++			}
++		}
+ 	}
 +	else
 +	{
++		EDIT_EM_SetSel(es, s, s, FALSE);
 +		if (count) EDIT_CutText(es, s, s + count, 0);
-+		if (len)
++		if (last->len)
 +		{
-+			n = EDIT_InsertLine(es, text, len);
-+			changes = es->changes;
-+			if (n < len) ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
-+			if (ret) EDIT_EM_SetSel(es, s, s + len, FALSE);
++			if (EDIT_InsertLine(es, last->text, last->len) < last->len) ret = notify_parent(es, EN_MAXTEXT);
++			if (ret) EDIT_EM_SetSel(es, last->s, last->s + last->len, FALSE);
 +		}
 +		if (ret) ret = EDIT_Changed(es, 0);
 +	}
-+	Free(text);
++done:
++	Free(last);
 +	return ret;
 +}
 +
@@ -3632,14 +5023,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 + *
 + *	EDIT_EM_ReplaceSel
 + *
-+ *	The new text takes the place of the selection. Used for all that changes the text; FALSE when
-+ *	the parent changed the text meanwhile or the control is gone.
++ *	The new text takes the place of the selection. Used for all that changes the text. The parent
++ *	may do what it wants when it is told of the first half: the new text goes in where the
++ *	caret is by then (keainie tools/nt-answers/edit/nested.c). FALSE when the window is gone.
 + *
 + */
 +static BOOL EDIT_EM_ReplaceSel(EDITSTATE *es, BOOL can_undo, const WCHAR *str, UINT strl, enum change_way way)
 +{
-+	UINT s = es->selection_start, e = es->selection_end, put = 0, changes;
-+	BOOL cut, ret = TRUE;
++	UINT s = es->selection_start, e = es->selection_end, put = 0;
++	struct change *before = NULL;
++	BOOL cut, ret = TRUE, scrolled;
 +	HRGN hrgn;
 +
 +	TRACE("%s, can_undo %d, way %d\n", debugstr_wn(str, strl), can_undo, way);
@@ -3647,24 +5040,25 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	EDIT_InvalidateUniscribeData(es);
 +	ORDER_UINT(s, e);
 +	cut = s != e;
-+	if (way == CHANGE_SENT) EDIT_EM_EmptyUndoBuffer(es);
++	if (way == CHANGE_SENT || way == CHANGE_SET) EDIT_EM_EmptyUndoBuffer(es);
  
 -	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
 +	if (way == CHANGE_SET)
 +	{
++		/* All of the text is another one: it is seen from its start, and nobody hears of that scrolling (around.c) */
 +		if ((!cut && !strl) || !EDIT_MakeFit(es, get_text_length(es) - (e - s) + strl)) return TRUE;
++		scrolled = es->x_offset || es->y_offset;
++		es->x_offset = es->y_offset = es->text_width = 0;
 +		hrgn = CreateRectRgn(0, 0, 0, 0);
 +		EDIT_ChangeText(es, s, e, str, strl, hrgn);
-+		EDIT_EM_EmptyUndoBuffer(es);
-+		EDIT_EM_SetSel(es, s + strl, s + strl, FALSE);
++		EDIT_EM_SetSel(es, 0, 0, FALSE);
 +		es->flags |= EF_MODIFIED;
-+		InvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) ? hrgn : 0, TRUE);
++		InvalidateRgn(es->hwndSelf, (es->style & ES_MULTILINE) && !scrolled ? hrgn : 0, TRUE);
 +		DeleteObject(hrgn);
-+		EDIT_EM_ScrollCaret(es);
 +		EDIT_UpdateScrollInfo(es);
 +		EDIT_InvalidateUniscribeData(es);
 +		NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
-+		return TRUE;
++		return EDIT_ComeBack(es);
 +	}
 +
 +	if (es->style & ES_MULTILINE)
@@ -3676,35 +5070,36 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 +			ret = EDIT_CutText(es, s, e, hrgn) && EDIT_Changed(es, hrgn);
 +			DeleteObject(hrgn);
 +		}
-+		if (ret) ret = EDIT_InsertLines(es, str, strl, &put);
-+		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
++		if (ret) ret = EDIT_InsertLines(es, str, strl, way == CHANGE_SENT ? &before : NULL);
 +	}
 +	else
 +	{
 +		if (cut && !EDIT_CutText(es, s, e, 0)) return TRUE;
 +		if (strl && (put = EDIT_InsertLine(es, str, strl)) < strl)
 +		{
-+			changes = es->changes;
-+			ret = notify_parent(es, EN_MAXTEXT) && es->changes == changes;
++			if (way == CHANGE_SENT && !put) before = EDIT_LastChange(es);
++			ret = notify_parent(es, EN_MAXTEXT);
 +		}
-+		if (ret && way == CHANGE_SENT && strl && !put && cut) ret = EDIT_TakeBack(es);
-+		else if (ret && (cut || put || (way == CHANGE_SENT && !strl)))
++		if (ret && !before && (cut || put || (way == CHANGE_SENT && !strl)))
 +			ret = EDIT_Changed(es, 0);
 +	}
++	if (ret && before) ret = EDIT_TakeBack(es, before);
++	else Free(before);
 +	if (ret && !can_undo) EDIT_EM_EmptyUndoBuffer(es);
 +	return ret;
  }
  
  
-@@ -2678,7 +2704,6 @@
+@@ -2678,7 +2924,7 @@
      es->selection_start = es->selection_end = 0;
      EDIT_EM_EmptyUndoBuffer(es);
      es->flags &= ~EF_MODIFIED;
 -    es->flags &= ~EF_UPDATE;
++    EDIT_ResetLines(es);	/* an empty text sets none up */
      EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
      EDIT_UpdateText(es, NULL, TRUE);
      EDIT_EM_ScrollCaret(es);
-@@ -2715,14 +2740,11 @@
+@@ -2715,14 +2961,11 @@
      }
  }
  
@@ -3723,7 +5118,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  struct char_width_info {
-@@ -2743,6 +2765,9 @@
+@@ -2743,6 +2986,9 @@
   * When EC_USEFONTINFO is used, the margins only change if the edit control is
   * equal to or larger than a certain size. The empty client rect is treated as
   * 80 pixels width.
@@ -3733,7 +5128,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
   */
  static void EDIT_EM_SetMargins(EDITSTATE *es, INT action,
  			       WORD left, WORD right, BOOL repaint)
-@@ -2758,27 +2783,20 @@
+@@ -2758,27 +3004,20 @@
              LONG width = GdiGetCharDimensions(dc, &tm, NULL), rc_width;
              RECT rc;
  
@@ -3773,7 +5168,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              }
              SelectObject(dc, old_font);
              ReleaseDC(es->hwndSelf, dc);
-@@ -2865,17 +2883,10 @@
+@@ -2832,6 +3071,7 @@
+             SetWindowLongW( es->hwndSelf, GWL_STYLE, style & ~ES_PASSWORD );
+             es->style &= ~ES_PASSWORD;
+ 	}
++	EDIT_ComeBack(es);
+ 	EDIT_InvalidateUniscribeData(es);
+ 	EDIT_UpdateText(es, NULL, TRUE);
+ 	return TRUE;
+@@ -2865,17 +3105,10 @@
   *	EM_SETWORDBREAKPROC
   *
   */
@@ -3793,18 +5196,18 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -2886,35 +2897,13 @@
+@@ -2886,35 +3119,10 @@
   */
  static BOOL EDIT_EM_Undo(EDITSTATE *es)
  {
 -	INT ulength;
 -	LPWSTR utext;
 -
- 	/* As per MSDN spec, for a single-line edit control,
- 	   the return value is always TRUE */
- 	if( es->style & ES_READONLY )
-             return !(es->style & ES_MULTILINE);
- 
+-	/* As per MSDN spec, for a single-line edit control,
+-	   the return value is always TRUE */
+-	if( es->style & ES_READONLY )
+-            return !(es->style & ES_MULTILINE);
+-
 -	ulength = lstrlenW(es->undo_text);
 -
 -	utext = Alloc((ulength + 1) * sizeof(WCHAR));
@@ -3826,27 +5229,113 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	NotifyWinEvent(EVENT_OBJECT_VALUECHANGE, es->hwndSelf, OBJID_CLIENT, 0);
 -	TRACE("after UNDO:insertion length = %d, deletion buffer = %s\n",
 -			es->undo_insert_count, debugstr_w(es->undo_text));
++	/* As per MSDN spec, for a single-line edit control, the return value is always TRUE.
++	 * A read-only control takes back as well (keainie tools/nt-answers/edit/around.c). */
 +	if ((es->style & ES_MULTILINE) && !EDIT_EM_CanUndo(es)) return FALSE;
-+	EDIT_TakeBack(es);
++	EDIT_TakeBack(es, EDIT_LastChange(es));
  	return TRUE;
  }
  
-@@ -2957,12 +2946,12 @@
+@@ -2940,16 +3148,18 @@
+ static void EDIT_WM_Paste(EDITSTATE *es)
+ {
+ 	HGLOBAL hsrc;
+-	LPWSTR src, ptr;
+-	int len;
++	LPWSTR src, ptr, text = NULL;
++	BOOL open;
++	int len = 0;
+ 
+ 	/* Protect read-only edit control from modification */
+ 	if(es->style & ES_READONLY)
+ 	    return;
+ 
+-	OpenClipboard(es->hwndSelf);
+-	if ((hsrc = GetClipboardData(CF_UNICODETEXT))) {
+-		src = GlobalLock(hsrc);
++	/* Its owner may only now have to come up with it */
++	open = OpenClipboard(es->hwndSelf);
++	hsrc = open ? GetClipboardData(CF_UNICODETEXT) : 0;
++	if (EDIT_ComeBack(es) && hsrc && (src = GlobalLock(hsrc))) {
+                 len = lstrlenW(src);
+ 		/* Protect single-line edit against pasting new line character */
+ 		if (!(es->style & ES_MULTILINE) && ((ptr = wcschr(src, '\n')))) {
+@@ -2957,14 +3167,20 @@
  			if (len && src[len - 1] == '\r')
  				--len;
  		}
 -                EDIT_EM_ReplaceSel(es, TRUE, src, len, TRUE, TRUE);
-+                EDIT_EM_ReplaceSel(es, TRUE, src, len, CHANGE_PASTED);
++		/* The parent may put something else there when it hears of the first half */
++		if ((text = Alloc((len + 1) * sizeof(WCHAR))))
++			memcpy(text, src, len * sizeof(WCHAR));
  		GlobalUnlock(hsrc);
  	}
-         else if (es->style & ES_PASSWORD) {
-             /* clear selected text in password edit box even with empty clipboard */
+-        else if (es->style & ES_PASSWORD) {
+-            /* clear selected text in password edit box even with empty clipboard */
 -            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
-+            EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
-         }
- 	CloseClipboard();
+-        }
+-	CloseClipboard();
++	/* A single line control shuts the clipboard before it changes anything, and with nothing to paste
++	 * the selection goes; a multi-line one shuts it at the end (keainie tools/nt-answers/edit/around.c) */
++	if (open && !(es->style & ES_MULTILINE)) CloseClipboard();
++	if (text)
++		EDIT_EM_ReplaceSel(es, TRUE, text, len, CHANGE_PASTED);
++	else if (!hsrc && !es->gone && !(es->style & ES_MULTILINE))
++		EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
++	Free(text);
++	if (open && (es->style & ES_MULTILINE)) CloseClipboard();
  }
-@@ -3008,7 +2997,7 @@
+ 
+ 
+@@ -2973,27 +3189,33 @@
+  *	WM_COPY
+  *
+  */
+-static void EDIT_WM_Copy(EDITSTATE *es)
++static BOOL EDIT_WM_Copy(EDITSTATE *es)
+ {
+-	INT s = min(es->selection_start, es->selection_end);
+-	INT e = max(es->selection_start, es->selection_end);
++	UINT s = min(es->selection_start, es->selection_end);
++	UINT len = max(es->selection_start, es->selection_end) - s;
++	BOOL ret = FALSE;
+ 	HGLOBAL hdst;
+ 	LPWSTR dst;
+-	DWORD len;
+ 
+-	if (e == s) return;
++	if (!len || !OpenClipboard(es->hwndSelf)) return FALSE;
+ 
+-	len = e - s;
+-	hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR));
+-	dst = GlobalLock(hdst);
+-	memcpy(dst, es->text + s, len * sizeof(WCHAR));
+-	dst[len] = 0; /* ensure 0 termination */
+-	TRACE("%s\n", debugstr_w(dst));
+-	GlobalUnlock(hdst);
+-	OpenClipboard(es->hwndSelf);
+ 	EmptyClipboard();
+-	SetClipboardData(CF_UNICODETEXT, hdst);
++	/* The one whose data that was hears of it and may change the text: as many characters go there from where the
++	 * selection is now (keainie tools/nt-answers/edit/around.c) */
++	if (EDIT_ComeBack(es)) {
++		s = min(es->selection_start, es->selection_end);
++		len = min(len, get_text_length(es) - s);
++		if ((hdst = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, (len + 1) * sizeof(WCHAR)))) {
++			dst = GlobalLock(hdst);
++			memcpy(dst, es->text + s, len * sizeof(WCHAR));
++			dst[len] = 0; /* ensure 0 termination */
++			TRACE("%s\n", debugstr_w(dst));
++			GlobalUnlock(hdst);
++			if (!(ret = !!SetClipboardData(CF_UNICODETEXT, hdst))) GlobalFree(hdst);
++		}
++	}
+ 	CloseClipboard();
++	return ret;
+ }
+ 
+ 
+@@ -3008,7 +3230,7 @@
  	if(es->style & ES_READONLY)
  	    return;
  
@@ -3855,16 +5344,34 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  }
  
  
-@@ -3053,7 +3042,7 @@
- 				EDIT_MoveHome(es, FALSE, FALSE);
- 				EDIT_MoveDown_ML(es, FALSE);
- 			} else
+@@ -3019,8 +3241,8 @@
+  */
+ static inline void EDIT_WM_Cut(EDITSTATE *es)
+ {
+-	EDIT_WM_Copy(es);
+-	EDIT_WM_Clear(es);
++	/* What did not get to the clipboard stays (keainie tools/nt-answers/edit/around.c) */
++	if (!(es->style & ES_READONLY) && EDIT_WM_Copy(es)) EDIT_WM_Clear(es);
+ }
+ 
+ 
+@@ -3048,20 +3270,16 @@
+                 if (EDIT_IsInsideDialog(es))
+                     break;
+ 	case '\n':
+-		if (es->style & ES_MULTILINE) {
+-			if (es->style & ES_READONLY) {
+-				EDIT_MoveHome(es, FALSE, FALSE);
+-				EDIT_MoveDown_ML(es, FALSE);
+-			} else
 -				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, TRUE, TRUE);
-+				EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
- 		}
+-		}
++		/* Nothing moves in a read-only one (keainie tools/nt-answers/edit/around.c) */
++		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
++			EDIT_EM_ReplaceSel(es, TRUE, L"\r\n", 2, CHANGE_TYPED);
  		break;
  	case '\t':
-@@ -3061,7 +3050,7 @@
+ 		if ((es->style & ES_MULTILINE) && !(es->style & ES_READONLY))
  		{
                          if (EDIT_IsInsideDialog(es))
                              break;
@@ -3873,7 +5380,19 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		}
  		break;
  	case VK_BACK:
-@@ -3099,7 +3088,7 @@
+@@ -3069,9 +3287,8 @@
+ 			if (es->selection_start != es->selection_end)
+ 				EDIT_WM_Clear(es);
+ 			else {
+-				/* delete character left of caret */
+-				EDIT_EM_SetSel(es, (UINT)-1, 0, FALSE);
+-				EDIT_MoveBackward(es, TRUE);
++				/* delete character left of caret; it scrolls when that is done (keainie tools/nt-answers/edit/nested.c) */
++				EDIT_EM_SetSel(es, es->selection_end, EDIT_Before(es), FALSE);
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}
+@@ -3099,7 +3316,7 @@
  			break;
  
  		if (!(es->style & ES_READONLY) && (c >= ' ') && (c != 127))
@@ -3882,7 +5401,99 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	}
      return 1;
-@@ -3718,7 +3707,7 @@
+@@ -3199,7 +3416,7 @@
+     cmd = TrackPopupMenu(popup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+             pt.x, pt.y, 0, es->hwndSelf, NULL);
+ 
+-    if (cmd)
++    if (EDIT_ComeBack(es) && cmd)
+         EDIT_ContextMenuCommand(es, cmd);
+ 
+     DestroyMenu(menu);
+@@ -3355,16 +3572,19 @@
+ 				else
+ 					EDIT_WM_Clear(es);
+ 			} else {
+-				EDIT_EM_SetSel(es, ~0u, 0, FALSE);
++				BOOL after_wrap = FALSE;
++				INT e;
++
+ 				if (shift)
+ 					/* delete character left of caret */
+-					EDIT_MoveBackward(es, TRUE);
++					e = EDIT_Before(es);
+ 				else if (control)
+ 					/* delete to end of line */
+-					EDIT_MoveEnd(es, TRUE, FALSE);
++					e = EDIT_LineEnd(es, FALSE, &after_wrap);
+ 				else
+ 					/* delete character right of caret */
+-					EDIT_MoveForward(es, TRUE);
++					e = EDIT_After(es);
++				EDIT_EM_SetSel(es, es->selection_end, e, after_wrap);
+ 				EDIT_WM_Clear(es);
+ 			}
+ 		}
+@@ -3451,14 +3671,16 @@
+ static LRESULT EDIT_WM_LButtonDblClk(EDITSTATE *es)
+ {
+ 	INT s;
+-	INT e = es->selection_end;
++	INT e;
+ 	INT l;
+ 	INT li;
+ 	INT ll;
+ 
+ 	es->bCaptureState = TRUE;
+ 	SetCapture(es->hwndSelf);
++	if (!EDIT_ComeBack(es)) return 0;	/* the one that had it was told */
+ 
++	e = es->selection_end;
+ 	l = EDIT_EM_LineFromChar(es, e);
+ 	li = EDIT_EM_LineIndex(es, l);
+ 	ll = EDIT_EM_LineLength(es, e);
+@@ -3482,6 +3704,7 @@
+ 
+ 	es->bCaptureState = TRUE;
+ 	SetCapture(es->hwndSelf);
++	if (!EDIT_ComeBack(es)) return 0;	/* the one that had it was told */
+ 	EDIT_ConfinePoint(es, &x, &y);
+ 	e = EDIT_CharFromPos(es, x, y, &after_wrap);
+ 	EDIT_EM_SetSel(es, (keys & MK_SHIFT) ? es->selection_start : e, e, after_wrap);
+@@ -3563,18 +3786,18 @@
+ 	HBRUSH brush;
+ 	HBRUSH old_brush;
+ 	INT bw, bh;
+-	BOOL rev = es->bEnableState &&
+-				((es->flags & EF_FOCUSED) ||
+-					(es->style & ES_NOHIDESEL));
++	BOOL rev;
+         dc = hdc ? hdc : BeginPaint(es->hwndSelf, &ps);
+ 
++	/* get the background brush; the parent may change anything meanwhile (keainie tools/nt-answers/edit/around.c) */
++	brush = EDIT_ComeBack(es) ? EDIT_NotifyCtlColor(es, dc) : 0;
++	if (es->gone) goto done;
++
+ 	/* The dc we use for calculating may not be the one we paint into.
+ 	   This is the safest action. */
+ 	EDIT_InvalidateUniscribeData(es);
+ 	GetClientRect(es->hwndSelf, &rcClient);
+-
+-	/* get the background brush */
+-	brush = EDIT_NotifyCtlColor(es, dc);
++	rev = es->bEnableState && ((es->flags & EF_FOCUSED) || (es->style & ES_NOHIDESEL));
+ 
+ 	/* paint the border and the background */
+ 	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
+@@ -3635,6 +3858,7 @@
+ 	if (es->font)
+ 		SelectObject(dc, old_font);
+ 
++done:
+         if (!hdc)
+             EndPaint(es->hwndSelf, &ps);
+ }
+@@ -3718,7 +3942,7 @@
  	UINT i;
  
  	if (!(tm->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)))
@@ -3891,7 +5502,15 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	if (!is_cjk(hdc))
  		return MAKELONG(EC_USEFONTINFO, EC_USEFONTINFO);
-@@ -3757,7 +3746,6 @@
+@@ -3741,6 +3965,7 @@
+     GetObjectW(es->font, sizeof(LOGFONTW), &composition_font);
+     ImmSetCompositionFontW(himc, &composition_font);
+     ImmReleaseContext(es->hwndSelf, himc);
++    EDIT_ComeBack(es);
+ }
+ 
+ /*********************************************************************
+@@ -3757,7 +3982,6 @@
  	TEXTMETRICW tm;
  	HDC dc;
  	HFONT old_font = 0;
@@ -3899,7 +5518,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	DWORD margins;
  
  	es->font = font;
-@@ -3767,21 +3755,25 @@
+@@ -3767,21 +3991,25 @@
  		old_font = SelectObject(dc, font);
  	GetTextMetricsW(dc, &tm);
  	es->line_height = tm.tmHeight;
@@ -3930,7 +5549,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  	else
  	    EDIT_CalcLineWidth_SL(es);
  
-@@ -3813,21 +3805,16 @@
+@@ -3813,23 +4041,17 @@
   */
  static void EDIT_WM_SetText(EDITSTATE *es, LPCWSTR text)
  {
@@ -3952,9 +5571,20 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, FALSE, FALSE);
 +	EDIT_EM_ReplaceSel(es, FALSE, NULL, 0, CHANGE_SET);
      }
-     es->x_offset = 0;
+-    es->x_offset = 0;
      es->flags &= ~EF_MODIFIED;
-@@ -3857,9 +3844,7 @@
+     EDIT_EM_SetSel(es, 0, 0, FALSE);
+ 
+@@ -3839,7 +4061,7 @@
+      */
+     if( !((es->style & ES_MULTILINE) || es->hwndListBox))
+     {
+-        if (!notify_parent(es, EN_UPDATE)) return;
++        notify_parent(es, EN_UPDATE);
+         if (!notify_parent(es, EN_CHANGE)) return;
+     }
+     EDIT_EM_ScrollCaret(es);
+@@ -3857,9 +4079,7 @@
  static void EDIT_WM_Size(EDITSTATE *es, UINT action)
  {
  	if ((action == SIZE_MAXIMIZED) || (action == SIZE_RESTORED)) {
@@ -3965,7 +5595,21 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		EDIT_UpdateText(es, NULL, TRUE);
  	}
  }
-@@ -3972,12 +3957,12 @@
+@@ -3929,10 +4149,11 @@
+  */
+ static LRESULT EDIT_WM_SysKeyDown(EDITSTATE *es, INT key, DWORD key_data)
+ {
+-	if ((key == VK_BACK) && (key_data & 0x2000)) {
++	if (key == VK_BACK && (key_data & 0x20000000) && !(es->style & ES_MULTILINE)) {
++		/* Not in a multi-line control (keainie tools/nt-answers/edit/around.c) */
+ 		if (EDIT_EM_CanUndo(es))
+ 			EDIT_EM_Undo(es);
+-		return 0;
++		return 1;
+ 	} else if (key == VK_UP || key == VK_DOWN) {
+ 		if (EDIT_CheckCombo(es, WM_SYSKEYDOWN, key))
+ 			return 0;
+@@ -3972,12 +4193,12 @@
  	case SB_PAGELEFT:
  		TRACE("SB_PAGELEFT\n");
  		if (es->x_offset)
@@ -3980,7 +5624,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  		break;
  	case SB_LEFT:
  		TRACE("SB_LEFT\n");
-@@ -4269,7 +4254,7 @@
+@@ -4269,7 +4490,7 @@
      }
  
      ImmGetCompositionStringW(hIMC, GCS_RESULTSTR, lpResultStr, buflen);
@@ -3989,7 +5633,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      Free(lpResultStr);
  }
  
-@@ -4373,20 +4358,16 @@
+@@ -4373,20 +4594,16 @@
  	es->line_count = 1;
  
  	/*
@@ -4002,14 +5646,13 @@ License: LGPL-2.1-or-later, the same as the files it changes.
 -         * When making modifications please ensure that the code still works
 -         * for edit controls created directly with style 0x50800000, exStyle 0
 -         * (which should have a single pixel border)
--	 */
--	if (lpcs->dwExStyle & WS_EX_CLIENTEDGE)
 +	 * A window without a raised or a sunken edge has no border of its own, WS_BORDER is taken off its
 +	 * style and the control draws the border inside the client area. With such an edge the style stays
 +	 * and the border is that of the window; a window with a caption has one even when the program did
 +	 * not ask for it. Nothing else changes in the style of the window (keainie
 +	 * tools/nt-answers/edit/top.c).
-+	 */
+ 	 */
+-	if (lpcs->dwExStyle & WS_EX_CLIENTEDGE)
 +	if (GetWindowLongW(hwnd, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE))
  		es->style &= ~WS_BORDER;
 -        else if (es->style & WS_BORDER)
@@ -4019,7 +5662,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
  
  	return TRUE;
  
-@@ -4409,8 +4390,6 @@
+@@ -4409,8 +4626,6 @@
   */
  static LRESULT EDIT_WM_Create(EDITSTATE *es, const WCHAR *name)
  {
@@ -4028,7 +5671,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
      TRACE("%s\n", debugstr_w(name));
  
      /*
-@@ -4424,12 +4403,11 @@
+@@ -4424,12 +4639,11 @@
  
      /* We need to calculate the format rect
         (applications may send EM_SETMARGINS before the control gets visible) */
@@ -4043,7 +5686,63 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          /* if we insert text to the editline, the text scrolls out
           * of the window, as the caret is placed after the insert
           * pos normally; thus we reset es->selection... to 0 and
-@@ -4512,8 +4490,12 @@
+@@ -4464,35 +4678,34 @@
+  */
+ static LRESULT EDIT_WM_NCDestroy(EDITSTATE *es)
+ {
+-    LINEDEF *pc, *pp;
++	COMCTL32_CloseThemeForWindow(es->hwndSelf);
+ 
+-    COMCTL32_CloseThemeForWindow(es->hwndSelf);
++	if (es->text) LocalUnlock(es->hloc32W);	/* the window goes away from inside of a message */
++        /* The app can own the text buffer handle */
++        if (es->hloc32W && (es->hloc32W != es->hlocapp)) {
++		LocalFree(es->hloc32W);
++	}
++	EDIT_InvalidateUniscribeData(es);
++	EDIT_ResetLines(es);
+ 
+-    /* The app can own the text buffer handle */
+-    if (es->hloc32W && (es->hloc32W != es->hlocapp))
+-        LocalFree(es->hloc32W);
++	SetWindowLongPtrW( es->hwndSelf, 0, 0 );
++	es->id = GetWindowLongPtrW(es->hwndSelf, GWLP_ID);
++	es->gone = TRUE;
++	es->hloc32W = es->hlocapp = 0;
++	es->text = es->nothing;
++	es->text_length = es->buffer_size = es->buffer_limit = 0;
++	es->selection_start = es->selection_end = es->x_offset = es->y_offset = 0;
++	es->flags &= ~EF_FOCUSED;
++	EDIT_EM_EmptyUndoBuffer(es);
++	if (!es->lock_count) EDIT_Free(es);
+ 
+-    EDIT_InvalidateUniscribeData(es);
+-
+-    pc = es->first_line_def;
+-    while (pc)
+-    {
+-        pp = pc->next;
+-        Free(pc);
+-        pc = pp;
+-    }
+-
+-    SetWindowLongPtrW( es->hwndSelf, 0, 0 );
+-    Free(es->undo_text);
+-    Free(es->cue_banner_text);
+-    Free(es);
+-
+-    return 0;
++	return 0;
+ }
+ 
+ static LRESULT CALLBACK EDIT_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+ {
+     EDITSTATE *es = (EDITSTATE *)GetWindowLongPtrW(hwnd, 0);
++    BOOL unlocked = es && !es->text;
+     LRESULT result = 0;
+     RECT *rect;
+     POINT pt;
+@@ -4512,8 +4725,12 @@
          break;
  
      case EM_SETSEL:
@@ -4058,7 +5757,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          result = 1;
          break;
  
-@@ -4524,7 +4506,7 @@
+@@ -4524,7 +4741,7 @@
          break;
  
      case EM_SETRECT:
@@ -4067,7 +5766,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          {
              EDIT_SetRectNP(es, (RECT *)lParam);
              EDIT_UpdateText(es, NULL, TRUE);
-@@ -4532,7 +4514,7 @@
+@@ -4532,7 +4749,7 @@
          break;
  
      case EM_SETRECTNP:
@@ -4076,7 +5775,16 @@ License: LGPL-2.1-or-later, the same as the files it changes.
              EDIT_SetRectNP(es, (LPRECT)lParam);
          break;
  
-@@ -4557,7 +4539,7 @@
+@@ -4546,7 +4763,7 @@
+ 
+     case EM_SCROLLCARET:
+         EDIT_EM_ScrollCaret(es);
+-        result = 1;
++        result = (es->style & ES_MULTILINE) != 0;
+         break;
+ 
+     case EM_GETMODIFY:
+@@ -4557,7 +4774,7 @@
          if (wParam)
              es->flags |= EF_MODIFIED;
          else
@@ -4085,7 +5793,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case EM_GETLINECOUNT:
-@@ -4597,7 +4579,7 @@
+@@ -4597,7 +4814,7 @@
      {
          const WCHAR *textW = (const WCHAR *)lParam;
  
@@ -4094,7 +5802,7 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          result = 1;
          break;
      }
-@@ -4640,7 +4622,7 @@
+@@ -4640,7 +4857,7 @@
          break;
  
      case EM_GETFIRSTVISIBLELINE:
@@ -4103,13 +5811,78 @@ License: LGPL-2.1-or-later, the same as the files it changes.
          break;
  
      case EM_SETREADONLY:
-@@ -4962,7 +4944,8 @@
+@@ -4772,21 +4989,6 @@
+         result = EDIT_WM_Char(es, charW);
+         break;
+     }
+-
+-    case WM_UNICHAR:
+-        if (wParam == UNICODE_NOCHAR) return TRUE;
+-        if (wParam <= 0x000fffff)
+-        {
+-            if (wParam > 0xffff) /* convert to surrogates */
+-            {
+-                wParam -= 0x10000;
+-                EDIT_WM_Char(es, (wParam >> 10) + 0xd800);
+-                EDIT_WM_Char(es, (wParam & 0x03ff) + 0xdc00);
+-            }
+-            else
+-                EDIT_WM_Char(es, wParam);
+-        }
+-        return 0;
+ 
+     case WM_CLEAR:
+         EDIT_WM_Clear(es);
+@@ -4826,7 +5028,7 @@
+ 
+     case WM_GETOBJECT:
+         if ((LONG)lParam == OBJID_QUERYCLASSNAMEIDX)
+-            return 0x10004;
++            result = 0x10004;
+         break;
+ 
+     case WM_GETTEXT:
+@@ -4880,6 +5082,7 @@
+ 
+     case WM_PASTE:
+         EDIT_WM_Paste(es);
++        result = 1;
+         break;
+ 
+     case WM_SETFOCUS:
+@@ -4962,10 +5165,12 @@
          break;
  
      case WM_IME_COMPOSITION:
 -        EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, TRUE, TRUE);
 +        EDIT_EM_ReplaceSel(es, TRUE, NULL, 0, CHANGE_TYPED);
-+        if (!IsWindow(hwnd)) return 0;
++        if (es->gone) break;
          if ((lParam & GCS_RESULTSTR) && (es->ime_status & EIMES_GETCOMPSTRATONCE))
              EDIT_ImeComposition(hwnd, lParam, es);
-         return DefWindowProcW(hwnd, msg, wParam, lParam);
+-        return DefWindowProcW(hwnd, msg, wParam, lParam);
++        result = DefWindowProcW(hwnd, msg, wParam, lParam);
++        break;
+ 
+     case WM_IME_SELECT:
+         break;
+@@ -4995,15 +5200,17 @@
+         break;
+ 
+     case WM_THEMECHANGED:
+-        return COMCTL32_ThemeChanged(hwnd, WC_EDITW, TRUE, TRUE);
++        result = COMCTL32_ThemeChanged(hwnd, WC_EDITW, TRUE, TRUE);
++        break;
+ 
+     default:
+         result = DefWindowProcW(hwnd, msg, wParam, lParam);
+         break;
+     }
+ 
+-    if (IsWindow(hwnd) && es && msg != EM_GETHANDLE)
+-        EDIT_UnlockBuffer(es, FALSE);
++    /* Leaves the text locked or not as it was, for one who has its handle (EM_GETHANDLE) */
++    if (es && msg != EM_GETHANDLE)
++        EDIT_UnlockBuffer(es, unlocked);
+ 
+     TRACE("hwnd=%p msg=%x -- %#Ix\n", hwnd, msg, result);
+ 

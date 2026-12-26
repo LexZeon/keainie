@@ -264,6 +264,8 @@ langtype.c	langtype/answers.tsv	170	lang=ru-RU -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	170	lang=ar-SA -m32 -lgdi32 -ladvapi32
 langtype.c	langtype/answers.tsv	156	lang=zh-CN -m32 -lgdi32 -ladvapi32
 # edit/：编辑框、下拉框、列表框，两版公共控件各问一遍；剩下不一样的是哪几类写在 edit/known
+edit/around.c	edit/around.windows-2025.txt	651	-lgdi32
+edit/around.c	edit/around.windows-2025-32.txt	650	-m32 -lgdi32
 edit/break.c	edit/break.windows-2025.txt	144	-lgdi32
 edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-lgdi32
 edit/breakansi.c	edit/breakansi.windows-2025.txt	16	-m32 -lgdi32
@@ -272,6 +274,8 @@ edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-lgdi32
 edit/breakproc.c	edit/breakproc.windows-2025.txt	316	-m32 -lgdi32
 edit/breakwalk.c	edit/breakwalk.windows-2025.txt	70	-lgdi32
 edit/caret.c	edit/caret.windows-2025.txt	40	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-lgdi32
+edit/changeseen.c	edit/changeseen.windows-2025.txt	138	-m32 -lgdi32
 edit/comboheight.c	edit/comboheight.windows-2025.txt	12	-lgdi32
 edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-lgdi32
 edit/comboitem.c	edit/comboitem.windows-2025.txt	326	-m32 -lgdi32
@@ -291,6 +295,13 @@ edit/listcreate.c	edit/listcreate.windows-2025.txt	18	-lgdi32
 edit/margin.c	edit/margin.windows-2025.txt	282	-lgdi32
 edit/marginfont.c	edit/marginfont.windows-2025.txt	28	-lgdi32
 edit/marks.c	edit/marks.windows-2025.txt	97	-lgdi32 -lusp10
+edit/nested.c	edit/nested.windows-2025.txt	9161	-lgdi32
+edit/nested.c	edit/nested.windows-2025.txt	9161	-m32 -lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-lgdi32
+edit/nestedanywhere.c	edit/nestedanywhere.expected.txt	40	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025.txt	19	-lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-m32 -lgdi32
+edit/nestedrandom.c	edit/nestedrandom.windows-2025-32.txt	42	-lgdi32
 edit/pairs.c	edit/pairs.windows-2025.txt	237	-lusp10 -lgdi32
 edit/rect.c	edit/rect.windows-2025.txt	112	-lgdi32
 edit/rect.c	edit/rect.windows-2025.txt	112	-m32 -lgdi32

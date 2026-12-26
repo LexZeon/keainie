@@ -1,0 +1,138 @@
+W 版编辑框
+h 多行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+h 多行 选中打字: 看到[hello  world] 看到[hello X world] 通知 2 回，最后[hello X world] 光标 7 7
+h 多行 选中 REPLACESEL: 看到[hello  world] 看到[hello REP world] 通知 2 回，最后[hello REP world] 光标 9 9
+h 多行 选中贴: 看到[hello  world] 看到[hello PST world] 通知 2 回，最后[hello PST world] 光标 9 9
+h 多行 打过再撤回: 看到[hello  world] 看到[hello big world] 通知 2 回，最后[hello big world] 光标 6 9
+h 多行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+h 多行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+h 多行 选中换行: 看到[hello  world] 看到[hello \r\n world] 通知 2 回，最后[hello \r\n world] 光标 8 8
+g 多行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+g 多行 选中打字: 看到[hello  world] 看到[hello X world] 通知 2 回，最后[hello X world] 光标 7 7
+g 多行 选中 REPLACESEL: 看到[hello  world] 看到[hello REP world] 通知 2 回，最后[hello REP world] 光标 9 9
+g 多行 选中贴: 看到[hello  world] 看到[hello PST world] 通知 2 回，最后[hello PST world] 光标 9 9
+g 多行 打过再撤回: 看到[hello  world] 看到[hello big world] 通知 2 回，最后[hello big world] 光标 6 9
+g 多行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+g 多行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+g 多行 选中换行: 看到[hello  world] 看到[hello \r\n world] 通知 2 回，最后[hello \r\n world] 光标 8 8
+s 多行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+s 多行 选中打字: 通知 2 回，最后[hello X world] 光标 7 7
+s 多行 选中 REPLACESEL: 通知 2 回，最后[hello REP world] 光标 9 9
+s 多行 选中贴: 通知 2 回，最后[hello PST world] 光标 9 9
+s 多行 打过再撤回: 通知 2 回，最后[hello big world] 光标 6 9
+s 多行 选中按删除: 通知 1 回，最后[hello  world] 光标 6 6
+s 多行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+s 多行 选中换行: 通知 2 回，最后[hello \r\n world] 光标 8 8
+d 多行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+d 多行 选中打字: 通知 2 回，最后[hello Xworld] 光标 7 7
+d 多行 选中 REPLACESEL: 通知 2 回，最后[hello REPworld] 光标 9 9
+d 多行 选中贴: 通知 2 回，最后[hello PSTworld] 光标 9 9
+d 多行 打过再撤回: 通知 2 回，最后[hello bigworld] 光标 6 9
+d 多行 选中按删除: 通知 1 回，最后[hello world] 光标 6 6
+d 多行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+d 多行 选中换行: 通知 2 回，最后[hello \r\nworld] 光标 8 8
+u 多行 没选中打字: 通知 1 回，最后[HELLO BIGX WORLD] 光标 10 10
+u 多行 选中打字: 通知 2 回，最后[HELLO X WORLD] 光标 7 7
+u 多行 选中 REPLACESEL: 通知 2 回，最后[HELLO REP WORLD] 光标 9 9
+u 多行 选中贴: 通知 2 回，最后[HELLO PST WORLD] 光标 9 9
+u 多行 打过再撤回: 通知 2 回，最后[HELLO BIG WORLD] 光标 6 9
+u 多行 选中按删除: 通知 1 回，最后[HELLO  WORLD] 光标 6 6
+u 多行 没选中贴: 通知 1 回，最后[HELLO BIGPST WORLD] 光标 12 12
+u 多行 选中换行: 通知 2 回，最后[HELLO \r\n WORLD] 光标 8 8
+g 单行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+g 单行 选中打字: 看到[hello X world] 通知 1 回，最后[hello X world] 光标 7 7
+g 单行 选中 REPLACESEL: 看到[hello REP world] 通知 1 回，最后[hello REP world] 光标 9 9
+g 单行 选中贴: 看到[hello PST world] 通知 1 回，最后[hello PST world] 光标 9 9
+g 单行 打过再撤回: 看到[hello big world] 通知 1 回，最后[hello big world] 光标 6 9
+g 单行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+g 单行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+s 单行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+s 单行 选中打字: 通知 1 回，最后[hello X world] 光标 7 7
+s 单行 选中 REPLACESEL: 通知 1 回，最后[hello REP world] 光标 9 9
+s 单行 选中贴: 通知 1 回，最后[hello PST world] 光标 9 9
+s 单行 打过再撤回: 通知 1 回，最后[hello big world] 光标 6 9
+s 单行 选中按删除: 通知 1 回，最后[hello  world] 光标 6 6
+s 单行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+d 单行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+d 单行 选中打字: 通知 1 回，最后[hello X world] 光标 7 7
+d 单行 选中 REPLACESEL: 通知 1 回，最后[hello REP world] 光标 9 9
+d 单行 选中贴: 通知 1 回，最后[hello PST world] 光标 9 9
+d 单行 打过再撤回: 通知 1 回，最后[hello big world] 光标 6 9
+d 单行 选中按删除: 通知 1 回，最后[hello world] 光标 6 6
+d 单行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+u 单行 没选中打字: 通知 1 回，最后[HELLO BIGX WORLD] 光标 10 10
+u 单行 选中打字: 通知 1 回，最后[HELLO X WORLD] 光标 7 7
+u 单行 选中 REPLACESEL: 通知 1 回，最后[HELLO REP WORLD] 光标 9 9
+u 单行 选中贴: 通知 1 回，最后[HELLO PST WORLD] 光标 9 9
+u 单行 打过再撤回: 通知 1 回，最后[HELLO BIG WORLD] 光标 6 9
+u 单行 选中按删除: 通知 1 回，最后[HELLO  WORLD] 光标 6 6
+u 单行 没选中贴: 通知 1 回，最后[HELLO BIGPST WORLD] 光标 12 12
+A 版编辑框
+h 多行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+h 多行 选中打字: 看到[hello  world] 看到[hello X world] 通知 2 回，最后[hello X world] 光标 7 7
+h 多行 选中 REPLACESEL: 看到[hello  world] 看到[hello REP world] 通知 2 回，最后[hello REP world] 光标 9 9
+h 多行 选中贴: 看到[hello  world] 看到[hello PST world] 通知 2 回，最后[hello PST world] 光标 9 9
+h 多行 打过再撤回: 看到[hello  world] 看到[hello big world] 通知 2 回，最后[hello big world] 光标 6 9
+h 多行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+h 多行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+h 多行 选中换行: 看到[hello  world] 看到[hello \r\n world] 通知 2 回，最后[hello \r\n world] 光标 8 8
+g 多行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+g 多行 选中打字: 看到[hello  world] 看到[hello X world] 通知 2 回，最后[hello X world] 光标 7 7
+g 多行 选中 REPLACESEL: 看到[hello  world] 看到[hello REP world] 通知 2 回，最后[hello REP world] 光标 9 9
+g 多行 选中贴: 看到[hello  world] 看到[hello PST world] 通知 2 回，最后[hello PST world] 光标 9 9
+g 多行 打过再撤回: 看到[hello  world] 看到[hello big world] 通知 2 回，最后[hello big world] 光标 6 9
+g 多行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+g 多行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+g 多行 选中换行: 看到[hello  world] 看到[hello \r\n world] 通知 2 回，最后[hello \r\n world] 光标 8 8
+s 多行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+s 多行 选中打字: 通知 2 回，最后[hello X world] 光标 7 7
+s 多行 选中 REPLACESEL: 通知 2 回，最后[hello REP world] 光标 9 9
+s 多行 选中贴: 通知 2 回，最后[hello PST world] 光标 9 9
+s 多行 打过再撤回: 通知 2 回，最后[hello big world] 光标 6 9
+s 多行 选中按删除: 通知 1 回，最后[hello  world] 光标 6 6
+s 多行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+s 多行 选中换行: 通知 2 回，最后[hello \r\n world] 光标 8 8
+d 多行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+d 多行 选中打字: 通知 2 回，最后[hello Xworld] 光标 7 7
+d 多行 选中 REPLACESEL: 通知 2 回，最后[hello REPworld] 光标 9 9
+d 多行 选中贴: 通知 2 回，最后[hello PSTworld] 光标 9 9
+d 多行 打过再撤回: 通知 2 回，最后[hello bigworld] 光标 6 9
+d 多行 选中按删除: 通知 1 回，最后[hello world] 光标 6 6
+d 多行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+d 多行 选中换行: 通知 2 回，最后[hello \r\nworld] 光标 8 8
+u 多行 没选中打字: 通知 1 回，最后[HELLO BIGX WORLD] 光标 10 10
+u 多行 选中打字: 通知 2 回，最后[HELLO X WORLD] 光标 7 7
+u 多行 选中 REPLACESEL: 通知 2 回，最后[HELLO REP WORLD] 光标 9 9
+u 多行 选中贴: 通知 2 回，最后[HELLO PST WORLD] 光标 9 9
+u 多行 打过再撤回: 通知 2 回，最后[HELLO BIG WORLD] 光标 6 9
+u 多行 选中按删除: 通知 1 回，最后[HELLO  WORLD] 光标 6 6
+u 多行 没选中贴: 通知 1 回，最后[HELLO BIGPST WORLD] 光标 12 12
+u 多行 选中换行: 通知 2 回，最后[HELLO \r\n WORLD] 光标 8 8
+g 单行 没选中打字: 看到[hello bigX world] 通知 1 回，最后[hello bigX world] 光标 10 10
+g 单行 选中打字: 看到[hello X world] 通知 1 回，最后[hello X world] 光标 7 7
+g 单行 选中 REPLACESEL: 看到[hello REP world] 通知 1 回，最后[hello REP world] 光标 9 9
+g 单行 选中贴: 看到[hello PST world] 通知 1 回，最后[hello PST world] 光标 9 9
+g 单行 打过再撤回: 看到[hello big world] 通知 1 回，最后[hello big world] 光标 6 9
+g 单行 选中按删除: 看到[hello  world] 通知 1 回，最后[hello  world] 光标 6 6
+g 单行 没选中贴: 看到[hello bigPST world] 通知 1 回，最后[hello bigPST world] 光标 12 12
+s 单行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+s 单行 选中打字: 通知 1 回，最后[hello X world] 光标 7 7
+s 单行 选中 REPLACESEL: 通知 1 回，最后[hello REP world] 光标 9 9
+s 单行 选中贴: 通知 1 回，最后[hello PST world] 光标 9 9
+s 单行 打过再撤回: 通知 1 回，最后[hello big world] 光标 6 9
+s 单行 选中按删除: 通知 1 回，最后[hello  world] 光标 6 6
+s 单行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+d 单行 没选中打字: 通知 1 回，最后[hello bigX world] 光标 10 10
+d 单行 选中打字: 通知 1 回，最后[hello X world] 光标 7 7
+d 单行 选中 REPLACESEL: 通知 1 回，最后[hello REP world] 光标 9 9
+d 单行 选中贴: 通知 1 回，最后[hello PST world] 光标 9 9
+d 单行 打过再撤回: 通知 1 回，最后[hello big world] 光标 6 9
+d 单行 选中按删除: 通知 1 回，最后[hello world] 光标 6 6
+d 单行 没选中贴: 通知 1 回，最后[hello bigPST world] 光标 12 12
+u 单行 没选中打字: 通知 1 回，最后[HELLO BIGX WORLD] 光标 10 10
+u 单行 选中打字: 通知 1 回，最后[HELLO X WORLD] 光标 7 7
+u 单行 选中 REPLACESEL: 通知 1 回，最后[HELLO REP WORLD] 光标 9 9
+u 单行 选中贴: 通知 1 回，最后[HELLO PST WORLD] 光标 9 9
+u 单行 打过再撤回: 通知 1 回，最后[HELLO BIG WORLD] 光标 6 9
+u 单行 选中按删除: 通知 1 回，最后[HELLO  WORLD] 光标 6 6
+u 单行 没选中贴: 通知 1 回，最后[HELLO BIGPST WORLD] 光标 12 12

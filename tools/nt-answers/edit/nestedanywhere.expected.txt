@@ -1,0 +1,40 @@
+v5 line 1: 0 wrong
+v5 line 2: 0 wrong
+v5 line 3: 0 wrong
+v5 line 4: 0 wrong
+v5 line destroy 1: 0 wrong
+v5 line destroy 2: 0 wrong
+v5 line destroy 3: 0 wrong
+v5 line destroy 4: 0 wrong
+v5 multi 1: 0 wrong
+v5 multi 2: 0 wrong
+v5 multi 3: 0 wrong
+v5 multi 4: 0 wrong
+v5 multi destroy 1: 0 wrong
+v5 multi destroy 2: 0 wrong
+v5 multi destroy 3: 0 wrong
+v5 multi destroy 4: 0 wrong
+v5 multi ansi 1: 0 wrong
+v5 multi ansi 2: 0 wrong
+v5 multi ansi 3: 0 wrong
+v5 multi ansi 4: 0 wrong
+v5 multi ansi destroy 1: 0 wrong
+v5 multi ansi destroy 2: 0 wrong
+v5 multi ansi destroy 3: 0 wrong
+v5 multi ansi destroy 4: 0 wrong
+v6 line 1: 0 wrong
+v6 line 2: 0 wrong
+v6 line 3: 0 wrong
+v6 line 4: 0 wrong
+v6 line destroy 1: 0 wrong
+v6 line destroy 2: 0 wrong
+v6 line destroy 3: 0 wrong
+v6 line destroy 4: 0 wrong
+v6 multi 1: 0 wrong
+v6 multi 2: 0 wrong
+v6 multi 3: 0 wrong
+v6 multi 4: 0 wrong
+v6 multi destroy 1: 0 wrong
+v6 multi destroy 2: 0 wrong
+v6 multi destroy 3: 0 wrong
+v6 multi destroy 4: 0 wrong
