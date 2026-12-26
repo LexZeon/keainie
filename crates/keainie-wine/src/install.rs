@@ -116,8 +116,14 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool, w: &Words) ->
         bail!(fill(&w.untar_failed, &[&archive.display().to_string(), &code(&status)]));
     }
 
-    let entry = find_wine_entry(&staging).with_context(|| fill(&w.no_entry, &[&staging.display().to_string()]))?;
-    let entry = unbundle(&staging, &entry, w)?;
+    let (kind, entry) = match find_base_entry(&staging) {
+        Some(entry) => (RuntimeKind::Base, entry),
+        None => {
+            let entry = find_wine_entry(&staging);
+            let entry = entry.with_context(|| fill(&w.no_entry, &[&staging.display().to_string()]))?;
+            (RuntimeKind::Wine, unbundle(&staging, &entry, w)?)
+        }
+    };
     if let Some((from_lib, from_share)) = &deps {
         let n = copy_dylibs(from_lib, &lib_dir(&staging, &entry), w)?;
         if n == 0 {
@@ -128,7 +134,7 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool, w: &Words) ->
     }
     let manifest = RuntimeManifest {
         id: pin.id.to_string(),
-        kind: RuntimeKind::Wine,
+        kind,
         version: pin.version.to_string(),
         source: pin.url.to_string(),
         sha256: pin.sha256.to_string(),
@@ -481,22 +487,33 @@ fn sha256_file_with(file: &Path, w: &Words) -> Result<String> {
 
 /// 找 Wine 的入口程序，返回相对于 `root` 的路径。认两种结构：官方 macOS 构建的应用包
 /// `…/Contents/Resources/wine/bin/wine`，以及 Keainie 自建运行时的 `…/bin/wine`（旁边要有 `lib/wine`）。
-/// 只往下找 6 层，避免在大目录里乱逛。
 pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
+    find_entry(root, |dir| {
+        let bundle = dir.join("Contents/Resources/wine/bin/wine");
+        let plain = dir.join("bin/wine");
+        if bundle.is_file() {
+            Some(bundle)
+        } else {
+            (plain.is_file() && dir.join("lib/wine").is_dir()).then_some(plain)
+        }
+    })
+}
+
+/// 找底座的入口程序（`base/pack.sh` 拼的包，ADR 0320）：`…/bin/keainie-base`，从它找得到借来的 ntdll.dll 才算
+fn find_base_entry(root: &Path) -> Option<PathBuf> {
+    find_entry(root, |dir| {
+        let entry = dir.join("bin/keainie-base");
+        (entry.is_file() && crate::base::ntdll(&entry)?.is_file()).then_some(entry)
+    })
+}
+
+/// 一层层往下，头一个 `here` 认得的文件夹里的入口，返回相对于 `root` 的路径。只往下找 6 层，避免在大目录里乱逛。
+fn find_entry(root: &Path, here: impl Fn(&Path) -> Option<PathBuf>) -> Option<PathBuf> {
     let mut frontier = vec![root.to_path_buf()];
     for _ in 0..6 {
         let mut next = Vec::new();
         for dir in frontier {
-            let bundle = dir.join("Contents/Resources/wine/bin/wine");
-            let plain = dir.join("bin/wine");
-            let found = if bundle.is_file() {
-                Some(bundle)
-            } else if plain.is_file() && dir.join("lib/wine").is_dir() {
-                Some(plain)
-            } else {
-                None
-            };
-            if let Some(entry) = found {
+            if let Some(entry) = here(&dir) {
                 return entry.strip_prefix(root).ok().map(Path::to_path_buf);
             }
             if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -678,6 +695,44 @@ mod tests {
         assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::Installed(ref d) if d == &dest));
         assert_eq!(RuntimeManifest::load(&dest).unwrap().entry, Path::new("bin/wine"));
         assert!(!staging.exists() && !archive.exists());
+        assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::AlreadyInstalled(_)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 底座的包（`base/pack.sh` 拼的）：一层文件夹，里面 `bin/keainie-base` 和借来的 `lib/wine`，没有 wine 程序。
+    /// 装下来要记成底座，入口指到它，开程序才会走底座那条路
+    #[test]
+    fn a_package_with_our_own_base_is_installed_as_one() {
+        let root = tmp("base-package");
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let top = root.join("source/keainie-base-9.9.9");
+        std::fs::create_dir_all(top.join("bin")).unwrap();
+        std::fs::create_dir_all(top.join("lib/wine/x86_64-windows")).unwrap();
+        std::fs::write(top.join("bin/keainie-base"), b"fixture; never executed").unwrap();
+        std::fs::write(top.join("lib/wine/x86_64-windows/ntdll.dll"), b"fixture").unwrap();
+        // 包里自己带的说明写着「本机拼的」，装下来要照钉住的那条写
+        std::fs::write(
+            top.join(MANIFEST_FILE),
+            br#"{"id":"x","kind":"base","version":"0","source":"local","sha256":"0","entry":"bin/keainie-base"}"#,
+        )
+        .unwrap();
+        let archive = cache_path(&home, &TEST_PIN, &crate::Words::default()).unwrap();
+        let tar =
+            Command::new("/usr/bin/tar").arg("-cJf").arg(&archive).arg("-C").arg(root.join("source")).arg(".").status();
+        assert!(tar.unwrap().success());
+        let pin = Pin {
+            size_bytes: std::fs::metadata(&archive).unwrap().len(),
+            sha256: Box::leak(sha256_file(&archive).unwrap().into_boxed_str()),
+            ..TEST_PIN
+        };
+        let dest = home.runtimes().join(pin.id);
+        assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::Installed(ref d) if d == &dest));
+        let m = RuntimeManifest::load(&dest).unwrap();
+        assert_eq!((m.id.as_str(), m.kind, m.source.as_str()), (pin.id, RuntimeKind::Base, pin.url));
+        assert!(crate::base::ntdll(&dest.join(&m.entry)).unwrap().is_file(), "从入口找得到借来的 ntdll.dll");
+        let found = crate::load_installed(&dest, &crate::Words::default()).unwrap().unwrap();
+        assert_eq!((found.kind, found.id.as_str()), (RuntimeKind::Base, pin.id));
         assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::AlreadyInstalled(_)));
         std::fs::remove_dir_all(root).unwrap();
     }
