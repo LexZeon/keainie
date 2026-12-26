@@ -485,7 +485,16 @@ mod tests {
     #[test]
     fn another_environments_keys_become_ours() {
         let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
-        let ours = Facts { machine: &machine, vendor: "V", processor: "P", mhz: 1, computer: COMPUTER, guid: GUID };
+        let ours = Facts {
+            machine: &machine,
+            vendor: "V",
+            processor: "P",
+            mhz: 1,
+            computer: COMPUTER,
+            guid: GUID,
+            mono: true,
+            gecko: None,
+        };
         let theirs = Facts { computer: "DESKTOP-OTHER", guid: "ffffffff-0000-4000-8000-0123456789ab", ..ours };
         assert_eq!(shared_print(&ours), shared_print(&theirs));
         assert_ne!(shared_print(&ours), shared_print(&Facts { mhz: 2, ..ours }));
