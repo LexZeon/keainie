@@ -378,3 +378,5 @@ stdinherit.c	stdinherit/windows-2025.txt	7	-
 piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
 devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-m32
+pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
+pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
