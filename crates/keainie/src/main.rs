@@ -16,7 +16,7 @@ mod post_install;
 mod shortcuts;
 mod steam;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use anyhow::{bail, Context, Result};
@@ -33,6 +33,7 @@ fn help() -> String {
         tr!("cli.help.runtime.list"),
         tr!("cli.help.runtime.available"),
         tr!("cli.help.runtime.install"),
+        tr!("cli.help.runtime.addons"),
         tr!("cli.help.runtime.use"),
         tr!("cli.help.runtime.remove"),
         tr!("cli.help.component.available"),
@@ -247,6 +248,23 @@ fn real_main() -> Result<ExitCode> {
             }
             let outcome = keainie_wine::install::install_with(&home, pin, json, &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
+            addons_later(&home, pin.id);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["runtime", "addons", id, rest @ ..] => {
+            Options::parse(rest, &[], &[])?;
+            let w = texts::wine_words();
+            if !json {
+                for addon in keainie_wine::addons::missing(&home, id, None, &w)? {
+                    println!("{}", tr!("cli.cmd.addon_download", id, addon.name, addon.pin.size_bytes >> 20));
+                }
+            }
+            let added = keainie_wine::addons::add(&home, id, None, json, &w)?;
+            if json {
+                println!("{}", serde_json::json!({ "id": id, "added": added }));
+            } else {
+                println!("{}", tr!("cli.cmd.addons_complete", id));
+            }
             Ok(ExitCode::SUCCESS)
         }
         ["runtime", "use", rest @ ..] => {
@@ -1159,10 +1177,53 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     Ok("trashed")
 }
 
+/// 底座的主包不带 .NET 那份（见 [`keainie_wine::addons`]），平常装好就在后台补。还没补到就开 .NET 程序的，先补齐这一样再开：
+/// 少了它，程序一定开不起来。环境、程序有不对的，这里不说，留给后面开的时候照平常那样说
+fn dotnet_first(home: &Home, env: &Path, program: &str, quiet: bool) -> Result<()> {
+    let w = texts::wine_words();
+    let Ok(cfg) = EnvConfig::load_with(env, &texts::env_words()) else { return Ok(()) };
+    // 主包装坏了、清单读不了的，也留给后面说
+    let lacking = keainie_wine::addons::missing(home, &cfg.runtime, Some("mono"), &w).unwrap_or_default();
+    let Some(addon) = lacking.first() else { return Ok(()) };
+    let mac = if program.starts_with('/') {
+        Some(PathBuf::from(program))
+    } else {
+        keainie_core::winpath::to_mac(&EnvConfig::prefix_dir(env), program)
+    };
+    if !mac.is_some_and(|p| matches!(keainie_core::pe::read(&p), Ok(keainie_core::pe::Exe::Pe(pe)) if pe.dotnet)) {
+        return Ok(());
+    }
+    println!("{}", tr!("cli.cmd.addon_download", cfg.runtime, addon.name, addon.pin.size_bytes >> 20));
+    keainie_wine::addons::add(home, &cfg.runtime, Some("mono"), quiet, &w)
+        .with_context(|| tr!("cli.action.run.dotnet_missing"))?;
+    Ok(())
+}
+
+/// 刚装好的运行时还缺附件的，另开一个自己在后台补：装的人不用等，自己先结束了也照样补完。没补成不要紧，用到时会再补（`dotnet_first`）
+pub(crate) fn addons_later(home: &Home, id: &str) {
+    if !keainie_wine::addons::missing(home, id, None, &texts::wine_words()).is_ok_and(|m| !m.is_empty()) {
+        return;
+    }
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    if let Ok(keainie) = std::env::current_exe() {
+        let _ = Command::new(keainie)
+            .args(["runtime", "addons", id, "--json"])
+            .env("KEAINIE_HOME", home.root())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+    }
+}
+
 /// 在环境 `name` 里开 `req`，等它结束。没写从哪个文件夹开始的，从程序所在的文件夹开始；日志由这里定
 fn run_program(home: &Home, name: &str, req: LaunchRequest, events: bool) -> Result<()> {
     let program = &*req.program.clone();
     let dir = home.env_dir(name)?;
+    // 拿锁以前：下载要一阵子，别让这个环境里的别的事等着
+    dotnet_first(home, &dir, program, events)?;
     let lock = lock_env(home, name)?;
     let mut cfg =
         EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", name))?;

@@ -101,6 +101,7 @@ fn add_with(
     let mut added = Vec::new();
     for addon in missing(home, id, sub, w)? {
         // 一样一样地排：前头那个补完一样就放手，等着要 mono 的不用陪着等 gecko
+        std::fs::create_dir_all(home.cache())?;
         let turn = std::fs::File::open(home.cache())?;
         turn.lock().with_context(|| fill(&w.lock_failed, &[]))?;
         if missing(home, id, Some(addon.sub), w)?.iter().all(|a| a.name != addon.name) {

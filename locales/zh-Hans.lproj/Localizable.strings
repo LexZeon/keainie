@@ -670,6 +670,9 @@
 "open.plan.d3d12_backend" = "环境 %1$@ 的图形后端是 %2$@，D3D12 要 wined3d：keainie env set %3$@ --graphics wined3d";
 /* %@ 为 cfg.runtime，原样保留运行时标识，只有可能失败 */
 "open.plan.missing_mono" = "这是 .NET 程序，运行时 %@ 没带 Mono，可能打不开";
+
+/* %@ 为 MB */
+"open.plan.dotnet_first" = "这是 .NET 程序，头一次开要先下载 .NET 那份附件（约 %@ MB）";
 "open.plan.rosetta_required" = "要先装 Rosetta 2：请用户本人在「终端」里运行 softwareupdate --install-rosetta（要同意苹果的许可协议）";
 "open.document.program" = "--with 后面要是 Windows 程序（.exe）或者环境里的快捷方式（.lnk），不能用它打开别的文件";
 /* %@ 为 doc.display() */
@@ -791,6 +794,9 @@
 "cli.help.runtime.available" = "  keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）\n";
 /* 无参数 */
 "cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）\n";
+
+/* 无参数 */
+"cli.help.runtime.addons" = "  keainie runtime addons <id> [--json]    把底座运行时的附件补齐（.NET 和网页控件，约 120 MB；装运行时以后会自己在后台补）\n";
 /* 无参数 */
 "cli.help.runtime.use" = "  keainie runtime use [<id>|default] [--json]\n                                          新建的环境用哪个运行时；不写时说现在用的是哪个。已有的环境不变\n";
 /* 无参数 */
@@ -899,6 +905,12 @@
 "cli.cmd.runtime_in_use" = "新建的环境用 %@";
 /* 无参数 */
 "cli.cmd.runtime_preparing" = "正在备好这个运行时，几秒钟…";
+
+/* 1 为运行时 id，2 为附件的名字，3 为 MB */
+"cli.cmd.addon_download" = "运行时 %1$@ 还缺 %2$@，正在下载（约 %3$@ MB）…";
+
+/* %@ 为运行时 id */
+"cli.cmd.addons_complete" = "运行时 %@ 的附件都齐了";
 /* %@ 为原因 */
 "cli.cmd.runtime_not_prepared" = "没有备好，照样能用，只是头一回打开软件要多等几秒：%@";
 /* 无参数 */
@@ -1061,6 +1073,9 @@
 "cli.action.delete.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@），没有删除任何文件";
 /* 1 为 child.id()，2 为 graphics.id()，3 为 log.display() */
 "cli.action.run.started" = "已启动（进程 %1$@，图形后端 %2$@），日志：%3$@";
+
+/* 无参数 */
+"cli.action.run.dotnet_missing" = "这个程序要用 .NET 那份附件，没下载成（连上网再开一次就会接着下载）";
 /* 无参数 */
 "cli.action.log.server_exit" = "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序";
 /* 1 为 name，2 为 log.display() */
