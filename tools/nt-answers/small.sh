@@ -5,8 +5,9 @@
 #   tools/nt-answers/small.sh <底座的程序> <运行时文件夹> <工作文件夹>            比
 #   SMALL_COUNT=1 tools/nt-answers/small.sh …                                      只打每份对了几行，拿来填 small.txt
 # 底只许往上改：比 origin/main 那份低的先说出来、算退步。v5-97 合并时有一份从 24 退到 16，当时照新数登记成了底，
-# VS Code、火狐的画面空了一下午，这里一直报「没有退步」。真要往下改（题改了），SMALL_LOWER=1。
-# small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。库前面写 -m32 的编成 32 位程序跑。
+# VS Code、火狐的画面空了一下午，这里一直报「没有退步」。真要往下改（题改了），SMALL_LOWER=1。同一份答案几种跑法的，照第四栏分开比。
+# small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。库前面写 -m32 的编成 32 位程序跑，
+# 再前面写 lang=ru-RU 的，系统语言照它（别的都是 en-US）。
 set -u
 base=${1:?底座的程序} runtime=${2:?运行时文件夹} work=${3:?工作文件夹}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,9 +27,10 @@ for bits in x86_64 i686; do
 done
 
 one() { # 源文件 答案 底 库
-    local name libraries home same compiler=x86_64-w64-mingw32-gcc
+    local name libraries home same compiler=x86_64-w64-mingw32-gcc lang=en-US
     name=$(printf '%s' "${1%.c}" | tr / -)
     [ "$4" = - ] && libraries=() || read -ra libraries <<< "$4"
+    case ${libraries[0]:-} in lang=*) lang=${libraries[0]#lang=} name+=-$lang libraries=("${libraries[@]:1}") ;; esac
     if [ "${libraries[0]:-}" = -m32 ]; then name+=-32 compiler=i686-w64-mingw32-gcc libraries=("${libraries[@]:1}"); fi
     # 同一份题换几种编法各跑一遍的，后面几份名字后头加上编法：同时跑，用同一个名字会互相删文件夹、盖掉程序
     case " ${libraries[*]-} " in *" -Wl,"*) name+=$(printf '%s' " ${libraries[*]}" | tr -c 'A-Za-z0-9\n' -) ;; esac
@@ -40,7 +42,7 @@ one() { # 源文件 答案 底 库
     rm -rf "${home:?}"
     cp -cR "$warm" "$home" 2> /dev/null || { rm -rf "${home:?}" && cp -R "$warm" "$home"; } || return
     "$here/links.sh" "$here/$1" "$home" || return
-    (cd "$home" && KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" < /dev/null 2> "$work/$name.err") |
+    (cd "$home" && KEAINIE_BASE_LANG=$lang KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" < /dev/null 2> "$work/$name.err") |
         tr -d '\r' > "$work/$name.txt"
     rm -rf "${home:?}"
     # 答案里每一行最多数一次：少跑了的、多打了的都不算
@@ -56,8 +58,8 @@ done < "$here/small.txt" > "$work/scores.tsv"
 wait
 if [ -n "${SMALL_COUNT:-}" ]; then sort "$work/scores.tsv"; exit 0; fi
 lowered=$(git -C "$here" show origin/main:./small.txt 2> /dev/null | awk -F '\t' '
-    NR == FNR { if ($1 !~ /^#/ && NF >= 3) was[$2] = $3; next }
-    ($2 in was) && $3 + 0 < was[$2] + 0 { printf "  %s（%s，main 上 %s）", $2, $3, was[$2] }' - "$here/small.txt")
+    NR == FNR { if ($1 !~ /^#/ && NF >= 3) was[$2, $4] = $3; next }
+    (($2, $4) in was) && $3 + 0 < was[$2, $4] + 0 { printf "  %s（%s，main 上 %s）", $2, $3, was[$2, $4] }' - "$here/small.txt")
 [ -n "${SMALL_LOWER:-}" ] && lowered=
 [ -n "$lowered" ] && echo "小题的底改低了：$lowered"
 awk -F '\t' -v lowered="${lowered:+1}" '

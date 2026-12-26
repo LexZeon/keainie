@@ -1,0 +1,322 @@
+Class/Edit	A!=W A proc W proc
+Class/Edit_made_A	有
+Kind/Class/Edit_made_A	 A handle 0
+Class/Edit_made_W	有
+Kind/Class/Edit_made_W	 handle W 1
+Class/Static	A!=W A proc W proc
+Class/Static_made_A	有
+Kind/Class/Static_made_A	 A W 0
+Class/Static_made_W	有
+Kind/Class/Static_made_W	 A W 1
+Class/Button	A!=W A proc W proc
+Class/Button_made_A	有
+Kind/Class/Button_made_A	 A W 0
+Class/Button_made_W	有
+Kind/Class/Button_made_W	 A W 1
+Class/ListBox	A!=W A proc W proc
+Class/ListBox_made_A	有
+Kind/Class/ListBox_made_A	 A W 0
+Class/ListBox_made_W	有
+Kind/Class/ListBox_made_W	 A W 1
+Class/ComboBox	A!=W A proc W proc
+Class/ComboBox_made_A	有
+Kind/Class/ComboBox_made_A	 A W 0
+Class/ComboBox_made_W	有
+Kind/Class/ComboBox_made_W	 A W 1
+Class/ScrollBar	A!=W A proc W proc
+Class/ScrollBar_made_A	有
+Kind/Class/ScrollBar_made_A	 handle W 1
+Class/ScrollBar_made_W	有
+Kind/Class/ScrollBar_made_W	 A W 1
+Class/ComboLBox	A!=W A proc W proc
+Class/ComboLBox_made_A	有
+Kind/Class/ComboLBox_made_A	 A W 0
+Class/ComboLBox_made_W	有
+Kind/Class/ComboLBox_made_W	 A W 1
+Class/MDIClient	A!=W A proc W proc
+Class/#32770	A!=W A proc W proc
+Class/#32770_made_A	有
+Kind/Class/#32770_made_A	 A W 0
+Class/#32770_made_W	有
+Kind/Class/#32770_made_W	 A W 1
+Own/OwnA_by_A	类 own handle 收到 aa/aa 字 5 three 5 three
+Kind/Own/OwnA_by_A	 own handle 0
+Own/OwnW_by_A	类 handle own 收到 ww/ww 字 5 three 5 three
+Kind/Own/OwnW_by_A	 handle own 1
+Own/OwnA_by_W	类 own handle 收到 aa/aa 字 5 three 5 three
+Kind/Own/OwnA_by_W	 own handle 0
+Own/OwnW_by_W	类 handle own 收到 ww/ww 字 5 three 5 three
+Kind/Own/OwnW_by_W	 handle own 1
+ClassLong/Edit	A W
+ClassLong/Button	A W
+ClassLong/OwnA	own handle
+ClassLong/OwnW	handle own
+ClassSet/AAAA	拿到 own 原来 own ; 退回 own ; 早先的窗口
+Kind/ClassSet/AAAA	 own handle 0 own handle 0 own handle 0
+ClassSet/WAAA	拿到 handle 原来 handle ; 退回 own ; 早先的窗口
+Kind/ClassSet/WAAA	 own handle 0 0 0 0 handle own 1
+ClassSet/AWAA	拿到 own 原来 handle ; 退回 handle ; 早先的窗口
+Kind/ClassSet/AWAA	 handle own 1 own handle 0 own handle 0
+ClassSet/WWAA	拿到 handle 原来 own ; 退回 handle ; 早先的窗口
+Kind/ClassSet/WWAA	 handle own 1 0 0 0 handle own 1
+ClassSet/AAWA	拿到 handle 原来 own ; 退回 own ; 早先的窗口
+Kind/ClassSet/AAWA	 own handle 0 own handle 0 own handle 0
+ClassSet/WAWA	拿到 own 原来 handle ; 退回 own ; 早先的窗口
+Kind/ClassSet/WAWA	 own handle 0 0 0 0 handle own 1
+ClassSet/AWWA	拿到 handle 原来 handle ; 退回 handle ; 早先的窗口
+Kind/ClassSet/AWWA	 handle own 1 own handle 0 own handle 0
+ClassSet/WWWA	拿到 own 原来 own ; 退回 handle ; 早先的窗口
+Kind/ClassSet/WWWA	 handle own 1 0 0 0 handle own 1
+ClassSet/AAAW	拿到 own 原来 own ; 退回 handle ; 早先的窗口
+Kind/ClassSet/AAAW	 own handle 0 handle own 1 own handle 0
+ClassSet/WAAW	拿到 handle 原来 handle ; 退回 handle ; 早先的窗口
+Kind/ClassSet/WAAW	 own handle 0 handle own 1 handle own 1
+ClassSet/AWAW	拿到 own 原来 handle ; 退回 own ; 早先的窗口
+Kind/ClassSet/AWAW	 handle own 1 handle own 1 own handle 0
+ClassSet/WWAW	拿到 handle 原来 own ; 退回 own ; 早先的窗口
+Kind/ClassSet/WWAW	 handle own 1 handle own 1 handle own 1
+ClassSet/AAWW	拿到 handle 原来 own ; 退回 handle ; 早先的窗口
+Kind/ClassSet/AAWW	 own handle 0 handle own 1 own handle 0
+ClassSet/WAWW	拿到 own 原来 handle ; 退回 handle ; 早先的窗口
+Kind/ClassSet/WAWW	 own handle 0 handle own 1 handle own 1
+ClassSet/AWWW	拿到 handle 原来 handle ; 退回 own ; 早先的窗口
+Kind/ClassSet/AWWW	 handle own 1 handle own 1 own handle 0
+ClassSet/WWWW	拿到 own 原来 own ; 退回 own ; 早先的窗口
+Kind/ClassSet/WWWW	 handle own 1 handle own 1 handle own 1
+Call/Edit_AA_A	 字 3 one
+Kind/Call/Edit_AA_A	 A handle 0
+Call/Edit_AA_W	 字 1 t
+Kind/Call/Edit_AA_W	 A handle 0
+Call/Edit_AW_W	 字 5 three
+Kind/Call/Edit_AW_W	 A handle 0
+Call/Edit_WA_A	 字 3 one
+Kind/Call/Edit_WA_A	 handle W 1
+Call/Edit_WA_W	 字 1 t
+Kind/Call/Edit_WA_W	 handle W 1
+Call/Edit_WW_W	 字 5 three
+Kind/Call/Edit_WW_W	 handle W 1
+Call/Button_AA_A	 字 3 one
+Kind/Call/Button_AA_A	 A W 0
+Call/Button_AA_W	 字 1 t
+Kind/Call/Button_AA_W	 A W 0
+Call/Button_AW_W	 字 5 three
+Kind/Call/Button_AW_W	 A W 0
+Call/Button_WA_A	 字 3 one
+Kind/Call/Button_WA_A	 A W 1
+Call/Button_WA_W	 字 1 t
+Kind/Call/Button_WA_W	 A W 1
+Call/Button_WW_W	 字 5 three
+Kind/Call/Button_WW_W	 A W 1
+Call/Static_AA_A	 字 3 one
+Kind/Call/Static_AA_A	 A W 0
+Call/Static_AA_W	 字 1 t
+Kind/Call/Static_AA_W	 A W 0
+Call/Static_AW_W	 字 5 three
+Kind/Call/Static_AW_W	 A W 0
+Call/Static_WA_A	 字 3 one
+Kind/Call/Static_WA_A	 A W 1
+Call/Static_WA_W	 字 1 t
+Kind/Call/Static_WA_W	 A W 1
+Call/Static_WW_W	 字 5 three
+Kind/Call/Static_WW_W	 A W 1
+Sub/Edit_AA-	 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AA-	原来 A own handle 0 A handle 0
+Sub/Button_AA-	 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AA-	原来 A own handle 0 A W 0
+Sub/OwnA_AA-	 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AA-	原来 own own handle 0 own handle 0
+Sub/OwnW_AA-	 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AA-	原来 handle own handle 0 handle own 1
+Sub/Edit_WA-	 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WA-	原来 handle own handle 0 handle W 1
+Sub/Button_WA-	 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WA-	原来 A own handle 0 A W 0
+Sub/OwnA_WA-	 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WA-	原来 own own handle 0 own handle 0
+Sub/OwnW_WA-	 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WA-	原来 handle own handle 0 handle own 1
+Sub/Edit_AW-	 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AW-	原来 handle handle own 1 A handle 0
+Sub/Button_AW-	 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AW-	原来 W handle own 1 A W 1
+Sub/OwnA_AW-	 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AW-	原来 handle handle own 1 own handle 0
+Sub/OwnW_AW-	 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AW-	原来 own handle own 1 handle own 1
+Sub/Edit_WW-	 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WW-	原来 W handle own 1 handle W 1
+Sub/Button_WW-	 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WW-	原来 W handle own 1 A W 1
+Sub/OwnA_WW-	 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WW-	原来 handle handle own 1 own handle 0
+Sub/OwnW_WW-	 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WW-	原来 own handle own 1 handle own 1
+Sub/Edit_AAA	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AAA	原来 A own handle 0 ; 又 own own handle 0 own handle 0 A handle 0
+Sub/Button_AAA	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AAA	原来 A own handle 0 ; 又 own own handle 0 own handle 0 A W 0
+Sub/OwnA_AAA	 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 收到 BaAaaa/BaAaaa 字 5 three 5 three ; 退一层 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AAA	原来 own own handle 0 ; 又 own own handle 0 own handle 0 own handle 0
+Sub/OwnW_AAA	 收到 Aaww/Aaww 字 5 three 5 three ; 又 收到 BaAaww/BaAaww 字 5 three 5 three ; 退一层 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AAA	原来 handle own handle 0 ; 又 own own handle 0 own handle 0 handle own 1
+Sub/Edit_WAA	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WAA	原来 handle own handle 0 ; 又 own own handle 0 own handle 0 handle W 1
+Sub/Button_WAA	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 BaAa/BaAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WAA	原来 A own handle 0 ; 又 own own handle 0 own handle 0 A W 0
+Sub/OwnA_WAA	 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 收到 BaAaaa/BaAaaa 字 5 three 5 three ; 退一层 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WAA	原来 own own handle 0 ; 又 own own handle 0 own handle 0 own handle 0
+Sub/OwnW_WAA	 收到 Aaww/Aaww 字 5 three 5 three ; 又 收到 BaAaww/BaAaww 字 5 three 5 three ; 退一层 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WAA	原来 handle own handle 0 ; 又 own own handle 0 own handle 0 handle own 1
+Sub/Edit_AWA	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AWA	原来 handle handle own 1 ; 又 handle own handle 0 handle own 1 A handle 0
+Sub/Button_AWA	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AWA	原来 W handle own 1 ; 又 handle own handle 0 handle own 1 A W 1
+Sub/OwnA_AWA	 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 收到 BaWwaa/BaWwaa 字 5 three 5 three ; 退一层 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AWA	原来 handle handle own 1 ; 又 handle own handle 0 handle own 1 own handle 0
+Sub/OwnW_AWA	 收到 Wwww/Wwww 字 5 three 5 three ; 又 收到 BaWwww/BaWwww 字 5 three 5 three ; 退一层 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AWA	原来 own handle own 1 ; 又 handle own handle 0 handle own 1 handle own 1
+Sub/Edit_WWA	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WWA	原来 W handle own 1 ; 又 handle own handle 0 handle own 1 handle W 1
+Sub/Button_WWA	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 BaWw/BaWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WWA	原来 W handle own 1 ; 又 handle own handle 0 handle own 1 A W 1
+Sub/OwnA_WWA	 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 收到 BaWwaa/BaWwaa 字 5 three 5 three ; 退一层 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WWA	原来 handle handle own 1 ; 又 handle own handle 0 handle own 1 own handle 0
+Sub/OwnW_WWA	 收到 Wwww/Wwww 字 5 three 5 three ; 又 收到 BaWwww/BaWwww 字 5 three 5 three ; 退一层 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WWA	原来 own handle own 1 ; 又 handle own handle 0 handle own 1 handle own 1
+Sub/Edit_AAW	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AAW	原来 A own handle 0 ; 又 handle handle own 1 own handle 0 A handle 0
+Sub/Button_AAW	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AAW	原来 A own handle 0 ; 又 handle handle own 1 own handle 0 A W 0
+Sub/OwnA_AAW	 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 收到 XwAaaa/XwAaaa 字 5 three 5 three ; 退一层 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AAW	原来 own own handle 0 ; 又 handle handle own 1 own handle 0 own handle 0
+Sub/OwnW_AAW	 收到 Aaww/Aaww 字 5 three 5 three ; 又 收到 XwAaww/XwAaww 字 5 three 5 three ; 退一层 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AAW	原来 handle own handle 0 ; 又 handle handle own 1 own handle 0 handle own 1
+Sub/Edit_WAW	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WAW	原来 handle own handle 0 ; 又 handle handle own 1 own handle 0 handle W 1
+Sub/Button_WAW	 收到 Aa/Aa 字 5 three 5 three ; 又 收到 XwAa/XwAa 字 5 three 5 three ; 退一层 收到 Aa/Aa 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WAW	原来 A own handle 0 ; 又 handle handle own 1 own handle 0 A W 0
+Sub/OwnA_WAW	 收到 Aaaa/Aaaa 字 5 three 5 three ; 又 收到 XwAaaa/XwAaaa 字 5 three 5 three ; 退一层 收到 Aaaa/Aaaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WAW	原来 own own handle 0 ; 又 handle handle own 1 own handle 0 own handle 0
+Sub/OwnW_WAW	 收到 Aaww/Aaww 字 5 three 5 three ; 又 收到 XwAaww/XwAaww 字 5 three 5 three ; 退一层 收到 Aaww/Aaww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WAW	原来 handle own handle 0 ; 又 handle handle own 1 own handle 0 handle own 1
+Sub/Edit_AWW	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_AWW	原来 handle handle own 1 ; 又 own handle own 1 handle own 1 A handle 0
+Sub/Button_AWW	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_AWW	原来 W handle own 1 ; 又 own handle own 1 handle own 1 A W 1
+Sub/OwnA_AWW	 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 收到 XwWwaa/XwWwaa 字 5 three 5 three ; 退一层 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_AWW	原来 handle handle own 1 ; 又 own handle own 1 handle own 1 own handle 0
+Sub/OwnW_AWW	 收到 Wwww/Wwww 字 5 three 5 three ; 又 收到 XwWwww/XwWwww 字 5 three 5 three ; 退一层 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_AWW	原来 own handle own 1 ; 又 own handle own 1 handle own 1 handle own 1
+Sub/Edit_WWW	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Edit_WWW	原来 W handle own 1 ; 又 own handle own 1 handle own 1 handle W 1
+Sub/Button_WWW	 收到 Ww/Ww 字 5 three 5 three ; 又 收到 XwWw/XwWw 字 5 three 5 three ; 退一层 收到 Ww/Ww 字 5 three 5 three ; 退回 收到 / 字 5 three 5 three
+Kind/Sub/Button_WWW	原来 W handle own 1 ; 又 own handle own 1 handle own 1 A W 1
+Sub/OwnA_WWW	 收到 Wwaa/Wwaa 字 5 three 5 three ; 又 收到 XwWwaa/XwWwaa 字 5 three 5 three ; 退一层 收到 Wwaa/Wwaa 字 5 three 5 three ; 退回 收到 aa/aa 字 5 three 5 three
+Kind/Sub/OwnA_WWW	原来 handle handle own 1 ; 又 own handle own 1 handle own 1 own handle 0
+Sub/OwnW_WWW	 收到 Wwww/Wwww 字 5 three 5 three ; 又 收到 XwWwww/XwWwww 字 5 three 5 three ; 退一层 收到 Wwww/Wwww 字 5 three 5 three ; 退回 收到 ww/ww 字 5 three 5 three
+Kind/Sub/OwnW_WWW	原来 own handle own 1 ; 又 own handle own 1 handle own 1 handle own 1
+Super/Edit_AA_A	拿到 A 登记 1 建了 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_AA_A	 A handle 0
+Super/Edit_AW_A	拿到 A 登记 1 建了 1 起先 1 h 收到 / 字 1 t 1 t 改完 4 ?? 长 4 4
+Kind/Super/Edit_AW_A	 handle A 1
+Super/Edit_WW_A	拿到 W 登记 1 建了 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_WW_A	 handle W 1
+Super/Edit_AA_own_A	拿到 A 登记 1 建了 1 起先 5 hello 收到 Aa/Aa 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_AA_own_A	 own handle 0
+Super/Edit_AW_own_A	拿到 A 登记 1 建了 1 起先 1 h 收到 Ww/Ww 字 1 t 1 t 改完 4 ?? 长 4 4
+Kind/Super/Edit_AW_own_A	 handle own 1
+Super/Edit_WW_own_A	拿到 W 登记 1 建了 1 起先 5 hello 收到 Ww/Ww 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_WW_own_A	 handle own 1
+Super/Edit_AA_W	拿到 A 登记 1 建了 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_AA_W	 A handle 0
+Super/Edit_AW_W	拿到 A 登记 1 建了 1 起先 1 h 收到 / 字 1 t 1 t 改完 4 ?? 长 4 4
+Kind/Super/Edit_AW_W	 handle A 1
+Super/Edit_WW_W	拿到 W 登记 1 建了 1 起先 5 hello 收到 / 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_WW_W	 handle W 1
+Super/Edit_AA_own_W	拿到 A 登记 1 建了 1 起先 5 hello 收到 Aa/Aa 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_AA_own_W	 own handle 0
+Super/Edit_AW_own_W	拿到 A 登记 1 建了 1 起先 1 h 收到 Ww/Ww 字 1 t 1 t 改完 4 ?? 长 4 4
+Kind/Super/Edit_AW_own_W	 handle own 1
+Super/Edit_WW_own_W	拿到 W 登记 1 建了 1 起先 5 hello 收到 Ww/Ww 字 5 three 5 three 改完 8 tXYZqree 长 8 8
+Kind/Super/Edit_WW_own_W	 handle own 1
+Super/OwnA_AA_A	拿到 own 登记 1 建了 1 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_AA_A	 own handle 0
+Super/OwnA_WA_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WA_A	 own handle 0
+Super/OwnA_AW_A	拿到 own 登记 1 建了 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_AW_A	 handle own 1
+Super/OwnA_WW_A	拿到 handle 登记 1 建了 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_WW_A	 handle own 1
+Super/OwnA_AA_own_A	拿到 own 登记 1 建了 1 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_AA_own_A	 own handle 0
+Super/OwnA_WA_own_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WA_own_A	 own handle 0
+Super/OwnA_AW_own_A	拿到 own 登记 1 建了 1 起先 1 h 收到 Wwaw/Wwaw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_AW_own_A	 handle own 1
+Super/OwnA_WW_own_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Wwaa/Wwaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WW_own_A	 handle own 1
+Super/OwnA_AA_W	拿到 own 登记 1 建了 1 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_AA_W	 own handle 0
+Super/OwnA_WA_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 aa/aa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WA_W	 own handle 0
+Super/OwnA_AW_W	拿到 own 登记 1 建了 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_AW_W	 handle own 1
+Super/OwnA_WW_W	拿到 handle 登记 1 建了 1 起先 1 h 收到 aw/aw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_WW_W	 handle own 1
+Super/OwnA_AA_own_W	拿到 own 登记 1 建了 1 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_AA_own_W	 own handle 0
+Super/OwnA_WA_own_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Aaaa/Aaaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WA_own_W	 own handle 0
+Super/OwnA_AW_own_W	拿到 own 登记 1 建了 1 起先 1 h 收到 Wwaw/Wwaw 字 1 t 1 t 改完 1 t 长 1 1
+Kind/Super/OwnA_AW_own_W	 handle own 1
+Super/OwnA_WW_own_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Wwaa/Wwaa 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnA_WW_own_W	 handle own 1
+Super/OwnW_AW_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AW_A	 handle own 1
+Super/OwnW_WW_A	拿到 own 登记 1 建了 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_WW_A	 handle own 1
+Super/OwnW_AA_own_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Aaww/Aaww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AA_own_A	 own handle 0
+Super/OwnW_AW_own_A	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AW_own_A	 handle own 1
+Super/OwnW_WW_own_A	拿到 own 登记 1 建了 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_WW_own_A	 handle own 1
+Super/OwnW_AW_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AW_W	 handle own 1
+Super/OwnW_WW_W	拿到 own 登记 1 建了 1 起先 5 hello 收到 ww/ww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_WW_W	 handle own 1
+Super/OwnW_AA_own_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Aaww/Aaww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AA_own_W	 own handle 0
+Super/OwnW_AW_own_W	拿到 handle 登记 1 建了 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_AW_own_W	 handle own 1
+Super/OwnW_WW_own_W	拿到 own 登记 1 建了 1 起先 5 hello 收到 Wwww/Wwww 字 5 three 5 three 改完 5 three 长 5 5
+Kind/Super/OwnW_WW_own_W	 handle own 1
+Edit/Edit_0	 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_0	0
+Edit/Edit_1	登记 1  start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_1	0
+Edit/Edit_2	登记 1  start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_2	0
+Edit/Edit_33	登记 1  start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_33	0
+Edit/Edit_64	 原来是类的 1 start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_64	0
+Edit/Edit_6	登记 1  start=hello(5,len 5) replace=hXYZlo(6,len 6) sel 40004 set=hello(5,len 5) type=helloabc(8,len 8) back=helloab(7,len 7) all=q(1,len 1) clear=abefgh(6,len 6)
+Kind/Edit/Edit_6	0
+List/ListBox_0	 第一项 fig 找 0 set=word(4,len 4)
+Kind/List/ListBox_0	0
+List/ComboBox_0	 第一项 apple 找 1 set=word(4,len 4)
+Kind/List/ComboBox_0	0
+List/Button_0	 set=word(4,len 4)
+Kind/List/Button_0	0
+List/Static_0	 set=word(4,len 4)
+Kind/List/Static_0	0
+List/ListBox_1	 第一项 fig 找 0 set=word(4,len 4)
+Kind/List/ListBox_1	0
+List/ComboBox_1	 第一项 apple 找 1 set=word(4,len 4)
+Kind/List/ComboBox_1	0
+List/Button_1	 set=word(4,len 4)
+Kind/List/Button_1	0
+List/Static_1	 set=word(4,len 4)
+Kind/List/Static_1	0
+END/	ok

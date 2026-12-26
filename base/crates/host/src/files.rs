@@ -5203,7 +5203,13 @@ mod tests {
         };
         while_looking(away_and_back, || {
             let one = |_: &i32| file.storage().dispose(DELETE).is_err() | file.storage().dispose(KEEP).is_err();
+            let most = names::MISSES.replace(1);
+            // 设的这边排到慢的核上：来回改的那边快得多，像 GitHub 的机器那样。安全：只改自己这条线程的
+            unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };
             failed = (0..3000).filter(one).count();
+            names::MISSES.set(most);
+            // 安全：同上
+            unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_DEFAULT, 0) };
         });
         assert_eq!(failed, 0);
         drop(file);

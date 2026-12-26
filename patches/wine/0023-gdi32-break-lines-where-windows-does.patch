@@ -1,0 +1,841 @@
+From: Keainie contributors
+Subject: [PATCH] gdi32: Break lines where Windows does.
+
+ScriptBreak followed today's rules of UAX #14, which look at more than two
+characters: at the spaces behind an opening mark, at what follows a number.
+Windows looks at the two characters on either side and at nothing else, with a
+table of pairs like the one earlier versions of the annex had. Asked for every
+pair out of 160 characters on Windows Server 2025, the table here gives the same
+answer, but for Thai, for which Windows has a dictionary, and Hebrew points behind
+a space.
+In the scripts that are laid out from right to left or put together from parts,
+only spaces count. This moves where every edit control and every program that
+uses Uniscribe breaks its lines; "a-b", "$5" and "(x)" are the usual places.
+
+Where one item ends and the next begins, ScriptStringAnalyse asked about each on
+its own, so whether a line may begin with an item did not depend on what precedes
+it. Look at the two characters there, too, whatever the scripts are; next to
+Hangul only a space counts.
+
+A blank behind a control character was made part of the item of the control
+character and lost its width. Without a control and a state given, ScriptItemize
+puts it into an item of its own, otherwise it goes with what follows, as on Windows.
+
+ScriptGetLogicalWidths and ScriptStringGetLogicalWidths lost what was left when they
+divided the width of a cluster by its characters, and took the first cluster of text
+from right to left for one character. The last characters get what is left.
+ScriptCPtoX put the trailing edge of a letter with a mark at its leading edge.
+
+ScriptStringAnalyse with SSA_TAB and no SCRIPT_TABDEF read through a null pointer
+at the first tab. The documentation says that tabs are eight average characters
+apart then.
+
+tools/nt-answers/edit: pairs.c, softbreaks.c, items.c, marks.c.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+
+--- a/dlls/gdi32/uniscribe/breaking.c
++++ b/dlls/gdi32/uniscribe/breaking.c
+@@ -44,403 +44,159 @@
+     b_CJ, b_RI, b_EB, b_EM, b_ZWJ, b_AK, b_AP, b_AS, b_VF, b_VI, b_HH,
+ };
+ 
+-enum breaking_class {b_r=1, b_s, b_x};
+-
+-static void debug_output_breaks(const short* breaks, int count)
++/* Between which two characters text may be broken. Windows looks at nothing but the two (Windows Server 2025, keainie
++ * tools/nt-answers/edit/pairs.c), so this is a table of pairs like the one of an earlier UAX #14, and none of the rules
++ * that look further, such as those for the spaces behind an opening mark, are there. The classes of single characters
++ * are those of today's LineBreak.txt but for the few in break_kind(). */
++enum break_kind
+ {
+-    if (TRACE_ON(uniscribe))
+-    {
+-        int i;
+-        TRACE("[");
+-        for (i = 0; i < count && i < 200; i++)
+-        {
+-            switch (breaks[i])
+-            {
+-                case b_x: TRACE("x"); break;
+-                case b_r: TRACE("!"); break;
+-                case b_s: TRACE("+"); break;
+-                default: TRACE("*");
+-            }
+-        }
+-        if (i == 200)
+-            TRACE("...");
+-        TRACE("]\n");
+-    }
+-}
++    kind_letter, kind_digit, kind_space, kind_quote, kind_after, kind_hyphen, kind_nonstarter, kind_exclaim, kind_open,
++    kind_close, kind_paren, kind_infix, kind_prefix, kind_postfix, kind_glue, kind_mark, kind_before, kind_dash,
++    kind_dots, kind_wide, kind_zero, kind_control,
++    kind_joiner,
++};
+ 
+-static inline void else_break(short* before, short class)
+-{
+-    if (*before == 0)  *before = class;
+-}
++#define K(name) (1u << kind_ ## name)
+ 
+-void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
++/* the kinds a line may start with behind one of the kind */
++static const unsigned int breaks_between[] =
+ {
+-    int i,j;
+-    short *break_class;
+-    short *break_before;
++    /* letter     */ K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(wide),
++    /* digit      */ K(hyphen) | K(open) | K(before) | K(dash) | K(wide),
++    /* space      */ ~(K(space) | K(exclaim) | K(close) | K(paren) | K(infix) | K(mark) | K(zero) | K(joiner)),
++    /* quote      */ 0,
++    /* after      */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(glue) | K(before) | K(dash) | K(dots) | K(wide),
++    /* hyphen     */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(glue) | K(before) | K(dash) | K(dots) | K(wide),
++    /* nonstarter */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(dots) | K(wide),
++    /* exclaim    */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(dots) | K(wide),
++    /* open       */ 0,
++    /* close      */ K(letter) | K(digit) | K(open) | K(before) | K(dash) | K(dots) | K(wide),
++    /* paren      */ K(open) | K(before) | K(dash) | K(dots) | K(wide),
++    /* infix      */ K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(dots) | K(wide),
++    /* prefix     */ K(prefix) | K(postfix) | K(before) | K(dash) | K(dots),
++    /* postfix    */ K(prefix) | K(postfix) | K(before) | K(dash) | K(dots) | K(wide),
++    /* glue       */ 0,
++    /* mark       */ K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(wide),
++    /* before     */ 0,
++    /* dash       */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(before) | K(dots) | K(wide),
++    /* dots       */ K(letter) | K(digit) | K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(wide),
++    /* wide       */ K(letter) | K(digit) | K(open) | K(prefix) | K(before) | K(dash) | K(wide),
++    /* zero       */ ~(K(space) | K(mark) | K(zero)),
++    /* control    */ K(open) | K(prefix) | K(postfix) | K(before) | K(dash) | K(wide),
++    /* joiner     */ 0,
++};
+ 
+-    TRACE("In      %s\n",debugstr_wn(chars,count));
+-
+-    break_class = malloc(count * sizeof(*break_class));
+-    break_before = malloc(count * sizeof(*break_before));
+-
+-    for (i = 0; i < count; i++)
++static enum break_kind break_kind(WCHAR c)
++{
++    switch (c)
+     {
+-        break_class[i] = get_table_entry_32( wine_linebreak_table, chars[i] );
+-        break_before[i] = 0;
+-
+-        memset(&la[i],0,sizeof(SCRIPT_LOGATTR));
+-
+-        la[i].fCharStop = TRUE;
+-        switch (break_class[i])
+-        {
+-            case b_BK:
+-            case b_ZW:
+-            case b_SP:
+-                la[i].fWhiteSpace = TRUE;
+-                break;
+-            case b_CM:
+-                la[i].fCharStop = FALSE;
+-                break;
+-        }
++    /* the spaces and the break that Windows counts as a space, the others are of the kind of the tab */
++    case 0x000c: case 0x2028: case 0x202f: case 0x205f:
++        return kind_space;
++    /* listed as opening marks, treated as letters */
++    case 0x00a1: case 0x00bf:
++        return kind_letter;
++    case 0x2022:
++        return kind_infix;
++    case 0x3002: case 0xfe52: case 0xfe56: case 0xfe57: case 0xff01: case 0xff0e: case 0xff1f: case 0xff61:
++        return kind_nonstarter;
++    case 0xfe51:
++        return kind_close;
+     }
++    if (c >= 0x2000 && c <= 0x200a) return kind_space;
+ 
+-    /* LB1 */
+-    /* TODO: Have outside algorithms for these scripts */
+-    for (i = 0; i < count; i++)
++    switch (get_table_entry_32(wine_linebreak_table, c))
+     {
+-        switch(break_class[i])
+-        {
+-            case b_AI:
+-            case b_SA:
+-            case b_SG:
+-            case b_XX:
+-                break_class[i] = b_AL;
+-                break;
+-            case b_CJ:
+-                break_class[i] = b_NS;
+-                break;
+-        }
++    case b_NU: return kind_digit;
++    case b_SP: return kind_space;
++    case b_QU: return kind_quote;
++    case b_BA: case b_HH: case b_BK: case b_CR: case b_LF: case b_NL: case b_CB: return kind_after;
++    case b_HY: return kind_hyphen;
++    case b_NS: case b_CJ: return kind_nonstarter;
++    case b_EX: return kind_exclaim;
++    case b_OP: return kind_open;
++    case b_CL: return kind_close;
++    case b_CP: return kind_paren;
++    case b_IS: case b_SY: return kind_infix;
++    case b_PR: return kind_prefix;
++    case b_PO: return kind_postfix;
++    case b_GL: return kind_glue;
++    case b_WJ: return kind_joiner;
++    case b_BB: return kind_before;
++    case b_B2: return kind_dash;
++    case b_IN: return kind_dots;
++    case b_ZW: return kind_zero;
++    case b_ID: case b_EB: case b_EM: case b_H2: case b_H3: case b_JL: case b_JV: case b_JT: return kind_wide;
++    /* the controls among them, that are no accents, only keep to what precedes */
++    case b_CM: return c < 0x300 || (c >= 0x2000 && c < 0x20d0) ? kind_control : kind_mark;
++    case b_ZWJ: return kind_control;
+     }
++    return kind_letter;
++}
+ 
+-    /* LB2 - LB3 */
+-    break_before[0] = b_x;
+-    for (i = 0; i < count; i++)
++/* Text of these is broken at spaces only, whatever its characters are. Windows finds the words of Thai, Lao, Khmer and
++ * Myanmar with dictionaries, those are not there. */
++static BOOL BREAK_at_spaces_only(const SCRIPT_ANALYSIS *sa)
++{
++    switch (sa->eScript)
+     {
+-        switch(break_class[i])
+-        {
+-            /* LB4 - LB6 */
+-            case b_CR:
+-                if (i < count-1 && break_class[i+1] == b_LF)
+-                {
+-                    else_break(&break_before[i],b_x);
+-                    else_break(&break_before[i+1],b_x);
+-                    break;
+-                }
+-            case b_LF:
+-            case b_NL:
+-            case b_BK:
+-                if (i < count-1) else_break(&break_before[i+1],b_r);
+-                else_break(&break_before[i],b_x);
+-                break;
+-            /* LB7 */
+-            case b_SP:
+-                else_break(&break_before[i],b_x);
+-                break;
+-            case b_ZW:
+-                else_break(&break_before[i],b_x);
+-            /* LB8 */
+-                while (i < count-1 && break_class[i+1] == b_SP)
+-                    i++;
+-                else_break(&break_before[i],b_s);
+-                break;
+-        }
++    case Script_Arabic:
++    case Script_Persian:
++    case Script_Hebrew:
++    case Script_Syriac:
++    case Script_Thaana:
++    case Script_Sinhala:
++    case Script_Tibetan:
++    case Script_Phags_pa:
++    case Script_Thai:
++    case Script_Lao:
++    case Script_Devanagari:
++    case Script_Bengali:
++    case Script_Gurmukhi:
++    case Script_Gujarati:
++    case Script_Oriya:
++    case Script_Tamil:
++    case Script_Telugu:
++    case Script_Kannada:
++    case Script_Malayalam:
++    case Script_Myanmar:
++    case Script_Khmer:
++    case Script_Hangul:
++    case Script_Mongolian:
++    case Script_NKo:
++        return TRUE;
+     }
++    return FALSE;
++}
+ 
+-    debug_output_breaks(break_before,count);
++/* May a line start with next, the first character of an item, when the item before that ends with last. It is the two
++ * characters that count then, whatever their scripts are, but beside Hangul only spaces do. */
++BOOL BREAK_between_items(const SCRIPT_ANALYSIS *before, WCHAR last, const SCRIPT_ANALYSIS *sa, WCHAR next)
++{
++    if (BREAK_at_spaces_only(sa) && break_kind(last) == kind_space) return break_kind(next) != kind_space;
++    if (before->eScript == Script_Hangul || sa->eScript == Script_Hangul) return FALSE;
++    return (breaks_between[break_kind(last)] >> break_kind(next)) & 1;
++}
+ 
+-    /* LB9 - LB10 */
+-    for (i = 0; i < count; i++)
+-    {
+-        if (break_class[i] == b_CM)
+-        {
+-            if (i > 0)
+-            {
+-                switch (break_class[i-1])
+-                {
+-                    case b_SP:
+-                    case b_BK:
+-                    case b_CR:
+-                    case b_LF:
+-                    case b_NL:
+-                    case b_ZW:
+-                        break_class[i] = b_AL;
+-                        break;
+-                    default:
+-                        break_class[i] = break_class[i-1];
+-                }
+-            }
+-            else break_class[i] = b_AL;
+-        }
+-    }
++void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
++{
++    BOOL spaces_only = BREAK_at_spaces_only(sa), may_break, space, was_space = FALSE;
++    enum break_kind kind, last = kind_letter;
++    int i;
+ 
+-    for (i = 0; i < count; i++)
++    TRACE("%s script %u\n", debugstr_wn(chars, count), sa->eScript);
++
++    memset(la, 0, count * sizeof(*la));
++    for (i = 0; i < count; i++, last = kind, was_space = space)
+     {
+-        switch(break_class[i])
+-        {
+-            /* LB11 */
+-            case b_WJ:
+-                else_break(&break_before[i],b_x);
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_x);
+-                break;
+-            /* LB12 */
+-            case b_GL:
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_x);
+-            /* LB12a */
+-                if (i > 0)
+-                {
+-                    if (break_class[i-1] != b_SP &&
+-                        break_class[i-1] != b_BA &&
+-                        break_class[i-1] != b_HY &&
+-                        break_class[i-1] != b_HH)
+-                        else_break(&break_before[i],b_x);
+-                }
+-                break;
+-            /* LB13 */
+-            case b_CL:
+-            case b_CP:
+-            case b_EX:
+-            case b_IS:
+-            case b_SY:
+-                else_break(&break_before[i],b_x);
+-                break;
+-            /* LB14 */
+-            case b_OP:
+-                while (i < count-1 && break_class[i+1] == b_SP)
+-                {
+-                    else_break(&break_before[i+1],b_x);
+-                    i++;
+-                }
+-                else_break(&break_before[i+1],b_x);
+-                break;
+-            /* LB15 */
+-            case b_QU:
+-                j = i+1;
+-                while (j < count-1 && break_class[j] == b_SP)
+-                    j++;
+-                if (break_class[j] == b_OP)
+-                {
+-                    for (; j > i; j--)
+-                        else_break(&break_before[j],b_x);
+-                }
+-                break;
+-            /* LB16 */
+-            case b_NS:
+-                j = i-1;
+-                while(j > 0 && break_class[j] == b_SP)
+-                    j--;
+-                if (break_class[j] == b_CL || break_class[j] == b_CP)
+-                {
+-                    for (j++; j <= i; j++)
+-                        else_break(&break_before[j],b_x);
+-                }
+-                break;
+-            /* LB17 */
+-            case b_B2:
+-                j = i+1;
+-                while (j < count && break_class[j] == b_SP)
+-                    j++;
+-                if (break_class[j] == b_B2)
+-                {
+-                    for (; j > i; j--)
+-                        else_break(&break_before[j],b_x);
+-                }
+-                break;
+-        }
+-    }
++        kind = break_kind(chars[i]);
++        space = kind == kind_space || kind == kind_zero;
++        if (!i) may_break = !space && (sa->eScript == Script_Arabic || sa->eScript == Script_Persian);
++        else if (spaces_only) may_break = was_space && !space;
++        else may_break = (breaks_between[last] >> kind) & 1;
+ 
+-    debug_output_breaks(break_before,count);
+-
+-    for (i = 0; i < count; i++)
+-    {
+-        switch(break_class[i])
+-        {
+-            /* LB18 */
+-            case b_SP:
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_s);
+-                break;
+-            /* LB19 */
+-            case b_QU:
+-                else_break(&break_before[i],b_x);
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_x);
+-                break;
+-            /* LB20 */
+-            case b_CB:
+-                else_break(&break_before[i],b_s);
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_s);
+-                break;
+-            /* LB21 */
+-            case b_BA:
+-            case b_HY:
+-            case b_HH:
+-            case b_NS:
+-                else_break(&break_before[i],b_x);
+-                break;
+-            case b_BB:
+-                if (i < count-1)
+-                    else_break(&break_before[i+1],b_x);
+-                break;
+-            /* LB21a */
+-            case b_HL:
+-                if (i < count-2)
+-                    switch (break_class[i+1])
+-                    {
+-                    case b_HY:
+-                    case b_HH:
+-                    case b_BA:
+-                        else_break(&break_before[i+2], b_x);
+-                    }
+-                break;
+-            /* LB22 */
+-            case b_IN:
+-                if (i > 0)
+-                {
+-                    switch (break_class[i-1])
+-                    {
+-                        case b_AL:
+-                        case b_HL:
+-                        case b_ID:
+-                        case b_IN:
+-                        case b_NU:
+-                            else_break(&break_before[i], b_x);
+-                    }
+-                }
+-                break;
+-        }
+-
+-        if (i < count-1)
+-        {
+-            /* LB23 */
+-            if ((break_class[i] == b_ID && break_class[i+1] == b_PO) ||
+-                (break_class[i] == b_AL && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_HL && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_NU && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_NU && break_class[i+1] == b_HL))
+-                    else_break(&break_before[i+1],b_x);
+-            /* LB24 */
+-            if ((break_class[i] == b_PR && break_class[i+1] == b_ID) ||
+-                (break_class[i] == b_PR && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_PR && break_class[i+1] == b_HL) ||
+-                (break_class[i] == b_PO && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_PO && break_class[i+1] == b_HL))
+-                    else_break(&break_before[i+1],b_x);
+-
+-            /* LB25 */
+-            if ((break_class[i] == b_CL && break_class[i+1] == b_PO) ||
+-                (break_class[i] == b_CP && break_class[i+1] == b_PO) ||
+-                (break_class[i] == b_CL && break_class[i+1] == b_PR) ||
+-                (break_class[i] == b_CP && break_class[i+1] == b_PR) ||
+-                (break_class[i] == b_NU && break_class[i+1] == b_PO) ||
+-                (break_class[i] == b_NU && break_class[i+1] == b_PR) ||
+-                (break_class[i] == b_PO && break_class[i+1] == b_OP) ||
+-                (break_class[i] == b_PO && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_PR && break_class[i+1] == b_OP) ||
+-                (break_class[i] == b_PR && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_HY && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_IS && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_NU && break_class[i+1] == b_NU) ||
+-                (break_class[i] == b_SY && break_class[i+1] == b_NU))
+-                    else_break(&break_before[i+1],b_x);
+-
+-            /* LB26 */
+-            if (break_class[i] == b_JL)
+-            {
+-                switch (break_class[i+1])
+-                {
+-                    case b_JL:
+-                    case b_JV:
+-                    case b_H2:
+-                    case b_H3:
+-                        else_break(&break_before[i+1],b_x);
+-                }
+-            }
+-            if ((break_class[i] == b_JV || break_class[i] == b_H2) &&
+-                (break_class[i+1] == b_JV || break_class[i+1] == b_JT))
+-                    else_break(&break_before[i+1],b_x);
+-            if ((break_class[i] == b_JT || break_class[i] == b_H3) &&
+-                 break_class[i+1] == b_JT)
+-                    else_break(&break_before[i+1],b_x);
+-
+-            /* LB27 */
+-            switch (break_class[i])
+-            {
+-                case b_JL:
+-                case b_JV:
+-                case b_JT:
+-                case b_H2:
+-                case b_H3:
+-                    if (break_class[i+1] == b_IN || break_class[i+1] == b_PO)
+-                        else_break(&break_before[i+1],b_x);
+-            }
+-            if (break_class[i] == b_PR)
+-            {
+-                switch (break_class[i+1])
+-                {
+-                    case b_JL:
+-                    case b_JV:
+-                    case b_JT:
+-                    case b_H2:
+-                    case b_H3:
+-                        else_break(&break_before[i+1],b_x);
+-                }
+-            }
+-
+-            /* LB28 */
+-            if ((break_class[i] == b_AL && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_AL && break_class[i+1] == b_HL) ||
+-                (break_class[i] == b_HL && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_HL && break_class[i+1] == b_HL))
+-                else_break(&break_before[i+1],b_x);
+-
+-            /* LB29 */
+-            if ((break_class[i] == b_IS && break_class[i+1] == b_AL) ||
+-                (break_class[i] == b_IS && break_class[i+1] == b_HL))
+-                else_break(&break_before[i+1],b_x);
+-
+-            /* LB30 */
+-            if ((break_class[i] == b_AL || break_class[i] == b_HL || break_class[i] == b_NU) &&
+-                 break_class[i+1] == b_OP)
+-                else_break(&break_before[i+1],b_x);
+-            if (break_class[i] == b_CP &&
+-                (break_class[i+1] == b_AL || break_class[i+1] == b_HL || break_class[i+1] == b_NU))
+-                else_break(&break_before[i+1],b_x);
+-
+-            /* LB30a */
+-            if (break_class[i] == b_RI && break_class[i+1] == b_RI)
+-                else_break(&break_before[i+1],b_x);
+-        }
++        la[i].fSoftBreak = la[i].fWordStop = may_break;
++        la[i].fWhiteSpace = space;
++        la[i].fCharStop = kind != kind_mark;
+     }
+-    debug_output_breaks(break_before,count);
+-
+-    /* LB31 */
+-    for (i = 0; i < count-1; i++)
+-        else_break(&break_before[i+1],b_s);
+-
+-    debug_output_breaks(break_before,count);
+-    for (i = 0; i < count; i++)
+-    {
+-        if (break_before[i] != b_x)
+-        {
+-            la[i].fSoftBreak = TRUE;
+-            la[i].fWordStop = TRUE;
+-        }
+-    }
+-
+-    free(break_before);
+-    free(break_class);
+ }
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -1277,7 +1277,8 @@
+     enum usp10_script *scripts;
+     WORD  baselevel = 0;
+     WORD  baselayout = 0;
+-    BOOL  new_run;
++    BOOL  new_run, after_control;
++    int   blanks = -1; /* the item with the blanks behind a control character */
+     WORD layoutRTL = 0;
+     BOOL forceLevels = FALSE;
+     unsigned int consumed = 0;
+@@ -1552,6 +1553,11 @@
+         New_Script = scripts[cnt];
+     }
+ 
++    /* A control character has an item of its own, blanks beside it are not part of that: they would lose their width
++     * (keainie tools/nt-answers/edit/items.c). */
++    if (cnt && scripts[cnt] == Script_Control)
++        scripts[cnt = 0] = Script_Punctuation;
++
+     pItems[index].iCharPos = 0;
+     pItems[index].a = scriptInformation[scripts[cnt]].a;
+     if (pScriptTags)
+@@ -1609,7 +1615,23 @@
+                 New_Script = scripts[cnt+j];
+             else
+                 New_Script = scripts[cnt];
++        }
++        after_control = pwcInChars[cnt] == Numeric_space && pItems[index].a.eScript == Script_Control;
++        if (after_control && !levels)
++        {
++            int next = cnt;
++
++            /* given a state, the blanks go with what follows them, unless those are digits. On Windows also with
++             * ideographs, but here those may come from another font, and the blanks would be as wide as in that. */
++            if (psControl && psState)
++                while (next < cInChars - 1 && pwcInChars[next] == Numeric_space) next++;
++            New_Script = scripts[next];
++            if (New_Script == Script_Control || script_is_numeric(New_Script) || New_Script == Script_CJK_Han ||
++                New_Script == Script_Ideograph || New_Script == Script_Kana || New_Script == Script_Bopomofo)
++                New_Script = Script_Punctuation;
++            if (next == cnt) blanks = index + 1;
+         }
++        else if (after_control && New_Script == Script_Control) New_Script = Script_Punctuation;
+ 
+         new_run = FALSE;
+         /* merge space strengths*/
+@@ -1632,7 +1654,8 @@
+             new_run = TRUE;
+         }
+         /* changes in script */
+-        else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control))
++        else if (((pwcInChars[cnt] != Numeric_space) && (New_Script != -1) && (New_Script != pItems[index].a.eScript)) || (New_Script == Script_Control) || after_control ||
++                 (blanks == index && pwcInChars[cnt] != Numeric_space))
+         {
+             TRACE("Script break(%i/%i)\n",pItems[index].a.eScript,New_Script);
+             new_run = TRUE;
+@@ -1800,7 +1823,7 @@
+     }
+     else
+     {
+-        if (pTabdef->iScale)
++        if (pTabdef && pTabdef->iScale)
+             defWidth = (32 * pTabdef->iScale) / 4;
+         else
+             defWidth = 8 * psc->tm.tmAveCharWidth;
+@@ -1973,6 +1996,15 @@
+             ScriptBreak(&((const WCHAR *)pString)[analysis->pItem[i].iCharPos],
+                     analysis->pItem[i + 1].iCharPos - analysis->pItem[i].iCharPos,
+                     &analysis->pItem[i].a, &analysis->logattrs[analysis->pItem[i].iCharPos]);
++
++        for (i = 1; i < analysis->numItems; ++i)
++        {
++            const WCHAR *next = (const WCHAR *)pString + analysis->pItem[i].iCharPos;
++            SCRIPT_LOGATTR *attr = &analysis->logattrs[analysis->pItem[i].iCharPos];
++
++            attr->fSoftBreak = attr->fWordStop = BREAK_between_items(&analysis->pItem[i - 1].a, next[-1],
++                                                                     &analysis->pItem[i].a, next[0]);
++        }
+     }
+ 
+     if (!(analysis->logical2visual = calloc(analysis->numItems, sizeof(*analysis->logical2visual))))
+@@ -2394,9 +2426,12 @@
+     /* out of range */
+     if(iX < 0)
+     {
+-        if (analysis->pItem[0].a.fRTL)
++        /* what is on the left decides (marks.c) */
++        for (item = 0; item < analysis->numItems - 1 && analysis->logical2visual[item]; item++)
++            ;
++        if (analysis->pItem[item].a.fRTL)
+         {
+-            *piCh = 1;
++            *piCh = analysis->pItem[item + 1].iCharPos;
+             *piTrailing = FALSE;
+         }
+         else
+@@ -2444,6 +2479,14 @@
+     }
+ 
+     /* out of range */
++    for (item = 0; item < analysis->numItems - 1 && analysis->logical2visual[item] != analysis->numItems - 1; item++)
++        ;
++    if (analysis->numItems && analysis->pItem[item].a.fRTL)
++    {
++        *piCh = analysis->pItem[item].iCharPos - 1;
++        *piTrailing = TRUE;
++        return S_OK;
++    }
+     *piCh = analysis->pItem[analysis->numItems].iCharPos;
+     *piTrailing = FALSE;
+ 
+@@ -2550,6 +2593,25 @@
+     }
+ 
+     return advance;
++}
++
++/* Shares the width of each cluster out among its characters, in the order of the text whichever way it is written. The
++ * last ones get the units that are over (Windows Server 2025, keainie tools/nt-answers/edit/marks.c). */
++static void get_logical_widths(const SCRIPT_ANALYSIS *sa, int char_count, int glyph_count, const int *advances,
++                               const WORD *clusters, const SCRIPT_VISATTR *sva, int *widths)
++{
++    int direction = sa->fRTL && !sa->fLogicalOrder ? -1 : 1, i, j, size, advance;
++
++    for (i = 0; i < char_count; i += size)
++    {
++        size = get_cluster_size(clusters, char_count, i, 1, NULL, NULL);
++        advance = get_glyph_cluster_advance(advances, sva, clusters, glyph_count, char_count, clusters[i], direction);
++        for (j = 0; j < size; j++)
++        {
++            widths[i + j] = advance / (size - j);
++            advance -= widths[i + j];
++        }
++    }
+ }
+ 
+ /***********************************************************************
+@@ -2585,6 +2647,14 @@
+ 
+     if (fTrailing)
+         iCP++;
++    /* where the caret does not stop inside a cluster, all of its characters are at its two edges (marks.c) */
++    if (scriptInformation[psa->eScript].props.fNeedsCaretInfo && iCP > 0 && iCP < cChars)
++    {
++        if (fTrailing)
++            while (iCP < cChars && pwLogClust[iCP] == pwLogClust[iCP - 1]) iCP++;
++        else
++            while (iCP > 0 && pwLogClust[iCP] == pwLogClust[iCP - 1]) iCP--;
++    }
+ 
+     if (rtl)
+     {
+@@ -2853,8 +2923,9 @@
+         {
+             /* Check trailing */
+             if (glyph_index != cluster_index ||
+-                (direction > 0 && abs(iPosX) <= (piAdvance[glyph_index] / 2)) ||
+-                (direction < 0 && abs(iPosX) >= (piAdvance[glyph_index] / 2)))
++                /* the middle of several characters is not behind them, that of one is (marks.c) */
++                (direction > 0 && 2 * abs(iPosX) < piAdvance[glyph_index] + (cluster_size == 1)) ||
++                (direction < 0 && 2 * abs(iPosX) >= piAdvance[glyph_index]))
+                 *piTrailing = cluster_size;
+         }
+         else
+@@ -2929,6 +3000,13 @@
+                 i++;
+             else
+                 *piTrailing = 1;
++            /* the caret does not stop inside the last cluster */
++            if (scriptInformation[psa->eScript].props.fNeedsCaretInfo && glyph_index < 0)
++                while (i > 0 && pwLogClust[i] == pwLogClust[i - 1])
++                {
++                    i--;
++                    (*piTrailing)++;
++                }
+         }
+     }
+ 
+@@ -3714,7 +3792,7 @@
+  */
+ HRESULT WINAPI ScriptStringGetLogicalWidths(SCRIPT_STRING_ANALYSIS ssa, int *piDx)
+ {
+-    int i, j, next = 0;
++    int i;
+     StringAnalysis *analysis = ssa;
+ 
+     TRACE("%p, %p\n", ssa, piDx);
+@@ -3724,27 +3802,11 @@
+ 
+     for (i = 0; i < analysis->numItems; i++)
+     {
+-        int cChar = analysis->pItem[i+1].iCharPos - analysis->pItem[i].iCharPos;
+-        int direction = 1;
+-
+-        if (analysis->pItem[i].a.fRTL && ! analysis->pItem[i].a.fLogicalOrder)
+-            direction = -1;
++        int start = analysis->pItem[i].iCharPos;
+ 
+-        for (j = 0; j < cChar; j++)
+-        {
+-            int k;
+-            int glyph = analysis->glyphs[i].pwLogClust[j];
+-            int clust_size = get_cluster_size(analysis->glyphs[i].pwLogClust,
+-                                              cChar, j, direction, NULL, NULL);
+-            int advance = get_glyph_cluster_advance(analysis->glyphs[i].piAdvance, analysis->glyphs[i].psva, analysis->glyphs[i].pwLogClust, analysis->glyphs[i].numGlyphs, cChar, glyph, direction);
+-
+-            for (k = 0; k < clust_size; k++)
+-            {
+-                piDx[next] = advance / clust_size;
+-                next++;
+-                if (k) j++;
+-            }
+-        }
++        get_logical_widths(&analysis->pItem[i].a, analysis->pItem[i + 1].iCharPos - start, analysis->glyphs[i].numGlyphs,
++                           analysis->glyphs[i].piAdvance, analysis->glyphs[i].pwLogClust, analysis->glyphs[i].psva,
++                           piDx + start);
+     }
+     return S_OK;
+ }
+@@ -3910,30 +3972,10 @@
+                                       const int *advances, const WORD *log_clust,
+                                       const SCRIPT_VISATTR *sva, int *widths)
+ {
+-    int i, next = 0, direction;
+-
+     TRACE("(%p, %d, %d, %p, %p, %p, %p)\n",
+           sa, nbchars, nbglyphs, advances, log_clust, sva, widths);
+ 
+-    if (sa->fRTL && !sa->fLogicalOrder)
+-        direction = -1;
+-    else
+-        direction = 1;
+-
+-    for (i = 0; i < nbchars; i++)
+-    {
+-        int clust_size = get_cluster_size(log_clust, nbchars, i, direction, NULL, NULL);
+-        int advance = get_glyph_cluster_advance(advances, sva, log_clust, nbglyphs, nbchars, log_clust[i], direction);
+-        int j;
+-
+-        for (j = 0; j < clust_size; j++)
+-        {
+-            widths[next] = advance / clust_size;
+-            next++;
+-            if (j) i++;
+-        }
+-    }
+-
++    get_logical_widths(sa, nbchars, nbglyphs, advances, log_clust, sva, widths);
+     return S_OK;
+ }
+ 
+--- a/dlls/gdi32/uniscribe/usp10_internal.h
++++ b/dlls/gdi32/uniscribe/usp10_internal.h
+@@ -292,6 +292,7 @@
+                           lexical_function lex, BOOL modern);
+ 
+ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la);
++BOOL BREAK_between_items(const SCRIPT_ANALYSIS *before, WCHAR last, const SCRIPT_ANALYSIS *sa, WCHAR next);
+ 
+ DWORD OpenType_CMAP_GetGlyphIndex(HDC hdc, ScriptCache *psc, DWORD utf32c, LPWORD pgi, DWORD flags);
+ void OpenType_GDEF_UpdateGlyphProps(ScriptCache *psc, const WORD *pwGlyphs, const WORD cGlyphs,

@@ -2511,13 +2511,14 @@ fn window_longs_monitors_and_placement() {
     assert_eq!(probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), before);
 
     // 置顶：SetWindowLong 改不了，SetWindowPos(HWND_TOPMOST) 才行，HWND_NOTOPMOST 取消
+    // 0x100（凸起的边）给了也不留：样式里没有边框（tools/nt-answers/edit/edges.c 的 change_*）
     probe.call(set_long, [u64::from(o), GWL_EXSTYLE as u32 as u64, 0x108, 0]);
-    assert_eq!(get(GWL_EXSTYLE), 0x100);
+    assert_eq!(get(GWL_EXSTYLE), 0);
     const NO_MOVE_SIZE_ACTIVATE: u32 = 0x0001 | 0x0002 | 0x0010;
     assert_eq!(probe.set_pos(o, u64::MAX, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
-    assert_eq!(get(GWL_EXSTYLE), 0x108);
+    assert_eq!(get(GWL_EXSTYLE), 0x8);
     assert_eq!(probe.set_pos(o, u64::MAX - 1, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
-    assert_eq!(get(GWL_EXSTYLE), 0x100);
+    assert_eq!(get(GWL_EXSTYLE), 0);
 
     // 显示器：窗口所在的是主显示器，MONITORINFO 两种大小，cbSize 不对答 FALSE、错误码 87
     use base_nt::monitor::{FIRST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY};

@@ -1,0 +1,116 @@
+# 知道不一样的，各属哪一类：
+# 1. 过程答得比放的多：真 Windows 夹到「地方加 2」，底座夹到地方减 1，都不越界
+# 2. 地方只有一两个：真 Windows 有的不发给过程、有的不放结尾的 0；底座都发，结尾总有 0（文档「WM_GETTEXT」：结尾一定有 0）
+# 3. LB_GETTEXT、CB_GETLBTEXT 以前问长度，真 Windows 问长度时又多取一遍字；底座少取一遍，快一些
+# 4. 取一项时缓冲给空指针：真 Windows 答 -1，底座照样交给过程
+# 5. 不存字的列表：问长度真 Windows 答一个指针的大小，取时照它拷；底座照过程答的
+# 6. 字符消息 wParam 的高 16 位没有意思：真 Windows W→A 当第二个字换，底座留着或者丢掉；WM_IME_CHAR 照文档高字节是双字节字的前一半
+# 7. WM_GETDLGCODE 带的那条 MSG：真 Windows 里头的字不换，底座照这条消息的规矩换（和 v5-100 一样）
+# 8. 说有 0x7fffffff 以上的地方：隔着另一版的过程，真 Windows 一个字不给，底座照字的长度给全
+# 9. 对话框总是 W 版的过程（同 ansidlg）
+# 10. EM_GETLINE 从 W 版到 A 版的过程：底座说有两倍的地方，照原数一行中文只取得回一半
+Out/AW_GETTEXT_60_说2000 1
+Out/AW_GETTEXT_60_说-1 1
+Out/AW_ASKCBFORMATNAME_0 2
+Out/AW_ASKCBFORMATNAME_1 2
+Out/AW_ASKCBFORMATNAME_60_说0 2
+Out/AW_ASKCBFORMATNAME_60_说2000 1
+Out/AW_ASKCBFORMATNAME_60_说-1 1
+Item/AW_LB_GETTEXT_自己的_照实 3
+Item/AW_LB_GETTEXT_自己的_取0 3
+Item/AW_LB_GETTEXT_自己的_空 4
+Item/AW_LB_GETTEXT_存字的_照实 3
+Item/AW_LB_GETTEXT_存字的_空 4
+Item/AW_LB_GETTEXT_不存字的_照实 5
+Len/AW_LB_GETTEXTLEN_不存字的_照实 5
+Len/AW_LB_GETTEXTLEN_不存字的_取-1 5
+Len/AW_LB_GETTEXTLEN_不存字的_取0 5
+Item/AW_LB_GETTEXT_不存字的_空 5
+Item/AW_CB_GETLBTEXT_自己的_照实 3
+Item/AW_CB_GETLBTEXT_自己的_取0 3
+Item/AW_CB_GETLBTEXT_自己的_空 4
+Item/AW_CB_GETLBTEXT_存字的_照实 3
+Item/AW_CB_GETLBTEXT_存字的_空 4
+Item/AW_CB_GETLBTEXT_不存字的_照实 5
+Len/AW_CB_GETLBTEXTLEN_不存字的_照实 5
+Len/AW_CB_GETLBTEXTLEN_不存字的_取-1 5
+Len/AW_CB_GETLBTEXTLEN_不存字的_取0 5
+Item/AW_CB_GETLBTEXT_不存字的_空 5
+Line/AW_0 2
+Line/AW_1 2
+Line/AW_64_说500 1
+Char/AW_IME_CHAR 6
+Code/AW_CHAR 7
+Code/AW_DEADCHAR 7
+Code/AW_SYSCHAR 7
+Code/AW_SYSDEADCHAR 7
+Code/AW_IME_CHAR 7
+Code/AW_CHARTOITEM 7
+Code/AW_MENUCHAR 7
+Dlg/AW_LB_GETTEXT 3
+Out/WA_GETTEXT_1 2
+Out/WA_GETTEXT_2 2
+Out/WA_GETTEXT_4 2
+Out/WA_GETTEXT_60_说2000 1
+Out/WA_GETTEXT_60_说-1 1
+Out/WA_ASKCBFORMATNAME_0 2
+Out/WA_ASKCBFORMATNAME_1 2
+Out/WA_ASKCBFORMATNAME_60_说2000 1
+Out/WA_ASKCBFORMATNAME_60_说-1 1
+Item/WA_LB_GETTEXT_自己的_照实 3
+Item/WA_LB_GETTEXT_自己的_长0 2
+Item/WA_LB_GETTEXT_自己的_取0 3
+Item/WA_LB_GETTEXT_自己的_空 4
+Item/WA_LB_GETTEXT_存字的_照实 3
+Item/WA_LB_GETTEXT_存字的_空 4
+Item/WA_LB_GETTEXT_不存字的_照实 5
+Len/WA_LB_GETTEXTLEN_不存字的_照实 5
+Len/WA_LB_GETTEXTLEN_不存字的_取-1 5
+Len/WA_LB_GETTEXTLEN_不存字的_取0 5
+Item/WA_LB_GETTEXT_不存字的_空 5
+Item/WA_CB_GETLBTEXT_自己的_照实 3
+Item/WA_CB_GETLBTEXT_自己的_长0 2
+Item/WA_CB_GETLBTEXT_自己的_取0 3
+Item/WA_CB_GETLBTEXT_自己的_空 4
+Item/WA_CB_GETLBTEXT_存字的_照实 3
+Item/WA_CB_GETLBTEXT_存字的_空 4
+Item/WA_CB_GETLBTEXT_不存字的_照实 5
+Len/WA_CB_GETLBTEXTLEN_不存字的_照实 5
+Len/WA_CB_GETLBTEXTLEN_不存字的_取-1 5
+Len/WA_CB_GETLBTEXTLEN_不存字的_取0 5
+Item/WA_CB_GETLBTEXT_不存字的_空 5
+Line/WA_0 2
+Line/WA_1 10
+Line/WA_2 10
+Line/WA_4 10
+Line/WA_5 10
+Line/WA_64 10
+Line/WA_7fff 10
+Line/WA_64_说0 10
+Line/WA_64_说500 1
+Char/WA_CHAR 6
+Char/WA_DEADCHAR 6
+Char/WA_SYSCHAR 6
+Char/WA_SYSDEADCHAR 6
+Char/WA_IME_CHAR 6
+Char/WA_CHARTOITEM 6
+Char/WA_MENUCHAR 6
+Char/WA_EM_SETPASSWORDCHAR 6
+Code/WA_CHAR 7
+Code/WA_DEADCHAR 7
+Code/WA_SYSCHAR 7
+Code/WA_SYSDEADCHAR 7
+Code/WA_IME_CHAR 7
+Dlg/WA_GETTEXT 9
+Dlg/WA_GETTEXTLENGTH 9
+Dlg/WA_LB_GETTEXT 9
+Dlg/WA_LB_GETTEXTLEN 9
+Dlg/WA_EM_GETLINE 9
+Huge/AW_7fffffff 8
+Huge/AW_80000000 8
+Huge/AW_ffffffff 8
+Huge/AW_ffffffffffffffff 8
+Huge/WA_7fffffff 8
+Huge/WA_80000000 8
+Huge/WA_ffffffff 8
+Huge/WA_ffffffffffffffff 8

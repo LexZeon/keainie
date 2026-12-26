@@ -44,6 +44,24 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 mod others;
+
+/// 文件站着不动，连着几回没认到它的名字才算没了
+#[cfg(not(test))]
+fn misses() -> u32 {
+    3
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 改成 1，「正被改名的不算扑空」坏了马上看得见：三回里回回碰上的，快的机器上四万次才一次
+    pub(super) static MISSES: std::cell::Cell<u32> = const { std::cell::Cell::new(3) };
+}
+
+#[cfg(test)]
+fn misses() -> u32 {
+    MISSES.get()
+}
+
 pub(crate) use others::to_be_deleted;
 pub(super) use others::{moved_since, moves, moving};
 
@@ -1043,8 +1061,11 @@ impl Table {
             Link { kept: Kept::Named(name), gone: false, .. } => Some(name.clone()),
             _ => None,
         };
-        let mut missed = 0;
+        // 问 Mac 的两样：文件上回变动的时间（改名也算，HFS+、exFAT 上不算）、现在叫什么。前后不一样就是正在被改名
+        let standing = |fd| (stat(fd).map(|stat| (stat.st_ctime, stat.st_ctime_nsec)), fd_path(fd).ok());
+        let (mut missed, most) = (0, misses());
         for _ in 0..64 {
+            let before = (missed > 0 || most == 1).then(|| standing(fd));
             self.drain();
             self.catch_up(id, at);
             let watched = self.files.get(&id)?.watching != 0;
@@ -1057,10 +1078,17 @@ impl Table {
                 continue;
             }
             let Some((path, seen)) = found else {
-                // 还有名字却没找到：刚改了名、Mac 的 NOTE_RENAME 还在路上的也这样（本机量过），再认两回
-                missed += 1;
-                if missed == 3 || live.names == 0 {
+                // 还有名字却没找到：刚改了名、Mac 的 NOTE_RENAME 还在路上的也这样（本机量过），再认两回。
+                // 认的时候名字正好又被改了的不算这一回：问到它在哪、去看的时候已经走了，不等于它不在。别人来回改的时候，
+                // 慢的机器上三回里回回碰上（GitHub 的机器上六千回里一回），真 Windows 都答得上
+                if live.names == 0 {
                     return None;
+                }
+                if before.is_none_or(|before| before == standing(fd)) {
+                    missed += 1;
+                    if missed == most {
+                        return None;
+                    }
                 }
                 continue;
             };
