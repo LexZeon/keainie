@@ -468,7 +468,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !letter.start() {
                 return;
             }
-            Self::own_queue(&mut queues).begin(letter.clone());
+            self.own_queue(&mut queues).begin(letter.clone());
             letter.flags()
         };
         self.write_receive_flags(flags);

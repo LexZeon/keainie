@@ -17,6 +17,7 @@ use crate::winstation::INPUT_DESKTOP;
 use std::sync::atomic::{fence, AtomicU64, Ordering};
 
 mod held;
+pub(crate) use held::again_since;
 
 const FRONT: usize = 0;
 const ACTIVE: usize = 1;
@@ -45,7 +46,7 @@ const LOCK_TIME: usize = 15;
 /// 锁着前台的进程自己销毁了的前台窗口：它再开窗口以前，前台还算在那个进程那里（[`Desk::keep_front`]）；谁也不给的加上 [`FOR_NOBODY`]
 const KEPT: usize = 16;
 const FOR_NOBODY: u64 = 1 << 32;
-// 17 到 30 是按着哪些键（[`held`]），31 空着
+// 17 到 31 是按着哪些键（[`held`]）
 const HEAD: usize = 32;
 /// 每一段的牌写过几回，一段一个字（[`Desk::times`]）
 const TIMES: usize = HEAD;

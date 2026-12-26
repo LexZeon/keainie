@@ -30,7 +30,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn swallowed(&self, vk: u8, down: bool) {
         let Some((_, thread, None)) = self.front_window() else { return };
         if let Some(queue) = self.queues.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&thread) {
-            queue.swallow(vk, down);
+            queue.swallow(self.desk(), vk, down);
         }
     }
 
@@ -45,14 +45,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 这条线程看到的键（文档「GetKeyState」：取到按键消息才变；别处的补上）
     fn own_keys<R>(&self, see: impl FnOnce(&Keys) -> R) -> R {
         let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-        match queues.get_mut(&Self::thread_id()) {
-            Some(queue) => {
-                queue.catch_up(self.desk());
-                see(queue.keys())
-            }
-            // 还没有队列的，建起来时照此刻的
-            None => see(&self.desk().held().keys()),
-        }
+        let queue = self.own_queue(&mut queues);
+        queue.catch_up(self.desk());
+        see(queue.keys())
     }
     pub(super) fn down_here<const N: usize>(&self, vks: [u8; N]) -> [bool; N] {
         self.own_keys(|keys| vks.map(|vk| keys.down(vk)))

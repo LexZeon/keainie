@@ -17,7 +17,10 @@ const BY_MAC: usize = HELD + KEY_WORDS;
 const CHANGES: usize = 29;
 /// Mac 的键盘此刻在哪个进程手上
 const KEYBOARD_AT: usize = 30;
-const _: () = assert!(KEYBOARD_AT < HEAD);
+/// 按着不放又来了一次的键：最近的七个，最新的在最低的字节；最高的字节是一共来过几回
+const AGAIN: usize = 31;
+const _: () = assert!(AGAIN < HEAD);
+const COUNT: u32 = 56;
 const ONE_MORE: u64 = 1 << 16;
 
 fn place(vk: u8) -> (usize, u64) {
@@ -50,6 +53,12 @@ impl Drop for Changing<'_> {
             Some(changes + if changes.is_multiple_of(ONE_MORE) { ONE_MORE } else { ONE_MORE - 1 })
         });
     }
+}
+
+/// 从 `seen` 到 `now`（[`Desk::again`]）又来过一次的键。中间隔了七次以上的只说得出最近七次：真按着不放的只有一个键在重复
+pub fn again_since(seen: u64, now: u64) -> impl Iterator<Item = u8> {
+    let times = (now >> COUNT).wrapping_sub(seen >> COUNT) & 0xFF;
+    (0..times.min(7)).map(move |back| (now >> (back * 8)) as u8)
 }
 
 impl Desk {
@@ -89,12 +98,21 @@ impl Desk {
 
     /// 按下、松开 `vk`；分左右的连同不分左右的那个一起，同 [`Keys::set`]。`by_mac` 是 Mac 的键盘鼠标按的
     pub fn hold(&self, vk: u8, down: bool, by_mac: bool) {
+        if down && self.is_held(vk) {
+            change(self.head(AGAIN), |was| {
+                Some((was >> COUNT).wrapping_add(1) << COUNT | (was << 8 | u64::from(vk)) & ((1 << COUNT) - 1))
+            });
+        }
         self.set_one(vk, down, by_mac);
         if let Some((both, left, right)) = sides(vk) {
             if down || !(self.is_held(left) || self.is_held(right)) {
                 self.set_one(both, down, by_mac);
             }
         }
+    }
+    /// 按着不放又来过哪几次，给 [`again_since`]
+    pub fn again(&self) -> u64 {
+        self.head(AGAIN).load(Ordering::Acquire)
     }
     fn set_one(&self, vk: u8, down: bool, by_mac: bool) {
         let ((word, bit), (at, from)) = (place(vk), KeyBits::place(vk));
@@ -146,7 +164,7 @@ impl Desk {
     }
 
     pub(super) fn forget_keys(&self) {
-        for at in HELD..=KEYBOARD_AT {
+        for at in HELD..=AGAIN {
             self.head(at).store(0, Ordering::Release);
         }
     }
@@ -204,6 +222,28 @@ mod tests {
         desk.keyboard_comes(12, &[VK_LBUTTON], false);
         desk.keyboard_leaves(12, true);
         assert!(!desk.is_held(VK_LBUTTON));
+    }
+
+    /// 按着不放再来的说得出是哪个键、来过几回；头一次按下、松开的不算
+    #[test]
+    fn a_key_that_comes_again_is_told() {
+        let desk = Desk::default();
+        let press = |vk| desk.hold(vk, true, true);
+        let since = |seen| again_since(seen, desk.again()).collect::<Vec<_>>();
+        press(b'N');
+        press(b'O');
+        assert!(since(0).is_empty());
+        press(b'N');
+        press(b'O');
+        press(VK_LSHIFT);
+        assert_eq!(since(0), [b'O', b'N']);
+        let seen = desk.again();
+        (0..300).for_each(|_| press(b'O'));
+        assert_eq!(since(seen), [b'O'; 7]);
+        let seen = desk.again();
+        desk.hold(b'O', false, true);
+        press(b'O');
+        assert!(since(seen).is_empty());
     }
 
     /// 正在变的时候说不出变过几回；变完了多一回

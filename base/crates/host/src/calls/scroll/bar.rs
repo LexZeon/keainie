@@ -590,7 +590,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = self.queue_now();
-            let queue = Self::own_queue(&mut queues);
+            let queue = self.own_queue(&mut queues);
             queue.tick(now);
             queue.looked(now.at, Look::ALL);
             if let Some((m, _)) = queue.take_marked(filter, true, &self.windows) {

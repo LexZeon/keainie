@@ -4382,7 +4382,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // 投给自己的，这可能是头一个窗口调用，还没有队列（真 Windows 的 `Window/thr_first_post`）
         if hwnd == 0 {
-            Self::own_queue(&mut queues);
+            self.own_queue(&mut queues);
         }
         // 没有队列的是线程已经没了（窗口正在收）
         if let Some(queue) = queues.get_mut(&thread) {
@@ -4395,14 +4395,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 这条线程自己的队列，还没有的建一个。别的线程的不这么拿：没有的是线程已经没了，不替它再建
     #[inline(always)]
-    fn own_queue(queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>) -> &mut base_nt::queue::Queue {
-        queues.entry(Self::thread_id()).or_insert_with(|| base_nt::queue::Queue::new(counter()))
+    fn own_queue<'a>(
+        &self,
+        queues: &'a mut std::collections::HashMap<u64, base_nt::queue::Queue>,
+    ) -> &'a mut base_nt::queue::Queue {
+        queues.entry(Self::thread_id()).or_insert_with(|| base_nt::queue::Queue::new(counter(), self.desk()))
     }
 
     /// 对这条线程自己的队列做 `f`（[`Calls::own_queue`]）。`f` 里不要再碰队列
     #[inline(always)]
     fn with_own_queue<R>(&self, f: impl FnOnce(&mut base_nt::queue::Queue) -> R) -> R {
-        f(Self::own_queue(&mut self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)))
+        f(self.own_queue(&mut self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner)))
     }
 
     /// 同 [`Calls::with_own_queue`]，没有的不建：线程在窗口过程里结束自己的，队列先收了（[`Calls::thread_detach`]），外面几层才退回来，
@@ -4429,7 +4432,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if thread == Self::thread_id() {
-            Self::own_queue(&mut queues);
+            self.own_queue(&mut queues);
         }
         let Some(queue) = queues.get_mut(&thread) else {
             drop(queues);
@@ -4454,7 +4457,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let message = base_nt::queue::Message::from_bytes(&bytes);
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let queue = Self::own_queue(&mut queues);
+        let queue = self.own_queue(&mut queues);
         // 按着的键看这条线程看到的（ADR 0272）
         queue.catch_up(self.desk());
         let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys(), queue.packet());
@@ -4518,7 +4521,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // 线程计时器：自己还没有队列的建一个；窗口的线程没有队列的是已经没了
         if full == 0 {
-            Self::own_queue(&mut queues);
+            self.own_queue(&mut queues);
         }
         let Some(queue) = queues.get_mut(&thread) else { return Status(0) };
         queue.tick(now);
@@ -4599,7 +4602,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let instant = std::time::Instant::now();
             let expired = until.is_some_and(|until| instant >= until);
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let queue = Self::own_queue(&mut queues);
+            let queue = self.own_queue(&mut queues);
             queue.tick(now);
             let ready = queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0);
             if std::mem::take(&mut first) {
@@ -5450,11 +5453,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(Filter { window, first, last, kinds: 0 })
     }
 
-    /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None。
+    /// 照过滤条件从自己的队列 `queue` 里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None。
     /// `again`：同一次 GetMessage 里又来看一眼，没有可取的不算来取过（[`base_nt::queue::Queue::looked`]）
     #[allow(clippy::too_many_arguments)]
     fn take_message(
-        queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>,
+        queue: &mut base_nt::queue::Queue,
         memory: &ProgramMemory,
         windows: &base_nt::window::Windows,
         filter: base_nt::queue::Filter,
@@ -5464,7 +5467,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         focus: u32,
         again: bool,
     ) -> Option<Result<(base_nt::queue::Message, bool), ()>> {
-        let queue = Self::own_queue(queues);
         // 按键归取的时候的焦点（`Window/accel_typeahead`）
         queue.retarget_keys(focus);
         queue.tick(now);
@@ -5520,7 +5522,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let focus = self.input.of(Self::thread_id()).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let taken = Self::take_message(
-                &mut queues,
+                self.own_queue(&mut queues),
                 &self.memory,
                 &self.windows,
                 filter,
@@ -5541,7 +5543,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     if !remove {
                         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         let _ = Self::take_message(
-                            &mut queues,
+                            self.own_queue(&mut queues),
                             &self.memory,
                             &self.windows,
                             filter,
@@ -5587,8 +5589,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             let now = self.queue_now();
-            let found =
-                Self::take_message(&mut queues, &self.memory, &self.windows, filter, true, a.get(0), now, focus, again);
+            let found = Self::take_message(
+                self.own_queue(&mut queues),
+                &self.memory,
+                &self.windows,
+                filter,
+                true,
+                a.get(0),
+                now,
+                focus,
+                again,
+            );
             again = true;
             match found {
                 Some(Ok((message, input))) => {
@@ -5608,7 +5619,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 None => {
                     self.idle.reach();
-                    let queue = Self::own_queue(&mut queues);
+                    let queue = self.own_queue(&mut queues);
                     queue.sleep(base_nt::queue::Look::of_filter(&filter));
                     // 有计时器的最多等到它到点（ADR 0273）
                     let due = queue.next_due();
