@@ -276,12 +276,13 @@ ansimap.c	ansimap/windows-2025.tsv	264	-lgdi32
 ansimap.c	small32/ansimap.windows-2025.txt	260	-m32 -lgdi32
 ansiold.c	ansiold/windows-2025.tsv	295	-lcomctl32 -lgdi32
 ansiold.c	small32/ansiold.windows-2025.txt	295	-m32 -lcomctl32 -lgdi32
-ansilayer.c	ansilayer/windows-2025.tsv	289	-lgdi32
-ansilayer.c	ansilayer/windows-2025.tsv	289	-m32 -lgdi32
+# Lay/Edit_Wa1～3 也读过了字的结尾，换个路径、换份 dll 是 288 或 289，底取低的
+ansilayer.c	ansilayer/windows-2025.tsv	288	-lgdi32
+ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
-# 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十九个路径下是 4835 到 4841，底取最低的
+# 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4835	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4824	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
