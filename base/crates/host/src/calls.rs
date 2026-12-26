@@ -312,6 +312,8 @@ struct Parting {
     go: bool,
     /// 用户自己点了「退出」：答应了就走，不等别的程序
     quit: bool,
+    /// 用户自己点的「退出」、Mac 的注销，还没完的有几趟：在问、在收尾、答应了在等它自己退（[`END_SESSION_GRACE`]）
+    quitting: usize,
 }
 
 /// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
@@ -4731,11 +4733,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 请它走以前要先问（[`Calls::leave`]）：有看得见的顶层窗口，或者已经在问了。没有的不许挡（文档「Application Shutdown Changes in
-    /// Windows Vista」表 1），等有窗口的都走了再收（[`Calls::farewell`]）
+    /// 请它走以前要先问（[`Calls::leave`]）：有看得见的顶层窗口，或者已经在问了、正在退：好些程序先藏了窗口、关了窗口再存盘。
+    /// 都没有的不许挡（文档「Application Shutdown Changes in Windows Vista」表 1），等有窗口的都走了再收（[`Calls::farewell`]）
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn asks_before_leaving(&self) -> bool {
-        self.windows.any_seen() || self.parting().busy
+        let going = |parting: &Parting| parting.busy || parting.quitting > 0;
+        going(&self.parting()) || self.windows.any_seen()
     }
 
     fn parting(&self) -> std::sync::MutexGuard<'_, Parting> {
@@ -4771,9 +4774,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let flags = Reason::LogOut.flags();
         let say = |now: Leaving| self.leaving.store(now as u8, Ordering::Release);
         loop {
+            // 用户自己点了「退出」的，等那一趟完，不再问一遍：走了就不回来了，没走成的才轮到这边
+            let mut parting = self.parting();
+            while parting.quitting > 0 && (parting.go || parting.waiting > 0) {
+                parting = self.parting_changed.wait(parting).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            if parting.quitting > 0 {
+                parting.busy = false;
+                return say(Leaving::NotAsked);
+            }
+            drop(parting);
             let Some((mut why, threads)) = self.ask_everyone(Reason::LogOut, hard, hard) else {
-                // 用户刚好自己点了「退出」：等那一趟问完
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                // 刚好这时候点的
+                std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             };
             let agreed = counter();
@@ -4923,6 +4936,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let calls = Arc::clone(self);
                 let _ = std::thread::Builder::new().name("keainie-endsession".into()).spawn(move || {
                     use base_nt::session::Reason;
+                    calls.parting().quitting += 1;
                     match calls.end_session(reason) {
                         Some(true) => {
                             // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
@@ -4936,12 +4950,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
                         Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
                         // 停环境正问着它（[`Calls::leave`]）：答应了就走，不等别的程序
-                        None => {
-                            calls.parting().quit = true;
-                            calls.parting_changed.notify_all();
-                        }
+                        None => calls.parting().quit = true,
                         Some(false) => {}
                     }
+                    calls.parting().quitting -= 1;
+                    calls.parting_changed.notify_all();
                 });
             }
         }

@@ -178,6 +178,17 @@ for how in quit logout; do
     of "$one" --wait 20; check "$how 的，存 8 秒也等它存完" "0|DONE" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
 done
 
+# 用户刚按了 Cmd-Q，它先藏了窗口、或者窗口都关了，再存盘 4 秒：这时停环境，等它自己存完走，不再问一遍，也不拦腰结束
+for how in end close main; do
+    for given in '' 30; do
+        rm -f "$one/drive_c/leave/late.txt" "$stage/in"
+        KEAINIE_BASE_STAGE=$stage open "$one" hide 'C:\leave\late.txt' $how 4
+        sleep 0.5; echo quit >> "$stage/in"; sleep 1
+        # shellcheck disable=SC2086
+        left=$(of "$one" --stop $given); check "按了 Cmd-Q，藏了窗口在存盘（${how}）：--stop ${given} 等它存完" "0||DONE" "$?|$left|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
+    done
+done
+
 # 没有看得见的窗口的不许挡，等有窗口的走了才收，两条消息照发
 open "$one" hidden; open "$one" ask 'C:\leave\words.txt'
 patient & waiter=$!
