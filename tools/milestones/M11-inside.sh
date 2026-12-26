@@ -78,12 +78,12 @@ for icon in "$icons"/*.app; do
     # 没开成时脚本会弹一个框：这里不弹
     sed 's#/usr/bin/osascript#/usr/bin/true#' "$icon/Contents/MacOS/launch" >"$work/launch"
     sh "$work/launch"
-    look "点图标「$name」" "$(arguments "$name")"
+    look "点图标「${name}」" "$(arguments "$name")"
 done
 menu="$prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"
 for name in 往上爬 链接 "Mac 路径"; do
     "$keainie" open "$menu/$name.lnk" >"$work/log" 2>&1
-    look "双击快捷方式「$name」" "$(arguments "$name")"
+    look "双击快捷方式「${name}」" "$(arguments "$name")"
 done
 # 用户自己敲的：写成 Windows 路径的不算给了 Mac 文件夹，那里可能是指到外面的链接
 cp "$prefix/drive_c/Program Files/Outside/Outside.exe" "$HOME/Documents/a.exe"

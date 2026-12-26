@@ -7,7 +7,7 @@
 #   tools/milestones/M11-app.sh <编译夹>/Keainie.app <底座的运行时文件夹> <材料夹> [截图放哪]
 #
 # 只跑几样：M11_ONLY="exe icon"（exe、icon、again、uninstall、msi、big、broken、stop、others、speed），平常全跑；后面的要前面装好的，会先装。
-#   开真窗口，有人在用电脑时别跑。hold 不开窗口、停在那里不走，试半路被停掉时收不收得干净。
+#   开真窗口，没人用电脑时才开始，有人来就停、收干净（idle.sh）。hold 不开窗口、停在那里不走，试半路被停掉时收不收得干净。
 #   big 要 M11_BIG 给几个绿色版软件的 exe（一行一个，比如 VS Code 的 Code.exe、vlc.exe、firefox.exe），不给就跳过；
 #   speed 要 M11_WINE 给默认运行时的文件夹（旁边的 components 也用），照抄一份来并排量，不给就只量底座的。
 #
@@ -17,6 +17,9 @@
 # 有「同意」许可的页一概不点，停在那一页说出来。
 set -u
 [ $# -ge 3 ] || { sed -n 3,18p "$0"; exit 2; }
+# 没人在用电脑时才开窗口；hold 不开窗口，不用等
+[ -n "${IDLE_HELD:-}" ] || [ "${IDLE_NEED:-300}" = 0 ] || [ "${M11_ONLY:-}" = hold ] ||
+    exec "$(dirname "$0")/idle.sh" bash "$0" "$@"
 here=$(cd "$(dirname "$0")" && pwd)
 app=$(cd "$1" && pwd) runtime=$(cd "$2" && pwd)
 mkdir -p "$3" && things=$(cd "$3" && pwd) || exit 2
@@ -294,7 +297,7 @@ if wants uninstall; then
     open_with "$app" "$work/remove.txt" "" ""
     wait_for 60 left "$work/remove.txt"
     check "点完了" left "$work/remove.txt"
-    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 $inode，请自己看一眼"; done
+    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 ${inode}，请自己看一眼"; done
     check "图标没了" test ! -e "$manager"
     check "环境没了，连里面装的" test ! -e "$disk/keainie/envs/$env"
     # 图标、程序坞里的壳都撤掉了：留着的话「打开方式」、聚焦搜索里有点不开的
@@ -331,7 +334,7 @@ if wants msi; then
     open_with "$app" "$work/remove2.txt" "" ""
     wait_for 60 left "$work/remove2.txt"
     check "开着的时候卸，也说了一起没的是哪几个" left "$work/remove2.txt"
-    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 $inode，请自己看一眼"; done
+    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 ${inode}，请自己看一眼"; done
     # shellcheck disable=SC2016
     check "图标、环境都没了" sh -c 'for one; do [ ! -e "$one" ] || exit 1; done' - "$disk/keainie/envs/$env" "$icons"/{PuTTY,PuTTYgen,Pageant}.app
     stop_all
@@ -395,7 +398,7 @@ if wants broken; then
         printf 'until %s\nshot %s/7-%s.png\npress 好\n' "$words" "$shots" "$i" >"$work/broken$i.txt"
         open_with "$app" "$work/broken$i.txt" "" "" "$disk/包/$file"
         wait_for 30 scripted "$work/broken$i.txt"
-        check "$file：说$words" clicked "$work/broken$i.txt"
+        check "${file}：说$words" clicked "$work/broken$i.txt"
         wait_for 10 closed
     done <<<$'没下完.exe|不完整\n没下完.msi|不完整\n网页.msi|不是 Windows 安装包'
     check "没有白建环境" test "$(ls "$disk/keainie/envs")" = "$was"
@@ -462,7 +465,7 @@ if wants stop; then
     wait_for 30 left "$script"
     check "答了不存：卸掉了" left "$script"
     check "程序走了，环境、图标没了" sh -c '! kill -0 "$1" 2>/dev/null && [ ! -e "$2" ] && [ ! -e "$3" ]' - "$pid" "$prefix" "$icons/记事本.app"
-    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 $inode，请自己看一眼"; done
+    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 ${inode}，请自己看一眼"; done
 
     printf 'mark %s/note.mark\nwait 800\nkey 0 down\nkey 0 up\n' "$work" >"$work/still.txt"
     note still 停住的 "$work/still.txt"
@@ -482,7 +485,7 @@ if wants stop; then
     say "  用了 $(python3 -I -c "import time; print(round(time.time() - $start, 1))") 秒"
     # 它的上家要来得及收尸
     check "停住了的也收掉了" wait_for 5 gone
-    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 $inode，请自己看一眼"; done
+    for inode in $inodes; do take_back "$inode" || say "  没在废纸篓里找到 ${inode}，请自己看一眼"; done
 fi
 
 if wants speed; then
