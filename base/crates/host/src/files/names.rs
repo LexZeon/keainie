@@ -527,8 +527,7 @@ impl Name {
             // 没动过。文件夹自己可能改了名
             if not(libc::NOTE_DELETE | libc::NOTE_RENAME) {
                 let here = |path: &Path, seen: &Seen| seen.folder_of(path) == self.folder;
-                let there = || on(path_by_id(live.fd, self.folder).ok()?.join(self.path.file_name()?), &here);
-                if let Some(found) = on(self.path.clone(), &here).or_else(there) {
+                if let Some(found) = on(self.path.clone(), &here).or_else(|| self.in_its_folder(live)) {
                     return Some(found);
                 }
             }
@@ -546,6 +545,26 @@ impl Name {
                 here.map(|entry| entry.path()).find_map(|path| on(path, &mine))
             })
         })
+    }
+
+    /// 文件夹改了名，名字还在它里面。先开着文件夹、核对过是它，再在里面看：照它的路径看，问到路径以后它又给人换走就扑空了。
+    /// HFS+ 上没有别的凭据，扑空三回就当名字没了（两个文件夹不停对换，几万回里碰上一回，`swap.c`）
+    fn in_its_folder(&self, live: &Live) -> Option<(PathBuf, Seen)> {
+        let name = self.path.file_name()?;
+        for _ in 0..64 {
+            let path = path_by_id(live.fd, self.folder).ok()?;
+            // 开的时候已经换走了的（开不到、开到的是另一个），再问一次在哪
+            let Ok(folder) = nolinks::folder_at(libc::AT_FDCWD, &path, true) else { continue };
+            if stat(folder.as_raw_fd())
+                .is_none_or(|there| (there.st_dev as u64, there.st_ino) != (live.file.0, self.folder))
+            {
+                continue;
+            }
+            let path = path.join(name);
+            let seen = live.look(Spot { folder: folder.as_raw_fd(), path: &path })?;
+            return Some((path, seen));
+        }
+        None
     }
 
     /// 别的进程也认得的凭据
@@ -1646,6 +1665,35 @@ mod tests {
         let there = folder.metadata().unwrap();
         assert_eq!(seen.file, (there.dev(), there.ino()));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    /// 文件在的文件夹不停地和旁边的对换，名字一样、文件不一样：每回都在它里面找得到，不会当成没了
+    #[test]
+    fn a_name_is_found_while_its_folder_moves() {
+        let root = folder("swapped");
+        let (a, b, spare) = (root.join("a"), root.join("b"), root.join("spare"));
+        for at in [&a, &b] {
+            std::fs::create_dir(at).unwrap();
+            std::fs::write(at.join("doc"), "x").unwrap();
+        }
+        let file = std::fs::File::open(a.join("doc")).unwrap();
+        let live = Live::of(file.as_raw_fd(), true).unwrap();
+        let name = Live::stamp(a.join("doc"), &live.look(&a.join("doc")).unwrap(), true, None);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let missed = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for (from, to) in [(&a, &spare), (&b, &a), (&spare, &b)] {
+                        std::fs::rename(from, to).unwrap();
+                    }
+                }
+            });
+            let missed = (0..20_000).filter(|_| name.in_its_folder(&live).is_none()).count();
+            done.store(true, Ordering::Relaxed);
+            missed
+        });
+        assert_eq!(missed, 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 路上有链接的，看名字、比打开的都当没有
