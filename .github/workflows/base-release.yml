@@ -1,0 +1,82 @@
+name: 底座发布草稿
+
+# 把拼好、验收过的底座包和它的对应源码、三个附件和它们的源码凑到发布页上，建成草稿。
+# 不编译、不运行包里的东西；公开（草稿转正式）由维护者手动做。换版本时改下面 env 里钉死的那几行。
+on:
+  push:
+    branches: [publish-base]
+
+permissions:
+  contents: read
+
+env:
+  BASE: keainie-base-0.1.0
+  BASE_SHA256: b2915d876f33bd2a5be7209335e6c4d0ae67b71c16b5bf8b00fe03776c2c60e9
+  # 拼包的那一次运行、它用的提交（包里的 SOURCE.txt 写的就是它），DXMT 那一次
+  BASE_RUN: "52029398583"
+  BASE_COMMIT: ca557616ba44ced5e3cf7ff28f734baf09428de5
+  DXMT_RUN: "52017950190"
+  ADDONS: wine-addons-1
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 底座包和对应源码
+        run: |
+          mkdir -p "$RUNNER_TEMP/base" && cd "$RUNNER_TEMP/base"
+          gh run download "$BASE_RUN" -D got
+          gh run download "$DXMT_RUN" -D dxmt
+          mkdir up
+          mv "$(find got -name "$BASE.tar.xz")" "$(find got -name "$BASE.tar.xz.sha256")" up/
+          find got -path '*/deps-src/*' -type f -exec mv {} up/ \;
+          mv "$(find dxmt -name '*-source.tar.gz')" up/keainie-dxmt-v0.81-k4-source.tar.gz
+          echo "$BASE_SHA256  up/$BASE.tar.xz" | sha256sum -c -
+          # 源码包按构建脚本里钉死的摘要核对：和编的时候用的是同一份
+          cx=$(sed -n 's/^CX_VERSION=//p' "$GITHUB_WORKSPACE/scripts/build-wine.sh")
+          sha=$(sed -n 's/^CX_SHA256=//p' "$GITHUB_WORKSPACE/scripts/build-wine.sh")
+          [[ "$cx" =~ ^[0-9]+([.][0-9]+)*$ && "$sha" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          gh release download "wine-cx$cx-k9" -p "crossover-sources-$cx.tar.gz" -D up
+          echo "$sha  up/crossover-sources-$cx.tar.gz" | sha256sum -c -
+          # 依赖库的摘要写在包里的 SOURCE.txt
+          tar -xJf "up/$BASE.tar.xz" -O "$BASE/share/doc/keainie-base/SOURCE.txt" > SOURCE.txt
+          grep -q "$BASE_COMMIT" SOURCE.txt
+          n=0
+          while read -r url sum; do
+              echo "$sum  up/${url##*/}" | sha256sum -c -
+              n=$((n + 1))
+          done < <(sed -n 's/^[^：]*：\(https:[^（]*\)（sha256 \([0-9a-f]\{64\}\)）$/\1 \2/p' SOURCE.txt)
+          [ "$n" -eq 7 ]
+          ls -l up
+
+      - name: 附件和对应源码
+        run: |
+          mkdir -p "$RUNNER_TEMP/addons" && cd "$RUNNER_TEMP/addons"
+          mono=https://dl.winehq.org/wine/wine-mono/10.4.1 gecko=https://dl.winehq.org/wine/wine-gecko/2.47.4
+          for url in "$mono"/wine-mono-10.4.1-{x86,src}.tar.xz "$gecko"/wine-gecko-2.47.4-{x86_64,x86,src}.tar.xz; do
+              curl -fsSLO --retry 5 "$url"
+          done
+          # Mono 源码包的摘要取自 GitHub 上 wine-mono 发布页；Gecko 的源码包官方没有公布摘要，只列出来
+          sha256sum -c - <<'EOF'
+          a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb  wine-mono-10.4.1-x86.tar.xz
+          128e335396689e466dff5e1aa0770a714dbe3d16397fc4ddbb8a80999c67323b  wine-mono-10.4.1-src.tar.xz
+          fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814  wine-gecko-2.47.4-x86_64.tar.xz
+          2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6  wine-gecko-2.47.4-x86.tar.xz
+          EOF
+          sha256sum wine-gecko-2.47.4-src.tar.xz
+
+      - name: 建草稿
+        run: |
+          gh release create "$BASE" --draft --latest=false --target "$BASE_COMMIT" --title "$BASE" --notes "草稿" "$RUNNER_TEMP"/base/up/*
+          gh release create "$ADDONS" --draft --latest=false --target "$GITHUB_SHA" --title "$ADDONS" --notes "草稿" "$RUNNER_TEMP"/addons/*
