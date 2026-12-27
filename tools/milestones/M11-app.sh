@@ -6,10 +6,12 @@
 #   KEAINIE_BUNDLE_ID=io.github.lexzeon.keainie.m11 CARGO_TARGET_DIR=<编译夹> scripts/build-app.sh
 #   tools/milestones/M11-app.sh <编译夹>/Keainie.app <底座的运行时文件夹> <材料夹> [截图放哪]
 #
-# 只跑几样：M11_ONLY="exe icon"（exe、icon、again、uninstall、msi、big、broken、stop、others、speed），平常全跑；后面的要前面装好的，会先装。
+# 只跑几样：M11_ONLY="exe icon"（exe、icon、again、uninstall、msi、big、setup、broken、stop、others、speed），平常全跑；后面的要前面装好的，会先装。
 #   开真窗口，没人用电脑时才开始，有人来就停、收干净（idle.sh）。hold 不开窗口、停在那里不走，试半路被停掉时收不收得干净。
 #   big 要 M11_BIG 给几个绿色版软件的 exe（一行一个，比如 VS Code 的 Code.exe、vlc.exe、firefox.exe），不给就跳过，
 #   要先装别的东西的后面写 |文件夹（放进 Program Files，比如解开的 dotnet）；M11_SETTLE 是过几秒再看一眼（平常 12）；
+#   setup 要 M11_SETUP 给安装程序，一行一个：安装程序|装好后图标叫什么|它的 exe|按几下回车到装完那一页（许可页要人点头，有许可页的别给），
+#   双击装好、点图标开、截最大的那扇窗口；头一回开自己要更新的（Steam）另给 M11_FIRST 秒等它（平常 60）。不给就跳过；
 #   speed 要 M11_WINE 给默认运行时的文件夹（旁边的 components 也用），照抄一份来并排量，不给就只量底座的。
 #
 # 材料夹里要 7-Zip 26.06 的两个安装包、PuTTY 0.85 的 msi，没有的从官方网站下（一共 8 MB，核对 sha256），留着下回用，不进仓库。
@@ -26,7 +28,7 @@ app=$(cd "$1" && pwd) runtime=$(cd "$2" && pwd)
 mkdir -p "$3" && things=$(cd "$3" && pwd) || exit 2
 shots=${4:-$things/shots}
 mkdir -p "$shots" && shots=$(cd "$shots" && pwd) || exit 2
-only=${M11_ONLY:-exe icon again uninstall msi big broken stop speed others}
+only=${M11_ONLY:-exe icon again uninstall msi big setup broken stop speed others}
 wants() { case " $only " in *" $1 "*) ;; *) return 1 ;; esac; }
 good=0 all=0
 say() { printf '%s\n' "$*"; }
@@ -341,7 +343,7 @@ if wants msi; then
     stop_all
 fi
 
-if wants big; then
+if wants big || wants setup; then
     clang -O2 -o "$work/window-of" "$here/window-of.c" -framework CoreGraphics -framework CoreFoundation || exit 2
 fi
 
@@ -403,6 +405,49 @@ if wants big; then
         # shellcheck disable=SC2046 # 一个个进程号
         closed || kill $(pgrep -f "^$app/Contents/MacOS/Keainie") 2>/dev/null
     done <<<"${M11_BIG:-}"
+fi
+
+if wants setup; then
+    say "⑥ 别的安装程序，从双击装到点图标开"
+    # 自己的程序里最大的那扇窗口截成 <名>；一片空的（只有一两种颜色）不算
+    biggest() {
+        local pid
+        pid=$("$work/dock" window "$disk" "$app" 2 | cut -f1) && [ -n "$pid" ] || return 1
+        read -r id _ _ title < <("$work/window-of" "$pid" title)
+        [ "${id:-0}" -gt 0 ] && /usr/sbin/screencapture -x -o -l "$id" "$shots/$1.png" && sips -s format bmp "$shots/$1.png" --out "$work/one.bmp" &&
+            python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read()[138:]; sys.exit(len({b[i:i + 4] for i in range(0, len(b) - 4, 4)}) < 200)' "$work/one.bmp"
+    }
+    while IFS='|' read -r setup icon exe enters; do
+        [ -f "$setup" ] || continue
+        cp "$setup" "$disk/包/"
+        printf 'until 装好了\nshot %s/8-%s-installed.png\npress 好\n' "$shots" "$icon" >"$work/app8.txt"
+        { printf 'wait 2500\nshot %s/8-%s-setup.bmp last\n' "$shots" "$icon"
+          for _ in $(seq $((enters - 1))); do printf 'key 24 down\nkey 24 up\nwait 1500\n'; done
+          printf 'wait 15000\nshot %s/8-%s-done.bmp last\nkey 24 down\nkey 24 up\n' "$shots" "$icon"; } >"$work/setup8.txt"
+        open_with "$app" "$work/app8.txt" "$work/setup8.txt" "" "$disk/包/${setup##*/}"
+        check "$icon：图标出来了" wait_for 90 test -d "$icons/$icon.app"
+        # 装完自己接着开的，等它更新完、窗口画出来
+        sleep "${M11_FIRST:-60}"
+        check "$icon：装完接着开，窗口画出来了" wait_for 60 biggest "8-$icon-first"
+        say "  那扇窗口叫：${title:-}"
+        prefix=$disk/keainie/envs/$(plutil -extract KeainieEnv raw "$icons/$icon.app/Contents/Info.plist" 2>/dev/null)/prefix
+        stop_all
+        check "$icon：停得干净，Keainie 跟着退了" closed
+        # shellcheck disable=SC2046 # 一个个进程号
+        closed || kill $(pgrep -f "^$app/Contents/MacOS/Keainie") 2>/dev/null
+        start=$(now)
+        open_with "$icons/$icon.app" "" "" ""
+        found=$("$work/dock" window "$disk" "$app" 60)
+        check "$icon：点图标，窗口出来了" test -n "$found"
+        say "  点图标到有窗口 $(python3 -I -c 'import sys; print(round((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$start" "${found#*	}" 2>/dev/null) 毫秒"
+        sleep "${M11_SETTLE:-12}"
+        check "$icon：窗口画出来了" wait_for 60 biggest "8-$icon-again"
+        "$work/dock" "$("$work/dock" window "$disk" "$app" 2 | cut -f1)" "$shots/8-$icon-dock.png" >"$work/dock.txt"
+        say "  程序坞里叫：$(cat "$work/dock.txt")"
+        check "$icon：它的 $exe 开着" test -n "$(running "$prefix" "$exe")"
+        stop_all
+    done <<<"${M11_SETUP:-}"
+    pictures
 fi
 
 if wants broken; then
