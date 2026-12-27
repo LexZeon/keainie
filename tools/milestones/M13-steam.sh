@@ -151,6 +151,7 @@ if [ -n "$where" ]; then
     stage "click $(($2 - 45)) $3" >/dev/null
     reads "$window" ticked "Remember me" && [ "$("$work/screen" diff "$work/login.bmp" "$work/ticked.bmp" $box)" -gt 20 ]
     check "点「Remember me」，勾没了" [ $? = 0 ]
+    # shellcheck disable=SC2046 # 左 上 宽 高，要拆开
     set -- $("$work/screen" find "$work/login.bmp" $window PASSWORD | head -1)
     field="$(($2 + 20)) $(($3 + 20)) 100 30"
     stage "click $(($2 + 100)) $(($3 + 33))" >/dev/null
