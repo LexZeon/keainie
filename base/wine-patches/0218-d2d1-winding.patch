@@ -1,0 +1,190 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：长路径按子行分桶，按环绕数直接累加覆盖率
+
+依据：d2daa 星绕和星交替、d2dspeed 折线。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/raster.c
++++ b/dlls/d2d1/raster.c
+@@ -104,6 +104,15 @@
+     l = ceil((double)l*s-.5)/s;
+     r = ceil((double)r*s-.5)/s;
+     if (l >= r || a >= b || r <= floorf(a) || l >= ceilf(b)) return 0;
++    /* d2dspeed 方块：两端都在裁剪内且至少隔一整格。 */
++    if (l>=a && r<=b && r-l>=3)
++    {
++        x[0]=(int)l; x[1]=x[0]+1;
++        x[3]=(int)ceilf(r); x[2]=x[3]-1;
++        alpha[0]=x[1]-l; alpha[1]=1; alpha[2]=r-x[2];
++        if (alpha[0]==1 && alpha[2]==1) { x[1]=x[3]; return 1; }
++        return 3;
++    }
+     x[0] = fmaxf(floorf(l),floorf(a));
+     x[1] = fminf(ceilf(r),ceilf(b));
+     if (x[1] <= x[0]) return 0;
+@@ -219,6 +228,118 @@
+     d[1] = (struct delta){x/s+1,sign*(x%s)};
+ }
+ 
++/* d2daa 星绕、星交替与 d2dspeed 折线。长轮廓按起始子行分桶。
++ * 每条活边在子列加有符号的穿越次数。按列读非空位，仅在内外切换处
++ * 累加覆盖率，不求线段交点，不生成并集，折返和自交也只涂一次。 */
++static bool scan_rows(struct aa_mesh *m, int l, int r)
++{
++    const int s=8;
++    int y, k, first=m->edges[0].start, last=m->edges[0].end;
++    int *heads=NULL, *next=NULL, *cross=NULL, *bins=NULL;
++    unsigned long long *used=NULL, *columns=NULL;
++    size_t i, budget=33554432;
++    bool ok=false;
++    int active=-1;
++    int base=l>>6;
++    unsigned long long groups[9];
++    bool whole=m->clip.l==l/s && m->clip.r==r/s &&
++            m->clip.t==floorf(m->clip.t) && m->clip.b==ceilf(m->clip.b);
++    for (i=1;i<m->n;i++)
++    {
++        if (m->edges[i].start<first) first=m->edges[i].start;
++        if (m->edges[i].end>last) last=m->edges[i].end;
++    }
++    if (!(heads=malloc((last-first)*sizeof(*heads))) || !(next=malloc(m->n*sizeof(*next)))
++            || !(cross=calloc(r+1,sizeof(*cross))) || !(bins=calloc(r/s+2,sizeof(*bins)))
++            || !(used=calloc(r/64+1,sizeof(*used))) || !(columns=calloc(r/s/64+1,sizeof(*columns)))) goto done;
++    for (k=0;k<last-first;k++) heads[k]=-1;
++    for (i=0;i<m->n;i++)
++    {
++        k=m->edges[i].start-first;
++        next[i]=heads[k];
++        heads[k]=i;
++    }
++    for (y=first/s;y*s<last;y++)
++    {
++        int prev=0, value=0, c;
++        for (k=0;k<s;k++)
++        {
++            int row=y*s+k, w=0, *link, at, group;
++            int ng=1+(((r>>6)-base)>>6);
++            if (row<first || row>=last) continue;
++            for (group=0;group<ng;group++) groups[group]=0;
++            for (at=heads[row-first];at!=-1;)
++            {
++                int n=next[at];
++                next[at]=active;
++                active=at;
++                at=n;
++            }
++            link=&active;
++            while ((at=*link)!=-1)
++            {
++                const struct aa_edge *e=m->edges+at;
++                double x=e->x+(((row+.5)*16/s-e->y)*e->dx)/e->dy;
++                double sub=x*s/16-.5;
++                int col;
++                /* 与 limit 一样向上取整。裁掉大坐标再转整数。 */
++                if (sub<=l) col=l;
++                else if (sub>=r) col=r;
++                else { col=(int)sub; col+=col<sub; }
++                if (!budget--) goto done;
++                cross[col]+=e->sign;
++                groups[((col>>6)-base)>>6]|=1ULL<<(((col>>6)-base)&63);
++                used[col>>6]|=1ULL<<(col&63);
++                if (row+1==e->end) *link=next[at];
++                else link=next+at;
++            }
++            /* 每组 64 个字，每个字 64 个子列。跳过轮廓之间的空列。 */
++            for (group=0;group<ng;group++) while (groups[group])
++            {
++                int word=base+group*64+__builtin_ctzll(groups[group]);
++                unsigned long long bits=used[word];
++                groups[group]&=groups[group]-1;
++                used[word]=0;
++                for (;bits;bits&=bits-1)
++                {
++                    int x=word*64+__builtin_ctzll(bits), was=w, sign;
++                    w=m->winding ? w+cross[x] : (w+cross[x])&1;
++                    cross[x]=0;
++                    if ((!w)==(!was)) continue;
++                    sign=w ? 1 : -1;
++                    c=x/s;
++                    bins[c]+=sign*(s-x%s);
++                    bins[c+1]+=sign*(x%s);
++                    columns[c>>6]|=1ULL<<(c&63);
++                    if (c<r/s) columns[(c+1)>>6]|=1ULL<<((c+1)&63);
++                }
++            }
++        }
++        for (c=l/s/64;c<=r/s/64;c++)
++        {
++            unsigned long long bits=columns[c];
++            columns[c]=0;
++            for (;bits;bits&=bits-1)
++            {
++                int x=c*64+__builtin_ctzll(bits);
++                if (!bins[x]) continue;
++                if (value)
++                {
++                    float a=(float)value/(s*s);
++                    if (!(whole ? block(m,prev,y,x,y+1,a) : span(m,prev,x,y,a))) goto done;
++                }
++                value+=bins[x];
++                bins[x]=0;
++                prev=x;
++            }
++        }
++    }
++    ok=true;
++done:
++    free(heads); free(next); free(cross); free(bins); free(used); free(columns);
++    return ok;
++}
++
+ bool aa_scan(struct aa_mesh *m)
+ {
+     struct aa_edge **active = NULL;
+@@ -233,6 +354,7 @@
+     if (!m->n || m->clip.l >= m->clip.r || m->clip.t >= m->clip.b) return true;
+     l = floorf(m->clip.l)*s;
+     r = ceilf(m->clip.r)*s;
++    if (s==8 && m->n>=512 && r-l<=32768) return scan_rows(m,l,r);
+     if (!(active=malloc(m->n*sizeof(*active))) || !(hits=malloc(m->n*sizeof(*hits)))) goto done;
+     qsort(m->edges,m->n,sizeof(*m->edges),by_start);
+     for (y=m->edges[0].start/s; n || pos<m->n; y++)
+@@ -290,6 +412,37 @@
+             }
+             continue;
+         }
++        /* d2dspeed 圆角、大圆：一行的左右交点常只在各自几列内移动。
++         * 近的差分放同一段，远的分两段。两段放不下仍走原排序。 */
++        if (count>=12)
++        {
++            int lo=d[0].x, hi=lo, split, x, row[32]={0};
++            for (i=1;i<count;i++)
++            {
++                if (d[i].x<lo) lo=d[i].x;
++                if (d[i].x>hi) hi=d[i].x;
++            }
++            split=hi-lo<32 ? 0 : hi-lo-31;
++            for (i=0;i<count;i++)
++            {
++                x=d[i].x-lo;
++                if (x>=16 && (x-=split)<16) break;
++                row[x]+=d[i].value;
++            }
++            if (i==count)
++            {
++                int k;
++                for (k=0;k<=hi-lo-split;k++)
++                {
++                    if (!row[k]) continue;
++                    x=lo+k+(k>=16 ? split : 0);
++                    if (value && !span(m,prev,x,y,(float)value/(s*s))) goto done;
++                    value+=row[k];
++                    prev=x;
++                }
++                continue;
++            }
++        }
+         sort_x(d,count);
+         for (i=0;i<count;)
+         {

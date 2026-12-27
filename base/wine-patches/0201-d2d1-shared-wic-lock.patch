@@ -1,0 +1,294 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: CreateSharedBitmap 收 WIC 位图的锁
+
+题和真 Windows 的答案在 tools/nt-answers/d2dshare.c：位图和锁共用一块内存，建好以后改了内存，
+下一回画就是新的；CopyFromMemory 也写回那块内存；锁一直拿到位图放掉。显卡上每批画头一回用到时重传。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -92,6 +92,7 @@
+         if (bitmap->surface)
+             IDXGISurface_Release(bitmap->surface);
+         ID3D11Resource_Release(bitmap->resource);
++        if (bitmap->lock) IWICBitmapLock_Release(bitmap->lock);
+         if (bitmap->color_context) ID2D1ColorContext_Release(bitmap->color_context);
+         ID2D1Factory_Release(bitmap->factory);
+         free(bitmap);
+@@ -150,6 +151,26 @@
+     *dpi_y = bitmap->dpi_y;
+ }
+ 
++/* Learn ID2D1RenderTarget::CreateSharedBitmap：和 WIC 的锁共用一块内存。d2dshare/life：建好以后
++ * 改了内存，下一回画就是新的。没有东西会来通知，所以每批（BeginDraw、Flush 之间）头一回用到时重传。 */
++void d2d_bitmap_refresh(struct d2d_bitmap *bitmap, struct d2d_device_context *context)
++{
++    ID3D11DeviceContext *d3d_context;
++    ID3D11Device *device;
++
++    if (!bitmap->lock || (context && context->batch && bitmap->lock_batch == context->batch))
++        return;
++    bitmap->lock_batch = context ? context->batch : 0;
++    if (context && context->cs) EnterCriticalSection(context->cs);
++    ID3D11Resource_GetDevice(bitmap->resource, &device);
++    ID3D11Device_GetImmediateContext(device, &d3d_context);
++    ID3D11DeviceContext_UpdateSubresource(d3d_context, bitmap->resource, 0, NULL,
++            bitmap->lock_data, bitmap->lock_pitch, 0);
++    ID3D11DeviceContext_Release(d3d_context);
++    ID3D11Device_Release(device);
++    if (context && context->cs) LeaveCriticalSection(context->cs);
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromBitmap(ID2D1Bitmap1 *iface,
+         const D2D1_POINT_2U *dst_point, ID2D1Bitmap *bitmap, const D2D1_RECT_U *src_rect)
+ {
+@@ -172,6 +193,7 @@
+         box.back = 1;
+     }
+ 
++    d2d_bitmap_refresh(src_bitmap, NULL);
+     ID3D11Resource_GetDevice(dst_bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+     ID3D11DeviceContext_CopySubresourceRegion(context, dst_bitmap->resource, 0,
+@@ -219,6 +241,18 @@
+     return hr;
+ }
+ 
++static unsigned int d2d_pixel_size(DXGI_FORMAT format)
++{
++    switch (format)
++    {
++        case DXGI_FORMAT_A8_UNORM: return 1;
++        case DXGI_FORMAT_R16G16B16A16_FLOAT:
++        case DXGI_FORMAT_R16G16B16A16_UNORM: return 8;
++        case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
++        default: return 4;
++    }
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_bitmap_CopyFromMemory(ID2D1Bitmap1 *iface,
+         const D2D1_RECT_U *dst_rect, const void *src_data, UINT32 pitch)
+ {
+@@ -240,6 +274,23 @@
+         box.back = 1;
+     }
+ 
++    /* d2dshare/life/copyfrom：写进共用的那块内存，锁的主人也看得见。 */
++    if (bitmap->lock)
++    {
++        unsigned int bpp = d2d_pixel_size(bitmap->format.format), y;
++        D2D1_RECT_U r = {0, 0, bitmap->pixel_size.width, bitmap->pixel_size.height};
++
++        if (dst_rect) r = *dst_rect;
++        if (r.left > r.right || r.top > r.bottom || r.right > bitmap->pixel_size.width
++                || r.bottom > bitmap->pixel_size.height)
++            return E_INVALIDARG;
++        for (y = r.top; y < r.bottom; ++y)
++            memcpy(bitmap->lock_data + y * (size_t)bitmap->lock_pitch + r.left * bpp,
++                    (const BYTE *)src_data + (y - r.top) * (size_t)pitch, (r.right - r.left) * bpp);
++        bitmap->lock_batch = 0;
++        return S_OK;
++    }
++
+     ID3D11Resource_GetDevice(bitmap->resource, &device);
+     ID3D11Device_GetImmediateContext(device, &context);
+     ID3D11DeviceContext_UpdateSubresource(context, bitmap->resource, 0, dst_rect ? &box : NULL, src_data, pitch, 0);
+@@ -555,11 +606,64 @@
+     return options;
+ }
+ 
++/* d2dshare：收的格式和没写属性时的默认，真 Windows 逐种问过。分辨率不看 WIC 位图的，按 96。 */
++static HRESULT d2d_bitmap_create_from_lock(struct d2d_device_context *context, IWICBitmapLock *lock,
++        const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
++{
++    static const struct
++    {
++        const WICPixelFormatGUID *wic;
++        D2D1_PIXEL_FORMAT d2d;
++    }
++    formats[] =
++    {
++        {&GUID_WICPixelFormat32bppPBGRA,      {DXGI_FORMAT_B8G8R8A8_UNORM,     D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat32bppBGR,        {DXGI_FORMAT_B8G8R8A8_UNORM,     D2D1_ALPHA_MODE_IGNORE}},
++        {&GUID_WICPixelFormat32bppPRGBA,      {DXGI_FORMAT_R8G8B8A8_UNORM,     D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat8bppAlpha,       {DXGI_FORMAT_A8_UNORM,           D2D1_ALPHA_MODE_STRAIGHT}},
++        {&GUID_WICPixelFormat64bppPRGBA,      {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppPRGBAHalf,  {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++    };
++    D2D1_BITMAP_PROPERTIES1 d = {{0}};
++    WICPixelFormatGUID format;
++    UINT width, height, pitch, size;
++    unsigned int i;
++    BYTE *data;
++    HRESULT hr;
++
++    if (desc) d = *desc;
++    d.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
++    if (d.dpiX == 0.0f && d.dpiY == 0.0f) d.dpiX = d.dpiY = 96.0f;
++
++    if (FAILED(hr = IWICBitmapLock_GetPixelFormat(lock, &format))) return hr;
++    for (i = 0; i < ARRAY_SIZE(formats); ++i)
++        if (IsEqualGUID(&format, formats[i].wic)) break;
++    if (i == ARRAY_SIZE(formats)) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++    if (d.pixelFormat.format == DXGI_FORMAT_UNKNOWN) d.pixelFormat.format = formats[i].d2d.format;
++    if (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN) d.pixelFormat.alphaMode = formats[i].d2d.alphaMode;
++    if (d.pixelFormat.format != formats[i].d2d.format) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++
++    if (FAILED(hr = IWICBitmapLock_GetSize(lock, &width, &height))) return hr;
++    if (FAILED(hr = IWICBitmapLock_GetStride(lock, &pitch))) return hr;
++    if (FAILED(hr = IWICBitmapLock_GetDataPointer(lock, &size, &data))) return hr;
++
++    if (FAILED(hr = d2d_bitmap_create(context, (D2D1_SIZE_U){width, height}, data, pitch, &d, bitmap))) return hr;
++    (*bitmap)->owned = FALSE;
++    (*bitmap)->lock_data = data;
++    (*bitmap)->lock_pitch = pitch;
++    IWICBitmapLock_AddRef((*bitmap)->lock = lock);
++    return S_OK;
++}
++
+ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid, void *data,
+         const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
+ {
+     D2D1_BITMAP_PROPERTIES1 d;
+ 
++    if (IsEqualGUID(iid, &IID_IWICBitmapLock))
++        return d2d_bitmap_create_from_lock(context, data, desc, bitmap);
++
+     if (IsEqualGUID(iid, &IID_ID2D1Bitmap))
+     {
+         struct d2d_bitmap *src_impl = unsafe_impl_from_ID2D1Bitmap(data);
+@@ -587,6 +691,18 @@
+                 d.pixelFormat.format = src_impl->format.format;
+             if (d.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
+                 d.pixelFormat.alphaMode = src_impl->format.alphaMode;
++            /* d2dshare/bitmap：格式不能换，用法跟着原来那张，分辨率要么都给要么都不给。 */
++            d.bitmapOptions = src_impl->options;
++            if (d.dpiX == 0.0f && d.dpiY == 0.0f)
++            {
++                d.dpiX = context->desc.dpiX;
++                d.dpiY = context->desc.dpiY;
++            }
++            if (d.dpiX <= 0.0f || d.dpiY <= 0.0f || d.pixelFormat.format != src_impl->format.format)
++            {
++                hr = E_INVALIDARG;
++                goto failed;
++            }
+         }
+         else
+         {
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -1625,6 +1625,7 @@
+     ID3D11DeviceContext *d3d_context;
+     HRESULT hr;
+ 
++    d2d_bitmap_refresh(bitmap, context);
+     ID3D11Device1_GetImmediateContext(context->d3d_device, &d3d_context);
+     ID3D11DeviceContext_PSSetShaderResources(d3d_context, brush_idx, 1, &bitmap->srv);
+ 
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -229,6 +229,7 @@
+     UINT layer_count;
+     ID3D11PixelShader *coverage_ps;
+     UINT replay_depth;
++    LONG64 batch;
+     D2D1_RENDERING_CONTROLS controls;
+ 
+     struct d2d_indexed_objects vertex_buffers;
+@@ -476,6 +477,11 @@
+     float dpi_x;
+     float dpi_y;
+     D2D1_BITMAP_OPTIONS options;
++    /* CreateSharedBitmap 给的 WIC 锁：像素在它的内存里，纹理只是上一回传上去的样子。 */
++    struct IWICBitmapLock *lock;
++    BYTE *lock_data;
++    UINT32 lock_pitch;
++    LONG64 lock_batch;
+ };
+ 
+ BOOL d2d_format_supported(const D2D1_PIXEL_FORMAT *format);
+@@ -486,6 +492,7 @@
+ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,
+         const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
+ unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface);
++void d2d_bitmap_refresh(struct d2d_bitmap *bitmap, struct d2d_device_context *context);
+ struct d2d_bitmap *d2d_graph_bitmap(ID2D1Bitmap *iface);
+ struct d2d_bitmap *unsafe_impl_from_ID2D1Bitmap(ID2D1Bitmap *iface);
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -473,6 +473,7 @@
+             bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+         bitmap_desc.colorContext = NULL;
+     }
++    *bitmap = NULL;
+ 
+     if (SUCCEEDED(hr = d2d_bitmap_create_shared(context, iid, data, desc ? &bitmap_desc : NULL, &object)))
+         *bitmap = (ID2D1Bitmap *)&object->ID2D1Bitmap1_iface;
+@@ -1192,6 +1193,19 @@
+     ID2D1Brush_Release(&brush->ID2D1Brush_iface);
+ }
+ 
++/* d2dshare/alpha8/draw：只有透明度的位图不能直接画，要走 FillOpacityMask。 */
++static void d2d_device_context_draw_bitmap_checked(struct d2d_device_context *context, ID2D1Bitmap *bitmap,
++        const D2D1_RECT_F *dst_rect, float opacity, D2D1_INTERPOLATION_MODE interpolation_mode,
++        const D2D1_RECT_F *src_rect, const D2D1_POINT_2F *offset,
++        const D2D1_MATRIX_4X4_F *perspective_transform)
++{
++    if (ID2D1Bitmap_GetPixelFormat(bitmap).format == DXGI_FORMAT_A8_UNORM)
++        d2d_device_context_set_error(context, D2DERR_UNSUPPORTED_PIXEL_FORMAT);
++    else
++        d2d_device_context_draw_bitmap(context, bitmap, dst_rect, opacity, interpolation_mode,
++                src_rect, offset, perspective_transform);
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawBitmap(ID2D1DeviceContext6 *iface,
+         ID2D1Bitmap *bitmap, const D2D1_RECT_F *dst_rect, float opacity,
+         D2D1_BITMAP_INTERPOLATION_MODE interpolation_mode, const D2D1_RECT_F *src_rect)
+@@ -1224,7 +1238,7 @@
+     }
+     else
+     {
+-        d2d_device_context_draw_bitmap(context, bitmap, dst_rect, opacity,
++        d2d_device_context_draw_bitmap_checked(context, bitmap, dst_rect, opacity,
+                 d2d1_1_interp_mode_from_d2d1(interpolation_mode), src_rect, NULL, NULL);
+     }
+ }
+@@ -1742,6 +1756,7 @@
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
++    context->batch = d2d_next_revision();
+     /* d2dflush.c：报一次就清掉，接着还能画。三种目标都等 EndDraw 才送出画面。 */
+     return d2d_device_context_take_error(context, tag1, tag2);
+ }
+@@ -1950,6 +1965,7 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_begin_draw(context->target.command_list, context);
+ 
++    context->batch = d2d_next_revision();
+     context->drawing = TRUE;
+ }
+ 
+@@ -2927,7 +2943,7 @@
+     }
+     else
+     {
+-        d2d_device_context_draw_bitmap(context, bitmap, dst_rect, opacity, interpolation_mode, src_rect,
++        d2d_device_context_draw_bitmap_checked(context, bitmap, dst_rect, opacity, interpolation_mode, src_rect,
+                 NULL, perspective_transform);
+     }
+ }
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -184,6 +184,7 @@
+         if (!d2d_graph_bitmap((ID2D1Bitmap *)j->image)) return fx_list(p,ctx,j);
+         out->rect = j->bounds;
+         out->bitmap = d2d_graph_bitmap((ID2D1Bitmap *)j->image);
++        d2d_bitmap_refresh(out->bitmap,ctx);
+         ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
+         return S_OK;
+     }

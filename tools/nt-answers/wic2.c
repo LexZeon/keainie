@@ -209,7 +209,9 @@ static UINT depth(size_t i)
     return !strcmp(formats[i].name, "BlackWhite") ? 1 : atoi(formats[i].name);
 }
 
-static int matrix(int all)
+/* full 在 all 的基础上给足最后一整行，另查有效数据后的哨兵。
+ * 默认问法保留原题的短缓冲区，区分 88982f8c 和不支持转换。 */
+static int matrix(int all, int full)
 {
     BYTE seed[2*160], out[2*160+1];
     size_t i, j, k;
@@ -240,7 +242,7 @@ static int matrix(int all)
         for (j = 0; j < FORMATS; j++) {
             IWICFormatConverter *c = NULL;
             BOOL can = FALSE;
-            UINT row = depth(j), bytes = 160 + row;
+            UINT row = depth(j), end = 160 + row, bytes = full ? 320 : end;
             if (!all && !IsEqualGUID(formats[i].id, &GUID_WICPixelFormat32bppBGRA)
                      && !IsEqualGUID(formats[j].id, &GUID_WICPixelFormat32bppBGRA)) continue;
             if (FAILED(IWICImagingFactory_CreateFormatConverter(make, &c))) { bad++; break; }
@@ -252,8 +254,8 @@ static int matrix(int all)
                         WICBitmapDitherTypeNone, strstr(formats[j].name,"Indexed") ? pal : NULL, 50, WICBitmapPaletteTypeCustom);
                 if (SUCCEEDED(hr)) hr = IWICFormatConverter_CopyPixels(c, NULL, 160, bytes, out);
                 if (!b && SUCCEEDED(hr) && (memcmp(seed, out, 16) || memcmp(seed+160, out+160, 16))) hr = E_FAIL;
-                if (FAILED(hr) || out[row] != 0xa5 || out[bytes] != 0xa5) bad++;
-                if (!all || FAILED(hr) || out[row] != 0xa5 || out[bytes] != 0xa5) {
+                if (FAILED(hr) || out[row] != 0xa5 || out[end] != 0xa5 || out[bytes] != 0xa5) bad++;
+                if (!all || FAILED(hr) || out[row] != 0xa5 || out[end] != 0xa5 || out[bytes] != 0xa5) {
                     printf("Wic2/%s_%s\t%lx %02x,%02x ", formats[i].name, formats[j].name, hr, out[row], out[bytes]);
                     for (k = 0; k < row; k++) printf("%02x", out[k]);
                     puts("");
@@ -288,7 +290,7 @@ int main(int argc, char **argv)
             for (i = 0; i < FORMATS; i++) { printf("Wic2/forward/"); bitmap(i); }
             for (i = FORMATS; i; i--) { printf("Wic2/reverse/"); bitmap(i-1); }
         }
-        bad = matrix(argc > 1);
+        bad = matrix(argc > 1, argc > 1 && !strcmp(argv[1], "full"));
         if (argc == 1) bad += blocks();
     }
     IWICImagingFactory_Release(make);

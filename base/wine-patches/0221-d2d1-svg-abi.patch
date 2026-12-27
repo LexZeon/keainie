@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按 Windows 的重载次序放 SVG 属性方法
+
+依据：Learn ID2D1SvgElement 和 Clang 的 Windows ABI 布局，同名方法按逆序分组。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/rest_svg.h
++++ b/dlls/d2d1/rest_svg.h
+@@ -340,6 +340,8 @@
+     svg_data,
+ };
+ 
++/* Learn ID2D1SvgElement 的三种属性重载。按 Windows C++ ABI 同名方法
++ * 逆声明序成组，字符串读写在 29、32，长度在 33。见 d2drest 的 set、read。 */
+ struct svg_node_vtbl
+ {
+     HRESULT (WINAPI *node_query)(struct svg_node *n, REFIID iid, void **out);
+@@ -369,13 +371,13 @@
+     HRESULT (WINAPI *node_set_text)(struct svg_node *n, const WCHAR *s, UINT size);
+     HRESULT (WINAPI *node_get_text)(struct svg_node *n, WCHAR *s, UINT size);
+     UINT (WINAPI *node_text_length)(struct svg_node *n);
++    HRESULT (WINAPI *node_set_obj)(struct svg_node *n, const WCHAR *key, void *obj);
++    HRESULT (WINAPI *node_set_pod)(struct svg_node *n, const WCHAR *key, UINT type, const void *data, UINT size);
+     HRESULT (WINAPI *node_set)(struct svg_node *n, const WCHAR *key, UINT type, const WCHAR *value);
++    HRESULT (WINAPI *node_get_obj)(struct svg_node *n, const WCHAR *key, REFIID id, void **out);
++    HRESULT (WINAPI *node_get_pod)(struct svg_node *n, const WCHAR *key, UINT type, void *data, UINT size);
+     HRESULT (WINAPI *node_get)(struct svg_node *n, const WCHAR *key, UINT type, WCHAR *out, UINT size);
+     HRESULT (WINAPI *node_value_size)(struct svg_node *n, const WCHAR *key, UINT type, UINT *out);
+-    HRESULT (WINAPI *node_set_pod)(struct svg_node *n, const WCHAR *key, UINT type, const void *data, UINT size);
+-    HRESULT (WINAPI *node_get_pod)(struct svg_node *n, const WCHAR *key, UINT type, void *data, UINT size);
+-    HRESULT (WINAPI *node_set_obj)(struct svg_node *n, const WCHAR *key, void *obj);
+-    HRESULT (WINAPI *node_get_obj)(struct svg_node *n, const WCHAR *key, REFIID id, void **out);
+ };
+ static const struct svg_node_vtbl svg_node_methods =
+ {
+@@ -406,11 +408,11 @@
+     node_set_text,
+     node_get_text,
+     node_text_length,
++    node_set_obj,
++    node_set_pod,
+     node_set,
++    node_get_obj,
++    node_get_pod,
+     node_get,
+     node_value_size,
+-    node_set_pod,
+-    node_get_pod,
+-    node_set_obj,
+-    node_get_obj,
+-};
++};

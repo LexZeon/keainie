@@ -480,6 +480,13 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
         (table.hand(id, mac.link), table.lend(id, mac.link, mac.raw()))
     };
     let (link, leaves) = mac.id.map_or((None, None), named);
+    #[cfg(target_arch = "x86_64")]
+    let (fd, console) = match file.kind() {
+        Kind::Stream(Stream::Console(end)) => mac.pty().map_or((None, Some((end, 0))), |port| port.handed(end)),
+        _ => (None, None),
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let (fd, console) = (None, None);
     let passed = Passed {
         keeps_position,
         root: mac.root,
@@ -489,8 +496,9 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
         link,
         hides_links: mac.hides_links,
         leaves,
+        console,
     };
-    (mac.fd.as_fd(), passed)
+    (fd.unwrap_or(mac.fd.as_fd()), passed)
 }
 
 /// 文件交给别的进程时，fd 以外要说的
@@ -512,6 +520,8 @@ pub struct Passed {
     pub link: Option<Handed>,
     /// 带 FILE_DELETE_ON_CLOSE 开的，这个文件对象的号：两边谁最后关谁删（[`lent`]）
     pub leaves: Option<lent::Loan>,
+    /// 是控制台的哪一头，另开的屏幕缓冲带着号。接的那边在同一个控制台里才照它做（coninherit.c）
+    pub console: Option<(base_nt::console::End, u32)>,
 }
 
 /// 接过来的这边：把别的进程交过来的 fd 重新包成文件（ADR 0211「后来」）。命名管道的实例留在原来那边。
@@ -521,6 +531,10 @@ pub fn wrap_inherited(fd: OwnedFd, passed: Passed, access: u32) -> io::Result<Fi
     if let Some(carried) = passed.socket {
         let socket = crate::net::Socket::arrived(fd.as_raw_fd(), carried);
         return wrap_socket(fd, socket);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(console) = passed.console {
+        return crate::conpty::arrived(fd, console).map_err(|_| io::ErrorKind::BrokenPipe.into());
     }
     let through = passed.link.and_then(|name| name.find(fd.as_raw_fd())).map_or(Through::Lost, Through::real);
     let known = Known {
@@ -2123,6 +2137,11 @@ pub fn open_console(
     end: base_nt::console::End,
     hidden: bool,
 ) -> Result<File<MacFile>, Status> {
+    // 文档「Console Handles」：CONIN$、CONOUT$ 跟标准终端共用屏幕和输入。
+    #[cfg(target_arch = "x86_64")]
+    if !hidden && crate::conpty::tty::paired() {
+        return crate::conpty::device(how, crate::conpty::Port::Local(end));
+    }
     let open = |path: &str| std::fs::OpenOptions::new().read(true).write(true).open(path);
     let terminal = if hidden { None } else { open("/dev/tty").ok() };
     let file = terminal.map_or_else(|| open("/dev/null"), Ok).map_err(mac_error)?;
@@ -2909,6 +2928,27 @@ impl MacFile {
         }
     }
 
+    // 文档「Console Handles」。只在实际读写控制台时认终端。标准句柄的准备不查两次
+    // isatty，也不给普通文件、管道或从不读写的程序分配设备。
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn console_port(&self, stream: Stream) -> Option<&crate::conpty::Port> {
+        use crate::conpty::Port;
+        use base_nt::console::End;
+        if let Some(port) = self.pty() {
+            return Some(port);
+        }
+        let Stream::Console(end) = stream else { return None };
+        if !crate::conpty::tty::paired() {
+            return None;
+        }
+        static INPUT: Port = Port::Local(End::Input);
+        static OUTPUT: Port = Port::Local(End::Output);
+        Some(match end {
+            End::Input => &INPUT,
+            End::Output => &OUTPUT,
+        })
+    }
+
     pub(crate) fn duplicate_fd(&self) -> Result<OwnedFd, Status> {
         self.fd.try_clone().map_err(mac_error)
     }
@@ -3033,8 +3073,8 @@ impl Storage for MacFile {
         unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr().cast(), libc::W_OK, 0) == 0 }
     }
     #[cfg(target_arch = "x86_64")]
-    fn write_stream(&self, data: u64, len: u32) -> Result<(), Status> {
-        if let Some(port) = self.pty() {
+    fn write_stream(&self, stream: Stream, data: u64, len: u32) -> Result<(), Status> {
+        if let Some(port) = self.console_port(stream) {
             return port.write(data, len);
         }
         self.write_here(data, len)
@@ -3087,8 +3127,8 @@ impl Storage for MacFile {
     }
 
     #[cfg(target_arch = "x86_64")]
-    fn read_stream(&self, into: u64, len: u32) -> Result<u32, Status> {
-        if let Some(port) = self.pty() {
+    fn read_stream(&self, stream: Stream, into: u64, len: u32) -> Result<u32, Status> {
+        if let Some(port) = self.console_port(stream) {
             return port.read(into, len);
         }
         self.read_here(into, len)

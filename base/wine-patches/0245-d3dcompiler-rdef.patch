@@ -1,0 +1,757 @@
+From: Keainie contributors
+Subject: [PATCH] d3dcompiler: 按段长读变量、成员和接口表，成员偏移与类型身份分开
+
+依据 tools/nt-answers/d3drefl.c 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d3dcompiler_43/reflection.c
++++ b/dlls/d3dcompiler_43/reflection.c
+@@ -83,14 +83,15 @@
+ 
+     D3D11_SHADER_TYPE_DESC desc;
+     struct d3dcompiler_shader_reflection_type_member *members;
++    struct d3dcompiler_shader_reflection_type *subtype, **interfaces;
++    UINT interface_count;
++    BOOL parsing;
++};
++
++struct d3dcompiler_shader_reflection_type_member
++{
+     char *name;
+-};
+-
+-struct d3dcompiler_shader_reflection_type_member
+-{
+-    char *name;
+-    uint32_t offset;
+-    struct d3dcompiler_shader_reflection_type *type;
++    struct d3dcompiler_shader_reflection_type type;
+ };
+ 
+ struct d3dcompiler_shader_reflection_variable
+@@ -188,7 +189,9 @@
+     struct d3dcompiler_shader_signature *isgn;
+     struct d3dcompiler_shader_signature *osgn;
+     struct d3dcompiler_shader_signature *pcsg;
+-    char *resource_string;
++    char *rdef;
++    size_t rdef_size, records_left;
++    unsigned int type_depth, interface_slots;
+     D3D12_SHADER_INPUT_BIND_DESC *bound_resources;
+     struct d3dcompiler_shader_reflection_constant_buffer *constant_buffers;
+     struct wine_rb_tree types;
+@@ -216,69 +219,19 @@
+     &null_type
+ };
+ 
+-static BOOL copy_name(const char *ptr, char **name)
+-{
+-    if (!ptr || !ptr[0]) return TRUE;
+-
+-    *name = strdup(ptr);
+-    if (!*name)
+-    {
+-        ERR("Failed to allocate name memory.\n");
+-        return FALSE;
+-    }
+-
+-    return TRUE;
+-}
+-
+-static BOOL copy_value(const char *ptr, void **value, uint32_t size)
+-{
+-    if (!ptr || !size) return TRUE;
+-
+-    *value = malloc(size);
+-    if (!*value)
+-    {
+-        ERR("Failed to allocate value memory.\n");
+-        return FALSE;
+-    }
+-
+-    memcpy(*value, ptr, size);
+-
+-    return TRUE;
+-}
+-
+ static int d3dcompiler_shader_reflection_type_compare(const void *key, const struct wine_rb_entry *entry)
+ {
+     const struct d3dcompiler_shader_reflection_type *t = WINE_RB_ENTRY_VALUE(entry, const struct d3dcompiler_shader_reflection_type, entry);
+     const uint32_t *id = key;
+ 
+-    return *id - t->id;
+-}
+-
+-static void free_type_member(struct d3dcompiler_shader_reflection_type_member *member)
+-{
+-    if (member)
+-    {
+-        free(member->name);
+-    }
++    return (*id > t->id) - (*id < t->id);
+ }
+ 
+ static void d3dcompiler_shader_reflection_type_destroy(struct wine_rb_entry *entry, void *context)
+ {
+     struct d3dcompiler_shader_reflection_type *t = WINE_RB_ENTRY_VALUE(entry, struct d3dcompiler_shader_reflection_type, entry);
+-    unsigned int i;
+-
+-    TRACE("reflection type %p.\n", t);
+-
+-    if (t->members)
+-    {
+-        for (i = 0; i < t->desc.Members; ++i)
+-        {
+-            free_type_member(&t->members[i]);
+-        }
+-        free(t->members);
+-    }
+-
+-    free(t->name);
++    free(t->interfaces);
++    free(t->members);
+     free(t);
+ }
+ 
+@@ -290,31 +243,6 @@
+     free(sig->string_data);
+ }
+ 
+-static void free_variable(struct d3dcompiler_shader_reflection_variable *var)
+-{
+-    if (var)
+-    {
+-        free(var->name);
+-        free(var->default_value);
+-    }
+-}
+-
+-static void free_constant_buffer(struct d3dcompiler_shader_reflection_constant_buffer *cb)
+-{
+-    if (cb->variables)
+-    {
+-        unsigned int i;
+-
+-        for (i = 0; i < cb->variable_count; ++i)
+-        {
+-            free_variable(&cb->variables[i]);
+-        }
+-        free(cb->variables);
+-    }
+-
+-    free(cb->name);
+-}
+-
+ static void reflection_cleanup(struct d3dcompiler_shader_reflection *ref)
+ {
+     TRACE("Cleanup %p\n", ref);
+@@ -343,15 +271,14 @@
+ 
+         for (i = 0; i < ref->constant_buffer_count; ++i)
+         {
+-            free_constant_buffer(&ref->constant_buffers[i]);
++            free(ref->constant_buffers[i].variables);
+         }
+     }
+ 
+     wine_rb_destroy(&ref->types, d3dcompiler_shader_reflection_type_destroy, NULL);
+     free(ref->constant_buffers);
+     free(ref->bound_resources);
+-    free(ref->resource_string);
+-    free(ref->creator);
++    free(ref->rdef);
+ }
+ 
+ /* IUnknown methods */
+@@ -699,9 +626,7 @@
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetNumInterfaceSlots(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflection(iface)->interface_slots;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetMinFeatureLevel(
+@@ -938,9 +863,16 @@
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_variable_GetInterfaceSlot(
+         ID3D11ShaderReflectionVariable *iface, UINT index)
+ {
+-    FIXME("iface %p, index %u stub!\n", iface, index);
+-
+-    return 0;
++    struct d3dcompiler_shader_reflection_variable *v = impl_from_ID3D11ShaderReflectionVariable(iface);
++    struct d3dcompiler_shader_reflection_constant_buffer *cb = v->constant_buffer;
++
++    /* d3drefl 的接口数组、ID3D11ShaderReflectionVariable::GetInterfaceSlot：
++     * 接口指针缓冲区按槽计，普通变量（包括实现接口的类）没有槽。 */
++    if (cb->type != D3D_CT_INTERFACE_POINTERS || v->type->desc.Class != D3D_SVC_INTERFACE_POINTER
++            || index >= v->size || v->start_offset >= cb->reflection->interface_slots
++            || index >= cb->reflection->interface_slots - v->start_offset)
++        return ~0u;
++    return v->start_offset + index;
+ }
+ #endif
+ 
+@@ -999,7 +931,7 @@
+         return &null_type.ID3D11ShaderReflectionType_iface;
+     }
+ 
+-    return &This->members[index].type->ID3D11ShaderReflectionType_iface;
++    return &This->members[index].type.ID3D11ShaderReflectionType_iface;
+ }
+ 
+ static ID3D11ShaderReflectionType * STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetMemberTypeByName(
+@@ -1022,8 +954,8 @@
+ 
+         if (!strcmp(member->name, name))
+         {
+-            TRACE("Returning ID3D11ShaderReflectionType %p.\n", member->type);
+-            return &member->type->ID3D11ShaderReflectionType_iface;
++            TRACE("Returning ID3D11ShaderReflectionType %p.\n", &member->type);
++            return &member->type.ID3D11ShaderReflectionType_iface;
+         }
+     }
+ 
+@@ -1058,68 +990,61 @@
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_IsEqual(
+         ID3D11ShaderReflectionType *iface, ID3D11ShaderReflectionType *type)
+ {
+-    struct d3dcompiler_shader_reflection_type *This = impl_from_ID3D11ShaderReflectionType(iface);
+-
+-    TRACE("iface %p, type %p\n", iface, type);
+-
+-    if (This == &null_type)
+-    {
+-        WARN("Null type specified\n");
+-        return E_FAIL;
+-    }
+-
+-    if (iface == type)
+-        return S_OK;
+-
+-    return S_FALSE;
++    struct d3dcompiler_shader_reflection_type *a = impl_from_ID3D11ShaderReflectionType(iface), *b;
++
++    /* Wine 的 test_reflection_constant_buffer：同一类型的两个成员即使 Offset 不同也相等。 */
++    if (a == &null_type) return E_FAIL;
++    if (!type || type->lpVtbl != iface->lpVtbl) return S_FALSE;
++    b = impl_from_ID3D11ShaderReflectionType(type);
++    return a->reflection == b->reflection && a->id == b->id ? S_OK : S_FALSE;
+ }
+ 
+ static ID3D11ShaderReflectionType * STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetSubType(
+         ID3D11ShaderReflectionType *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return NULL;
++    struct d3dcompiler_shader_reflection_type *t = impl_from_ID3D11ShaderReflectionType(iface)->subtype;
++    return t ? &t->ID3D11ShaderReflectionType_iface : NULL;
+ }
+ 
+ static ID3D11ShaderReflectionType * STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetBaseClass(
+         ID3D11ShaderReflectionType *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
++    /* d3drefl 的两个类只实现接口。带基类的 RDEF 由 d3dparts 另问。 */
+     return NULL;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetNumInterfaces(
+         ID3D11ShaderReflectionType *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflectionType(iface)->interface_count;
+ }
+ 
+ static ID3D11ShaderReflectionType * STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetInterfaceByIndex(
+         ID3D11ShaderReflectionType *iface, UINT index)
+ {
+-    FIXME("iface %p, index %u stub!\n", iface, index);
+-
+-    return NULL;
++    struct d3dcompiler_shader_reflection_type *t = impl_from_ID3D11ShaderReflectionType(iface);
++    if (index >= t->interface_count) return NULL;
++    return &t->interfaces[index]->ID3D11ShaderReflectionType_iface;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_IsOfType(
+         ID3D11ShaderReflectionType *iface, ID3D11ShaderReflectionType *type)
+ {
+-    FIXME("iface %p, type %p stub!\n", iface, type);
+-
+-    return E_NOTIMPL;
++    /* ID3D11ShaderReflectionType::IsOfType，当前能识别的类型没有基类。 */
++    return d3dcompiler_shader_reflection_type_IsEqual(iface, type);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_ImplementsInterface(
+         ID3D11ShaderReflectionType *iface, ID3D11ShaderReflectionType *base)
+ {
+-    FIXME("iface %p, base %p stub!\n", iface, base);
+-
+-    return E_NOTIMPL;
++    struct d3dcompiler_shader_reflection_type *t = impl_from_ID3D11ShaderReflectionType(iface);
++    UINT i;
++
++    if (t == &null_type) return E_FAIL;
++    /* ID3D11ShaderReflectionType::ImplementsInterface，查这个类的接口表。 */
++    for (i = 0; i < t->interface_count; ++i)
++        if (&t->interfaces[i]->ID3D11ShaderReflectionType_iface == base) return S_OK;
++    return S_FALSE;
+ }
+ #endif
+ 
+@@ -1265,34 +1190,12 @@
+     return offset < size && memchr(data + offset, 0, size - offset);
+ }
+ 
+-static HRESULT d3dcompiler_parse_type_members(struct d3dcompiler_shader_reflection *ref,
+-        struct d3dcompiler_shader_reflection_type_member *member, const char *data, const char **ptr)
+-{
+-    uint32_t offset;
+-
+-    offset = read_u32(ptr);
+-    if (!copy_name(data + offset, &member->name))
+-    {
+-        ERR("Failed to copy name.\n");
+-        return E_OUTOFMEMORY;
+-    }
+-    TRACE("Member name: %s.\n", debugstr_a(member->name));
+-
+-    offset = read_u32(ptr);
+-    TRACE("Member type offset: %x.\n", offset);
+-
+-    member->type = get_reflection_type(ref, data, offset);
+-    if (!member->type)
+-    {
+-        ERR("Failed to get member type\n");
+-        free(member->name);
+-        return E_FAIL;
+-    }
+-
+-    member->offset = read_u32(ptr);
+-    TRACE("Member offset %x.\n", member->offset);
+-
+-    return S_OK;
++/* vkd3d-utils/reflection.c 的 RDEF 表。限制重叠表反复展开，分配量随段长线性增长。 */
++static BOOL rdef_table(struct d3dcompiler_shader_reflection *r, uint32_t offset, uint32_t count, size_t stride)
++{
++    if (!has_table(r->rdef_size, offset, count, stride) || count > r->records_left) return FALSE;
++    r->records_left -= count;
++    return TRUE;
+ }
+ 
+ static HRESULT d3dcompiler_parse_type(struct d3dcompiler_shader_reflection_type *type, const char *data, uint32_t offset)
+@@ -1301,8 +1204,7 @@
+     uint32_t temp;
+     D3D11_SHADER_TYPE_DESC *desc;
+     unsigned int i;
+-    struct d3dcompiler_shader_reflection_type_member *members = NULL;
+-    HRESULT hr;
++    struct d3dcompiler_shader_reflection *r = type->reflection;
+     uint32_t member_offset;
+ 
+     desc = &type->desc;
+@@ -1326,57 +1228,53 @@
+     member_offset = read_u32(&ptr);
+     TRACE("Member Offset %u.\n", member_offset);
+ 
+-    if ((type->reflection->target & D3DCOMPILER_SHADER_TARGET_VERSION_MASK) >= 0x500)
+-        skip_u32_unknown(&ptr, 4);
+-
+-    if (desc->Members)
+-    {
+-        const char *ptr2 = data + member_offset;
+-
+-        members = calloc(desc->Members, sizeof(*members));
+-        if (!members)
++    if ((r->target & D3DCOMPILER_SHADER_TARGET_VERSION_MASK) >= 0x500)
++    {
++        /* d3drefl 的接口指针和两个类：第 4 格和两个接口表的表项都指向同一个接口类型。
++         * 第 6、7 格是接口数和表地址，不能把表项当成内嵌类型。 */
++        uint32_t subtype = read_u32(&ptr), count, table;
++        const char *entry;
++
++        ptr += 4; /* 第 5 格在这卷里全是零。 */
++        count = read_u32(&ptr);
++        table = read_u32(&ptr);
++        if (subtype && !(type->subtype = get_reflection_type(r, data, subtype))) return E_FAIL;
++        if (count)
+         {
+-            ERR("Failed to allocate type memory.\n");
+-            return E_OUTOFMEMORY;
++            if (!rdef_table(r, table, count, 4)) return E_FAIL;
++            if (!(type->interfaces = calloc(count, sizeof(*type->interfaces)))) return E_OUTOFMEMORY;
++            type->interface_count = count;
++            entry = data + table;
++            for (i = 0; i < count; ++i)
++                if (!(type->interfaces[i] = get_reflection_type(r, data, read_u32(&entry)))) return E_FAIL;
+         }
+-
+-        for (i = 0; i < desc->Members; ++i)
+-        {
+-            hr = d3dcompiler_parse_type_members(type->reflection, &members[i], data, &ptr2);
+-            if (hr != S_OK)
+-            {
+-                FIXME("Failed to parse type members.\n");
+-                goto err_out;
+-            }
+-        }
+-    }
+-
+ #if D3D_COMPILER_VERSION
+-    if ((type->reflection->target & D3DCOMPILER_SHADER_TARGET_VERSION_MASK) >= 0x500)
+-    {
+         offset = read_u32(&ptr);
+-        if (!copy_name(data + offset, &type->name))
+-        {
+-            ERR("Failed to copy name.\n");
+-            free(members);
+-            return E_OUTOFMEMORY;
+-        }
+-        desc->Name = type->name;
+-        TRACE("Type name: %s.\n", debugstr_a(type->name));
+-    }
++        if (offset && !has_string(data, r->rdef_size, offset)) return E_FAIL;
++        if (offset) desc->Name = data + offset;
+ #endif
+-
+-    type->members = members;
+-
++    }
++
++    if (!desc->Members) return S_OK;
++    if (!rdef_table(r, member_offset, desc->Members, 12)) return E_FAIL;
++    if (!(type->members = calloc(desc->Members, sizeof(*type->members)))) return E_OUTOFMEMORY;
++    ptr = data + member_offset;
++    for (i = 0; i < desc->Members; ++i)
++    {
++        struct d3dcompiler_shader_reflection_type_member *member = &type->members[i];
++        struct d3dcompiler_shader_reflection_type *shared;
++
++        offset = read_u32(&ptr);
++        if (!has_string(data, r->rdef_size, offset)) return E_FAIL;
++        member->name = r->rdef + offset;
++        if (!(shared = get_reflection_type(r, data, read_u32(&ptr)))) return E_FAIL;
++
++        /* d3drefl：成员 y 的 Offset 是 4。只给成员一份带偏移的视图，
++         * 类型树仍由缓存统一释放，不能改掉共用类型的 Offset。 */
++        member->type = *shared;
++        member->type.desc.Offset = read_u32(&ptr);
++    }
+     return S_OK;
+-
+-err_out:
+-    for (i = 0; i < desc->Members; ++i)
+-    {
+-        free_type_member(&members[i]);
+-    }
+-    free(members);
+-    return hr;
+ }
+ 
+ static struct d3dcompiler_shader_reflection_type *get_reflection_type(struct d3dcompiler_shader_reflection *reflection, const char *data, uint32_t offset)
+@@ -1388,65 +1286,53 @@
+     entry = wine_rb_get(&reflection->types, &offset);
+     if (entry)
+     {
+-        TRACE("Returning existing type.\n");
+-        return WINE_RB_ENTRY_VALUE(entry, struct d3dcompiler_shader_reflection_type, entry);
+-    }
+-
+-    type = calloc(1, sizeof(*type));
+-    if (!type)
++        type = WINE_RB_ENTRY_VALUE(entry, struct d3dcompiler_shader_reflection_type, entry);
++        return type->parsing ? NULL : type;
++    }
++
++    /* 外来 RDEF 可以指向自身。先登记再递归，遇环或深链即停，失败也走同一个清理出口。 */
++    if (reflection->type_depth >= 64 || !rdef_table(reflection, offset, 1,
++            (reflection->target & D3DCOMPILER_SHADER_TARGET_VERSION_MASK) >= 0x500 ? 36 : 16))
+         return NULL;
++    if (!(type = calloc(1, sizeof(*type)))) return NULL;
+ 
+     type->ID3D11ShaderReflectionType_iface.lpVtbl = &d3dcompiler_shader_reflection_type_vtbl;
+     type->id = offset;
+     type->reflection = reflection;
+-
+-    hr = d3dcompiler_parse_type(type, data, offset);
+-    if (FAILED(hr))
+-    {
+-        ERR("Failed to parse type info, hr %#lx.\n", hr);
++    if (wine_rb_put(&reflection->types, &offset, &type->entry) == -1)
++    {
+         free(type);
+         return NULL;
+     }
+ 
+-    if (wine_rb_put(&reflection->types, &offset, &type->entry) == -1)
+-    {
+-        ERR("Failed to insert type entry.\n");
+-        free(type);
+-        return NULL;
+-    }
+-
++    type->parsing = TRUE;
++    ++reflection->type_depth;
++    hr = d3dcompiler_parse_type(type, data, offset);
++    --reflection->type_depth;
++    if (FAILED(hr)) return NULL;
++    type->parsing = FALSE;
+     return type;
+ }
+ 
+ static HRESULT d3dcompiler_parse_variables(struct d3dcompiler_shader_reflection_constant_buffer *cb,
+         const char *data, size_t data_size, const char *ptr)
+ {
+-    struct d3dcompiler_shader_reflection_variable *variables;
+     unsigned int i;
+-    HRESULT hr;
+-
+-    variables = calloc(cb->variable_count, sizeof(*variables));
+-    if (!variables)
+-    {
+-        ERR("Failed to allocate variables memory.\n");
+-        return E_OUTOFMEMORY;
+-    }
++
++    if (!cb->variable_count) return S_OK;
++    if (!(cb->variables = calloc(cb->variable_count, sizeof(*cb->variables)))) return E_OUTOFMEMORY;
+ 
+     for (i = 0; i < cb->variable_count; i++)
+     {
+-        struct d3dcompiler_shader_reflection_variable *v = &variables[i];
++        struct d3dcompiler_shader_reflection_variable *v = &cb->variables[i];
+         uint32_t offset;
+ 
+         v->ID3D11ShaderReflectionVariable_iface.lpVtbl = &d3dcompiler_shader_reflection_variable_vtbl;
+         v->constant_buffer = cb;
+ 
+         offset = read_u32(&ptr);
+-        if (!copy_name(data + offset, &v->name))
+-        {
+-            ERR("Failed to copy name.\n");
+-            hr = E_OUTOFMEMORY;
+-            goto err_out;
+-        }
++        if (!has_string(data, data_size, offset)) return E_FAIL;
++        v->name = cb->reflection->rdef + offset;
+         TRACE("Variable name: %s.\n", debugstr_a(v->name));
+ 
+         v->start_offset = read_u32(&ptr);
+@@ -1461,47 +1347,25 @@
+         offset = read_u32(&ptr);
+         TRACE("Variable type offset: %x.\n", offset);
+         v->type = get_reflection_type(cb->reflection, data, offset);
+-        if (!v->type)
++        if (!v->type) return E_FAIL;
++
++        offset = read_u32(&ptr);
++        if (offset && v->size)
+         {
+-            ERR("Failed to get type.\n");
+-            hr = E_FAIL;
+-            goto err_out;
+-        }
+-
+-        offset = read_u32(&ptr);
+-        TRACE("Variable default value offset: %x.\n", offset);
+-        if (!copy_value(data + offset, &v->default_value, offset ? v->size : 0))
+-        {
+-            ERR("Failed to copy name.\n");
+-            hr = E_OUTOFMEMORY;
+-            goto err_out;
++            if (!has_table(data_size, offset, v->size, 1)) return E_FAIL;
++            v->default_value = cb->reflection->rdef + offset;
+         }
+ 
+         if ((cb->reflection->target & D3DCOMPILER_SHADER_TARGET_VERSION_MASK) >= 0x500)
+             skip_u32_unknown(&ptr, 4);
+     }
+-
+-    cb->variables = variables;
+-
+     return S_OK;
+-
+-err_out:
+-    for (i = 0; i < cb->variable_count; i++)
+-    {
+-        free_variable(&variables[i]);
+-    }
+-    free(variables);
+-    return hr;
+ }
+ 
+ static HRESULT d3dcompiler_parse_rdef(struct d3dcompiler_shader_reflection *r, const char *data, size_t data_size)
+ {
+-    struct d3dcompiler_shader_reflection_constant_buffer *constant_buffers = NULL;
+     uint32_t offset, cbuffer_offset, resource_offset, creator_offset;
+-    unsigned int i, string_data_offset, string_data_size;
+-    D3D12_SHADER_INPUT_BIND_DESC *bound_resources = NULL;
+-    char *string_data = NULL, *creator = NULL;
+-    size_t size = data_size >> 2;
++    unsigned int i;
+     uint32_t target_version;
+     const char *ptr = data;
+ #if D3D_COMPILER_VERSION < 47
+@@ -1509,7 +1373,13 @@
+ #endif
+     HRESULT hr;
+ 
+-    TRACE("Size %Iu.\n", size);
++    /* RDEF 内的名字、初值都可共用，保留一份段副本，避免按两个表的先后顺序猜字符串区间。 */
++    if (data_size < 28) return E_FAIL;
++    if (!(r->rdef = malloc(data_size))) return E_OUTOFMEMORY;
++    memcpy(r->rdef, data, data_size);
++    data = ptr = r->rdef;
++    r->rdef_size = data_size;
++    r->records_left = data_size / 4;
+ 
+     r->constant_buffer_count = read_u32(&ptr);
+     TRACE("Constant buffer count: %u.\n", r->constant_buffer_count);
+@@ -1544,49 +1414,32 @@
+     creator_offset = read_u32(&ptr);
+     TRACE("Creator at offset %#x.\n", creator_offset);
+ 
+-    if (!copy_name(data + creator_offset, &creator))
+-    {
+-        ERR("Failed to copy name.\n");
+-        return E_OUTOFMEMORY;
+-    }
+-    TRACE("Creator: %s.\n", debugstr_a(creator));
+-
+-    /* todo: Parse RD11 */
++    if (!has_string(data, data_size, creator_offset)) return E_FAIL;
++    r->creator = r->rdef + creator_offset;
++
+     if (target_version >= 0x500)
+     {
+-        skip_u32_unknown(&ptr, 8);
++        /* d3drefl 的 RD11 扩展末格：接口数组占两槽，普通着色器为零。 */
++        if (data_size < 60) return E_FAIL;
++        ptr += 7 * 4;
++        r->interface_slots = read_u32(&ptr);
+     }
+ 
+     if (r->bound_resource_count)
+     {
+-        /* 8 for each bind desc */
+-        string_data_offset = resource_offset + r->bound_resource_count * 8 * sizeof(uint32_t);
+-        string_data_size = (cbuffer_offset ? cbuffer_offset : creator_offset) - string_data_offset;
+-
+-        string_data = malloc(string_data_size);
+-        if (!string_data)
+-        {
+-            ERR("Failed to allocate string data memory.\n");
+-            hr = E_OUTOFMEMORY;
+-            goto err_out;
+-        }
+-        memcpy(string_data, data + string_data_offset, string_data_size);
+-
+-        bound_resources = calloc(r->bound_resource_count, sizeof(*bound_resources));
+-        if (!bound_resources)
+-        {
+-            ERR("Failed to allocate resources memory.\n");
+-            hr = E_OUTOFMEMORY;
+-            goto err_out;
+-        }
++        if (!rdef_table(r, resource_offset, r->bound_resource_count, target_version >= 0x501 ? 40 : 32))
++            return E_FAIL;
++        if (!(r->bound_resources = calloc(r->bound_resource_count, sizeof(*r->bound_resources))))
++            return E_OUTOFMEMORY;
+ 
+         ptr = data + resource_offset;
+         for (i = 0; i < r->bound_resource_count; i++)
+         {
+-            D3D12_SHADER_INPUT_BIND_DESC *desc = &bound_resources[i];
++            D3D12_SHADER_INPUT_BIND_DESC *desc = &r->bound_resources[i];
+ 
+             offset = read_u32(&ptr);
+-            desc->Name = string_data + (offset - string_data_offset);
++            if (!has_string(data, data_size, offset)) return E_FAIL;
++            desc->Name = data + offset;
+             TRACE("Input bind Name: %s.\n", debugstr_a(desc->Name));
+ 
+             desc->Type = read_u32(&ptr);
+@@ -1626,29 +1479,21 @@
+ 
+     if (r->constant_buffer_count)
+     {
+-        constant_buffers = calloc(r->constant_buffer_count, sizeof(*constant_buffers));
+-        if (!constant_buffers)
+-        {
+-            ERR("Failed to allocate constant buffer memory.\n");
+-            hr = E_OUTOFMEMORY;
+-            goto err_out;
+-        }
++        if (!rdef_table(r, cbuffer_offset, r->constant_buffer_count, 24)) return E_FAIL;
++        if (!(r->constant_buffers = calloc(r->constant_buffer_count, sizeof(*r->constant_buffers))))
++            return E_OUTOFMEMORY;
+ 
+         ptr = data + cbuffer_offset;
+         for (i = 0; i < r->constant_buffer_count; i++)
+         {
+-            struct d3dcompiler_shader_reflection_constant_buffer *cb = &constant_buffers[i];
++            struct d3dcompiler_shader_reflection_constant_buffer *cb = &r->constant_buffers[i];
+ 
+             cb->ID3D11ShaderReflectionConstantBuffer_iface.lpVtbl = &d3dcompiler_shader_reflection_constant_buffer_vtbl;
+             cb->reflection = r;
+ 
+             offset = read_u32(&ptr);
+-            if (!copy_name(data + offset, &cb->name))
+-            {
+-                ERR("Failed to copy name.\n");
+-                hr = E_OUTOFMEMORY;
+-                goto err_out;
+-            }
++            if (!has_string(data, data_size, offset)) return E_FAIL;
++            cb->name = r->rdef + offset;
+             TRACE("Name: %s.\n", debugstr_a(cb->name));
+ 
+             cb->variable_count = read_u32(&ptr);
+@@ -1657,11 +1502,13 @@
+             offset = read_u32(&ptr);
+             TRACE("Variable offset: %x.\n", offset);
+ 
++            if (!rdef_table(r, offset, cb->variable_count, target_version >= 0x500 ? 40 : 24))
++                return E_FAIL;
+             hr = d3dcompiler_parse_variables(cb, data, data_size, data + offset);
+             if (hr != S_OK)
+             {
+                 FIXME("Failed to parse variables.\n");
+-                goto err_out;
++                return hr;
+             }
+ 
+             cb->size = read_u32(&ptr);
+@@ -1675,24 +1522,7 @@
+         }
+     }
+ 
+-    r->creator = creator;
+-    r->resource_string = string_data;
+-    r->bound_resources = bound_resources;
+-    r->constant_buffers = constant_buffers;
+-
+     return S_OK;
+-
+-err_out:
+-    for (i = 0; i < r->constant_buffer_count; ++i)
+-    {
+-        free_constant_buffer(&constant_buffers[i]);
+-    }
+-    free(constant_buffers);
+-    free(bound_resources);
+-    free(string_data);
+-    free(creator);
+-
+-    return hr;
+ }
+ 
+ static HRESULT d3dcompiler_parse_signature(struct d3dcompiler_shader_signature *s,

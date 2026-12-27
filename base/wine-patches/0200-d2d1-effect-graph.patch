@@ -1,0 +1,2081 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：把嵌套特效和变换放在同一张图里求值
+
+依据：Learn 的 ID2D1TransformGraph、ID2D1EffectContext、ID2D1Transform、
+ID2D1RenderInfo、ID2D1ComputeTransform 和 tools/nt-answers 的 d2dnest、
+d2dcustom、d2ddraw。按输入口存线，先求外框，再合并反推范围，按依赖画图。
+同一趟共享节点只画一次，最后一个使用者归还中间图。补问见 d2dnest2.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h	2026-12-27 06:31:47
++++ b/dlls/d2d1/d2d1_private.h	2026-12-27 06:41:20
+@@ -200,7 +200,7 @@
+     } target;
+     struct d2d_shape_resources shape_resources[D2D_SHAPE_TYPE_COUNT];
+     ID3D11VertexShader *effect_vs, *transform_vs;
+-    ID3D11PixelShader *effect_copy;
++    ID3D11PixelShader *effect_copy, *effect_unorm;
+     ID3D11Buffer *vs_cb;
+     ID3D11PixelShader *ps;
+     ID3D11Buffer *ps_cb;
+@@ -830,7 +830,7 @@
+     D2D1_BUFFER_PRECISION precision;
+     BYTE *constants, *vertex_constants;
+     UINT32 constant_size, vertex_size, input_count;
+-    D2D1_FILTER filters[2];
++    D2D1_INPUT_DESCRIPTION descriptions[8];
+     ID2D1ResourceTexture *textures[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+     ID2D1VertexBuffer *vertices;
+     D2D1_VERTEX_RANGE range;
+@@ -841,25 +841,20 @@
+     struct list entry;
+     ID2D1TransformNode *object;
+     struct d2d_render_info *render_info;
+-    struct d2d_transform_node **inputs;
++    struct fx_connection
++    {
++        struct d2d_transform_node *source;
++        UINT32 port;
++    } *inputs;
+     unsigned int input_count;
+-    struct d2d_transform_node *output;
+-    D2D1_RECT_L bounds, opaque, requested, required[2];
+-    UINT32 groups[3];
+ };
+ 
+-struct d2d_transform_node_connection
+-{
+-    struct d2d_transform_node *node;
+-    unsigned int index;
+-};
+-
+ struct d2d_transform_graph
+ {
+     ID2D1TransformGraph ID2D1TransformGraph_iface;
+     LONG refcount;
+ 
+-    struct d2d_transform_node_connection *inputs;
++    LONG64 revision;
+     unsigned int input_count;
+ 
+     struct d2d_transform_node *output;
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -326,6 +326,7 @@
+         ID3D11Buffer_Release(context->ps_cb);
+         if (context->transform_vs) ID3D11VertexShader_Release(context->transform_vs);
+         if (context->effect_vs) ID3D11VertexShader_Release(context->effect_vs);
++        if (context->effect_unorm) ID3D11PixelShader_Release(context->effect_unorm);
+         if (context->effect_copy) ID3D11PixelShader_Release(context->effect_copy);
+         ID3D11PixelShader_Release(context->ps);
+         ID3D11Buffer_Release(context->vs_cb);
+--- a/dlls/d2d1/effect.c	2026-12-27 05:29:35
++++ b/dlls/d2d1/effect.c	2026-12-27 06:41:20
+@@ -618,8 +618,27 @@
+     return NULL;
+ }
+ 
++#include "effect_nested.h"
++
+ static HRESULT fx_attach(struct d2d_transform_node *node);
+ 
++/* d2dnest/grow、twice：按接收端存线，未接的口不能默认为输入零。 */
++static HRESULT fx_resize(struct d2d_transform_node *node)
++{
++    UINT32 n = ID2D1TransformNode_GetInputCount(node->object), i;
++    struct fx_connection *ports;
++    if (node->input_count == n) return S_OK;
++    if (node->render_info) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (!(ports = calloc(max(n,1),sizeof(*ports)))) return E_OUTOFMEMORY;
++    for (i = 0; i < n; ++i)
++        if (i < node->input_count) ports[i] = node->inputs[i];
++        else ports[i].port = UINT_MAX;
++    free(node->inputs);
++    node->inputs = ports;
++    node->input_count = n;
++    return S_OK;
++}
++
+ static HRESULT d2d_transform_graph_add_node(struct d2d_transform_graph *graph,
+         ID2D1TransformNode *object)
+ {
+@@ -629,14 +648,12 @@
+ 
+     if (!(node = calloc(1, sizeof(*node))))
+         return E_OUTOFMEMORY;
+-    node->input_count = ID2D1TransformNode_GetInputCount(object);
+-    if (node->input_count && !(node->inputs = calloc(node->input_count, sizeof(*node->inputs))))
++    node->object = object;
++    if (FAILED(hr = fx_resize(node)))
+     {
+         free(node);
+-        return E_OUTOFMEMORY;
++        return hr;
+     }
+-
+-    node->object = object;
+     ID2D1TransformNode_AddRef(node->object);
+     /* d2dcustom/chain：在 AddNode 返回前交给变换自己的信息对象。 */
+     if (FAILED(hr = fx_attach(node)))
+@@ -652,48 +669,25 @@
+     return S_OK;
+ }
+ 
+-static void d2d_transform_node_disconnect(struct d2d_transform_node *node)
+-{
+-    struct d2d_transform_node *output = node->output;
+-    unsigned int i;
+-
+-    if (!output)
+-        return;
+-
+-    for (i = 0; i < output->input_count; ++i)
+-    {
+-        if (output->inputs[i] == node)
+-        {
+-            output->inputs[i] = NULL;
+-            break;
+-        }
+-    }
+-}
+-
++/* Learn「ID2D1TransformGraph::RemoveNode」：断开所有使用者。Clear 时全图一起释放。 */
+ static void d2d_transform_graph_delete_node(struct d2d_transform_graph *graph,
+-        struct d2d_transform_node *node)
++        struct d2d_transform_node *node, BOOL clear)
+ {
++    struct d2d_transform_node *other;
+     unsigned int i;
+ 
+     list_remove(&node->entry);
+-    ID2D1TransformNode_Release(node->object);
+-
+-    for (i = 0; i < graph->input_count; ++i)
++    if (!clear)
+     {
+-        if (graph->inputs[i].node == node)
+-            memset(&graph->inputs[i].node, 0, sizeof(graph->inputs[i].node));
++        LIST_FOR_EACH_ENTRY(other,&graph->nodes,struct d2d_transform_node,entry)
++            for (i = 0; i < other->input_count; ++i)
++                if (other->inputs[i].source == node) other->inputs[i].source = NULL;
+     }
+-
+-    if (graph->output == node)
+-        graph->output = NULL;
+-
++    if (graph->output == node) graph->output = NULL;
++    graph->revision = d2d_next_revision();
++    ID2D1TransformNode_Release(node->object);
+     if (node->render_info)
+         ID2D1DrawInfo_Release(&node->render_info->ID2D1DrawInfo_iface);
+-
+-    d2d_transform_node_disconnect(node);
+-    for (i = 0; i < node->input_count; ++i)
+-        if (node->inputs[i]) node->inputs[i]->output = NULL;
+-
+     free(node->inputs);
+     free(node);
+ }
+@@ -704,7 +698,7 @@
+ 
+     LIST_FOR_EACH_ENTRY_SAFE(node, node_next, &graph->nodes, struct d2d_transform_node, entry)
+     {
+-        d2d_transform_graph_delete_node(graph, node);
++        d2d_transform_graph_delete_node(graph, node, TRUE);
+     }
+     graph->passthrough = false;
+ }
+@@ -750,7 +744,6 @@
+     if (!refcount)
+     {
+         d2d_transform_graph_clear(graph);
+-        free(graph->inputs);
+         free(graph);
+     }
+ 
+@@ -781,16 +774,16 @@
+         return hr;
+ 
+     node = d2d_transform_graph_get_node(graph, object);
++    graph->revision = d2d_next_revision();
+     graph->output = node;
+ 
+-    input_count = ID2D1TransformNode_GetInputCount(object);
++    input_count = node->input_count;
+     if (graph->input_count != input_count)
+         return E_INVALIDARG;
+ 
+     for (i = 0; i < graph->input_count; ++i)
+     {
+-        graph->inputs[i].node = node;
+-        graph->inputs[i].index = i;
++        node->inputs[i].port = i;
+     }
+ 
+     return S_OK;
+@@ -820,7 +813,7 @@
+     if (!(node = d2d_transform_graph_get_node(graph, object)))
+         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ 
+-    d2d_transform_graph_delete_node(graph, node);
++    d2d_transform_graph_delete_node(graph, node, FALSE);
+     return S_OK;
+ }
+ 
+@@ -835,6 +828,7 @@
+     if (!(node = d2d_transform_graph_get_node(graph, object)))
+         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ 
++    graph->revision = d2d_next_revision();
+     graph->output = node;
+     graph->passthrough = false;
+ 
+@@ -846,6 +840,7 @@
+ {
+     struct d2d_transform_graph *graph = impl_from_ID2D1TransformGraph(iface);
+     struct d2d_transform_node *from, *to;
++    HRESULT hr;
+ 
+     TRACE("iface %p, from_node %p, to_node %p, index %u.\n", iface, from_node, to_node, index);
+ 
+@@ -855,13 +850,11 @@
+     if (!(to = d2d_transform_graph_get_node(graph, to_node)))
+         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ 
+-    if (index >= to->input_count)
+-        return E_INVALIDARG;
++    if (FAILED(hr = fx_resize(to))) return hr;
++    if (index >= to->input_count) return E_INVALIDARG;
++    to->inputs[index] = (struct fx_connection){from,UINT_MAX};
++    graph->revision = d2d_next_revision();
+ 
+-    d2d_transform_node_disconnect(from);
+-    to->inputs[index] = from;
+-    from->output = to;
+-
+     return S_OK;
+ }
+ 
+@@ -870,7 +863,7 @@
+ {
+     struct d2d_transform_graph *graph = impl_from_ID2D1TransformGraph(iface);
+     struct d2d_transform_node *node;
+-    unsigned int count;
++    HRESULT hr;
+ 
+     TRACE("iface %p, input_index %u, object %p, node_index %u.\n", iface, input_index, object, node_index);
+ 
+@@ -880,12 +873,10 @@
+     if (input_index >= graph->input_count)
+         return E_INVALIDARG;
+ 
+-    count = ID2D1TransformNode_GetInputCount(object);
+-    if (node_index >= count)
+-        return E_INVALIDARG;
+-
+-    graph->inputs[input_index].node = node;
+-    graph->inputs[input_index].index = node_index;
++    if (FAILED(hr = fx_resize(node))) return hr;
++    if (node_index >= node->input_count) return E_INVALIDARG;
++    node->inputs[node_index] = (struct fx_connection){NULL,input_index};
++    graph->revision = d2d_next_revision();
+     graph->passthrough = false;
+ 
+     return S_OK;
+@@ -911,6 +902,7 @@
+ 
+     d2d_transform_graph_clear(graph);
+ 
++    graph->revision = d2d_next_revision();
+     graph->passthrough = true;
+     graph->passthrough_input = index;
+ 
+@@ -944,11 +936,7 @@
+     object->refcount = 1;
+     list_init(&object->nodes);
+ 
+-    if (input_count && !(object->inputs = calloc(input_count, sizeof(*object->inputs))))
+-    {
+-        free(object);
+-        return E_OUTOFMEMORY;
+-    }
++    object->revision = d2d_next_revision();
+     object->input_count = input_count;
+ 
+     *graph = object;
+@@ -1683,14 +1671,6 @@
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateTransformNodeFromEffect(ID2D1EffectContext *iface,
+-        ID2D1Effect *effect, ID2D1TransformNode **node)
+-{
+-    FIXME("iface %p, effect %p, node %p stub!\n", iface, effect, node);
+-
+-    return E_NOTIMPL;
+-}
+-
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBlendTransform(ID2D1EffectContext *iface,
+         UINT32 num_inputs, const D2D1_BLEND_DESCRIPTION *description, ID2D1BlendTransform **transform)
+ {
+@@ -2216,7 +2196,7 @@
+     if (index >= effect->input_count)
+         return;
+ 
+-    if (effect->inputs[index] != input) effect->change = D2D1_CHANGE_TYPE_GRAPH;
++    /* d2dnest/other：换图只使像素失效。d2dcustom/pass 的输入数改变才重建图。 */
+     if (input) ID2D1Image_AddRef(input);
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
+@@ -2680,12 +2660,10 @@
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetInputDescription(ID2D1DrawInfo *iface,
+         UINT32 index, D2D1_INPUT_DESCRIPTION description)
+ {
+-    /* Learn「ID2D1RenderInfo::SetInputDescription」：每个输入有自己的过滤器。
+-     * 目前只分配一个纹理层，不能承诺生成额外的细节层。 */
++    /* Learn「D2D1_INPUT_DESCRIPTION」：过滤器和细节层数分别跟着各个输入。 */
+     struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
+     if (index >= info->input_count) return E_INVALIDARG;
+-    if (index >= ARRAY_SIZE(info->filters) || description.levelOfDetailCount) return E_NOTIMPL;
+-    info->filters[index] = description.filter;
++    info->descriptions[index] = description;
+     return S_OK;
+ }
+ 
+@@ -2805,12 +2783,13 @@
+ static HRESULT d2d_effect_render_info_create(struct d2d_render_info **obj, UINT32 inputs)
+ {
+     struct d2d_render_info *object;
++    if (inputs > ARRAY_SIZE(object->descriptions)) return D2DERR_TOO_MANY_TRANSFORM_INPUTS;
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+         return E_OUTOFMEMORY;
+ 
+     object->input_count = inputs;
+-    object->filters[0] = object->filters[1] = D2D1_FILTER_MIN_MAG_MIP_LINEAR;
++    while (inputs) object->descriptions[--inputs].filter = D2D1_FILTER_MIN_MAG_MIP_LINEAR;
+     object->ID2D1DrawInfo_iface.lpVtbl = &d2d_draw_info_vtbl;
+     object->refcount = 1;
+ 
+--- a/dlls/d2d1/effect_blend.h	1969-12-31 16:00:00
++++ b/dlls/d2d1/effect_blend.h	2026-12-27 06:41:20
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「D2D1_BLEND_DESCRIPTION」「D2D1_BLEND」「D2D1_BLEND_OPERATION」。
++ * d2dcustom/blend：后接的输入是源。颜色和 alpha 各自选择因子和运算，
++ * MIN、MAX 直接比较分量，不乘因子。 */
++static HRESULT fx_blend_channel(struct fx_program *s, D2D1_BLEND src, D2D1_BLEND dst,
++        D2D1_BLEND_OPERATION op, BOOL alpha)
++{
++    static const char *const factors[] =
++    {
++        NULL, "zero", "one", "b", "(one-b)", "b.aaaa", "(one-b.aaaa)",
++        "a.aaaa", "(one-a.aaaa)", "a", "(one-a)", "satSrc", NULL, NULL, "factor", "(one-factor)"
++    };
++    static const char *const ops[] =
++    {
++        NULL, "src+dst", "src-dst", "dst-src", "min(a,b)", "max(a,b)"
++    };
++    char code[256];
++    if (!op || op >= ARRAY_SIZE(ops)) return E_INVALIDARG;
++    if (op == D2D1_BLEND_OPERATION_MIN || op == D2D1_BLEND_OPERATION_MAX)
++        src = dst = D2D1_BLEND_ONE;
++    if (src >= ARRAY_SIZE(factors) || dst >= ARRAY_SIZE(factors) || !factors[src] || !factors[dst])
++        return E_INVALIDARG;
++    sprintf(code,"{float4 src=b*%s,dst=a*%s;result.%s=(%s).%s;}",
++            factors[src],factors[dst],alpha ? "a" : "rgb",ops[op],alpha ? "a" : "rgb");
++    return fx_append(s,code);
++}
++
++static HRESULT fx_blend_program(struct fx_program *s, const D2D1_BLEND_DESCRIPTION *b)
++{
++    HRESULT hr;
++    if (b->sourceBlend == D2D1_BLEND_ONE && b->sourceBlendAlpha == D2D1_BLEND_ONE &&
++            b->destinationBlend == D2D1_BLEND_INV_SRC_ALPHA && b->destinationBlendAlpha == D2D1_BLEND_INV_SRC_ALPHA &&
++            b->blendOperation == D2D1_BLEND_OPERATION_ADD && b->blendOperationAlpha == D2D1_BLEND_OPERATION_ADD)
++        return fx_append(s,fx_composite[0]);
++    memcpy(s->c[5],b->blendFactor,sizeof(b->blendFactor));
++    s->next = 6;
++    if (FAILED(hr = fx_append(s,"{float4 zero=0,one=1,result=0,factor=c[5];"
++            "float4 satSrc=float4(min(b.aaa,1-a.aaa),1);"))) return hr;
++    if (FAILED(hr = fx_blend_channel(s,b->sourceBlend,b->destinationBlend,b->blendOperation,FALSE))) return hr;
++    if (FAILED(hr = fx_blend_channel(s,b->sourceBlendAlpha,b->destinationBlendAlpha,b->blendOperationAlpha,TRUE))) return hr;
++    return fx_append(s,"a=result;}");
++}
+--- a/dlls/d2d1/effect_dispatch.h	2026-12-27 04:09:33
++++ b/dlls/d2d1/effect_dispatch.h	2026-12-27 06:41:20
+@@ -1,22 +1,6 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * d2dcustom/pixel 的缓存命中只求一次范围。重建时还有缓存的范围、输入和失效检查。
+  * chain 从输出回溯到叶子，绘制再沿相反方向。 */
+-static HRESULT fx_plan(struct d2d_effect *e, D2D1_RECT_F requested)
+-{
+-    struct d2d_transform_node *node = e->graph->output;
+-    D2D1_RECT_L r = fx_rect_l(requested);
+-    HRESULT hr;
+-    if (!node) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (node->render_info && node->render_info->cached)
+-    {
+-        D2D1_RECT_F bounds;
+-        if (FAILED(hr = d2d_graph_bounds(&e->ID2D1Image_iface,&bounds,0))) return hr;
+-        if (FAILED(hr = fx_backward(node,node->bounds,0))) return hr;
+-        if (FAILED(hr = fx_backward(node,r,0))) return hr;
+-    }
+-    return fx_backward(node,r,0);
+-}
+-
+ static void fx_store(struct d2d_effect *e, struct fx_surface *out, LONG64 revision)
+ {
+     if (e->cached) ID2D1Bitmap1_Release(&e->cached->ID2D1Bitmap1_iface);
+@@ -27,7 +11,7 @@
+ }
+ 
+ /* d2dcustom/compute：无输入变换，写 u0。用独立的 UAV，避免目标和输入同时绑定。 */
+-static HRESULT fx_dispatch(struct d2d_device_context *ctx, struct d2d_transform_node *node,
++static HRESULT fx_dispatch(struct d2d_device_context *ctx, struct fx_job *node, struct fx_surface *in,
+         struct d2d_bitmap *out, ID3D11ComputeShader *shader)
+ {
+     D3D11_TEXTURE2D_DESC d = {0};
+@@ -38,9 +22,9 @@
+     ID3D11Buffer *cb = NULL;
+     ID3D11ShaderResourceView *views[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
+     ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++    struct fx_bindings bindings = {0};
+     HRESULT hr;
+ 
+-    fx_bind_textures(node->render_info,views,samplers);
+     d.Width = out->pixel_size.width; d.Height = out->pixel_size.height;
+     d.Format = out->format.format;
+     d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+@@ -48,10 +32,11 @@
+     if (FAILED(hr = ID3D11Device1_CreateTexture2D(ctx->d3d_device,&d,NULL,&texture))) return hr;
+     hr = ID3D11Device1_CreateUnorderedAccessView(ctx->d3d_device,(ID3D11Resource *)texture,NULL,&uav);
+     if (FAILED(hr)) goto done;
+-    if (node->render_info->constant_size)
++    if (FAILED(hr = fx_inputs(ctx,node->info,in,&bindings,views,samplers))) goto drop_view;
++    if (node->info->constant_size)
+     {
+-        D3D11_BUFFER_DESC desc = {node->render_info->constant_size,D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
+-        D3D11_SUBRESOURCE_DATA data = {node->render_info->constants};
++        D3D11_BUFFER_DESC desc = {node->info->constant_size,D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
++        D3D11_SUBRESOURCE_DATA data = {node->info->constants};
+         if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto drop_view;
+     }
+     if (ctx->cs) EnterCriticalSection(ctx->cs);
+@@ -75,14 +60,17 @@
+     if (ctx->cs) LeaveCriticalSection(ctx->cs);
+     if (cb) ID3D11Buffer_Release(cb);
+ drop_view:
++    fx_unbind(&bindings);
+     ID3D11UnorderedAccessView_Release(uav);
+ done:
+     ID3D11Texture2D_Release(texture);
+     return hr;
+ }
+ 
++#include "effect_blend.h"
++
+ /* d2dcustom 的 blend、border 与 d2ddraw 的 Composite/0、Border/1 整图相同。 */
+-static HRESULT fx_concrete(struct d2d_transform_node *node, struct fx_program *s)
++static HRESULT fx_concrete(struct fx_job *node, struct fx_program *s)
+ {
+     static const D3D11_TEXTURE_ADDRESS_MODE modes[] =
+         {D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_WRAP,D3D11_TEXTURE_ADDRESS_MIRROR};
+@@ -98,15 +86,8 @@
+         s->x = modes[t->border.mode_x];
+         s->y = modes[t->border.mode_y];
+     }
+-    else
+-    {
+-        const D2D1_BLEND_DESCRIPTION *b = &t->blend_desc;
+-        if (b->sourceBlend != D2D1_BLEND_ONE || b->sourceBlendAlpha != D2D1_BLEND_ONE ||
+-                b->destinationBlend != D2D1_BLEND_INV_SRC_ALPHA || b->destinationBlendAlpha != D2D1_BLEND_INV_SRC_ALPHA ||
+-                b->blendOperation != D2D1_BLEND_OPERATION_ADD || b->blendOperationAlpha != D2D1_BLEND_OPERATION_ADD)
+-            return E_NOTIMPL;
+-        return fx_append(s,fx_composite[0]);
+-    }
++    else if (fx_is(node,&d2d_blend_transform_vtbl) && node->count > 1)
++        return fx_blend_program(s,&t->blend_desc);
+     return S_OK;
+ }
+ 
+@@ -115,7 +96,7 @@
+  * 偶数写回 UNORM。设备第一次写入 8 位时如果已向下舍入，后面无法恢复半格。 */
+ static const char fx_unorm_copy[] = "a=round(saturate(a)*255.0)/255.0;return a;}";
+ 
+-static HRESULT fx_draw_node(struct d2d_device_context *ctx, struct d2d_effect *e,
++static HRESULT fx_draw_node(struct fx_plan *p, struct d2d_device_context *ctx,
+         struct fx_program *s, struct fx_surface *in, struct d2d_bitmap *out,
+         ID3D11PixelShader *ps, struct d2d_render_info *info)
+ {
+@@ -125,40 +106,28 @@
+     HRESULT hr;
+     if (out->format.format != DXGI_FORMAT_R8G8B8A8_UNORM && out->format.format != DXGI_FORMAT_B8G8R8A8_UNORM)
+         return fx_pass(ctx,s,in,out,ps,0,info);
+-    if (FAILED(hr = d2d_bitmap_create(ctx,out->pixel_size,NULL,0,&props,&temp[0].bitmap))) return hr;
++    if (FAILED(hr = fx_take(p,ctx,out->pixel_size,&props,&temp[0].bitmap))) return hr;
+     if (SUCCEEDED(hr = fx_pass(ctx,s,in,temp[0].bitmap,ps,0,info)))
+     {
+         fx_init(s);
+         s->point = TRUE;
+-        if (SUCCEEDED(hr = fx_append(s,fx_unorm_copy)) && SUCCEEDED(hr = fx_shaders(ctx,e,s->source,&ps)))
++        if (SUCCEEDED(hr = fx_append(s,fx_unorm_copy)) && SUCCEEDED(hr = fx_shaders(ctx,NULL,TRUE,s->source,&ps)))
+             hr = fx_pass(ctx,s,temp,out,ps,0,NULL);
+     }
+-    fx_release(temp);
++    fx_recycle(p,temp);
+     return hr;
+ }
+ 
+-static HRESULT fx_render_node(struct d2d_device_context *ctx, struct d2d_effect *e, struct d2d_transform_node *node,
+-        struct fx_surface *out, unsigned int depth)
++static HRESULT fx_render_node(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *node,
++        struct fx_surface *in, struct fx_surface *out)
+ {
+-    struct fx_surface in[2] = {0};
+-    struct d2d_render_info *info = node->render_info;
++    struct d2d_effect *e = node->scope->effect;
++    struct d2d_render_info *info = node->info;
+     struct fx_program *s;
+     ID3D11PixelShader *ps;
+     IUnknown *object, *shader = NULL;
+-    unsigned int i, j;
+     HRESULT hr = S_OK;
+ 
+-    if (depth >= 64 || node->input_count > 2) return E_NOTIMPL;
+-    for (i=0; i<node->input_count; ++i)
+-    {
+-        if (node->inputs[i])
+-            hr = fx_render_node(ctx,e,node->inputs[i],&in[i],depth+1);
+-        else if ((j = fx_port(e->graph,node,i)) < e->input_count)
+-            hr = fx_eval(ctx,e->inputs[j],fx_rect_f(node->required[i]),&in[i],depth+1);
+-        else hr = D2DERR_INVALID_GRAPH_CONFIGURATION;
+-        if (FAILED(hr)) goto done;
+-    }
+-    out->rect = fx_rect_f(node->requested);
+     if (info && (info->compute || info->precision))
+     {
+         D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},
+@@ -169,9 +138,9 @@
+         if (info->precision == D2D1_BUFFER_PRECISION_32BPC_FLOAT)
+             props.pixelFormat.format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+         if (!(w>0 && h>0 && w<=16384 && h<=16384)) { hr = E_NOTIMPL; goto done; }
+-        hr = d2d_bitmap_create(ctx,(D2D1_SIZE_U){w,h},NULL,0,&props,&out->bitmap);
++        hr = fx_take(p,ctx,(D2D1_SIZE_U){w,h},&props,&out->bitmap);
+     }
+-    else hr = fx_allocate(ctx,in,out);
++    else hr = fx_allocate(p,ctx,in,info ? node->count : 2,out);
+     if (FAILED(hr)) goto done;
+     if (info)
+     {
+@@ -185,7 +154,7 @@
+         if (FAILED(hr)) goto done;
+         if (info->compute)
+         {
+-            hr = fx_dispatch(ctx,node,out->bitmap,(ID3D11ComputeShader *)shader);
++            hr = fx_dispatch(ctx,node,in,out->bitmap,(ID3D11ComputeShader *)shader);
+             goto done;
+         }
+     }
+@@ -202,8 +171,8 @@
+         ps = (ID3D11PixelShader *)shader;
+     }
+     else if (SUCCEEDED(hr = fx_concrete(node,s)) && SUCCEEDED(hr = fx_append(s,"return a;}")))
+-        hr = fx_shaders(ctx,e,s->source,&ps);
+-    if (SUCCEEDED(hr)) hr = fx_draw_node(ctx,e,s,in,out->bitmap,ps,info);
++        hr = fx_shaders(ctx,e,FALSE,s->source,&ps);
++    if (SUCCEEDED(hr)) hr = fx_draw_node(p,ctx,s,in,out->bitmap,ps,info);
+     free(s);
+ done:
+     if (shader) IUnknown_Release(shader);
+@@ -212,6 +181,5 @@
+         fx_release(out);
+         out->bitmap = NULL;
+     }
+-    fx_release(&in[0]); fx_release(&in[1]);
+     return hr;
+ }
+--- a/dlls/d2d1/effect_eval.h	1969-12-31 16:00:00
++++ b/dlls/d2d1/effect_eval.h	2026-12-27 06:41:53
+@@ -0,0 +1,361 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2ddraw/replaced、d2dnest/late：版本沿实际连线传播。内层特效可在别处更改，
++ * 同一个特效的两个包装也可能接不同的图，不能用特效身份共享跨次缓存。 */
++static BOOL fx_empty(D2D1_RECT_F r)
++{
++    return r.left >= r.right || r.top >= r.bottom;
++}
++
++static void fx_request(struct fx_job *j, D2D1_RECT_F r)
++{
++    r = fx_intersect(j->bounds,fx_cover(r));
++    if (!fx_empty(r)) j->need = fx_empty(j->need) ? r : fx_union(j->need,r);
++}
++
++static HRESULT fx_versions(struct fx_plan *p, struct d2d_device_context *ctx)
++{
++    struct fx_job *j;
++    unsigned int i;
++    for (j = p->first; j; j = j->next)
++    {
++        struct d2d_effect *e = j->effect;
++        if (e)
++        {
++            if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
++            if (e->input_count != j->count || (j->graph && (e->graph != j->graph ||
++                    j->graph->revision != j->graph_version))) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++            if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
++            j->revision = max(e->revision,j->graph_version);
++            if (e->kind == FX_BitmapSource || e->kind == FX_DpiCompensation)
++                j->revision = d2d_next_revision();
++        }
++        else if (j->image)
++        {
++            struct d2d_bitmap *b = d2d_graph_bitmap((ID2D1Bitmap *)j->image);
++            /* 命令列表里引用的位图可以再改，每回都重放。 */
++            j->revision = !b || !b->owned || (b->options & D2D1_BITMAP_OPTIONS_TARGET) ? d2d_next_revision() : b->revision;
++        }
++        else if (!j->info) j->revision = d2d_next_revision();
++        if (j->result)
++        {
++            j->revision = max(j->revision,j->result->revision);
++            ++j->result->uses;
++        }
++        else for (i = 0; i < j->count; ++i)
++        {
++            j->revision = max(j->revision,j->args[i]->revision);
++            ++j->args[i]->uses;
++        }
++    }
++    return S_OK;
++}
++
++/* Learn「MapOutputRectToInputRects」「CalculateThreadgroups」：计算变换有输入时
++ * 和绘制变换一样反推。d2dcustom/compute 的零输入只问线程组。 */
++static HRESULT fx_map(struct fx_job *j, D2D1_RECT_F area, BOOL propagate)
++{
++    D2D1_RECT_L out = fx_rect_l(area), in[8] = {0};
++    ID2D1Transform *transform;
++    ID2D1ComputeTransform *compute;
++    unsigned int i;
++    HRESULT hr;
++    if (j->count)
++    {
++        if (FAILED(hr = ID2D1TransformNode_QueryInterface(j->object,&IID_ID2D1Transform,(void **)&transform))) return hr;
++        hr = ID2D1Transform_MapOutputRectToInputRects(transform,&out,in,j->count);
++        ID2D1Transform_Release(transform);
++        if (FAILED(hr)) return hr;
++        if (propagate)
++            for (i = 0; i < j->count; ++i) fx_request(j->args[i],fx_rect_f(in[i]));
++    }
++    if (!j->info->compute) return S_OK;
++    if (FAILED(hr = ID2D1TransformNode_QueryInterface(j->object,&IID_ID2D1ComputeTransform,(void **)&compute))) return hr;
++    hr = ID2D1ComputeTransform_CalculateThreadgroups(compute,&out,j->groups,j->groups+1,j->groups+2);
++    ID2D1ComputeTransform_Release(compute);
++    return hr;
++}
++
++static HRESULT fx_backward(struct fx_plan *p)
++{
++    struct fx_job *j;
++    HRESULT hr;
++    unsigned int i;
++    for (j = p->last; j; j = j->prev)
++    {
++        struct d2d_effect *e = j->effect;
++        if (fx_empty(j->need)) continue;
++        if (j->result)
++        {
++            fx_request(j->result,j->need);
++            continue;
++        }
++        if (j->info)
++        {
++            if (FAILED(hr = fx_map(j,j->need,TRUE))) return hr;
++            continue;
++        }
++        for (i = 0; i < j->count; ++i)
++        {
++            D2D1_RECT_F r = j->need, bounds = j->args[i]->bounds;
++            if (e)
++            {
++                if (FAILED(hr = fx_required(e,r,i,bounds,&r))) return hr;
++            }
++            else if (fx_is(j,&d2d_offset_transform_vtbl)) r = fx_shift(r,fx_transform(j)->offset,-1);
++            else if (fx_is(j,&d2d_border_transform_vtbl))
++            {
++                struct d2d_transform *t = fx_transform(j);
++                r = fx_border_region(r,bounds,t->border.mode_x,t->border.mode_y);
++            }
++            fx_request(j->args[i],r);
++        }
++    }
++    return S_OK;
++}
++
++/* d2dcustom/pixel：命中只求一次外框，未命中重查范围并分别问整图和需求区。
++ * 缓存检查在反推前，命中后不再派发上游的绘制。 */
++static HRESULT fx_prepare(struct fx_plan *p, struct d2d_device_context *ctx, D2D1_RECT_F need)
++{
++    struct fx_job *root = p->last, *j;
++    struct d2d_effect *e = root->effect;
++    struct d2d_render_info *info = root->result ? root->result->info : NULL;
++    HRESULT hr;
++    if (FAILED(hr = fx_versions(p,ctx))) return hr;
++    fx_request(root,need);
++    if (fx_empty(root->need)) return S_OK;
++    if (e && e->cached && !e->invalid && e->cached_revision == root->revision &&
++            !memcmp(&e->cached_rect,&root->need,sizeof(root->need)) &&
++            (e->kind == FX_Turbulence || e->cached->format.format == ctx->target.bitmap->format.format ||
++            (info && info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM)))
++    {
++        root->surface.rect = root->need;
++        root->surface.bitmap = e->cached;
++        ID2D1Bitmap1_AddRef(&e->cached->ID2D1Bitmap1_iface);
++        root->hit = TRUE;
++        return S_OK;
++    }
++    if (info && info->cached)
++    {
++        for (j = p->first; j; j = j->next)
++            if (j->info && FAILED(hr = fx_forward(j,0))) return hr;
++        if (FAILED(hr = fx_map(root->result,root->bounds,FALSE))) return hr;
++        if (FAILED(hr = fx_map(root->result,root->need,FALSE))) return hr;
++    }
++    return fx_backward(p);
++}
++
++/* Learn ID2D1Effect::SetInput、ID2D1CommandList：在需要的区域回放，
++ * 独立上下文隔开调用者的变换、裁剪和图层。 */
++static HRESULT fx_list(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
++{
++    struct fx_surface *out = &j->surface;
++    struct d2d_device_context *tmp;
++    ID2D1DeviceContext6 *dc;
++    D2D1_COLOR_F clear = {0};
++    D2D1_POINT_2F offset;
++    HRESULT hr, end;
++
++    if (ctx->replay_depth >= 32) return D2DERR_CYCLIC_GRAPH;
++    out->rect = fx_cover(j->need);
++    if ((out->rect.right-out->rect.left)*(out->rect.bottom-out->rect.top) > 16777216) return E_OUTOFMEMORY;
++    offset = (D2D1_POINT_2F){-out->rect.left,-out->rect.top};
++    if (FAILED(hr = fx_allocate(p,ctx,NULL,0,out))) return hr;
++    if (FAILED(hr = ID2D1Device6_CreateDeviceContext(&ctx->device->ID2D1Device6_iface,0,&dc))) return hr;
++    tmp = CONTAINING_RECORD(dc,struct d2d_device_context,ID2D1DeviceContext6_iface);
++    tmp->replay_depth = ctx->replay_depth+1;
++    ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)&out->bitmap->ID2D1Bitmap1_iface);
++    ID2D1DeviceContext6_SetDpi(dc,96,96);
++    ID2D1DeviceContext6_BeginDraw(dc);
++    ID2D1DeviceContext6_Clear(dc,&clear);
++    hr = d2d_replay(tmp,j->image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    end = ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
++    ID2D1DeviceContext6_Release(dc);
++    return FAILED(hr) ? hr : end;
++}
++
++static HRESULT fx_source(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
++{
++    struct fx_surface *out = &j->surface;
++    struct d2d_effect *e = j->effect;
++    HRESULT hr;
++    if (!e)
++    {
++        if (!d2d_graph_bitmap((ID2D1Bitmap *)j->image)) return fx_list(p,ctx,j);
++        out->rect = j->bounds;
++        out->bitmap = d2d_graph_bitmap((ID2D1Bitmap *)j->image);
++        ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
++        return S_OK;
++    }
++    if (e->kind == FX_BitmapSource)
++    {
++        IWICBitmapSource *source;
++        WICPixelFormatGUID format;
++        out->rect = j->bounds;
++        if (FAILED(hr = fx_wic(e,&source))) return hr;
++        hr = IWICBitmapSource_GetPixelFormat(source,&format);
++        if (SUCCEEDED(hr) && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPBGRA)
++                && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPRGBA)) hr = E_NOTIMPL;
++        if (SUCCEEDED(hr)) hr = d2d_bitmap_create_from_wic_bitmap(ctx,source,NULL,&out->bitmap);
++        IWICBitmapSource_Release(source);
++        return hr;
++    }
++    else
++    {
++        D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},
++                96,96,D2D1_BITMAP_OPTIONS_NONE,NULL};
++        D2D1_SIZE_U size;
++        float *pixels;
++        if (FAILED(hr = fx_noise_image(e,out->rect,&pixels,&size))) return hr;
++        hr = d2d_bitmap_create(ctx,size,pixels,size.width*4*sizeof(float),&props,&out->bitmap);
++        free(pixels);
++        return hr;
++    }
++}
++
++/* d2ddraw/graph：沿用原来的逐像素合并上限。共享节点是合并边界，
++ * 使菱形两臂都只读取同一张结果。 */
++static void fx_chain(struct fx_job *j)
++{
++    unsigned int n = 1;
++    while (n < 8 && j->effect && fx_point(j->effect->kind))
++    {
++        struct fx_job *a = j->args[0];
++        if (a->uses != 1 || !a->effect || !fx_point(a->effect->kind) ||
++                fx_uint(a->effect,D2D1_PROPERTY_CACHED)) break;
++        a->fused = TRUE;
++        j = a;
++        ++n;
++    }
++}
++
++static HRESULT fx_builtin(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        struct fx_surface *in, struct fx_surface *out)
++{
++    struct d2d_effect *chain[8];
++    struct fx_job *a = j;
++    struct fx_program *s;
++    ID3D11PixelShader *ps;
++    unsigned int count = 0;
++    HRESULT hr;
++    for (;;)
++    {
++        chain[count++] = a->effect;
++        if (!a->count || !a->args[0]->fused) break;
++        a = a->args[0];
++    }
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    s->c[2][2] = out->rect.left;
++    s->c[3][2] = out->rect.top;
++    while (count)
++        if (FAILED(hr = fx_operation(s,chain[--count]))) goto done;
++    if (FAILED(hr = fx_allocate(p,ctx,in,2,out))) goto done;
++    /* d2dnest/twice、flood：逐字节复算时，内层先舍入至 UNORM 再合成才对。 */
++    if (j->scope && (out->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++            out->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM))
++        hr = fx_append(s,fx_unorm_copy);
++    else hr = fx_append(s,"return a;}");
++    if (FAILED(hr) || FAILED(hr = fx_shaders(ctx,j->effect,FALSE,s->source,&ps))) goto done;
++    hr = fx_pass(ctx,s,in,out->bitmap,ps,0,NULL);
++done:
++    free(s);
++    return hr;
++}
++
++static void fx_share(struct fx_surface *out, const struct fx_surface *in)
++{
++    *out = *in;
++    if (out->bitmap) ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
++}
++
++/* Learn「Composite effect」「ID2D1BlendTransform」：从第一张开始，后一个输入
++ * 作为源。逐对合成，不把合成图的输入数限制为着色器的采样口数。 */
++static HRESULT fx_execute(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
++{
++    struct fx_surface *out = &j->surface, in[8] = {0}, tmp = {0};
++    struct d2d_effect *e = j->effect;
++    struct fx_job *a = j;
++    unsigned int i, count;
++    HRESULT hr = S_OK;
++    out->rect = j->need;
++    if (j->result)
++    {
++        fx_share(out,&j->result->surface);
++        e->invalid = FALSE;
++        return S_OK;
++    }
++    if ((!j->object && !e) || (e && (e->kind == FX_BitmapSource || e->kind == FX_Turbulence)))
++        return fx_source(p,ctx,j);
++    while (a->count && a->args[0]->fused) a = a->args[0];
++    count = a->count;
++    if (e && e->kind == FX_Composite && count == 1)
++    {
++        fx_share(out,&a->args[0]->surface);
++        return S_OK;
++    }
++    if (j->info)
++    {
++        for (i = 0; i < count; ++i) in[i] = a->args[i]->surface;
++        return fx_render_node(p,ctx,j,in,out);
++    }
++    if (count) in[0] = a->args[0]->surface;
++    for (i = 1; ; ++i)
++    {
++        if (i < count) in[1] = a->args[i]->surface;
++        if (e) hr = fx_builtin(p,ctx,j,in,out);
++        else hr = fx_render_node(p,ctx,j,in,out);
++        fx_recycle(p,&tmp);
++        if (FAILED(hr) || i+1 >= count) break;
++        in[0] = tmp = *out;
++        out->bitmap = NULL;
++    }
++    return hr;
++}
++
++static void fx_consumed(struct fx_plan *p, struct fx_job *j)
++{
++    if (!--j->uses) fx_recycle(p,&j->surface);
++}
++
++static HRESULT fx_run(struct fx_plan *p, struct d2d_device_context *ctx, D2D1_RECT_F need,
++        struct fx_surface *out)
++{
++    struct fx_job *j, *root = p->last;
++    HRESULT hr;
++    unsigned int i;
++    if (FAILED(hr = fx_prepare(p,ctx,need))) return hr;
++    if (!root->hit)
++    {
++        for (j = root; j; j = j->prev)
++            if (!j->fused && !fx_empty(j->need)) fx_chain(j);
++        for (j = p->first; j; j = j->next)
++        {
++            struct fx_job *a = j;
++            if (j->fused || fx_empty(j->need)) continue;
++            if (FAILED(hr = fx_execute(p,ctx,j))) return hr;
++            if (j->result) fx_consumed(p,j->result);
++            else
++            {
++                while (a->count && a->args[0]->fused) a = a->args[0];
++                for (i = 0; i < a->count; ++i) fx_consumed(p,a->args[i]);
++            }
++        }
++        if (root->effect && root->surface.bitmap && (root->effect->builtin ||
++                (root->result && root->result->info && root->result->info->cached)))
++            fx_store(root->effect,&root->surface,root->revision);
++    }
++    *out = root->surface;
++    root->surface.bitmap = NULL;
++    return S_OK;
++}
++
++static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
++        struct fx_surface *out, unsigned int depth)
++{
++    struct fx_plan p = {0};
++    HRESULT hr = fx_build(&p,image,depth);
++    if (SUCCEEDED(hr)) hr = fx_run(&p,ctx,need,out);
++    fx_dispose(&p);
++    return hr;
++}
+--- a/dlls/d2d1/effect_graph.h	2026-12-27 04:09:32
++++ b/dlls/d2d1/effect_graph.h	2026-12-27 06:41:20
+@@ -289,29 +289,4 @@
+     return S_OK;
+ }
+ 
+-HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
+-{
+-    struct d2d_effect *e = d2d_image_effect(image);
+-    D2D1_RECT_F *in;
+-    ID2D1Bitmap *bitmap;
+-    unsigned int i;
+-    HRESULT hr = S_OK;
+-
+-    if (!image) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (depth >= 64) return D2DERR_CYCLIC_GRAPH;
+-    if (!e)
+-    {
+-        if (FAILED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
+-            return d2d_list_bounds(image, r, depth + 1);
+-        D2D_SIZE_U size = ID2D1Bitmap_GetPixelSize(bitmap);
+-        ID2D1Bitmap_Release(bitmap);
+-        *r = (D2D1_RECT_F){0, 0, size.width, size.height};
+-        return S_OK;
+-    }
+-    if (!(in = calloc(max(1, e->input_count), sizeof(*in)))) return E_OUTOFMEMORY;
+-    for (i = 0; i < e->input_count; ++i)
+-        if (FAILED(hr = d2d_graph_bounds(e->inputs[i], &in[i], depth + 1))) break;
+-    if (SUCCEEDED(hr)) hr = e->builtin ? fx_output_bounds(e, in, r) : fx_custom_bounds(e, in, r);
+-    free(in);
+-    return hr;
+-}
++#include "effect_plan.h"
+--- a/dlls/d2d1/effect_inputs.h	1969-12-31 16:00:00
++++ b/dlls/d2d1/effect_inputs.h	2026-12-27 06:41:20
+@@ -0,0 +1,82 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「D2D1_INPUT_DESCRIPTION」「ID3D11DeviceContext::GenerateMips」。
++ * 普通输入直接借视图，要求细节层时才为该输入建可生成 mip 的纹理。 */
++struct fx_bindings
++{
++    ID3D11ShaderResourceView *mips[8];
++    ID3D11SamplerState *states[8];
++};
++
++static void fx_unbind(struct fx_bindings *b)
++{
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(b->states); ++i)
++    {
++        if (b->states[i]) ID3D11SamplerState_Release(b->states[i]);
++        if (b->mips[i]) ID3D11ShaderResourceView_Release(b->mips[i]);
++    }
++}
++
++static HRESULT fx_mips(struct d2d_device_context *ctx, struct d2d_bitmap *src, UINT levels,
++        ID3D11ShaderResourceView **view)
++{
++    D3D11_TEXTURE2D_DESC desc = {0};
++    ID3D11Texture2D *texture;
++    ID3D11DeviceContext1 *dc;
++    UINT size, support;
++    HRESULT hr;
++    desc.Width = src->pixel_size.width;
++    desc.Height = src->pixel_size.height;
++    desc.Format = src->format.format;
++    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
++    for (size = max(desc.Width,desc.Height); size > 1 && levels; size >>= 1, --levels)
++        ++desc.MipLevels;
++    if (FAILED(hr = ID3D11Device1_CheckFormatSupport(ctx->d3d_device,desc.Format,&support))) return hr;
++    if (!(support & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN)) return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
++    desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
++    if (FAILED(hr = ID3D11Device1_CreateTexture2D(ctx->d3d_device,&desc,NULL,&texture))) return hr;
++    hr = ID3D11Device1_CreateShaderResourceView(ctx->d3d_device,(ID3D11Resource *)texture,NULL,view);
++    if (SUCCEEDED(hr))
++    {
++        if (ctx->cs) EnterCriticalSection(ctx->cs);
++        ID3D11Device1_GetImmediateContext1(ctx->d3d_device,&dc);
++        ID3D11DeviceContext1_CopySubresourceRegion(dc,(ID3D11Resource *)texture,0,0,0,0,src->resource,0,NULL);
++        ID3D11DeviceContext1_GenerateMips(dc,*view);
++        ID3D11DeviceContext1_Release(dc);
++        if (ctx->cs) LeaveCriticalSection(ctx->cs);
++    }
++    ID3D11Texture2D_Release(texture);
++    return hr;
++}
++
++/* Learn「Adding a pixel shader to a custom effect」：输入 i 对应 t_i 和 s_i。
++ * d2dcustom/resource：独立的资源纹理仍按 SetResourceTexture 的槽号绑定。 */
++static HRESULT fx_inputs(struct d2d_device_context *ctx, struct d2d_render_info *info,
++        struct fx_surface *in, struct fx_bindings *b, ID3D11ShaderResourceView **views,
++        ID3D11SamplerState **samplers)
++{
++    D3D11_SAMPLER_DESC sd = {0};
++    unsigned int i;
++    HRESULT hr;
++    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
++    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
++    for (i = 0; i < info->input_count; ++i)
++    {
++        D2D1_INPUT_DESCRIPTION d = info->descriptions[i];
++        sd.Filter = (D3D11_FILTER)d.filter;
++        sd.MaxAnisotropy = d.filter == D2D1_FILTER_ANISOTROPIC ? D3D11_MAX_MAXANISOTROPY : 1;
++        sd.MaxLOD = d.levelOfDetailCount;
++        if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&b->states[i]))) return hr;
++        samplers[i] = b->states[i];
++        if (!in[i].bitmap) continue;
++        if (!(views[i] = in[i].bitmap->srv)) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        if (d.levelOfDetailCount)
++        {
++            if (FAILED(hr = fx_mips(ctx,in[i].bitmap,d.levelOfDetailCount,&b->mips[i]))) return hr;
++            views[i] = b->mips[i];
++        }
++    }
++    fx_bind_textures(info,views,samplers);
++    return S_OK;
++}
+--- a/dlls/d2d1/effect_nested.h	1969-12-31 16:00:00
++++ b/dlls/d2d1/effect_nested.h	2026-12-27 06:41:20
+@@ -0,0 +1,63 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2dnest/one、bare、grow：每次创建独立身份，保留原特效，实时查询输入数。 */
++struct fx_nested
++{
++    ID2D1TransformNode iface;
++    LONG refs;
++    ID2D1Effect *effect;
++};
++
++static HRESULT WINAPI fx_nested_query(ID2D1TransformNode *iface, REFIID id, void **out)
++{
++    *out = NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID2D1TransformNode)) return E_NOINTERFACE;
++    ID2D1TransformNode_AddRef(iface);
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI fx_nested_add(ID2D1TransformNode *iface)
++{
++    return InterlockedIncrement(&CONTAINING_RECORD(iface,struct fx_nested,iface)->refs);
++}
++
++static ULONG WINAPI fx_nested_release(ID2D1TransformNode *iface)
++{
++    struct fx_nested *n = CONTAINING_RECORD(iface,struct fx_nested,iface);
++    ULONG refs = InterlockedDecrement(&n->refs);
++    if (!refs)
++    {
++        ID2D1Effect_Release(n->effect);
++        free(n);
++    }
++    return refs;
++}
++
++static UINT32 WINAPI fx_nested_count(ID2D1TransformNode *iface)
++{
++    struct fx_nested *n = CONTAINING_RECORD(iface,struct fx_nested,iface);
++    return ID2D1Effect_GetInputCount(n->effect);
++}
++
++static const ID2D1TransformNodeVtbl fx_nested_vtbl =
++{
++    fx_nested_query, fx_nested_add, fx_nested_release, fx_nested_count
++};
++
++static const ID2D1EffectVtbl d2d_effect_vtbl;
++
++static HRESULT WINAPI d2d_effect_context_CreateTransformNodeFromEffect(ID2D1EffectContext *iface,
++        ID2D1Effect *effect, ID2D1TransformNode **node)
++{
++    struct fx_nested *n;
++    if (!node) return E_INVALIDARG;
++    *node = NULL;
++    if (!effect || effect->lpVtbl != &d2d_effect_vtbl) return E_INVALIDARG;
++    if (!(n = malloc(sizeof(*n)))) return E_OUTOFMEMORY;
++    n->iface.lpVtbl = &fx_nested_vtbl;
++    n->refs = 1;
++    n->effect = effect;
++    ID2D1Effect_AddRef(effect);
++    *node = &n->iface;
++    return S_OK;
++}
+--- a/dlls/d2d1/effect_plan.h	1969-12-31 16:00:00
++++ b/dlls/d2d1/effect_plan.h	2026-12-27 06:41:20
+@@ -0,0 +1,290 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「ID2D1TransformGraph」「ID2D1Transform」及 d2dnest/inner、twice、preset。
++ * 图像按身份共享，图内节点按这一次调用的外层特效和节点共同区分。
++ * 先排好依赖，正向求外框，逆序合并各处需要的区域，最后按原序画一次。 */
++struct fx_surface
++{
++    struct d2d_bitmap *bitmap;
++    D2D1_RECT_F rect;
++};
++
++static void fx_release(struct fx_surface *s)
++{
++    if (s->bitmap) ID2D1Bitmap1_Release(&s->bitmap->ID2D1Bitmap1_iface);
++    s->bitmap = NULL;
++}
++
++struct fx_job
++{
++    struct fx_job *scope, *parent, *next, *prev, *hash_next, *all;
++    struct fx_job **args, *result;
++    ID2D1Image *image;
++    struct d2d_effect *effect;
++    struct d2d_transform_node *key;
++    ID2D1TransformNode *object;
++    struct d2d_render_info *info;
++    struct d2d_transform_graph *graph;
++    LONG64 graph_version, revision;
++    unsigned int count, cursor, uses;
++    BOOL active, ready, hit, fused;
++    D2D1_RECT_F bounds, need;
++    D2D1_RECT_L opaque;
++    UINT32 groups[3];
++    struct fx_surface surface;
++};
++
++struct fx_plan
++{
++    struct fx_job *first, *last, *all, **table;
++    size_t size, count;
++    struct d2d_bitmap *pool[8];
++};
++
++static void fx_dispose(struct fx_plan *p)
++{
++    struct fx_job *j;
++    unsigned int i;
++    while ((j = p->all))
++    {
++        p->all = j->all;
++        fx_release(&j->surface);
++        if (j->graph) ID2D1TransformGraph_Release(&j->graph->ID2D1TransformGraph_iface);
++        if (j->object) ID2D1TransformNode_Release(j->object);
++        if (j->info) ID2D1DrawInfo_Release(&j->info->ID2D1DrawInfo_iface);
++        if (j->image) ID2D1Image_Release(j->image);
++        free(j->args);
++        free(j);
++    }
++    for (i = 0; i < ARRAY_SIZE(p->pool); ++i)
++        if (p->pool[i]) ID2D1Bitmap1_Release(&p->pool[i]->ID2D1Bitmap1_iface);
++    free(p->table);
++}
++
++static size_t fx_hash(struct fx_plan *p, struct fx_job *scope, const void *key)
++{
++    return (((size_t)key >> 3) ^ ((size_t)scope >> 4) * 2654435761u) & (p->size - 1);
++}
++
++static HRESULT fx_get_job(struct fx_plan *p, struct fx_job *scope, struct d2d_transform_node *node,
++        ID2D1Image *image, struct fx_job **out)
++{
++    struct fx_job *j, **table;
++    size_t h;
++    if (!node && !image) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (p->count == p->size)
++    {
++        size_t n = p->size ? p->size * 2 : 32;
++        if (!n || !(table = calloc(n,sizeof(*table)))) return E_OUTOFMEMORY;
++        free(p->table);
++        p->table = table;
++        p->size = n;
++        for (j = p->all; j; j = j->all)
++        {
++            h = fx_hash(p,j->scope,j->key ? (void *)j->key : (void *)j->image);
++            j->hash_next = table[h];
++            table[h] = j;
++        }
++    }
++    h = fx_hash(p,scope,node ? (void *)node : (void *)image);
++    for (j = p->table[h]; j; j = j->hash_next)
++        if (j->scope == scope && j->key == node && j->image == image) break;
++    if (!j)
++    {
++        if (!(j = calloc(1,sizeof(*j)))) return E_OUTOFMEMORY;
++        j->scope = scope;
++        j->key = node;
++        j->image = image;
++        if (image) ID2D1Image_AddRef(image);
++        j->hash_next = p->table[h];
++        p->table[h] = j;
++        j->all = p->all;
++        p->all = j;
++        ++p->count;
++    }
++    *out = j;
++    return S_OK;
++}
++
++/* d2dnest/late：先让外层修改属性，再展开内层。只用图上的线，不改特效原来的输入。 */
++static HRESULT fx_expand(struct fx_plan *p, struct fx_job *j)
++{
++    struct d2d_transform_node *n = j->key;
++    struct fx_job *scope = j->scope;
++    struct d2d_effect *e = d2d_image_effect(j->image);
++    unsigned int i;
++    HRESULT hr;
++
++    if (n)
++    {
++        if (scope->graph_version != scope->graph->revision) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        j->object = n->object;
++        ID2D1TransformNode_AddRef(j->object);
++        if (j->object->lpVtbl == &fx_nested_vtbl)
++        {
++            e = impl_from_ID2D1Effect(CONTAINING_RECORD(j->object,struct fx_nested,iface)->effect);
++            if (FAILED(hr = fx_resize(n))) return hr;
++        }
++        if ((j->info = n->render_info)) ID2D1DrawInfo_AddRef(&j->info->ID2D1DrawInfo_iface);
++    }
++    j->effect = e;
++    j->count = n ? n->input_count : e ? e->input_count : 0;
++    if (j->count && !(j->args = calloc(j->count,sizeof(*j->args)))) return E_OUTOFMEMORY;
++    for (i = 0; i < j->count; ++i)
++    {
++        if (!n) hr = fx_get_job(p,NULL,NULL,e->inputs[i],&j->args[i]);
++        else if (n->inputs[i].source) hr = fx_get_job(p,scope,n->inputs[i].source,NULL,&j->args[i]);
++        else
++        {
++            if (n->inputs[i].port >= scope->count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++            j->args[i] = scope->args[n->inputs[i].port];
++            hr = S_OK;
++        }
++        if (FAILED(hr)) return hr;
++    }
++    if (e && !e->builtin)
++    {
++        struct d2d_transform_graph *g;
++        struct fx_job *ancestor;
++        for (ancestor = scope; ancestor; ancestor = ancestor->scope)
++            if (ancestor->effect == e) return D2DERR_CYCLIC_GRAPH;
++        if (e->change)
++        {
++            D2D1_CHANGE_TYPE change = e->change;
++            e->change = D2D1_CHANGE_TYPE_NONE;
++            if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(e->impl,change)))
++            {
++                e->change = change;
++                return hr;
++            }
++        }
++        if (!(g = e->graph) || g->input_count != j->count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        ID2D1TransformGraph_AddRef(&g->ID2D1TransformGraph_iface);
++        j->graph = g;
++        j->graph_version = g->revision;
++        if (g->passthrough) j->result = j->args[g->passthrough_input];
++        else if (!g->output) return D2DERR_INVALID_INTERNAL_GRAPH_CONFIGURATION;
++        else return fx_get_job(p,j,g->output,NULL,&j->result);
++    }
++    return S_OK;
++}
++
++static BOOL fx_is(struct fx_job *j, const void *vtbl)
++{
++    return j->object && j->object->lpVtbl == vtbl;
++}
++
++static struct d2d_transform *fx_transform(struct fx_job *j)
++{
++    return CONTAINING_RECORD(j->object,struct d2d_transform,ID2D1TransformNode_iface);
++}
++
++static D2D1_RECT_F fx_shift(D2D1_RECT_F a, D2D1_POINT_2L by, float sign)
++{
++    return (D2D1_RECT_F){a.left+sign*by.x,a.top+sign*by.y,a.right+sign*by.x,a.bottom+sign*by.y};
++}
++
++/* d2dcustom/chain：不透明区单独传给下一层。Learn「ID2D1BoundsAdjustmentTransform」
++ * 只改变声明的外框，内容不平移。 */
++static HRESULT fx_forward(struct fx_job *j, unsigned int depth)
++{
++    struct d2d_effect *e = j->effect;
++    D2D1_RECT_F *in;
++    ID2D1Bitmap *bitmap;
++    unsigned int i;
++    HRESULT hr = S_OK;
++    if (j->result)
++    {
++        j->bounds = j->result->bounds;
++        j->opaque = j->result->opaque;
++        return S_OK;
++    }
++    if (e)
++    {
++        if (e->input_count != j->count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        if (!(in = calloc(max(1,j->count),sizeof(*in)))) return E_OUTOFMEMORY;
++        for (i = 0; i < j->count; ++i) in[i] = j->args[i]->bounds;
++        hr = fx_output_bounds(e,in,&j->bounds);
++        free(in);
++        return hr;
++    }
++    if (j->image)
++    {
++        D2D_SIZE_U size;
++        if (FAILED(ID2D1Image_QueryInterface(j->image,&IID_ID2D1Bitmap,(void **)&bitmap)))
++            return d2d_list_bounds(j->image,&j->bounds,depth+1);
++        size = ID2D1Bitmap_GetPixelSize(bitmap);
++        ID2D1Bitmap_Release(bitmap);
++        j->bounds = (D2D1_RECT_F){0,0,size.width,size.height};
++    }
++    else if (j->info)
++    {
++        ID2D1Transform *t;
++        D2D1_RECT_L r[8] = {0}, opaque[8] = {0}, result = {0};
++        for (i = 0; i < j->count; ++i)
++        {
++            r[i] = fx_rect_l(j->args[i]->bounds);
++            opaque[i] = j->args[i]->opaque;
++        }
++        if (FAILED(hr = ID2D1TransformNode_QueryInterface(j->object,&IID_ID2D1Transform,(void **)&t))) return hr;
++        hr = ID2D1Transform_MapInputRectsToOutputRect(t,r,opaque,j->count,&result,&j->opaque);
++        ID2D1Transform_Release(t);
++        j->bounds = fx_rect_f(result);
++    }
++    else if (fx_is(j,&d2d_bounds_adjustment_transform_vtbl))
++        j->bounds = fx_rect_f(fx_transform(j)->bounds);
++    else if (fx_is(j,&d2d_border_transform_vtbl))
++        j->bounds = (D2D1_RECT_F){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
++    else if (fx_is(j,&d2d_offset_transform_vtbl))
++        j->bounds = fx_shift(j->args[0]->bounds,fx_transform(j)->offset,1);
++    else
++    {
++        j->bounds = j->args[0]->bounds;
++        for (i = 1; i < j->count; ++i) j->bounds = fx_union(j->bounds,j->args[i]->bounds);
++    }
++    return hr;
++}
++
++/* Learn「Direct2D error codes」：只有回到当前路径才是环。用堆上的父指针回退，
++ * 已完成的分支直接共享，命令列表自己的嵌套限制不计入特效层数。 */
++static HRESULT fx_build(struct fx_plan *p, ID2D1Image *image, unsigned int depth)
++{
++    struct fx_job *j, *child;
++    HRESULT hr;
++    if (depth >= 64) return D2DERR_CYCLIC_GRAPH;
++    if (FAILED(hr = fx_get_job(p,NULL,NULL,image,&j))) return hr;
++    while (j)
++    {
++        if (!j->active)
++        {
++            j->active = TRUE;
++            if (FAILED(hr = fx_expand(p,j))) return hr;
++        }
++        if (j->cursor < j->count) child = j->args[j->cursor++];
++        else if (j->result && !j->result->ready) child = j->result;
++        else
++        {
++            if (FAILED(hr = fx_forward(j,depth))) return hr;
++            j->ready = TRUE;
++            j->prev = p->last;
++            if (p->last) p->last->next = j;
++            else p->first = j;
++            p->last = j;
++            j = j->parent;
++            continue;
++        }
++        if (child->ready) continue;
++        if (child->active) return D2DERR_CYCLIC_GRAPH;
++        child->parent = j;
++        j = child;
++    }
++    return S_OK;
++}
++
++HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
++{
++    struct fx_plan p = {0};
++    HRESULT hr = fx_build(&p,image,depth);
++    if (SUCCEEDED(hr)) *r = p.last->bounds;
++    fx_dispose(&p);
++    return hr;
++}
+--- a/dlls/d2d1/effect_render.h	2026-12-27 06:31:47
++++ b/dlls/d2d1/effect_render.h	2026-12-27 06:41:53
+@@ -3,11 +3,7 @@
+  * 图的中间值是纹理及其左上角在图中的像素坐标。 */
+ #include "effect_shader.h"
+ 
+-struct fx_surface
+-{
+-    struct d2d_bitmap *bitmap;
+-    D2D1_RECT_F rect;
+-};
++#include "effect_inputs.h"
+ 
+ LONG64 d2d_next_revision(void)
+ {
+@@ -15,41 +11,6 @@
+     return InterlockedIncrement64(&sequence);
+ }
+ 
+-static void fx_release(struct fx_surface *s)
+-{
+-    if (s->bitmap) ID2D1Bitmap1_Release(&s->bitmap->ID2D1Bitmap1_iface);
+-}
+-
+-/* d2ddraw/twice、replaced：版本由同一计数器发出，任何上游修改都会超过旧的最大值。
+- * 可被外部改写的目标不跨次复用。 */
+-static LONG64 fx_revision(ID2D1Image *image, unsigned int depth)
+-{
+-    struct d2d_effect *e = d2d_image_effect(image);
+-    LONG64 revision, input;
+-    unsigned int i;
+-    ID2D1Bitmap *bitmap;
+-    struct d2d_bitmap *b;
+-
+-    if (!image || depth >= 64) return d2d_next_revision();
+-    if (!e)
+-    {
+-        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return d2d_next_revision();
+-        b = d2d_graph_bitmap(bitmap);
+-        revision = (!b || !b->owned || (b->options & D2D1_BITMAP_OPTIONS_TARGET)) ? d2d_next_revision() : b->revision;
+-        ID2D1Bitmap_Release(bitmap);
+-        return revision;
+-    }
+-    /* IWICBitmapSource 的像素可由调用方改写，DPI 也可以逐帧改变。 */
+-    if (e->kind == FX_BitmapSource || e->kind == FX_DpiCompensation) return d2d_next_revision();
+-    revision = e->revision;
+-    for (i=0; i<e->input_count; ++i)
+-    {
+-        input = fx_revision(e->inputs[i],depth+1);
+-        revision = max(revision,input);
+-    }
+-    return revision;
+-}
+-
+ static HRESULT fx_compile(const char *source, const char *profile, ID3DBlob **blob)
+ {
+     ID3DBlob *error = NULL;
+@@ -62,10 +23,10 @@
+     return hr;
+ }
+ 
+-static HRESULT fx_shaders(struct d2d_device_context *ctx, struct d2d_effect *e, const char *source,
++static HRESULT fx_shaders(struct d2d_device_context *ctx, struct d2d_effect *e, BOOL unorm, const char *source,
+         ID3D11PixelShader **shader)
+ {
+-    ID3D11PixelShader **slot = e ? &e->shader : &ctx->effect_copy;
++    ID3D11PixelShader **slot = e ? &e->shader : unorm ? &ctx->effect_unorm : &ctx->effect_copy;
+     ID3DBlob *blob;
+     HRESULT hr;
+ 
+@@ -134,14 +95,17 @@
+ }
+ 
+ /* Learn「Adding a pixel shader to a custom effect」及 d2dcustom/pair：
+- * 屏幕、场景、两个输入的语义和顺序都要匹配。 */
++ * 屏幕、场景、各输入的语义和顺序都要匹配。 */
+ static const char fx_transform_vs[] =
+-    "cbuffer Params:register(b0){float4 c[5];};"
+-    "struct O{float4 pos:SV_POSITION;float4 scene:SCENE_POSITION;float4 a:TEXCOORD0;float4 b:TEXCOORD1;};"
++    "cbuffer Params:register(b0){float4 c[13];};"
++    "struct O{float4 pos:SV_POSITION;float4 scene:SCENE_POSITION;"
++    "float4 a:TEXCOORD0;float4 b:TEXCOORD1;float4 c2:TEXCOORD2;float4 d:TEXCOORD3;"
++    "float4 e:TEXCOORD4;float4 f:TEXCOORD5;float4 g:TEXCOORD6;float4 h:TEXCOORD7;};"
++    "float4 uv(float2 p,float4 r){return float4((p-r.xy)/r.zw,1/r.zw);}"
+     "O main(uint id:SV_VertexID){O o;float2 q=float2(id==1?2.0:0.0,id==2?2.0:0.0);"
+     "o.pos=float4(q*float2(2,-2)+float2(-1,1),0,1);o.scene=float4(c[4].xy+c[4].zw*q,0,1);"
+-    "o.a=float4((o.scene.xy-c[0].xy)/c[0].zw,1/c[0].zw);"
+-    "o.b=float4((o.scene.xy-c[1].xy)/c[1].zw,1/c[1].zw);return o;}";
++    "o.a=uv(o.scene.xy,c[5]);o.b=uv(o.scene.xy,c[6]);o.c2=uv(o.scene.xy,c[7]);o.d=uv(o.scene.xy,c[8]);"
++    "o.e=uv(o.scene.xy,c[9]);o.f=uv(o.scene.xy,c[10]);o.g=uv(o.scene.xy,c[11]);o.h=uv(o.scene.xy,c[12]);return o;}";
+ 
+ static HRESULT fx_pass(struct d2d_device_context *ctx, struct fx_program *s, struct fx_surface *in,
+         struct d2d_bitmap *out, ID3D11PixelShader *ps, unsigned int mode, struct d2d_render_info *info)
+@@ -152,7 +116,8 @@
+     D3D11_SUBRESOURCE_DATA data = {s->c};
+     D3D11_SAMPLER_DESC sd = {0};
+     ID3D11ShaderResourceView *srv[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
+-    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0}, *inputs[2] = {0};
++    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++    struct fx_bindings bindings = {0};
+     UINT slots = info ? ARRAY_SIZE(srv) : 2;
+     ID3D11BlendState *bs = NULL;
+     ID3D11Buffer *cb = NULL, *params = NULL;
+@@ -166,13 +131,15 @@
+     HRESULT hr;
+ 
+     if (!out->rtv) return D2DERR_INVALID_TARGET;
+-    for (i=0; i<2; ++i)
++    for (i = 0; i < (info ? 8 : 2); ++i)
+     {
+-        struct d2d_bitmap *b = in[i].bitmap;
++        struct d2d_bitmap *b = info && i >= info->input_count ? NULL : in[i].bitmap;
++        float *r = s->c[info ? 5+i : i];
++        r[2] = r[3] = 1;
+         if (!b) continue;
+         if (!(srv[i] = b->srv) || b->resource == out->resource) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-        s->c[i][0] = in[i].rect.left; s->c[i][1] = in[i].rect.top;
+-        s->c[i][2] = b->pixel_size.width; s->c[i][3] = b->pixel_size.height;
++        r[0] = in[i].rect.left; r[1] = in[i].rect.top;
++        r[2] = b->pixel_size.width; r[3] = b->pixel_size.height;
+     }
+     if (out == ctx->target.bitmap)
+     {
+@@ -188,12 +155,15 @@
+     sd.AddressU = s->x; sd.AddressV = s->y; sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+     sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+     sd.MaxAnisotropy = 1;
+-    for (i = 0; i < (info ? info->input_count : 1); ++i)
++    if (info)
+     {
+-        if (info) sd.Filter = (D3D11_FILTER)info->filters[i];
+-        if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&inputs[i]))) goto done;
+-        samplers[i] = inputs[i];
++        if (FAILED(hr = fx_inputs(ctx,info,in,&bindings,srv,samplers))) goto done;
+     }
++    else
++    {
++        if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&bindings.states[0]))) goto done;
++        samplers[0] = bindings.states[0];
++    }
+     if (info && info->vertices)
+     {
+         desc.ByteWidth = info->vertex_size;
+@@ -203,7 +173,6 @@
+ 
+     if (info)
+     {
+-        fx_bind_textures(info,srv,samplers);
+         if (info->constant_size)
+         {
+             desc.ByteWidth = info->constant_size;
+@@ -268,7 +237,7 @@
+     ID3D11DeviceContext1_Release(dc);
+     if (ctx->cs) LeaveCriticalSection(ctx->cs);
+ done:
+-    for (i = 0; i < ARRAY_SIZE(inputs); ++i) if (inputs[i]) ID3D11SamplerState_Release(inputs[i]);
++    fx_unbind(&bindings);
+     if (cb) ID3D11Buffer_Release(cb);
+     if (params) ID3D11Buffer_Release(params);
+     if (vs) ID3D11VertexShader_Release(vs);
+@@ -288,15 +257,50 @@
+     }
+ }
+ 
+-static HRESULT fx_allocate(struct d2d_device_context *ctx, struct fx_surface *in, struct fx_surface *out)
++/* 最后一个使用者交还暂存图。外部图和跨次缓存都不能被池子覆盖。 */
++static void fx_recycle(struct fx_plan *p, struct fx_surface *s)
+ {
++    unsigned int i;
++    if (!s->bitmap) return;
++    if (s->bitmap->refcount == 1 && s->bitmap->options == D2D1_BITMAP_OPTIONS_TARGET)
++        for (i = 0; i < ARRAY_SIZE(p->pool); ++i)
++            if (!p->pool[i])
++            {
++                p->pool[i] = s->bitmap;
++                s->bitmap = NULL;
++                return;
++            }
++    fx_release(s);
++}
++
++static HRESULT fx_take(struct fx_plan *p, struct d2d_device_context *ctx, D2D1_SIZE_U size,
++        D2D1_BITMAP_PROPERTIES1 *props, struct d2d_bitmap **out)
++{
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(p->pool); ++i)
++    {
++        struct d2d_bitmap *b = p->pool[i];
++        if (b && b->pixel_size.width == size.width && b->pixel_size.height == size.height &&
++                b->format.format == props->pixelFormat.format)
++        {
++            p->pool[i] = NULL;
++            *out = b;
++            return S_OK;
++        }
++    }
++    return d2d_bitmap_create(ctx,size,NULL,0,props,out);
++}
++
++static HRESULT fx_allocate(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_surface *in,
++        unsigned int count, struct fx_surface *out)
++{
+     D2D1_BITMAP_PROPERTIES1 props = {ctx->target.bitmap->format,96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
+     float w = out->rect.right-out->rect.left, h = out->rect.bottom-out->rect.top;
+     unsigned int i;
+ 
+     if (!(w > 0 && h > 0 && w <= 16384 && h <= 16384)) return E_NOTIMPL;
+     props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+-    for (i=0; i<2; ++i)
++    for (i=0; i<count; ++i)
+     {
+         DXGI_FORMAT f;
+         if (!in[i].bitmap) continue;
+@@ -304,7 +308,7 @@
+         if (f == DXGI_FORMAT_R32G32B32A32_FLOAT || (f == DXGI_FORMAT_R16G16B16A16_FLOAT &&
+                 props.pixelFormat.format != DXGI_FORMAT_R32G32B32A32_FLOAT)) props.pixelFormat.format = f;
+     }
+-    return d2d_bitmap_create(ctx,(D2D1_SIZE_U){w,h},NULL,0,&props,&out->bitmap);
++    return fx_take(p,ctx,(D2D1_SIZE_U){w,h},&props,&out->bitmap);
+ }
+ 
+ static D2D1_RECT_F fx_cover(D2D1_RECT_F r)
+@@ -312,9 +316,33 @@
+     return (D2D1_RECT_F){floorf(r.left),floorf(r.top),ceilf(r.right),ceilf(r.bottom)};
+ }
+ 
++/* Learn「D2D1_EXTEND_MODE」：区内只取请求区。钳位在区外只读边缘，
++ * 重复或镜像跨界时保留该轴的整个周期。这样无限源接边框也能有限求值。 */
++static void fx_border_axis(float *lo, float *hi, float start, float end, UINT mode)
++{
++    if (*lo >= start && *hi <= end) return;
++    if (mode == D2D1_EXTEND_MODE_CLAMP)
++    {
++        *lo = max(start,min(*lo,end-1));
++        *hi = min(end,max(*hi,start+1));
++    }
++    else
++    {
++        *lo = start;
++        *hi = end;
++    }
++}
++
++static D2D1_RECT_F fx_border_region(D2D1_RECT_F r, D2D1_RECT_F bounds, UINT x, UINT y)
++{
++    fx_border_axis(&r.left,&r.right,bounds.left,bounds.right,x);
++    fx_border_axis(&r.top,&r.bottom,bounds.top,bounds.bottom,y);
++    return r;
++}
++
+ /* Learn「MapOutputRectToInputRects」：逆变换后为滤波保留邻域。
+  * Border 和 Tile 要能从另一边取样，不能先把有限输入截到屏幕。 */
+-static HRESULT fx_required(struct d2d_effect *e, D2D1_RECT_F out, unsigned int input, D2D1_RECT_F *r)
++static HRESULT fx_required(struct d2d_effect *e, D2D1_RECT_F out, unsigned int input, D2D1_RECT_F bounds, D2D1_RECT_F *r)
+ {
+     D2D1_MATRIX_3X2_F m, inv;
+     float radius;
+@@ -323,7 +351,8 @@
+     {
+         case FX_3DTransform: case FX_3DPerspectiveTransform:
+             /* 逆投影在包围盒内也可能跨过无穷远，先保留整张有限输入。 */
+-            return d2d_graph_bounds(e->inputs[input],r,0);
++            *r = bounds;
++            break;
+         case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+             m = fx_matrix(e);
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+@@ -336,7 +365,8 @@
+             *r = fx_pad(fx_vector(e,0),1,1);
+             break;
+         case FX_Border:
+-            return d2d_graph_bounds(e->inputs[input],r,0);
++            *r = fx_border_region(out,bounds,fx_uint(e,0),fx_uint(e,1));
++            break;
+         case FX_Morphology:
+             *r = fx_pad(out,fx_uint(e,1)/2,fx_uint(e,2)/2);
+             break;
+@@ -363,155 +393,10 @@
+     return S_OK;
+ }
+ 
+-static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+-        struct fx_surface *out, unsigned int depth);
+ #include "effect_dispatch.h"
+ #include "effect_noise.h"
++#include "effect_eval.h"
+ 
+-static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+-        struct fx_surface *out, unsigned int depth)
+-{
+-    struct d2d_effect *e = d2d_image_effect(image), *chain[8], *node = e;
+-    struct fx_surface in[2] = {0};
+-    struct fx_program *s;
+-    ID3D11PixelShader *ps;
+-    ID2D1Bitmap *bitmap;
+-    unsigned int i, count = 0;
+-    LONG64 revision;
+-    HRESULT hr;
+-
+-    if (!image || depth >= 64) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (FAILED(hr = d2d_graph_bounds(image,&out->rect,depth))) return hr;
+-    if (!e)
+-    {
+-        /* Learn ID2D1Effect::SetInput、ID2D1CommandList：在需要的区域回放，
+-         * 独立上下文隔开调用者的变换、裁剪和图层。 */
+-        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap)))
+-        {
+-            ID2D1DeviceContext6 *dc;
+-            struct d2d_device_context *tmp;
+-            D2D1_COLOR_F clear={0};
+-            D2D1_POINT_2F offset;
+-            HRESULT end;
+-
+-            if (ctx->replay_depth>=32) return D2DERR_CYCLIC_GRAPH;
+-            out->rect=fx_intersect(fx_cover(out->rect),fx_cover(need));
+-            if ((out->rect.right-out->rect.left)*(out->rect.bottom-out->rect.top)>16777216)
+-                return E_OUTOFMEMORY;
+-            offset=(D2D1_POINT_2F){-out->rect.left,-out->rect.top};
+-            if (FAILED(hr=fx_allocate(ctx,in,out))) return hr;
+-            if (SUCCEEDED(hr=ID2D1Device6_CreateDeviceContext(&ctx->device->ID2D1Device6_iface,0,&dc)))
+-            {
+-                tmp=CONTAINING_RECORD(dc,struct d2d_device_context,ID2D1DeviceContext6_iface);
+-                tmp->replay_depth=ctx->replay_depth+1;
+-                ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)&out->bitmap->ID2D1Bitmap1_iface);
+-                ID2D1DeviceContext6_SetDpi(dc,96,96);
+-                ID2D1DeviceContext6_BeginDraw(dc);
+-                ID2D1DeviceContext6_Clear(dc,&clear);
+-                hr=d2d_replay(tmp,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
+-                end=ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
+-                if (SUCCEEDED(hr)) hr=end;
+-                ID2D1DeviceContext6_Release(dc);
+-            }
+-            if (FAILED(hr)) { fx_release(out); out->bitmap=NULL; }
+-            return hr;
+-        }
+-        if (!(out->bitmap = d2d_graph_bitmap(bitmap)))
+-        {
+-            ID2D1Bitmap_Release(bitmap);
+-            return E_NOTIMPL;
+-        }
+-        return S_OK;
+-    }
+-    if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
+-    if (e->kind == FX_BitmapSource)
+-    {
+-        IWICBitmapSource *source;
+-        WICPixelFormatGUID format;
+-        if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+-        if (FAILED(hr = fx_wic(e,&source))) return hr;
+-        hr = IWICBitmapSource_GetPixelFormat(source,&format);
+-        if (SUCCEEDED(hr) && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPBGRA)
+-                && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPRGBA)) hr = E_NOTIMPL;
+-        if (SUCCEEDED(hr)) hr = d2d_bitmap_create_from_wic_bitmap(ctx,source,NULL,&out->bitmap);
+-        IWICBitmapSource_Release(source);
+-        return hr;
+-    }
+-    out->rect = fx_intersect(out->rect,fx_cover(need));
+-    revision = fx_revision(image,depth);
+-    if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+-    if (!e->builtin && !e->graph) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (e->cached && !e->invalid && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
+-            && (e->kind == FX_Turbulence || e->cached->format.format == ctx->target.bitmap->format.format ||
+-                (!e->builtin && e->graph->output && e->graph->output->render_info &&
+-                 e->graph->output->render_info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM)))
+-    {
+-        out->bitmap = e->cached;
+-        ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
+-        return S_OK;
+-    }
+-    if (e->kind == FX_Turbulence)
+-    {
+-        D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},
+-                96,96,D2D1_BITMAP_OPTIONS_NONE,NULL};
+-        D2D1_SIZE_U size;
+-        float *pixels;
+-        if (FAILED(hr = fx_noise_image(e,out->rect,&pixels,&size))) return hr;
+-        hr = d2d_bitmap_create(ctx,size,pixels,size.width*4*sizeof(float),&props,&out->bitmap);
+-        free(pixels);
+-        if (SUCCEEDED(hr)) fx_store(e,out,revision);
+-        return hr;
+-    }
+-    if (!e->builtin)
+-    {
+-        struct d2d_transform_graph *g = e->graph;
+-        if (g->passthrough) return fx_eval(ctx,e->inputs[g->passthrough_input],need,out,depth+1);
+-        if (FAILED(hr = fx_plan(e,out->rect))) return hr;
+-        if (FAILED(hr = fx_render_node(ctx,e,g->output,out,depth+1))) return hr;
+-        e->invalid = FALSE;
+-        if (g->output->render_info && g->output->render_info->cached)
+-            fx_store(e,out,revision);
+-        return S_OK;
+-    }
+-    while (count+1 < ARRAY_SIZE(chain) && fx_point(node->kind))
+-    {
+-        struct d2d_effect *child = d2d_image_effect(node->inputs[0]);
+-        if (!child || child->effect_context->device_context->device != ctx->device || !fx_point(child->kind) || fx_uint(child,D2D1_PROPERTY_CACHED)
+-                || fx_uint(child,D2D1_PROPERTY_PRECISION)) break;
+-        chain[count++] = node;
+-        node = child;
+-    }
+-    chain[count++] = node;
+-    if (node == e && node->kind == FX_Composite && node->input_count == 1)
+-        return fx_eval(ctx,node->inputs[0],need,out,depth+1);
+-    if (node->input_count > 2 || (node->kind == FX_Composite && node->input_count != 2)) return E_NOTIMPL;
+-    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
+-    fx_init(s);
+-    s->c[2][2] = out->rect.left; s->c[3][2] = out->rect.top;
+-    for (i=0; i<node->input_count; ++i)
+-    {
+-        D2D1_RECT_F required;
+-        if (FAILED(hr = fx_required(node,out->rect,i,&required))) goto done;
+-        if (FAILED(hr = fx_eval(ctx,node->inputs[i],required,&in[i],depth+count))) goto done;
+-    }
+-    while (count)
+-        if (FAILED(hr = fx_operation(s,chain[--count]))) goto done;
+-    if (FAILED(hr = fx_append(s,"return a;}"))) goto done;
+-    if (FAILED(hr = fx_shaders(ctx,e,s->source,&ps))) goto done;
+-    if (FAILED(hr = fx_allocate(ctx,in,out))) goto done;
+-    if (FAILED(hr = fx_pass(ctx,s,in,out->bitmap,ps,0,NULL)))
+-    {
+-        fx_release(out);
+-        out->bitmap = NULL;
+-        goto done;
+-    }
+-    fx_store(e,out,revision);
+-done:
+-    fx_release(&in[0]); fx_release(&in[1]);
+-    free(s);
+-    return hr;
+-}
+-
+ /* Learn ID2D1ImageBrush：先求图像再绑定资源，避免在绘制锁里回调特效。 */
+ HRESULT d2d_resolve_brush(struct d2d_device_context *ctx, struct d2d_brush *src, struct d2d_brush *dst)
+ {
+@@ -568,8 +453,9 @@
+     HRESULT hr;
+ 
+     if (!n || n > 1024 || channel > 3) return E_NOTIMPL;
+-    if (FAILED(hr = d2d_graph_bounds(e->inputs[0],&bounds,1))) return hr;
++    bounds = (D2D1_RECT_F){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
+     if (FAILED(hr = fx_eval(ctx,e->inputs[0],bounds,&in,1))) return hr;
++    if (!in.bitmap) return E_NOTIMPL;
+     size = in.bitmap->pixel_size;
+     if (!size.width || !size.height || in.bitmap->format.format != props.pixelFormat.format)
+     {
+@@ -616,11 +502,7 @@
+     if (SUCCEEDED(d2d_list_image(image,&child,&delta))) image = child;
+     if (d2d_image_effect(image) && d2d_image_effect(image)->kind == FX_Histogram)
+         return fx_histogram(ctx,d2d_image_effect(image));
+-    if (!d2d_image_effect(image) || d2d_image_effect(image)->builtin)
+-    {
+-        if (FAILED(hr = d2d_graph_bounds(image,&bounds,0))) return hr;
+-    }
+-    else bounds = (D2D1_RECT_F){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
++    bounds = (D2D1_RECT_F){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
+     m._31 *= x; m._32 *= y; m._12 *= y/x; m._21 *= x/y;
+     if (!d2d_matrix_invert(&inv,&m)) return S_OK;
+     inv._31 -= delta.x + (offset ? offset->x*x : 0);
+@@ -632,7 +514,11 @@
+         inv._31 += src.left; inv._32 += src.top;
+     }
+     if (ctx->clip_stack.count) view = fx_intersect(view,ctx->clip_stack.stack[ctx->clip_stack.count-1]);
+-    need = fx_pad(d2d_graph_transform(view,&inv),1,1);
++    /* Learn「DrawImage」：先反变换裁剪区，再限制到指定的图像矩形。 */
++    if (fx_empty(view)) return S_OK;
++    need = fx_intersect(fx_pad(d2d_graph_transform(view,&inv),1,1),fx_pad(bounds,1,1));
++    if (FAILED(hr = fx_eval(ctx,image,need,&in[0],0))) return hr;
++    bounds = fx_intersect(bounds,in[0].rect);
+     fx_init(&s);
+     s.point = filter == D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+     s.c[2][0] = inv._11; s.c[2][1] = inv._21; s.c[2][2] = inv._31;
+@@ -650,11 +536,8 @@
+             "a=readA(clamp(p,c[4].xy+.5,c[4].zw-.5))*f.x*f.y;"
+             "if(c[2].w>0&&(any(p<c[4].xy)||any(p>=c[4].zw)))discard;}"
+             "else if(any(p<c[4].xy)||any(p>=c[4].zw)){if(c[2].w>0)discard;return 0;}return a;}");
+-    if (FAILED(hr = fx_shaders(ctx,NULL,s.source,&ps))) return hr;
+-    if (FAILED(hr = fx_eval(ctx,image,need,&in[0],0))) return hr;
+-    bounds = fx_intersect(bounds,in[0].rect);
+-    memcpy(s.c[4],&bounds,sizeof(bounds));
+-    hr = fx_pass(ctx,&s,in,ctx->target.bitmap,ps,mode,NULL);
++    if (SUCCEEDED(hr = fx_shaders(ctx,NULL,FALSE,s.source,&ps)))
++        hr = fx_pass(ctx,&s,in,ctx->target.bitmap,ps,mode,NULL);
+     fx_release(&in[0]);
+     return hr;
+ }
+--- a/dlls/d2d1/effect_transform.h	2026-12-27 04:09:32
++++ b/dlls/d2d1/effect_transform.h	2026-12-27 06:41:20
+@@ -27,7 +27,7 @@
+ 
+ static HRESULT WINAPI fx_compute_input(ID2D1ComputeInfo *iface, UINT32 i, D2D1_INPUT_DESCRIPTION desc)
+ {
+-    return E_NOTIMPL;
++    return d2d_draw_info_SetInputDescription(&fx_info(iface)->ID2D1DrawInfo_iface,i,desc);
+ }
+ 
+ static HRESULT WINAPI fx_compute_output(ID2D1ComputeInfo *iface, D2D1_BUFFER_PRECISION p, D2D1_CHANNEL_DEPTH d)
+@@ -90,7 +90,9 @@
+         ID2D1ComputeTransform_Release(compute);
+         return hr;
+     }
+-    if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl ||
++    if (node->object->lpVtbl == &fx_nested_vtbl ||
++            node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_bounds_adjustment_transform_vtbl ||
++            node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl ||
+             node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl ||
+             node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_blend_transform_vtbl) return S_OK;
+     return E_NOTIMPL;
+@@ -113,125 +115,6 @@
+     return (D2D1_RECT_L){fx_edge(floorf(r.left)),fx_edge(floorf(r.top)),fx_edge(ceilf(r.right)),fx_edge(ceilf(r.bottom))};
+ }
+ 
+-static unsigned int fx_port(struct d2d_transform_graph *g, struct d2d_transform_node *node, unsigned int slot)
+-{
+-    unsigned int i;
+-    for (i=0; i<g->input_count; ++i)
+-        if (g->inputs[i].node == node && g->inputs[i].index == slot) break;
+-    return i;
+-}
+-
+-static HRESULT fx_forward(struct d2d_transform_graph *g, struct d2d_transform_node *node,
+-        const D2D1_RECT_F *inputs, unsigned int depth)
+-{
+-    D2D1_RECT_L in[2] = {0}, opaque[2] = {0};
+-    ID2D1Transform *transform;
+-    unsigned int i, j;
+-    HRESULT hr;
+-
+-    if (!node || depth >= 64) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (node->input_count > 2) return E_NOTIMPL;
+-    for (i=0; i<node->input_count; ++i)
+-    {
+-        if (node->inputs[i])
+-        {
+-            if (FAILED(hr = fx_forward(g,node->inputs[i],inputs,depth+1))) return hr;
+-            in[i] = node->inputs[i]->bounds;
+-            opaque[i] = node->inputs[i]->opaque;
+-        }
+-        else
+-        {
+-            if ((j = fx_port(g,node,i)) >= g->input_count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-            in[i] = fx_rect_l(inputs[j]);
+-        }
+-    }
+-    if (!node->render_info)
+-    {
+-        struct d2d_transform *t = CONTAINING_RECORD(node->object,struct d2d_transform,ID2D1TransformNode_iface);
+-        if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl)
+-        {
+-            D2D1_RECT_F r = fx_rect_f(in[0]);
+-            r.left += t->offset.x; r.right += t->offset.x;
+-            r.top += t->offset.y; r.bottom += t->offset.y;
+-            node->bounds = fx_rect_l(r);
+-        }
+-        else if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl)
+-            node->bounds = (D2D1_RECT_L){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
+-        else
+-        {
+-            if (node->input_count != 2) return E_NOTIMPL;
+-            node->bounds = (D2D1_RECT_L){min(in[0].left,in[1].left),min(in[0].top,in[1].top),
+-                    max(in[0].right,in[1].right),max(in[0].bottom,in[1].bottom)};
+-        }
+-        return S_OK;
+-    }
+-    if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1Transform,(void **)&transform))) return hr;
+-    hr = ID2D1Transform_MapInputRectsToOutputRect(transform,in,opaque,node->input_count,&node->bounds,&node->opaque);
+-    ID2D1Transform_Release(transform);
+-    return hr;
+-}
+-
+-static HRESULT fx_backward(struct d2d_transform_node *node, D2D1_RECT_L out, unsigned int depth)
+-{
+-    ID2D1Transform *transform;
+-    unsigned int i;
+-    HRESULT hr;
+-
+-    if (!node || depth >= 64 || node->input_count > 2) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    node->requested = out;
+-    if (node->render_info && node->render_info->compute)
+-    {
+-        ID2D1ComputeTransform *compute;
+-        if (node->input_count) return E_NOTIMPL;
+-        if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1ComputeTransform,(void **)&compute))) return hr;
+-        hr = ID2D1ComputeTransform_CalculateThreadgroups(compute,&out,node->groups,node->groups+1,node->groups+2);
+-        ID2D1ComputeTransform_Release(compute);
+-        return hr;
+-    }
+-    if (!node->input_count) return S_OK;
+-    if (node->render_info)
+-    {
+-        if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1Transform,(void **)&transform))) return hr;
+-        hr = ID2D1Transform_MapOutputRectToInputRects(transform,&out,node->required,node->input_count);
+-        ID2D1Transform_Release(transform);
+-        if (FAILED(hr)) return hr;
+-    }
+-    else
+-    {
+-        if (depth || node->inputs[0] || (node->input_count == 2 && node->inputs[1])) return E_NOTIMPL;
+-        for (i=0; i<node->input_count; ++i)
+-            node->required[i] = (D2D1_RECT_L){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
+-    }
+-    for (i=0; i<node->input_count; ++i)
+-        if (node->inputs[i] && FAILED(hr = fx_backward(node->inputs[i],node->required[i],depth+1))) return hr;
+-    return S_OK;
+-}
+-
+-static HRESULT fx_custom_bounds(struct d2d_effect *e, const D2D1_RECT_F *in, D2D1_RECT_F *out)
+-{
+-    struct d2d_transform_graph *g = e->graph;
+-    HRESULT hr;
+-    if (!g) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-    if (e->change)
+-    {
+-        D2D1_CHANGE_TYPE change = e->change;
+-        e->change = D2D1_CHANGE_TYPE_NONE;
+-        if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(e->impl,change)))
+-        {
+-            e->change = change;
+-            return hr;
+-        }
+-    }
+-    if (g->passthrough)
+-    {
+-        *out = in[g->passthrough_input];
+-        return S_OK;
+-    }
+-    if (FAILED(hr = fx_forward(g,g->output,in,0))) return hr;
+-    *out = fx_rect_f(g->output->bounds);
+-    return S_OK;
+-}
+-
+ /* d2dcustom/pixel：登记失效区以后，查询时才正向映射。 */
+ HRESULT d2d_invalidate(ID2D1Effect *effect, UINT32 index, const D2D1_RECT_F *r)
+ {
+@@ -263,7 +146,7 @@
+     if (!e->mapped)
+     {
+         if (FAILED(hr = d2d_graph_bounds(&e->ID2D1Image_iface,&bounds,0))) return hr;
+-        if (!e->graph->output || e->graph->output->input_count != 1 || e->graph->output->inputs[0]) return E_NOTIMPL;
++        if (!e->graph->output || e->graph->output->input_count != 1 || e->graph->output->inputs[0].source) return E_NOTIMPL;
+         if (FAILED(hr = ID2D1TransformNode_QueryInterface(e->graph->output->object,&IID_ID2D1Transform,(void **)&t))) return hr;
+         hr = ID2D1Transform_MapInvalidRect(t,0,fx_rect_l(e->dirty),&result);
+         ID2D1Transform_Release(t);

@@ -6,12 +6,12 @@ use grid::Colour;
 use std::io::{PipeReader, PipeWriter};
 use std::time::{Duration, Instant};
 
-// 文档「GetLargestConsoleWindowSize」「GetSystemMetrics」，window/windows-2025 的
-// metric_16、17、61、62：最大化时边框在工作区外。客户区扣竖条，按整格算。
+// 文档「GetLargestConsoleWindowSize」「GetSystemMetrics」。
+// conwin/windows-2025-more 的大缓冲区为 128×43。最大列数不扣竖条。
 // kernelbase 再跟缓冲区逐轴取小。conwin 的初始最大 120×43（697/16）。
 fn largest(screen: &base_nt::metrics::Screen) -> (u16, u16) {
     use base_nt::metrics::system_metric;
-    let cols = (system_metric(16, screen) - system_metric(2, screen)) / 8;
+    let cols = system_metric(16, screen) / 8;
     let rows = system_metric(17, screen) / 16;
     (cols.clamp(1, 32767) as u16, rows.clamp(1, 32767) as u16)
 }
@@ -130,7 +130,7 @@ impl Screen {
         bytes
     }
 
-    fn resize_view(&mut self, w: u16, h: u16) {
+    pub(super) fn resize_view(&mut self, w: u16, h: u16) {
         let g = &mut self.grid;
         if !Grid::valid(w, h) {
             return;
@@ -147,8 +147,9 @@ impl Screen {
             (g.cells, g.x, g.y) = g.cells.reflow(w, height, g.x, g.y);
             g.w = w;
             g.h = height;
-            g.top = 0;
-            g.bottom = height - 1;
+        }
+        if changed || h != old_view[3] - old_view[1] + 1 {
+            g.margins = None;
         }
         let top = old_view[1].min(g.h - h);
         g.win = [0, top, w - 1, top + h - 1];
@@ -442,7 +443,7 @@ mod tests {
         let mut screen = base_nt::metrics::Screen::FALLBACK;
         screen.work.bottom = 720;
         let (w, h) = largest(&screen);
-        assert_eq!((w.min(120), h), (120, 43));
+        assert_eq!((w, h), (128, 43));
         let mut s = initial(&base_nt::start::Startup::of_the_first(""));
         assert_eq!((s.grid.w, s.grid.h, s.grid.win), (120, 9001, [0, 0, 119, 29]));
         let b = s.info();
@@ -540,8 +541,11 @@ mod tests {
         };
         send(&mut input, 0x10000, 1234)?;
         let join = |id: u32| -> io::Result<UnixStream> {
-            let s = super::super::super::handoff(&clients, &id.to_le_bytes())?;
+            let mut s = super::super::super::handoff(&clients, [id, id + 1].map(u32::to_le_bytes).as_flattened())?;
             s.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let mut hwnd = [0; 4];
+            s.read_exact(&mut hwnd)?;
+            assert_eq!(u32::from_le_bytes(hwnd), 1234);
             Ok(s)
         };
         let mut one = join(4)?;
@@ -556,6 +560,20 @@ mod tests {
         };
         assert_eq!(query(console::GET_WINDOW)?, [0u32, 1234].map(u32::to_le_bytes).as_flattened());
         assert_eq!(query(console::PROCESS_LIST)?, [0u32, 8, 4].map(u32::to_le_bytes).as_flattened());
+        let owner = || -> io::Result<_> {
+            let mut s = super::super::super::handoff(&clients, &[3])?;
+            let mut bytes = [0; 8];
+            s.read_exact(&mut bytes)?;
+            Ok(bytes)
+        };
+        assert_eq!(owner()?, [4u32, 5].map(u32::to_le_bytes).as_flattened());
+        drop(one);
+        assert_eq!(owner()?, [8u32, 9].map(u32::to_le_bytes).as_flattened());
+        one = join(4)?;
+        assert_eq!(owner()?, [8u32, 9].map(u32::to_le_bytes).as_flattened());
+        assert_eq!(query(console::PROCESS_LIST)?, [0u32, 4, 8].map(u32::to_le_bytes).as_flattened());
+        drop(two);
+        two = join(8)?;
         send(&mut input, 0x10004, 0)?;
         let mut code = [0];
         two.read_exact(&mut code)?;

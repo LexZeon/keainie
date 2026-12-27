@@ -325,6 +325,14 @@ pub trait PaintOrder {
     fn first(&self, pending: &[u32]) -> Option<u32>;
     /// `hwnd` 在不在 `parent` 里面（文档「IsChild」：隔几层都算）
     fn within(&self, hwnd: u32, parent: u32) -> bool;
+    /// 文档「WM_PAINT」：看到系统生成的消息就用掉一次内部重画，取不取都算。答是否只欠这一条。
+    fn take_internal(&self, _hwnd: u32) -> bool {
+        false
+    }
+    /// 刚看过的那一步给出的就是要画的：该用掉的已经用掉，取的这一步到这里就停，不去动别的窗口、别的消息
+    fn painted(&self) -> bool {
+        false
+    }
 }
 
 /// 没有窗口表的：先要画的在前
@@ -337,12 +345,16 @@ impl PaintOrder for () {
     }
 }
 
-/// 刚看过、轮到的是这个窗口，接着就取的：不用再排一遍
-pub struct Seen(pub u32);
+/// 刚看过、轮到的是这一条，接着就取的：不用再排一遍
+pub struct Seen<'a>(pub &'a Message);
 
-impl PaintOrder for Seen {
+impl PaintOrder for Seen<'_> {
+    // 寄来的 WM_PAINT 排在前面，走不到要画的那一步
+    fn painted(&self) -> bool {
+        self.0.message == WM_PAINT
+    }
     fn first(&self, _: &[u32]) -> Option<u32> {
-        Some(self.0)
+        Some(self.0.hwnd)
     }
     fn within(&self, _: u32, _: u32) -> bool {
         true
@@ -1000,8 +1012,11 @@ impl Queue {
             let now = self.now;
             let paint =
                 |hwnd: u32| Message { hwnd, message: WM_PAINT, wparam: 0, lparam: 0, time: now.tick, pt: now.pt };
-            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）。只看轮到的那一个：只要一个窗口的，轮到的不是它、也不在它
+            // 有更新区的取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）。只看轮到的那一个：只要一个窗口的，轮到的不是它、也不在它
             // 里面，就当没有（真 Windows 2025 的 `Window/last_filter_*`）
+            if order.painted() {
+                return None;
+            }
             let next = match self.paint[..] {
                 [] => None,
                 [only] => Some(only),
@@ -1010,6 +1025,10 @@ impl Queue {
             let within = |hwnd: u32| matches!(filter.window, Window::Only(parent) if order.within(hwnd, parent));
             let asked = Filter { window: Window::Any, ..filter };
             if let Some(hwnd) = next.filter(|&h| filter.takes(&paint(h)) || (asked.takes(&paint(h)) && within(h))) {
+                // 真 Windows 只看不取也用掉内部重画（taskpaint.c 的 `*/2`：头一回看得到，第二回就没有了）
+                if order.take_internal(hwnd) {
+                    self.set_paint(hwnd, false);
+                }
                 return Some((paint(hwnd), false));
             }
         }

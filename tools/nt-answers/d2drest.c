@@ -7,10 +7,14 @@
 #include <initguid.h>
 #include <d2d1_3.h>
 #include <dwrite.h>
+#include <d2d1effects.h>
 #include <wincodec.h>
 #define SLOT(o,n,r,...) ((r (WINAPI *)(void *, ##__VA_ARGS__))(*(void ***)(o))[n])
 #define DROP(o) IUnknown_Release((IUnknown *)(o))
 #define ASK(k,x) printf(k "\t%08lx\n",(HRESULT)(x))
+// 每项由 d2drest.cmd 单独启动。按名字选择，避免前一项失败挡住后面的题。
+static const char *section;
+static BOOL ask(const char *name) { return !strcmp(section,name); }
 static IWICImagingFactory *wic;
 static IWICBitmap *page;
 static ID2D1RenderTarget *rt;
@@ -67,7 +71,8 @@ static void formats(ID2D1Factory *f)
         F(128bppPRGBAFloat,16),F(128bppRGBAFloat,16),F(128bppRGBFloat,16),F(32bppCMYK,4)};
     for (UINT i=0;i<ARRAYSIZE(table);i++)
     {
-        profile(table[i].key,table[i].id);
+        if (ask("profile")) { profile(table[i].key,table[i].id); continue; }
+        if (!ask(table[i].key)) continue;
         IWICBitmap *b=NULL;
         HRESULT hr=IWICImagingFactory_CreateBitmap(wic,33,32,table[i].id,WICBitmapCacheOnLoad,&b);
         printf("wic/%s\t%08lx\n",table[i].key,hr);
@@ -85,14 +90,15 @@ static void formats(ID2D1Factory *f)
             {
                 BYTE v[16]={0};
                 WICRect r={4,4,1,1};
-                D2D1_PIXEL_FORMAT fmt=ID2D1RenderTarget_GetPixelFormat(t);
+                // Learn GetPixelFormat 返回结构。Windows C++ ABI 在 this 后传结果地址。
+                D2D1_PIXEL_FORMAT fmt={0};
+                SLOT(t,50,D2D1_PIXEL_FORMAT *,D2D1_PIXEL_FORMAT *)(t,&fmt);
                 ID2D1RenderTarget_BeginDraw(t);
                 ID2D1RenderTarget_Clear(t,&color);
                 hr=ID2D1RenderTarget_EndDraw(t,NULL,NULL);
                 printf(" %u %u %08lx %08lx ",fmt.format,fmt.alphaMode,hr,IWICBitmap_CopyPixels(b,&r,16,16,v));
                 for (UINT k=0;k<table[i].bytes;k++) printf("%02x",v[k]);
-                if (!i && !j) {rt=t;page=b;IWICBitmap_AddRef(b);}
-                else DROP(t);
+                DROP(t);
             }
             puts("");
         }
@@ -116,6 +122,39 @@ static void bounds(const char *key,void *image)
     ID2D1RenderTarget_SetTransform(rt,&identity);
     ID2D1DeviceContext_SetUnitMode(dc,0);
 }
+// Learn CreateGlyphRunAnalysis、GetAlphaTextureBounds。第一种字体因机器而异，
+// 同时问字形度量、纹理边和世界边，区分字体、测量模式和变换带来的差别。
+static void grid(IDWriteFactory *f,DWRITE_GLYPH_RUN run)
+{
+    D2D1_MATRIX_3X2_F transforms[]={identity,{{{2,0,0,2,0,0}}},{{{0,1,-1,0,0,0}}},matrix};
+    DWRITE_RENDERING_MODE modes[]={DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            DWRITE_RENDERING_MODE_GDI_CLASSIC,DWRITE_RENDERING_MODE_GDI_NATURAL};
+    DWRITE_FONT_METRICS font;
+    DWRITE_GLYPH_METRICS g[2]={0};
+    IDWriteFontFace_GetMetrics(run.fontFace,&font);
+    ASK("metrics",IDWriteFontFace_GetDesignGlyphMetrics(run.fontFace,run.glyphIndices,2,g,FALSE));
+    for (UINT i=0;i<2;i++) printf("design/%u\t%u %u %d %u %d %d %u %d %d\n",i,font.designUnitsPerEm,
+            run.glyphIndices[i],g[i].leftSideBearing,g[i].advanceWidth,g[i].rightSideBearing,
+            g[i].topSideBearing,g[i].advanceHeight,g[i].bottomSideBearing,g[i].verticalOriginY);
+    for (UINT t=0;t<ARRAYSIZE(transforms);t++)
+    {
+        ID2D1RenderTarget_SetTransform(rt,transforms+t);
+        for (UINT i=0;i<9;i++)
+        {
+            IDWriteGlyphRunAnalysis *a=NULL;
+            RECT pixels={0};
+            D2D1_RECT_F r={0};
+            run.bidiLevel=i/3==1; run.isSideways=i/3==2;
+            HRESULT hr=SLOT(dc,72,HRESULT,D2D1_POINT_2F,void *,UINT,void *)(dc,(D2D1_POINT_2F){4,20},&run,i%3,&r);
+            rect("world",9*t+i,hr,&r);
+            hr=IDWriteFactory_CreateGlyphRunAnalysis(f,&run,1,(const DWRITE_MATRIX *)(transforms+t),
+                    modes[i%3],i%3,4,20,&a);
+            if (SUCCEEDED(hr)) hr=IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(a,DWRITE_TEXTURE_CLEARTYPE_3x1,&pixels);
+            printf("texture/%u\t%08lx %ld %ld %ld %ld\n",9*t+i,hr,pixels.left,pixels.top,pixels.right,pixels.bottom);
+            if (a) DROP(a);
+        }
+    }
+}
 static void glyphs(void)
 {
     IDWriteFactory *f=NULL;
@@ -136,7 +175,8 @@ static void glyphs(void)
         DWRITE_GLYPH_RUN run={face,18,2,ids,adv,off,FALSE,0};
         IDWriteFontFace_GetGlyphIndices(face,chars,2,ids);
         ID2D1RenderTarget_SetTransform(rt,&matrix);
-        for (UINT i=0;i<12;i++)
+        if (ask("glyphgrid")) grid(f,run);
+        else for (UINT i=0;i<12;i++)
         {
             D2D1_RECT_F r={0};
             run.bidiLevel=i/3==1; run.isSideways=i/3==2; run.glyphCount=i/3==3?0:2;
@@ -154,6 +194,42 @@ static void glyphs(void)
 static void draw(void *img)
 {
     ID2D1DeviceContext_DrawImage(dc,(ID2D1Image *)img,NULL,NULL,1,0);
+}
+// d2dnest 的均衡软边模糊。单列问核的形状，半平面问核尾部从哪一列开始有覆盖。
+static void blur(void)
+{
+    D2D1_BITMAP_PROPERTIES p={{DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
+    float sigma=2.5f;
+    for (UINT i=0;i<2;i++)
+    {
+        ID2D1Effect *fx=NULL;
+        ID2D1Bitmap *input=NULL;
+        ID2D1Image *output=NULL;
+        DWORD data[32][33]={0},row[33]={0};
+        WICRect rect={0,16,33,1};
+        for (UINT y=0;y<32;y++) for (UINT x=16;x<(i?33:17);x++) data[y][x]=0xffffffff;
+        HRESULT hr=ID2D1RenderTarget_CreateBitmap(rt,((D2D1_SIZE_U){33,32}),data,sizeof(row),&p,&input);
+        if (SUCCEEDED(hr)) hr=ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D1GaussianBlur,&fx);
+        if (SUCCEEDED(hr)) hr=SLOT(fx,9,HRESULT,UINT,UINT,const BYTE *,UINT)(fx,0,D2D1_PROPERTY_TYPE_FLOAT,(BYTE *)&sigma,4);
+        if (SUCCEEDED(hr))
+        {
+            SLOT(fx,14,void,UINT,void *,BOOL)(fx,0,input,TRUE);
+            SLOT(fx,18,void,void **)(fx,(void **)&output);
+            if (!output) hr=E_FAIL;
+        }
+        if (SUCCEEDED(hr))
+        {
+            start(); draw(output);
+            hr=ID2D1RenderTarget_EndDraw(rt,NULL,NULL);
+            if (SUCCEEDED(hr)) hr=IWICBitmap_CopyPixels(page,&rect,sizeof(row),sizeof(row),(BYTE *)row);
+        }
+        printf("blur/%u\t%08lx",i,hr);
+        for (UINT x=0;x<33;x++) printf(" %lu",row[x]>>24);
+        puts("");
+        if (output) DROP(output);
+        if (fx) DROP(fx);
+        if (input) DROP(input);
+    }
 }
 static void sources(IWICBitmap *b)
 {
@@ -194,30 +270,33 @@ static void shapes(void)
     D2D1_GRADIENT_MESH_PATCH patch={0};
     D2D1_POINT_2F pts[16];
     HRESULT hr;
-    ASK("batch",SLOT(dc,106,HRESULT,void **)(dc,&batch));
+    if (ask("sprites") || ask("extended")) ASK("batch",SLOT(dc,106,HRESULT,void **)(dc,&batch));
     if (batch)
     {
         D2D1_RECT_U u={0};
         ASK("add",SLOT(batch,4,HRESULT,UINT,void *,void *,void *,void *,UINT,UINT,UINT,UINT)
             (batch,1,&box,NULL,NULL,NULL,16,16,16,24));
-        hr=SLOT(batch,6,HRESULT,UINT,UINT,void *,void *,void *,void *)(batch,0,1,&r,&u,NULL,NULL);
-        printf("get\t%08lx %g %g %u %u\n",hr,r.right,r.bottom,u.right,u.bottom);
-        ASK("range",SLOT(batch,6,HRESULT,UINT,UINT,void *,void *,void *,void *)(batch,1,1,&r,NULL,NULL,NULL));
-        ID2D1RenderTarget_SetAntialiasMode(rt,1);
-        start();
-        SLOT(dc,107,void,void *,UINT,UINT,void *,UINT,UINT)(dc,batch,0,1,bmp,1,0);
-        sample("sprites");
-        ID2D1RenderTarget_SetAntialiasMode(rt,0);
-
+        if (ask("sprites"))
+        {
+            hr=SLOT(batch,6,HRESULT,UINT,UINT,void *,void *,void *,void *)(batch,0,1,&r,&u,NULL,NULL);
+            printf("get\t%08lx %g %g %u %u\n",hr,r.right,r.bottom,u.right,u.bottom);
+            ASK("range",SLOT(batch,6,HRESULT,UINT,UINT,void *,void *,void *,void *)(batch,1,1,&r,NULL,NULL,NULL));
+            ID2D1RenderTarget_SetAntialiasMode(rt,1);
+            start();
+            SLOT(dc,107,void,void *,UINT,UINT,void *,UINT,UINT)(dc,batch,0,1,bmp,1,0);
+            sample("sprites");
+            ID2D1RenderTarget_SetAntialiasMode(rt,0);
+        }
     }
-    ASK("ink",SLOT(dc,95,HRESULT,void *,void **)(dc,&a,&ink));
-    ASK("style",SLOT(dc,96,HRESULT,void *,void **)(dc,NULL,&style));
+    if (ask("ink") || ask("extended")) ASK("ink",SLOT(dc,95,HRESULT,void *,void **)(dc,&a,&ink));
+    if (ink) ASK("style",SLOT(dc,96,HRESULT,void *,void **)(dc,NULL,&style));
     if (ink)
     {
         ASK("segments",SLOT(ink,6,HRESULT,void *,UINT)(ink,&seg,1));
         for (UINT i=0;i<2;i++)
         {
             if (style) SLOT(style,6,void,UINT)(style,i);
+            if (!ask("ink")) continue;
             hr=SLOT(ink,13,HRESULT,void *,void *,void *)(ink,style,&matrix,&r);
             rect("ink",i,hr,&r);
             start(); SLOT(dc,102,void,void *,void *,void *)(dc,ink,red,style);
@@ -231,14 +310,14 @@ static void shapes(void)
     memcpy(&patch,pts,sizeof(pts));
     patch.color00=(D2D1_COLOR_F){1,0,0,1};patch.color03=(D2D1_COLOR_F){0,1,0,1};
     patch.color30=(D2D1_COLOR_F){0,0,1,1};patch.color33=color;
-    ASK("mesh",SLOT(dc,97,HRESULT,void *,UINT,void **)(dc,&patch,1,&mesh));
-    if (mesh)
+    if (ask("mesh") || ask("extended")) ASK("mesh",SLOT(dc,97,HRESULT,void *,UINT,void **)(dc,&patch,1,&mesh));
+    if (mesh && ask("mesh"))
     {
         hr=SLOT(dc,101,HRESULT,void *,void *)(dc,mesh,&r);
         rect("mesh",0,hr,&r);
         start();SLOT(dc,103,void,void *)(dc,mesh);sample("patch");
     }
-    record(batch,ink,style,mesh);
+    if (ask("extended")) record(batch,ink,style,mesh);
     if (batch) DROP(batch);
     if (ink) DROP(ink);
     if (style) DROP(style);
@@ -339,37 +418,40 @@ static void settings(void)
     D2D1_RENDERING_CONTROLS controls={0};
     ID2D1DeviceContext_GetDevice(dc,&d);
     if (!d) return;
-    printf("memory\t%llu",SLOT(d,7,UINT64)(d));
-    SLOT(d,6,void,UINT64)(d,12345678);
-    SLOT(d,8,void,UINT)(d,0);
-    printf(" %llu\n",SLOT(d,7,UINT64)(d));
-    SLOT(dc,77,void,void *)(dc,&controls);
-    printf("controls\t%u %u %u\n",controls.bufferPrecision,controls.tileSize.width,controls.tileSize.height);
-    D2D1_RENDERING_CONTROLS changed={1,{128,64}};
-    SLOT(dc,76,void,void *)(dc,&changed);
-    SLOT(dc,77,void,void *)(dc,&changed);
-    printf("controls/set\t%u %u %u\n",changed.bufferPrecision,changed.tileSize.width,changed.tileSize.height);
-    SLOT(dc,76,void,void *)(dc,&controls);
-    for (UINT i=0;i<5;i++)
+    if (ask("settings"))
     {
-        static const UINT format[]={87,65,10,11,2};
-        D2D1_RENDER_TARGET_PROPERTIES p={0};
-        p.pixelFormat.format=format[i];
-        p.pixelFormat.alphaMode=1;
-        printf("supported/%u\t%u %u\n",format[i],SLOT(dc,68,BOOL,UINT)(dc,format[i]),ID2D1RenderTarget_IsSupported(rt,&p));
+        printf("memory\t%llu",SLOT(d,7,UINT64)(d));
+        SLOT(d,6,void,UINT64)(d,12345678);
+        SLOT(d,8,void,UINT)(d,0);
+        printf(" %llu\n",SLOT(d,7,UINT64)(d));
+        SLOT(dc,77,void,void *)(dc,&controls);
+        printf("controls\t%u %u %u\n",controls.bufferPrecision,controls.tileSize.width,controls.tileSize.height);
+        D2D1_RENDERING_CONTROLS changed={1,{128,64}};
+        SLOT(dc,76,void,void *)(dc,&changed);
+        SLOT(dc,77,void,void *)(dc,&changed);
+        printf("controls/set\t%u %u %u\n",changed.bufferPrecision,changed.tileSize.width,changed.tileSize.height);
+        SLOT(dc,76,void,void *)(dc,&controls);
+        for (UINT i=0;i<5;i++)
+        {
+            static const UINT format[]={87,65,10,11,2};
+            D2D1_RENDER_TARGET_PROPERTIES p={0};
+            p.pixelFormat.format=format[i];
+            p.pixelFormat.alphaMode=1;
+            printf("supported/%u\t%u %u\n",format[i],SLOT(dc,68,BOOL,UINT)(dc,format[i]),ID2D1RenderTarget_IsSupported(rt,&p));
+        }
+        void *d4=NULL;
+        if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)d,&IID_ID2D1Device4,&d4)))
+        {
+            UINT priority=SLOT(d4,9,UINT)(d4);
+            SLOT(d4,10,void,UINT)(d4,1);
+            printf("priority\t%u %u\n",priority,SLOT(d4,9,UINT)(d4));
+            SLOT(d4,10,void,UINT)(d4,priority);
+            SLOT(d4,17,void,UINT64)(d4,123456);
+            printf("glyph/cache\t%llu\n",SLOT(d4,18,UINT64)(d4));
+            DROP(d4);
+        }
     }
-    void *d4=NULL;
-    if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)d,&IID_ID2D1Device4,&d4)))
-    {
-        UINT priority=SLOT(d4,9,UINT)(d4);
-        SLOT(d4,10,void,UINT)(d4,1);
-        printf("priority\t%u %u\n",priority,SLOT(d4,9,UINT)(d4));
-        SLOT(d4,10,void,UINT)(d4,priority);
-        SLOT(d4,17,void,UINT64)(d4,123456);
-        printf("glyph/cache\t%llu\n",SLOT(d4,18,UINT64)(d4));
-        DROP(d4);
-    }
-    for (UINT i=0;i<4;i++)
+    if (ask("exif")) for (UINT i=0;i<4;i++)
     {
         IWICColorContext *wc=NULL;
         ID2D1ColorContext *c=NULL;
@@ -381,6 +463,7 @@ static void settings(void)
         if (c) {printf(" %u %u",SLOT(c,4,UINT)(c),SLOT(c,5,UINT)(c));DROP(c);}
         puts("");DROP(wc);
     }
+    if (!ask("cmyk")) { DROP(d); return; }
     IWICComponentInfo *info=NULL;
     IWICPixelFormatInfo *fmt=NULL;
     IWICColorContext *wc=NULL;
@@ -417,37 +500,83 @@ static void svg(void)
     ASK("svg",SLOT(dc,115,HRESULT,void *,D2D_SIZE_F,void **)(dc,s,size,&doc));
     if (doc)
     {
-        start();SLOT(dc,116,void,void *)(dc,doc);sample("gradient");
+        if (ask("svg")) {start();SLOT(dc,116,void,void *)(dc,doc);sample("gradient");}
         ASK("find",SLOT(doc,8,HRESULT,LPCWSTR,void **)(doc,L"r",&el));
         if (el)
         {
             WCHAR buf[32]={0};
-            ASK("set",SLOT(el,27,HRESULT,LPCWSTR,UINT,LPCWSTR)(el,L"fill",0,L"#00ff00"));
-            ASK("read",SLOT(el,28,HRESULT,LPCWSTR,UINT,WCHAR *,UINT)(el,L"fill",0,buf,32));
-            printf("value\t%ls\n",buf);
-            start();SLOT(dc,116,void,void *)(dc,doc);sample("changed");DROP(el);
+            // Learn ID2D1SvgElement。Windows C++ ABI 的重载按名字成组，字符串是各组第三个。
+            if (ask("set")) ASK("set",SLOT(el,29,HRESULT,LPCWSTR,UINT,LPCWSTR)(el,L"fill",0,L"#00ff00"));
+            if (!ask("svg"))
+            {
+                ASK("read",SLOT(el,32,HRESULT,LPCWSTR,UINT,WCHAR *,UINT)(el,L"fill",0,buf,32));
+                buf[31]=0; printf("value\t%ls\n",buf);
+            }
+            if (ask("set")) {start();SLOT(dc,116,void,void *)(dc,doc);sample("changed");}
+            DROP(el);
         }
         DROP(doc);
     }
     IStream_Release(s);
 }
+// 不带参数：每段另起一个进程，崩一段不影响别段。
+static int all(const char *me)
+{
+    static const char *names[]={"profile","32bppPBGRA","32bppBGR","32bppPRGBA","8bppAlpha","8bppGray","64bppRGB","64bppRGBHalf",
+        "64bppPRGBA","64bppPRGBAHalf","64bppRGBA","64bppRGBAHalf","128bppPRGBAFloat","128bppRGBAFloat","128bppRGBFloat","32bppCMYK",
+        "settings","exif","cmyk","glyph","glyphgrid","blur","source","bitmap","sprites","ink","mesh","extended","bgr","lists","svg","read","set"};
+    for (unsigned i=0;i<ARRAYSIZE(names);++i)
+    {
+        char line[600];
+        STARTUPINFOA si={sizeof si};
+        PROCESS_INFORMATION pi;
+        DWORD code=~0u;
+        printf("[%s]\n",names[i]);
+        fflush(stdout);
+        snprintf(line,sizeof line,"\"%s\" %s",me,names[i]);
+        if (CreateProcessA(me,line,NULL,NULL,TRUE,0,NULL,NULL,&si,&pi))
+        {
+            if (WaitForSingleObject(pi.hProcess,30000)) TerminateProcess(pi.hProcess,258);
+            WaitForSingleObject(pi.hProcess,5000);
+            GetExitCodeProcess(pi.hProcess,&code);
+        }
+        printf("exit/%s %lx\n",names[i],code);
+    }
+    return 0;
+}
+
 int main(int argc,char **argv)
 {
     ID2D1Factory *f=NULL;
     IWICBitmap *b=NULL;
+    if (argc==1) {char me[MAX_PATH]; GetModuleFileNameA(NULL,me,MAX_PATH); return all(me);}
+    if (argc!=2) {fputs("d2drest.exe <section> (d2drest.cmd)\n",stderr);return 2;}
+    section=argv[1];
     setbuf(stdout,NULL);
+    SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);
     CoInitializeEx(NULL,COINIT_MULTITHREADED);
     if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,&IID_IWICImagingFactory,(void **)&wic))) return 1;
     if (FAILED(D2D1CreateFactory(0,&IID_ID2D1Factory,NULL,(void **)&f))) return 1;
-    formats(f);
+    if (ask("profile") || strchr("123456789",section[0])) formats(f);
+    else
+    {
+        D2D1_RENDER_TARGET_PROPERTIES props={0};
+        props.dpiX=props.dpiY=96;
+        HRESULT hr=IWICImagingFactory_CreateBitmap(wic,33,32,&GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&page);
+        if (SUCCEEDED(hr)) hr=ID2D1Factory_CreateWicBitmapRenderTarget(f,page,&props,&rt);
+        if (FAILED(hr)) ASK("setup",hr);
+    }
     if (rt)
     {
         ASK("context5",IUnknown_QueryInterface((IUnknown *)rt,&IID_ID2D1DeviceContext5,(void **)&dc));
         if (dc)
         {
             ID2D1RenderTarget_CreateSolidColorBrush(rt,&color,NULL,&red);
-            settings();glyphs();
-            if (SUCCEEDED(IWICImagingFactory_CreateBitmap(wic,16,12,&GUID_WICPixelFormat32bppPBGRA,2,&b)))
+            if (ask("settings") || ask("exif") || ask("cmyk")) settings();
+            if (ask("glyph") || ask("glyphgrid")) glyphs();
+            if (ask("blur")) blur();
+            if ((ask("source") || ask("bitmap") || ask("sprites") || ask("extended")) &&
+                    SUCCEEDED(IWICImagingFactory_CreateBitmap(wic,16,12,&GUID_WICPixelFormat32bppPBGRA,2,&b)))
             {
                 IWICBitmapLock *lock;
                 if (SUCCEEDED(IWICBitmap_Lock(b,NULL,WICBitmapLockWrite,&lock)))
@@ -456,28 +585,30 @@ int main(int argc,char **argv)
                     if (SUCCEEDED(IWICBitmapLock_GetDataPointer(lock,&n,&v))) memset(v,255,n);
                     IWICBitmapLock_Release(lock);
                 }
-                sources(b);
+                if (ask("source")) sources(b);
                 D2D1_BITMAP_PROPERTIES bp={{87,1},192,96};
-                if (SUCCEEDED(ID2D1RenderTarget_CreateBitmapFromWicBitmap(rt,(IWICBitmapSource *)b,&bp,&bmp)))
+                if (!ask("source") && SUCCEEDED(ID2D1RenderTarget_CreateBitmapFromWicBitmap(rt,(IWICBitmapSource *)b,&bp,&bmp)))
                 {
-                    bounds("bitmap",bmp);
+                    if (ask("bitmap")) bounds("bitmap",bmp);
                     if (red) shapes();
                     DROP(bmp);
                 }
                 DROP(b);
             }
+            if (ask("ink") || ask("mesh")) shapes();
             IWICBitmap *rgb=NULL;
-            if (SUCCEEDED(IWICImagingFactory_CreateBitmap(wic,8,8,&GUID_WICPixelFormat24bppBGR,2,&rgb)))
+            if (ask("bgr") && SUCCEEDED(IWICImagingFactory_CreateBitmap(wic,8,8,&GUID_WICPixelFormat24bppBGR,2,&rgb)))
             {
                 void *src=NULL;
                 ASK("bgr/source",SLOT(dc,98,HRESULT,void *,UINT,UINT,void **)(dc,rgb,0,0,&src));
                 if (src) {start();draw(src);sample("bgr");DROP(src);}
                 DROP(rgb);
             }
-            if (red) {lists();DROP(red);}
-            svg();
+            if (red && ask("lists")) lists();
+            if (red) DROP(red);
+            if (ask("svg") || ask("set") || ask("read")) svg();
             // 空打印目标单独跑，避免异常丢掉其他答案。不接打印机。
-            if (argc>1 && !strcmp(argv[1],"print"))
+            if (ask("print"))
             {
                 ID2D1Device *d=NULL;
                 void *pc=NULL;
@@ -488,7 +619,8 @@ int main(int argc,char **argv)
             }
             DROP(dc);
         }
-        DROP(rt);DROP(page);
+        DROP(rt);
     }
+    if (page) DROP(page);
     DROP(f);DROP(wic);CoUninitialize();puts("END");return 0;
 }

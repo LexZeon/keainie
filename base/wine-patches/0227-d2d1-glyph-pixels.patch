@@ -1,0 +1,114 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按字形覆盖纹理求整数边界，侧排绕竖排原点转向
+
+依据：d2drest glyph 和 Learn 的 DWRITE_GLYPH_RUN、GetAlphaTextureBounds。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -18,6 +18,7 @@
+ 
+ #include "d2d1_private.h"
+ #include <d3dcompiler.h>
++#include <float.h>
+ #include "dxgi1_3.h"
+ #include "wincodec.h"
+ #include "keainie_icc.h"
+@@ -2648,29 +2649,77 @@
+     return d2d_glyph_bounds(ctx->factory,ctx->drawing_state.transform,baseline_origin,glyph_run,measuring_mode,bounds);
+ }
+ 
++/* Learn CreateGlyphRunAnalysis、GetAlphaTextureBounds 和 d2drest glyph/0～8。
++ * 让测量模式和实际字形决定边缘留量。先变换，再取覆盖纹理的整像素范围。 */
++static HRESULT glyph_pixels(IDWriteFactory *write, const DWRITE_GLYPH_RUN *run,
++        const D2D1_MATRIX_3X2_F *m, D2D1_POINT_2F origin, DWRITE_MEASURING_MODE mode, RECT *pixels)
++{
++    static const DWRITE_RENDERING_MODE render[] = {DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
++            DWRITE_RENDERING_MODE_GDI_CLASSIC,DWRITE_RENDERING_MODE_GDI_NATURAL};
++    IDWriteGlyphRunAnalysis *analysis;
++    HRESULT hr;
++    hr=IDWriteFactory_CreateGlyphRunAnalysis(write,run,1,(const DWRITE_MATRIX *)m,render[mode],
++            mode,origin.x,origin.y,&analysis);
++    if (FAILED(hr)) return hr;
++    hr=IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis,DWRITE_TEXTURE_CLEARTYPE_3x1,pixels);
++    IDWriteGlyphRunAnalysis_Release(analysis);
++    return hr;
++}
++
+ HRESULT d2d_glyph_bounds(ID2D1Factory *factory, D2D1_MATRIX_3X2_F m, D2D1_POINT_2F baseline_origin,
+         const DWRITE_GLYPH_RUN *glyph_run, DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds)
+ {
+-    /* Learn GetGlyphRunWorldBounds、GetGlyphRunOutline。先平移基线，再对轮廓求世界坐标极值。 */
+-    ID2D1PathGeometry *path;
+-    ID2D1GeometrySink *sink;
+-    HRESULT hr;
+-
+-    if (!bounds || !glyph_run || !glyph_run->fontFace || measuring_mode > DWRITE_MEASURING_MODE_GDI_NATURAL)
++    IDWriteFactory *write;
++    RECT pixels={0};
++    HRESULT hr;
++    if (!bounds || !glyph_run || !glyph_run->fontFace || (UINT)measuring_mode>DWRITE_MEASURING_MODE_GDI_NATURAL)
+         return E_INVALIDARG;
+-    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(factory, &path))) return hr;
+-    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
+-    {
+-        hr = IDWriteFontFace_GetGlyphRunOutline(glyph_run->fontFace, glyph_run->fontEmSize,
+-                glyph_run->glyphIndices, glyph_run->glyphAdvances, glyph_run->glyphOffsets, glyph_run->glyphCount,
+-                glyph_run->isSideways, glyph_run->bidiLevel & 1, (IDWriteGeometrySink *)sink);
+-        if (SUCCEEDED(hr)) hr = ID2D1GeometrySink_Close(sink);
+-        ID2D1GeometrySink_Release(sink);
+-        m._31 += baseline_origin.x * m._11 + baseline_origin.y * m._21;
+-        m._32 += baseline_origin.x * m._12 + baseline_origin.y * m._22;
+-        if (SUCCEEDED(hr)) hr = ID2D1PathGeometry_GetBounds(path, &m, bounds);
+-    }
+-    ID2D1PathGeometry_Release(path);
++    /* d2drest glyph/9～11：空串不调用字体。 */
++    if (!glyph_run->glyphCount)
++    {
++        *bounds=(D2D1_RECT_F){INFINITY,INFINITY,FLT_MAX,FLT_MAX};
++        return S_OK;
++    }
++    if (!glyph_run->glyphIndices) return E_INVALIDARG;
++    if (FAILED(hr=DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,&IID_IDWriteFactory,(IUnknown **)&write))) return hr;
++    if (!glyph_run->isSideways)
++        hr=glyph_pixels(write,glyph_run,&m,baseline_origin,measuring_mode,&pixels);
++    else
++    {
++        /* Learn DWRITE_GLYPH_RUN::isSideways、DWRITE_GLYPH_METRICS：以竖排原点
++         * 为基准逆时针转九十度。逐字放置，保留调用方给定的间距和偏移。 */
++        DWRITE_FONT_METRICS font;
++        DWRITE_GLYPH_RUN one=*glyph_run;
++        float scale, sign=(one.bidiLevel&1) ? -1 : 1;
++        UINT i;
++        IDWriteFontFace_GetMetrics(one.fontFace,&font);
++        if (!font.designUnitsPerEm) { IDWriteFactory_Release(write); return E_INVALIDARG; }
++        scale=one.fontEmSize/font.designUnitsPerEm;
++        one.glyphCount=1;
++        one.bidiLevel=one.isSideways=0;
++        one.glyphAdvances=NULL;
++        one.glyphOffsets=NULL;
++        for (i=0;i<glyph_run->glyphCount;i++)
++        {
++            DWRITE_GLYPH_METRICS g;
++            DWRITE_GLYPH_OFFSET off={0};
++            D2D1_MATRIX_3X2_F local={0,-1,1,0,0,0};
++            RECT part;
++            float step;
++            one.glyphIndices=glyph_run->glyphIndices+i;
++            if (FAILED(hr=IDWriteFontFace_GetDesignGlyphMetrics(one.fontFace,one.glyphIndices,1,&g,TRUE))) break;
++            if (glyph_run->glyphOffsets) off=glyph_run->glyphOffsets[i];
++            step=glyph_run->glyphAdvances ? glyph_run->glyphAdvances[i] : g.advanceHeight*scale;
++            local._31=baseline_origin.x+sign*off.advanceOffset+g.verticalOriginY*scale-(sign<0 ? step : 0);
++            local._32=baseline_origin.y-off.ascenderOffset+g.advanceWidth*scale*.5f;
++            d2d_matrix_multiply(&local,&m);
++            if (FAILED(hr=glyph_pixels(write,&one,&local,(D2D1_POINT_2F){0,0},measuring_mode,&part))) break;
++            UnionRect(&pixels,&pixels,&part);
++            baseline_origin.x+=sign*step;
++        }
++    }
++    IDWriteFactory_Release(write);
++    if (SUCCEEDED(hr)) *bounds=(D2D1_RECT_F){pixels.left,pixels.top,pixels.right,pixels.bottom};
+     return hr;
+ }
+ 

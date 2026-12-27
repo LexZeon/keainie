@@ -1,0 +1,285 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 在解码前核算像素、图块和元数据的长度
+
+依据 tools/nt-answers/wic.c、wic2.c 和 wicfuzz.c，见 docs/research/wic.md（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -25,6 +25,16 @@
+ #include "wincodecsdk.h"
+ 
+ #include "wine/debug.h"
++
++/* B154 本地解码预算（不是 Windows 的格式限制）：按行距和行数在乘法前查界。 */
++#define WIC_DECODE_LIMIT (128u * 1024 * 1024)
++#define WIC_METADATA_LIMIT (16u * 1024 * 1024)
++
++static inline BOOL fits_image(UINT width, UINT height, UINT bits, UINT align)
++{
++    ULONGLONG row = (((ULONGLONG)width * bits + 7) / 8 + align - 1) / align * align;
++    return row && height && row <= WIC_DECODE_LIMIT / height;
++}
+ 
+ extern IID IID_IMILBitmap;
+ extern IID IID_IMILBitmapSource;
+--- a/dlls/windowscodecs/wincodecs_common.h
++++ b/dlls/windowscodecs/wincodecs_common.h
+@@ -155,7 +155,7 @@
+ 
+ static inline ULONG read_ulong_be(BYTE* data)
+ {
+-    return data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3];
++    return (ULONG)data[0] << 24 | data[1] << 16 | data[2] << 8 | data[3];
+ }
+ 
+ HRESULT read_png_chunk(IStream *stream, BYTE *type, BYTE **data, ULONG *data_size)
+@@ -174,6 +174,9 @@
+ 
+     *data_size = read_ulong_be(&header[0]);
+ 
++    /* PNG 块长度最多 2^31-1；仅在要把内容读进内存时应用元数据预算。 */
++    if (*data_size > 0x7fffffff) return WINCODEC_ERR_BADIMAGE;
++    if (data && *data_size > WIC_METADATA_LIMIT) return E_OUTOFMEMORY;
+     memcpy(type, &header[4], 4);
+ 
+     if (data)
+--- a/dlls/windowscodecs/bmpdecode.c
++++ b/dlls/windowscodecs/bmpdecode.c
+@@ -382,7 +382,8 @@
+         bottomup = (This->bih.bV5Height > 0);
+     }
+ 
+-    /* row sizes in BMP files must be divisible by 4 bytes */
++    /* BITMAPINFOHEADER：扫描行按 DWORD 对齐。 */
++    if (!fits_image(width, height, This->bitsperpixel, 4)) return E_OUTOFMEMORY;
+     bytesperrow = (((width * This->bitsperpixel)+31)/32)*4;
+     datasize = bytesperrow * height;
+ 
+@@ -506,6 +507,7 @@
+ 
+     width = This->bih.bV5Width;
+     height = abs(This->bih.bV5Height);
++    if (!fits_image(width, height, 32, 4)) return E_OUTOFMEMORY;
+     bytesperrow = width * 4;
+     datasize = bytesperrow * height;
+     if (This->bih.bV5ClrUsed && This->bih.bV5ClrUsed < 256)
+@@ -630,6 +632,7 @@
+ 
+     width = This->bih.bV5Width;
+     height = abs(This->bih.bV5Height);
++    if (!fits_image(width, height, 32, 4)) return E_OUTOFMEMORY;
+     bytesperrow = width * 4;
+     datasize = bytesperrow * height;
+     if (This->bih.bV5ClrUsed && This->bih.bV5ClrUsed < 16)
+@@ -981,6 +984,10 @@
+         }
+     }
+ 
++    /* BITMAPINFOHEADER 的高度要取绝对值，排除不能取反的值。 */
++    if (This->bih.bV5Size != sizeof(BITMAPCOREHEADER) && This->bih.bV5Height == INT_MIN)
++        return WINCODEC_ERR_BADIMAGE;
++
+     if (This->packed)
+     {
+         /* In a packed DIB, the image follows the palette. */
+--- a/dlls/windowscodecs/libpng.c
++++ b/dlls/windowscodecs/libpng.c
+@@ -79,7 +79,7 @@
+     int num_palette;
+     int i;
+     UINT image_size;
+-    png_bytep *row_pointers=NULL;
++    png_bytep *volatile row_pointers=NULL;
+     png_charp cp_name;
+     png_bytep cp_profile;
+     png_uint_32 cp_len;
+@@ -105,7 +105,7 @@
+         goto end;
+     }
+     png_set_crc_action(png_ptr, PNG_CRC_QUIET_USE, PNG_CRC_QUIET_USE);
+-    png_set_chunk_malloc_max(png_ptr, 0);
++    png_set_chunk_malloc_max(png_ptr, WIC_METADATA_LIMIT);
+ 
+     /* seek to the start of the stream */
+     hr = stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+@@ -293,6 +293,13 @@
+         This->decoder_frame.num_colors = 0;
+     }
+ 
++    /* PNG IHDR 的尺寸和变换后的像素位数共同决定实际行距。 */
++    if (!fits_image(This->decoder_frame.width, This->decoder_frame.height, This->decoder_frame.bpp, 1) ||
++        This->decoder_frame.height > WIC_DECODE_LIMIT / sizeof(*row_pointers))
++    {
++        hr = E_OUTOFMEMORY;
++        goto end;
++    }
+     This->stride = (This->decoder_frame.width * This->decoder_frame.bpp + 7) / 8;
+     image_size = This->stride * This->decoder_frame.height;
+ 
+@@ -399,6 +406,11 @@
+                 struct decoder_block *new_metadata_blocks;
+ 
+                 metadata_blocks_size = 4 + metadata_blocks_size * 2;
++                if (metadata_blocks_size > WIC_METADATA_LIMIT / sizeof(*new_metadata_blocks))
++                {
++                    hr = E_OUTOFMEMORY;
++                    break;
++                }
+                 new_metadata_blocks = realloc(result, metadata_blocks_size * sizeof(*new_metadata_blocks));
+ 
+                 if (!new_metadata_blocks)
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -224,6 +224,10 @@
+         return E_FAIL;
+     }
+ 
++    /* T.81 帧头给出宽高，开始解压前按输出位数核算。 */
++    if (!fits_image(This->cinfo.image_width, This->cinfo.image_height, This->frame.bpp, 1))
++        return E_OUTOFMEMORY;
++
+     if (!jpeg_start_decompress(&This->cinfo))
+     {
+         ERR("jpeg_start_decompress failed\n");
+@@ -408,7 +412,8 @@
+ 
+         if (add_block)
+         {
+-            if (!wincodecs_array_reserve((void **)&results.blocks, &results.capacity,
++            if (results.count >= WIC_METADATA_LIMIT / sizeof(*results.blocks) ||
++                !wincodecs_array_reserve((void **)&results.blocks, &results.capacity,
+                     results.count + 1, sizeof(*results.blocks)))
+             {
+                 hr = E_OUTOFMEMORY;
+--- a/dlls/windowscodecs/libtiff.c
++++ b/dlls/windowscodecs/libtiff.c
+@@ -131,11 +131,18 @@
+ 
+ static TIFF* tiff_open_stream(IStream *stream, const char *mode)
+ {
++    TIFFOpenOptions *opts;
++    TIFF *tiff;
++
++    /* libtiff 的 TIFFClientOpenExt 在读第一个目录时也执行分配限制。 */
++    if (!(opts = TIFFOpenOptionsAlloc())) return NULL;
++    if (*mode == 'r') TIFFOpenOptionsSetMaxSingleMemAlloc(opts, WIC_DECODE_LIMIT);
+     stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+-
+-    return TIFFClientOpen("<IStream object>", mode, stream, tiff_stream_read,
++    tiff = TIFFClientOpenExt("<IStream object>", mode, stream, tiff_stream_read,
+         tiff_stream_write, (void *)tiff_stream_seek, tiff_stream_close,
+-        (void *)tiff_stream_size, (void *)tiff_stream_map, (void *)tiff_stream_unmap);
++        (void *)tiff_stream_size, (void *)tiff_stream_map, (void *)tiff_stream_unmap, opts);
++    TIFFOpenOptionsFree(opts);
++    return tiff;
+ }
+ 
+ typedef struct {
+@@ -481,6 +488,8 @@
+             return E_FAIL;
+         }
+ 
++        if (!fits_image(decode_info->tile_width, decode_info->tile_height, decode_info->frame.bpp, 1))
++            return E_OUTOFMEMORY;
+         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
+         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+         decode_info->tiles_across = (decode_info->frame.width + decode_info->tile_width - 1) / decode_info->tile_width;
+@@ -491,6 +500,8 @@
+         if (decode_info->tile_height > decode_info->frame.height)
+             decode_info->tile_height = decode_info->frame.height;
+         decode_info->tile_width = decode_info->frame.width;
++        if (!fits_image(decode_info->tile_width, decode_info->tile_height, decode_info->frame.bpp, 1))
++            return E_OUTOFMEMORY;
+         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
+         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+     }
+@@ -499,6 +510,8 @@
+         /* Some broken TIFF files have a single strip and lack the RowsPerStrip tag */
+         decode_info->tile_height = decode_info->frame.height;
+         decode_info->tile_width = decode_info->frame.width;
++        if (!fits_image(decode_info->tile_width, decode_info->tile_height, decode_info->frame.bpp, 1))
++            return E_OUTOFMEMORY;
+         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
+         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;
+     }
+@@ -803,10 +816,13 @@
+     }
+     else
+     {
+-        size_t offset = 0, size = info->samples * info->tile_size;
++        size_t offset = 0, size;
+         uint8_t *buffer;
+ 
+-        /* Read separate planes one by one, and put them together in contiguous form. */
++        /* TIFF 6.0 的独立平面要共用一个临时缓冲区，按全部平面核算。 */
++        if (!info->samples || info->tile_size > WIC_DECODE_LIMIT / info->samples)
++            return E_OUTOFMEMORY;
++        size = info->samples * info->tile_size;
+         if (!(buffer = malloc(size)))
+             return E_OUTOFMEMORY;
+ 
+--- a/dlls/windowscodecs/metadatahandler.c
++++ b/dlls/windowscodecs/metadatahandler.c
+@@ -907,6 +907,7 @@
+     if (FAILED(hr))
+         return hr;
+ 
++    if (stat.cbSize.QuadPart > WIC_METADATA_LIMIT) return E_OUTOFMEMORY;
+     data = CoTaskMemAlloc(stat.cbSize.QuadPart);
+     if (!data) return E_OUTOFMEMORY;
+ 
+@@ -1114,6 +1115,12 @@
+     SWAP_ULONG(count);
+     type = entry->type;
+     SWAP_USHORT(type);
++    /* TIFF 6.0 的 Count 是元素数。按类型查字节数，避免向量长度相乘溢出。 */
++    if (type >= IFD_BYTE && type <= IFD_DOUBLE)
++    {
++        static const BYTE sizes[] = {0,1,1,2,4,8,1,1,2,4,8,4,8};
++        if (count > WIC_METADATA_LIMIT / sizes[type]) return E_OUTOFMEMORY;
++    }
+     item->value.vt = tag_to_vt(type);
+     value = entry->value;
+     SWAP_ULONG(value);
+@@ -1135,6 +1142,7 @@
+                 item->value.vt |= VT_VECTOR;
+                 item->value.caub.cElems = count;
+                 item->value.caub.pElems = CoTaskMemAlloc(count);
++                if (!item->value.caub.pElems) return E_OUTOFMEMORY;
+                 memcpy(item->value.caub.pElems, data, count);
+             }
+             break;
+@@ -1178,6 +1186,7 @@
+                 item->value.vt |= VT_VECTOR;
+                 item->value.caui.cElems = count;
+                 item->value.caui.pElems = CoTaskMemAlloc(count * 2);
++                if (!item->value.caui.pElems) return E_OUTOFMEMORY;
+                 memcpy(item->value.caui.pElems, data, count * 2);
+                 for (i = 0; i < count; i++)
+                     SWAP_USHORT(item->value.caui.pElems[i]);
+@@ -1497,6 +1506,7 @@
+         hr = load_IFD_entry(input, vendor, persist_options, &entry[i], &result[i], resolve_pointer_tags, is_writer);
+         if (FAILED(hr))
+         {
++            while (i) clear_metadata_item(&result[--i]);
+             free(entry);
+             free(result);
+             return hr;
+@@ -1773,6 +1783,7 @@
+ 
+ static HRESULT xmp_add(MetadataHandler *handler, size_t *capacity, MetadataItem *item)
+ {
++    if (handler->item_count >= WIC_METADATA_LIMIT / sizeof(*item)) return E_OUTOFMEMORY;
+     if (!wincodecs_array_reserve((void **)&handler->items, capacity,
+             (size_t)handler->item_count + 1, sizeof(*item))) return E_OUTOFMEMORY;
+     handler->items[handler->item_count++] = *item;
+@@ -1841,7 +1852,7 @@
+             size_t old = item.value.vt == VT_EMPTY ? 0 : wcslen(item.value.pwszVal);
+             WCHAR *text;
+             if (FAILED(hr = IXmlReader_GetValue(xml, &value, &len))) break;
+-            if (len >= SIZE_MAX / sizeof(WCHAR) - old) { hr = E_OUTOFMEMORY; break; }
++            if (len >= WIC_METADATA_LIMIT / sizeof(WCHAR) - old) { hr = E_OUTOFMEMORY; break; }
+             if (!(text = CoTaskMemRealloc(item.value.vt == VT_EMPTY ? NULL : item.value.pwszVal, (old + len + 1) * sizeof(WCHAR))))
+             {
+                 hr = E_OUTOFMEMORY;

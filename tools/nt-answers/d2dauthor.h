@@ -22,7 +22,7 @@ struct ContextMethods {
     HRESULT (WINAPI *CreateBlendTransform)(Context *,UINT,const D2D1_BLEND_DESCRIPTION *,ID2D1BlendTransform **);
     HRESULT (WINAPI *CreateBorderTransform)(Context *,D2D1_EXTEND_MODE,D2D1_EXTEND_MODE,ID2D1BorderTransform **);
     HRESULT (WINAPI *CreateOffsetTransform)(Context *,D2D1_POINT_2L,ID2D1OffsetTransform **);
-    Unused bounds;
+    HRESULT (WINAPI *CreateBoundsAdjustmentTransform)(Context *,const D2D1_RECT_L *,ID2D1BoundsAdjustmentTransform **);
     HRESULT (WINAPI *LoadPixelShader)(Context *,REFGUID,const BYTE *,UINT);
     HRESULT (WINAPI *LoadVertexShader)(Context *,REFGUID,const BYTE *,UINT);
     HRESULT (WINAPI *LoadComputeShader)(Context *,REFGUID,const BYTE *,UINT);
@@ -46,7 +46,7 @@ struct GraphMethods {
     UINT (WINAPI *GetInputCount)(Graph *);
     HRESULT (WINAPI *SetSingleTransformNode)(Graph *,Node *);
     HRESULT (WINAPI *AddNode)(Graph *,Node *);
-    Unused remove;
+    HRESULT (WINAPI *RemoveNode)(Graph *,Node *);
     HRESULT (WINAPI *SetOutputNode)(Graph *,Node *);
     HRESULT (WINAPI *ConnectNode)(Graph *,Node *,Node *,UINT);
     HRESULT (WINAPI *ConnectToEffectInput)(Graph *,UINT,Node *,UINT);
@@ -56,7 +56,7 @@ struct GraphMethods {
 struct ID2D1TransformGraph { const struct GraphMethods *lpVtbl; };
 
 // ID2D1DrawInfo 和 ID2D1ComputeInfo 都从 ID2D1RenderInfo 派生。
-#define RENDER_METHODS     IUnknownVtbl base;     Unused description;     HRESULT (WINAPI *SetOutputBuffer)(Info *,D2D1_BUFFER_PRECISION,D2D1_CHANNEL_DEPTH);     void (WINAPI *SetCached)(Info *,BOOL);     Unused hint
+#define RENDER_METHODS     IUnknownVtbl base;     HRESULT (WINAPI *SetInputDescription)(Info *,UINT,D2D1_INPUT_DESCRIPTION);     HRESULT (WINAPI *SetOutputBuffer)(Info *,D2D1_BUFFER_PRECISION,D2D1_CHANNEL_DEPTH);     void (WINAPI *SetCached)(Info *,BOOL);     Unused hint
 struct DrawMethods {
     RENDER_METHODS;
     HRESULT (WINAPI *SetPixelShaderConstantBuffer)(Info *,const BYTE *,UINT);

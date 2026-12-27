@@ -1,0 +1,784 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32：任务对话框按内容和工作区排，长正文和详情各自滚动
+
+依据：tools/nt-answers/taskdlg/windows-2025.tsv、Learn 的 TASKDIALOGCONFIG、
+DrawTextW、WM_VSCROLL 和 SetScrollInfo。用实测宽高估算自动宽度，展开和
+收起都重排。先给按钮和页脚留位置，长文保留原串，不用窗口标题传递。
+具体尺寸的差距和计时见 tools/nt-answers/taskdlg/README.md。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/comctl32_v6/taskdialog.c
++++ b/dlls/comctl32_v6/taskdialog.c
+@@ -22,6 +22,8 @@
+ 
+ #include <stdarg.h>
+ #include <stdlib.h>
++#include <limits.h>
++#include <math.h>
+ #include <string.h>
+ 
+ #include "windef.h"
+@@ -46,8 +48,20 @@
+ 
+ static const UINT ID_TIMER = 1;
+ 
++struct taskdialog_text
++{
++    HWND hwnd, link;
++    BOOL links;
++    WCHAR *text;
++    INT length, wheel;
++    UINT format;
++    LONG line, height, page;
++    SIZE natural;
++};
++
+ struct taskdialog_info
+ {
++    struct taskdialog_text body, more;
+     HWND hwnd;
+     const TASKDIALOGCONFIG *taskconfig;
+     DWORD last_timer_tick;
+@@ -109,21 +123,20 @@
+     *ptr += size;
+ }
+ 
+-static unsigned int taskdialog_get_reference_rect(const TASKDIALOGCONFIG *taskconfig, RECT *ret)
++static void taskdialog_get_reference_rect(const TASKDIALOGCONFIG *taskconfig, RECT *ret, RECT *work)
+ {
+     HMONITOR monitor = MonitorFromWindow(taskconfig->hwndParent ? taskconfig->hwndParent : GetActiveWindow(),
+                                          MONITOR_DEFAULTTOPRIMARY);
+     MONITORINFO info;
+ 
+     info.cbSize = sizeof(info);
+-    GetMonitorInfoW(monitor, &info);
++    if (!GetMonitorInfoW(monitor, &info) && !SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0))
++        SetRect(&info.rcWork, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
++    *work = info.rcWork;
+ 
+-    if ((taskconfig->dwFlags & TDF_POSITION_RELATIVE_TO_WINDOW) && taskconfig->hwndParent)
+-        GetWindowRect(taskconfig->hwndParent, ret);
+-    else
+-        *ret = info.rcWork;
+-
+-    return info.rcWork.right - info.rcWork.left;
++    if ((taskconfig->dwFlags & TDF_POSITION_RELATIVE_TO_WINDOW) && taskconfig->hwndParent
++        && GetWindowRect(taskconfig->hwndParent, ret)) return;
++    *ret = info.rcWork;
+ }
+ 
+ static WCHAR *taskdialog_get_exe_name(WCHAR *name, DWORD length)
+@@ -235,68 +248,17 @@
+     return taskconfig->pfCallback
+                ? taskconfig->pfCallback(dialog_info->hwnd, notification, wparam, lparam, taskconfig->lpCallbackData)
+                : S_OK;
+-}
+-
+-static void taskdialog_move_controls_vertically(HWND parent, HWND *controls, INT count, INT offset)
+-{
+-    RECT rect;
+-    POINT pt;
+-    INT i;
+-
+-    for (i = 0; i < count; i++)
+-    {
+-        if (!controls[i]) continue;
+-
+-        GetWindowRect(controls[i], &rect);
+-        pt.x = rect.left;
+-        pt.y = rect.top;
+-        MapWindowPoints(HWND_DESKTOP, parent, &pt, 1);
+-        SetWindowPos(controls[i], 0, pt.x, pt.y + offset, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+-    }
+ }
+ 
+ static void taskdialog_toggle_expando_control(struct taskdialog_info *dialog_info)
+ {
+-    const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+     const WCHAR *text;
+-    RECT info_rect, rect;
+-    INT height, offset;
+ 
+     dialog_info->expanded = !dialog_info->expanded;
+     text = dialog_info->expanded ? dialog_info->expanded_text : dialog_info->collapsed_text;
+     SendMessageW(dialog_info->expando_button, WM_SETTEXT, 0, (LPARAM)text);
+-    ShowWindow(dialog_info->expanded_info, dialog_info->expanded ? SW_SHOWDEFAULT : SW_HIDE);
+-
+-    GetWindowRect(dialog_info->expanded_info, &info_rect);
+-    /* If expanded information starts up not expanded, call taskdialog_layout()
+-     * to to set size for expanded information control at least once */
+-    if (IsRectEmpty(&info_rect))
+-    {
+-        taskdialog_layout(dialog_info);
+-        return;
+-    }
+-    height = info_rect.bottom - info_rect.top + dialog_info->m.v_spacing;
+-    offset = dialog_info->expanded ? height : -height;
+-
+-    /* Update vertical layout, move all controls after expanded information */
+-    /* Move dialog */
+-    GetWindowRect(dialog_info->hwnd, &rect);
+-    SetWindowPos(dialog_info->hwnd, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top + offset,
+-                 SWP_NOMOVE | SWP_NOZORDER);
+-    /* Move controls */
+-    if (!(taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA))
+-    {
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, &dialog_info->progress_bar, 1, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, &dialog_info->expando_button, 1, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, &dialog_info->verification_box, 1, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, &dialog_info->footer_icon, 1, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, &dialog_info->footer_text, 1, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, dialog_info->buttons, dialog_info->button_count, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, dialog_info->radio_buttons,
+-                                            dialog_info->radio_button_count, offset);
+-        taskdialog_move_controls_vertically(dialog_info->hwnd, dialog_info->command_links,
+-                                            dialog_info->command_link_count, offset);
+-    }
++    ShowWindow(dialog_info->expanded_info, dialog_info->expanded ? SW_SHOWNA : SW_HIDE);
++    taskdialog_layout(dialog_info);
+ }
+ 
+ static void taskdialog_on_button_click(struct taskdialog_info *dialog_info, HWND hwnd, WORD id)
+@@ -604,12 +566,200 @@
+ 
+     dialog_info->main_instruction =
+         taskdialog_create_label(dialog_info, taskconfig->pszMainInstruction, dialog_info->main_instruction_font, FALSE);
++}
++
++/* Learn「WM_PAINT」「WM_VSCROLL」「GetScrollInfo」：用滚动条的完整位置，消息高字只有 16 位。
++ * 普通文字直接在可见区画，保留原串，不能绕道窗口标题取回长文。链接仍交给 SysLink 做命中测试。 */
++static void taskdialog_scroll(struct taskdialog_text *block, int command, int lines)
++{
++    SCROLLINFO si = {sizeof(si), SIF_ALL};
++    HWND hwnd = block->hwnd;
++    int pos;
++
++    if (!GetScrollInfo(hwnd, SB_VERT, &si)) return;
++    pos = si.nPos;
++    switch (command)
++    {
++    case SB_TOP: pos = 0; break;
++    case SB_BOTTOM: pos = si.nMax; break;
++    case SB_LINEUP: pos -= lines * block->line; break;
++    case SB_LINEDOWN: pos += lines * block->line; break;
++    case SB_PAGEUP: pos -= si.nPage; break;
++    case SB_PAGEDOWN: pos += si.nPage; break;
++    case SB_THUMBPOSITION:
++    case SB_THUMBTRACK: pos = si.nTrackPos; break;
++    default: return;
++    }
++    pos = max(0, min(pos, si.nMax + 1 - (int)si.nPage));
++    if (pos == si.nPos) return;
++    SetScrollPos(hwnd, SB_VERT, pos, TRUE);
++    if (block->link) SetWindowPos(block->link, 0, 0, -pos, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
++    InvalidateRect(hwnd, NULL, TRUE);
++}
++
++/* Learn「TASKDIALOGCONFIG」的 TDF_ENABLE_HYPERLINKS：链接用 <a ...>。没有标记时，
++ * 即使允许链接也不必让 SysLink 把每一行后面的整段反复量一遍。换字时重新看。 */
++static void taskdialog_update_link(struct taskdialog_text *block)
++{
++    HWND hwnd = block->hwnd;
++
++    if (!block->links) return;
++    if (!wcschr(block->text, '<'))
++    {
++        if (block->link) DestroyWindow(block->link);
++        block->link = NULL;
++    }
++    else if (block->link)
++        SetWindowTextW(block->link, block->text);
++    else
++    {
++        HFONT font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
++        RECT r;
++        GetClientRect(hwnd, &r);
++        block->link = CreateWindowW(WC_LINK, block->text, WS_CHILD | WS_VISIBLE | WS_TABSTOP,
++                                    0, 0, r.right, r.bottom, hwnd, NULL, 0, NULL);
++        if (block->link) SendMessageW(block->link, WM_SETFONT, (WPARAM)font, 0);
++    }
++}
++
++/* Learn「WM_GETTEXT」「WM_SETTEXT」「WM_MOUSEWHEEL」「WM_KEYDOWN」。
++ * 正文和详情各自保留文字、滚动位置和不足一格的滚轮位移。 */
++static LRESULT CALLBACK taskdialog_text_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data)
++{
++    struct taskdialog_text *block = (struct taskdialog_text *)data;
++    BOOL scroll = block->page > 0 && block->height > block->page;
++
++    switch (msg)
++    {
++    case WM_GETTEXTLENGTH:
++        return block->length;
++    case WM_GETTEXT:
++    {
++        SIZE_T count;
++        if (!wp || !lp) return 0;
++        count = min(wp - 1, block->length);
++        memcpy((WCHAR *)lp, block->text, count * sizeof(WCHAR));
++        ((WCHAR *)lp)[count] = 0;
++        return count;
++    }
++    case WM_SETTEXT:
++    {
++        const WCHAR *source = lp ? (WCHAR *)lp : L"";
++        SIZE_T bytes = (lstrlenW(source) + 1) * sizeof(WCHAR);
++        WCHAR *copy = Alloc(bytes);
++        if (!copy) return FALSE;
++        memcpy(copy, source, bytes);
++        Free(block->text);
++        block->text = copy;
++        block->length = lstrlenW(copy);
++        block->natural.cy = 0;
++        InvalidateRect(hwnd, NULL, TRUE);
++        taskdialog_update_link(block);
++        return TRUE;
++    }
++    case WM_PAINT:
++    case WM_PRINTCLIENT:
++        if (!block->link)
++        {
++            PAINTSTRUCT ps;
++            HDC dc = wp ? (HDC)wp : BeginPaint(hwnd, &ps);
++            HFONT font = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
++            HGDIOBJ old = SelectObject(dc, font);
++            HBRUSH brush = (HBRUSH)SendMessageW(GetParent(hwnd), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)hwnd);
++            RECT rect;
++            int first = 0;
++
++            GetClientRect(hwnd, &rect);
++            FillRect(dc, &rect, brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
++            SetBkMode(dc, TRANSPARENT);
++            if (scroll) rect.top -= GetScrollPos(hwnd, SB_VERT);
++            /* 整行放得下时跳过上面看不到的行，滚到底也只画一页。 */
++            if (block->natural.cy && block->natural.cx <= rect.right)
++            {
++                while (rect.top <= -block->line && first < block->length)
++                {
++                    if (block->text[first++] == '\n') rect.top += block->line;
++                }
++            }
++            DrawTextW(dc, block->text + first, block->length - first, &rect, block->format);
++            SelectObject(dc, old);
++            if (!wp) EndPaint(hwnd, &ps);
++            return 0;
++        }
++        break;
++    case WM_NOTIFY:
++        return SendMessageW(GetParent(hwnd), msg, wp, lp);
++    case WM_VSCROLL:
++        if (!scroll) break;
++        taskdialog_scroll(block, LOWORD(wp), 1);
++        return 0;
++    case WM_MOUSEWHEEL:
++        if (scroll)
++        {
++            UINT lines = 3;
++            int steps;
++            block->wheel += (short)HIWORD(wp);
++            steps = block->wheel / WHEEL_DELTA;
++            block->wheel %= WHEEL_DELTA;
++            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
++            while (steps && lines)
++            {
++                if (lines == WHEEL_PAGESCROLL || lines >= block->page / block->line)
++                    taskdialog_scroll(block, steps > 0 ? SB_PAGEUP : SB_PAGEDOWN, 1);
++                else taskdialog_scroll(block, steps > 0 ? SB_LINEUP : SB_LINEDOWN, lines);
++                steps += steps > 0 ? -1 : 1;
++            }
++            return 0;
++        }
++        break;
++    case WM_GETDLGCODE:
++        if (scroll) return DLGC_WANTARROWS;
++        break;
++    case WM_KEYDOWN:
++        if (!scroll) break;
++        switch (wp)
++        {
++        case VK_UP: taskdialog_scroll(block, SB_LINEUP, 1); return 0;
++        case VK_DOWN: taskdialog_scroll(block, SB_LINEDOWN, 1); return 0;
++        case VK_PRIOR: taskdialog_scroll(block, SB_PAGEUP, 1); return 0;
++        case VK_NEXT: taskdialog_scroll(block, SB_PAGEDOWN, 1); return 0;
++        case VK_HOME: taskdialog_scroll(block, SB_TOP, 1); return 0;
++        case VK_END: taskdialog_scroll(block, SB_BOTTOM, 1); return 0;
++        }
++        break;
++    case WM_NCDESTROY:
++        RemoveWindowSubclass(hwnd, taskdialog_text_proc, id);
++        break;
++    }
++    return DefSubclassProc(hwnd, msg, wp, lp);
+ }
+ 
++static HWND taskdialog_add_text(struct taskdialog_info *dialog, struct taskdialog_text *block, const WCHAR *text)
++{
++    BOOL links = taskdialog_hyperlink_enabled(dialog);
++    HWND hwnd;
++
++    if (!text || !(block->text = taskdialog_gettext(dialog, TRUE, text))) return NULL;
++    if (!*block->text && block == &dialog->more) return NULL;
++    block->length = lstrlenW(block->text);
++    block->line = max(1, dialog->m.y_baseunit);
++    block->format = DT_WORDBREAK | DT_EXPANDTABS | DT_NOPREFIX | DT_EDITCONTROL;
++    if (dialog->taskconfig->dwFlags & TDF_RTL_LAYOUT) block->format |= DT_RIGHT | DT_RTLREADING;
++    hwnd = CreateWindowExW(links ? WS_EX_CONTROLPARENT : 0, WC_STATICW, NULL,
++                           WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | SS_NOTIFY, 0, 0, 0, 0, dialog->hwnd, NULL, 0, NULL);
++    if (!hwnd) return NULL;
++    block->hwnd = hwnd;
++    SendMessageW(hwnd, WM_SETFONT, (WPARAM)dialog->font, 0);
++    if (!SetWindowSubclass(hwnd, taskdialog_text_proc, 0, (DWORD_PTR)block))
++        SetWindowTextW(hwnd, block->text);
++    block->links = links;
++    taskdialog_update_link(block);
++    return hwnd;
++}
++
+ static void taskdialog_add_content(struct taskdialog_info *dialog_info)
+ {
+-    dialog_info->content = taskdialog_create_label(dialog_info, dialog_info->taskconfig->pszContent, dialog_info->font,
+-                                                   taskdialog_hyperlink_enabled(dialog_info));
++    dialog_info->content = taskdialog_add_text(dialog_info, &dialog_info->body, dialog_info->taskconfig->pszContent);
+ }
+ 
+ static void taskdialog_add_progress_bar(struct taskdialog_info *dialog_info)
+@@ -682,8 +832,12 @@
+     if (!taskconfig->pszExpandedInformation) return;
+ 
+     dialog_info->expanded = taskconfig->dwFlags & TDF_EXPANDED_BY_DEFAULT;
+-    dialog_info->expanded_info = taskdialog_create_label(dialog_info, taskconfig->pszExpandedInformation,
+-                                                         dialog_info->font, taskdialog_hyperlink_enabled(dialog_info));
++    dialog_info->expanded_info = taskdialog_add_text(dialog_info, &dialog_info->more, taskconfig->pszExpandedInformation);
++    if (!dialog_info->expanded_info)
++    {
++        dialog_info->expanded = FALSE;
++        return;
++    }
+     ShowWindow(dialog_info->expanded_info, dialog_info->expanded ? SW_SHOWDEFAULT : SW_HIDE);
+ }
+ 
+@@ -692,7 +846,7 @@
+     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+     const WCHAR *textW;
+ 
+-    if (!taskconfig->pszExpandedInformation) return;
++    if (!dialog_info->expanded_info) return;
+ 
+     if (!taskconfig->pszCollapsedControlText && !taskconfig->pszExpandedControlText)
+     {
+@@ -804,38 +958,133 @@
+                                                        dialog_info->font, taskdialog_hyperlink_enabled(dialog_info));
+ }
+ 
+-static LONG taskdialog_get_dialog_width(struct taskdialog_info *dialog_info)
++/* Learn「GetCharWidth32W」、真 Windows 的 Window/text_extent_*。普通拉丁字的宽能相加，
++ * 整段只问一遍字宽；带制表符、要排字或折行的交回 DrawTextW。 */
++static BOOL taskdialog_plain_size(struct taskdialog_text *block, HDC dc, SIZE *size)
+ {
+-    const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+-    BOOL syslink = taskdialog_hyperlink_enabled(dialog_info);
+-    LONG max_width, main_icon_width, screen_width;
+-    RECT rect;
+-    SIZE size;
++    INT widths[95], i;
++    LONG longest = 0, width = 0, lines = 1;
+ 
+-    screen_width = taskdialog_get_reference_rect(taskconfig, &rect);
+-    if ((taskconfig->dwFlags & TDF_SIZE_TO_CONTENT) && !taskconfig->cxWidth)
++    if (!GetCharWidth32W(dc, 32, 126, widths)) return FALSE;
++    for (i = 0; i < block->length; i++)
+     {
+-        max_width = DIALOG_MIN_WIDTH;
+-        taskdialog_du_to_px(dialog_info, &max_width, NULL);
+-        main_icon_width = dialog_info->m.h_spacing;
+-        if (dialog_info->main_icon) main_icon_width += GetSystemMetrics(SM_CXICON);
+-        if (dialog_info->content)
++        WCHAR c = block->text[i];
++        if (c == '\r' && block->text[i + 1] == '\n') continue;
++        if (c == '\n')
+         {
+-            taskdialog_get_label_size(dialog_info, dialog_info->content, 0, &size, syslink);
+-            max_width = max(max_width, size.cx + main_icon_width + dialog_info->m.h_spacing * 2);
++            longest = max(longest, width);
++            width = 0;
++            lines++;
+         }
++        else if (c >= 32 && c <= 126 && width < INT_MAX / 2)
++            width += widths[c - 32];
++        else return FALSE;
+     }
++    size->cx = max(longest, width);
++    if (lines > INT_MAX / block->line) return FALSE;
++    size->cy = lines * block->line;
++    return TRUE;
++}
++
++/* Learn「DrawTextW」「LM_GETIDEALSIZE」。能整行放下时复用第一次量到的高度。
++ * taskdlg 1、2、3：末尾的换行还留一行。 */
++static SIZE taskdialog_measure(struct taskdialog_text *block, LONG width)
++{
++    SIZE size = {0};
++    RECT r = {0};
++    HFONT font;
++    HDC dc;
++    if (!block->length || !block->hwnd) return size;
++    if (block->natural.cy && block->natural.cx <= width) return block->natural;
++    if (block->link)
++    {
++        SendMessageW(block->link, LM_GETIDEALSIZE, width, (LPARAM)&size);
++        return size;
++    }
++    dc = GetDC(block->hwnd);
++    font = SelectObject(dc, (HFONT)SendMessageW(block->hwnd, WM_GETFONT, 0, 0));
++    r.right = width;
++    if (width != INT_MAX / 2 || !taskdialog_plain_size(block, dc, &size))
++    {
++        DrawTextW(dc, block->text, block->length, &r, block->format | DT_CALCRECT);
++        size.cx = r.right;
++        size.cy = r.bottom;
++        if (block->text[block->length - 1] == '\n') size.cy += block->line;
++    }
++    SelectObject(dc, font);
++    ReleaseDC(block->hwnd, dc);
++    return size;
++}
++
++static LONG taskdialog_px(struct taskdialog_info *dialog, int pixels)
++{
++    return MulDiv(pixels, dialog->m.y_baseunit, 15);
++}
++
++/* taskdlg/windows-2025.tsv：0 宽 366；31～36 比最长一行宽 36（收起也量详情）。
++ * 3/4、13/14、23/24：每多 30 行，宽的平方约多 27 万，约为这 30 行不折行时
++ * 面积的 1.5 倍。按这个斜率和截距估算，非等长行、指定宽度另问 taskdlg2。
++ * Learn「TASKDIALOGCONFIG」：cxWidth 的单位是对话框单位，非零时不用 SIZE_TO_CONTENT。 */
++static LONG taskdialog_width(struct taskdialog_info *d, LONG limit)
++{
++    const TASKDIALOGCONFIG *config = d->taskconfig;
++    struct taskdialog_text *body = &d->body, *more = &d->more;
++    LONG width = taskdialog_px(d, 366), longest, height, extra;
++    /* taskdlg2 的 11、12、14：收着的时候也把展开的字算进宽度，点开、收起宽度不变。 */
++    BOOL has_more = !!d->expanded_info;
++    BOOL fit = !config->cxWidth && (config->dwFlags & TDF_SIZE_TO_CONTENT);
++
++    /* 18：放在页脚里的不算进「按内容定宽」。 */
++    if (fit && (config->dwFlags & TDF_EXPAND_FOOTER_AREA) && !d->expanded) has_more = FALSE;
++    if (!body->natural.cy) body->natural = taskdialog_measure(body, INT_MAX / 2);
++    if ((has_more) && !more->natural.cy) more->natural = taskdialog_measure(more, INT_MAX / 2);
++    if (config->cxWidth)
++    {
++        LONG given = min(config->cxWidth, (UINT)limit * 4);
++        /* taskdlg2 的 9：300 答 606。单位是系统字体的（GetDialogBaseUnits），不是对话框自己字体的，再加两边的框。 */
++        given = MulDiv(given, LOWORD(GetDialogBaseUnits()), 4) + 2 * GetSystemMetrics(SM_CXFIXEDFRAME);
++        return min(limit, max(width, given));
++    }
++
++    longest = body->natural.cx;
++    if (has_more) longest = max(longest, more->natural.cx);
++    extra = d->main_icon ? GetSystemMetrics(SM_CXICON) + d->m.h_spacing : 0;
++    if (fit) width = max(width, longest + taskdialog_px(d, 36) + extra);
+     else
+     {
+-        max_width = max(taskconfig->cxWidth, DIALOG_MIN_WIDTH);
+-        taskdialog_du_to_px(dialog_info, &max_width, NULL);
++        height = taskdialog_px(d, 120) + max(0, body->natural.cy - body->line);
++        if (has_more)
++        {
++            height += more->natural.cy + taskdialog_px(d, 12);
++            if (config->dwFlags & TDF_EXPAND_FOOTER_AREA) height += d->m.v_spacing;
++        }
++        width = max(width, (LONG)sqrt(1.5 * longest * height) + extra);
+     }
+-    max_width = min(max_width, screen_width);
+-    return max_width;
++    return min(width, limit);
+ }
+ 
++/* Learn「SetScrollInfo」：位置最大是 nMax - nPage + 1。先留出滚动条再按变窄的宽度量一回。 */
++static void taskdialog_place_text(struct taskdialog_text *block, LONG left, LONG top, LONG width, LONG height)
++{
++    SCROLLINFO si = {sizeof(si), SIF_PAGE | SIF_RANGE | SIF_POS};
++    HWND hwnd = block->hwnd;
++    LONG style = GetWindowLongW(hwnd, GWL_STYLE);
++    BOOL scroll = block->height > height;
++    LONG inside = max(1, width - (scroll ? GetSystemMetrics(SM_CXVSCROLL) : 0));
++    LONG full = scroll ? taskdialog_measure(block, inside).cy : block->height;
++
++    if (scroll != !!(style & WS_VSCROLL))
++        SetWindowLongW(hwnd, GWL_STYLE, scroll ? style | WS_VSCROLL | WS_TABSTOP : style & ~(WS_VSCROLL | WS_TABSTOP));
++    SetWindowPos(hwnd, 0, left, top, width, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
++    si.nMax = max(0, full - 1);
++    si.nPage = height;
++    if (scroll) SetScrollInfo(hwnd, SB_VERT, &si, TRUE);
++    if (block->link) SetWindowPos(block->link, 0, 0, 0, inside, full, SWP_NOZORDER | SWP_NOACTIVATE);
++    InvalidateRect(hwnd, NULL, TRUE);
++}
++
+ static void taskdialog_label_layout(struct taskdialog_info *dialog_info, HWND hwnd, INT start_x, LONG dialog_width,
+-                                    LONG *dialog_height, BOOL syslink)
++                                    LONG *dialog_height, BOOL syslink, BOOL place)
+ {
+     LONG x, y, max_width;
+     SIZE size;
+@@ -844,18 +1093,29 @@
+ 
+     x = start_x + dialog_info->m.h_spacing;
+     y = *dialog_height + dialog_info->m.v_spacing;
+-    max_width = dialog_width - x - dialog_info->m.h_spacing;
+-    taskdialog_get_label_size(dialog_info, hwnd, max_width, &size, syslink);
+-    SetWindowPos(hwnd, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+-    *dialog_height = y + size.cy;
++    if (hwnd == dialog_info->expanded_info)
++        y = *dialog_height + taskdialog_px(dialog_info, (dialog_info->taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA) ? 20 : 10);
++    max_width = max(1, dialog_width - x - dialog_info->m.h_spacing);
++    if (hwnd == dialog_info->content || hwnd == dialog_info->expanded_info)
++    {
++        struct taskdialog_text *block = hwnd == dialog_info->content ? &dialog_info->body : &dialog_info->more;
++        if (!place) block->height = taskdialog_measure(block, max_width).cy;
++        else taskdialog_place_text(block, x, y, max_width, block->page);
++        *dialog_height = y + (place ? block->page : 0);
++    }
++    else
++    {
++        taskdialog_get_label_size(dialog_info, hwnd, max_width, &size, syslink);
++        if (place) SetWindowPos(hwnd, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        *dialog_height = y + size.cy;
++    }
+ }
+ 
+-static void taskdialog_layout(struct taskdialog_info *dialog_info)
++static LONG taskdialog_controls(struct taskdialog_info *dialog_info, LONG dialog_width, BOOL place)
+ {
+     const TASKDIALOGCONFIG *taskconfig = dialog_info->taskconfig;
+     BOOL syslink = taskdialog_hyperlink_enabled(dialog_info);
+-    RECT ref_rect;
+-    LONG dialog_width, dialog_height = 0;
++    LONG dialog_height;
+     LONG h_spacing, v_spacing;
+     LONG main_icon_right, main_icon_bottom;
+     LONG expando_right, expando_bottom;
+@@ -867,12 +1127,15 @@
+     SIZE size;
+     INT i;
+ 
+-    taskdialog_get_reference_rect(dialog_info->taskconfig, &ref_rect);
+-    dialog_width = taskdialog_get_dialog_width(dialog_info);
+-
+     h_spacing = dialog_info->m.h_spacing;
+     v_spacing = dialog_info->m.v_spacing;
+ 
++    /* taskdlg 0、31、11、21：短框高 146，收起时多 10，展开的间距 10，页脚再多 10。 */
++    dialog_height = taskdialog_px(dialog_info, 10);
++    /* 14：展开的字在页脚里、又没有页脚的，收着时不留这一截。 */
++    if (dialog_info->expando_button && !dialog_info->expanded
++        && (!(taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA) || taskconfig->pszFooter)) dialog_height += taskdialog_px(dialog_info, 10);
++
+     /* Main icon */
+     main_icon_right = 0;
+     main_icon_bottom = 0;
+@@ -882,22 +1145,22 @@
+         y = dialog_height + v_spacing;
+         size.cx = GetSystemMetrics(SM_CXICON);
+         size.cy = GetSystemMetrics(SM_CYICON);
+-        SetWindowPos(dialog_info->main_icon, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->main_icon, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         main_icon_right = x + size.cx;
+         main_icon_bottom = y + size.cy;
+     }
+ 
+     /* Main instruction */
+     taskdialog_label_layout(dialog_info, dialog_info->main_instruction, main_icon_right, dialog_width, &dialog_height,
+-                            FALSE);
++                            FALSE, place);
+ 
+     /* Content */
+-    taskdialog_label_layout(dialog_info, dialog_info->content, main_icon_right, dialog_width, &dialog_height, syslink);
++    taskdialog_label_layout(dialog_info, dialog_info->content, main_icon_right, dialog_width, &dialog_height, syslink, place);
+ 
+     /* Expanded information */
+     if (!(taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA) && dialog_info->expanded)
+         taskdialog_label_layout(dialog_info, dialog_info->expanded_info, main_icon_right, dialog_width, &dialog_height,
+-                                syslink);
++                                syslink, place);
+ 
+     /* Progress bar */
+     if (dialog_info->progress_bar)
+@@ -906,7 +1169,7 @@
+         y = dialog_height + v_spacing;
+         size.cx = dialog_width - x - h_spacing;
+         size.cy = GetSystemMetrics(SM_CYVSCROLL);
+-        SetWindowPos(dialog_info->progress_bar, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->progress_bar, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         dialog_height = y + size.cy;
+     }
+ 
+@@ -917,7 +1180,7 @@
+         y = dialog_height + v_spacing;
+         taskdialog_get_button_size(dialog_info->radio_buttons[i], dialog_width - x - h_spacing, &size);
+         size.cx = dialog_width - x - h_spacing;
+-        SetWindowPos(dialog_info->radio_buttons[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->radio_buttons[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         dialog_height = y + size.cy;
+     }
+ 
+@@ -933,7 +1196,7 @@
+         size.cx = dialog_width - x - h_spacing;
+         /* Add spacing */
+         size.cy += 4;
+-        SetWindowPos(dialog_info->command_links[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->command_links[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         dialog_height = y + size.cy;
+     }
+ 
+@@ -941,13 +1204,14 @@
+ 
+     expando_right = 0;
+     expando_bottom = dialog_height;
++    dialog_height += taskdialog_px(dialog_info, 10);
+     /* Expando control */
+     if (dialog_info->expando_button)
+     {
+         x = h_spacing;
+         y = dialog_height + v_spacing;
+         taskdialog_get_expando_size(dialog_info, dialog_info->expando_button, &size);
+-        SetWindowPos(dialog_info->expando_button, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->expando_button, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         expando_right = x + size.cx;
+         expando_bottom = y + size.cy;
+     }
+@@ -960,7 +1224,7 @@
+         size.cx = DIALOG_MIN_WIDTH / 2;
+         taskdialog_du_to_px(dialog_info, &size.cx, NULL);
+         taskdialog_get_button_size(dialog_info->verification_box, size.cx, &size);
+-        SetWindowPos(dialog_info->verification_box, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->verification_box, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         expando_right = max(expando_right, x + size.cx);
+         expando_bottom = y + size.cy;
+     }
+@@ -1039,7 +1303,7 @@
+ 
+         y = dialog_height + v_spacing;
+         size.cx = button_layout_infos[i].width;
+-        SetWindowPos(dialog_info->buttons[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->buttons[i], 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         x += button_layout_infos[i].width + h_spacing;
+     }
+ 
+@@ -1060,34 +1324,64 @@
+         y = dialog_height + v_spacing;
+         size.cx = GetSystemMetrics(SM_CXSMICON);
+         size.cy = GetSystemMetrics(SM_CYSMICON);
+-        SetWindowPos(dialog_info->footer_icon, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
++        if (place) SetWindowPos(dialog_info->footer_icon, 0, x, y, size.cx, size.cy, SWP_NOZORDER);
+         footer_icon_right = x + size.cx;
+         footer_icon_bottom = y + size.cy;
+     }
+ 
+     /* Footer text */
+     taskdialog_label_layout(dialog_info, dialog_info->footer_text, footer_icon_right, dialog_width, &dialog_height,
+-                            syslink);
++                            syslink, place);
+     dialog_height = max(dialog_height, footer_icon_bottom);
+ 
+     /* Expanded information */
+     if ((taskconfig->dwFlags & TDF_EXPAND_FOOTER_AREA) && dialog_info->expanded)
+-        taskdialog_label_layout(dialog_info, dialog_info->expanded_info, 0, dialog_width, &dialog_height, syslink);
++        taskdialog_label_layout(dialog_info, dialog_info->expanded_info, 0, dialog_width, &dialog_height, syslink, place);
+ 
+-    /* Add height for spacing, title height and frame height */
+-    dialog_height += v_spacing;
+-    dialog_height += GetSystemMetrics(SM_CYCAPTION);
+-    dialog_height += GetSystemMetrics(SM_CXDLGFRAME);
++    return dialog_height + v_spacing;
++}
+ 
+-    if (!dialog_info->had_first_layout)
++/* taskdlg 3～6、13～16、23～26：外框不能超过工作区。先量按钮等固定部分，
++ * 剩下的位置给正文和详情，短的先放全。Learn「GetMonitorInfoW」「AdjustWindowRectEx」。 */
++static void taskdialog_layout(struct taskdialog_info *d)
++{
++    HWND hwnd = d->hwnd;
++    RECT ref, work, frame = {0};
++    LONG width, height, client, available, body, more, x, y;
++
++    taskdialog_get_reference_rect(d->taskconfig, &ref, &work);
++    AdjustWindowRectEx(&frame, GetWindowLongW(hwnd, GWL_STYLE), FALSE, GetWindowLongW(hwnd, GWL_EXSTYLE));
++    width = taskdialog_width(d, work.right - work.left);
++    client = width - (frame.right - frame.left);
++    height = frame.bottom - frame.top;
++    available = work.bottom - work.top - height - taskdialog_controls(d, client, FALSE);
++    available = max(0, available);
++    body = d->body.height;
++    more = d->expanded ? d->more.height : 0;
++    if (body > available - more)
+     {
+-        x = (ref_rect.left + ref_rect.right - dialog_width) / 2;
+-        y = (ref_rect.top + ref_rect.bottom - dialog_height) / 2;
+-        SetWindowPos(dialog_info->hwnd, 0, x, y, dialog_width, dialog_height, SWP_NOZORDER);
+-        dialog_info->had_first_layout = TRUE;
++        body = min(body, max(available / 2, available - more));
++        more = min(more, available - body);
++    }
++    d->body.page = body;
++    d->more.page = more;
++    height += taskdialog_controls(d, client, TRUE);
++    height = min(height, work.bottom - work.top);
++
++    if (d->had_first_layout && GetWindowRect(hwnd, &ref))
++    {
++        x = ref.left;
++        y = ref.top;
+     }
+     else
+-        SetWindowPos(dialog_info->hwnd, 0, 0, 0, dialog_width, dialog_height, SWP_NOMOVE | SWP_NOZORDER);
++    {
++        x = ref.left + (ref.right - ref.left - width) / 2;
++        y = ref.top + (ref.bottom - ref.top - height) / 2;
++        d->had_first_layout = TRUE;
++    }
++    x = max(work.left, min(x, work.right - width));
++    y = max(work.top, min(y, work.bottom - height));
++    SetWindowPos(hwnd, 0, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+ }
+ 
+ static void taskdialog_draw_expando_control(struct taskdialog_info *dialog_info, LPDRAWITEMSTRUCT dis)
+@@ -1200,6 +1494,8 @@
+     if (dialog_info->taskconfig->dwFlags & TDF_CALLBACK_TIMER) KillTimer(dialog_info->hwnd, ID_TIMER);
+     if (dialog_info->font) DeleteObject(dialog_info->font);
+     if (dialog_info->main_instruction_font) DeleteObject(dialog_info->main_instruction_font);
++    Free(dialog_info->body.text);
++    Free(dialog_info->more.text);
+     Free(dialog_info->buttons);
+     Free(dialog_info->radio_buttons);
+     Free(dialog_info->command_links);
+@@ -1315,6 +1611,20 @@
+                 break;
+             }
+             return FALSE;
++        case WM_MOUSEWHEEL:
++            /* Learn「WM_MOUSEWHEEL」：焦点在按钮上时，沿父窗口传来的滚轮交给能滚的文字。 */
++            if (dialog_info)
++            {
++                struct taskdialog_text *block = &dialog_info->body;
++                if (dialog_info->expanded && dialog_info->more.height > dialog_info->more.page)
++                    block = &dialog_info->more;
++                if (block->page && block->height > block->page)
++                {
++                    SendMessageW(block->hwnd, msg, wParam, lParam);
++                    return TRUE;
++                }
++            }
++            return FALSE;
+         case WM_HELP:
+             taskdialog_notify(dialog_info, TDN_HELP, 0, 0);
+             break;
+@@ -1331,7 +1641,7 @@
+             PNMLINK pnmLink = (PNMLINK)lParam;
+             HWND hwndFrom = pnmLink->hdr.hwndFrom;
+             if ((taskdialog_hyperlink_enabled(dialog_info))
+-                && (hwndFrom == dialog_info->content || hwndFrom == dialog_info->expanded_info
++                && (hwndFrom == dialog_info->body.link || hwndFrom == dialog_info->more.link
+                     || hwndFrom == dialog_info->footer_text)
+                 && (pnmLink->hdr.code == NM_CLICK || pnmLink->hdr.code == NM_RETURN))
+             {

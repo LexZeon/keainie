@@ -22,7 +22,23 @@ def text(path):
     return (gzip.decompress(data) if data[:2] == b'\x1f\x8b' else data).decode('utf-8-sig').splitlines()
 
 
-a, b = ([line for line in text(p) if line != 'END'] for p in (real, ours))
+def answers(path):
+    lines = text(path)
+    if not name.startswith('d2dnest'):
+        return [line for line in lines if line != 'END']
+    # d2dnest 的同名调用有多次。按出现次序逐一比原值，最后一行还须是 END。
+    seen = {}
+    rows = []
+    for i, line in enumerate(lines):
+        key, _, value = line.partition('\t')
+        seen[key] = seen.get(key, 0) + 1
+        if line == 'END' and i != len(lines) - 1:
+            value = '提前结束'
+        rows.append(f'{key}#{seen[key]}\t{value}')
+    return rows
+
+
+a, b = map(answers, (real, ours))
 
 
 def same(x, y):
@@ -31,6 +47,12 @@ def same(x, y):
 
 if name in ('d2dgrad', 'd2ddash'):
     same = load('d2dgrad').near
+elif name == 'd2daa':
+    # 覆盖率 32/64 正好是 127.5：真 Windows 那台取 80，苹果的显卡取 7f。每个点只放过差 1
+    def same(x, y):
+        (key, p), (other, q) = x.split('\t'), y.split('\t')
+        return key == other and len(p) == len(q) and all(
+            abs(int(p[i:i + 2], 16) - int(q[i:i + 2], 16)) <= 1 for i in range(0, len(p), 2))
 elif name.startswith('d2dgeom'):
     compare = load('d2dgeom').compare
 

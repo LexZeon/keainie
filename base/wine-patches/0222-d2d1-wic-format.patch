@@ -1,0 +1,70 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：校验 WIC 目标参数，补上初始预算和分块大小
+
+依据：d2drest 的 target、supported、memory 和 controls。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -142,6 +142,7 @@
+     struct d2d_vec4 transform_rty;
+ };
+ 
++extern const struct d2d_device_context_ops d2d_wic_render_target_ops;
+ struct d2d_device_context_ops
+ {
+     HRESULT (*device_context_present)(IUnknown *outer_unknown);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2078,6 +2078,8 @@
+     fmt = desc->pixelFormat;
+     if (!fmt.format) fmt.format = ctx->desc.pixelFormat.format;
+     if (!fmt.alphaMode) fmt.alphaMode = ctx->desc.pixelFormat.alphaMode;
++    /* d2drest supported：WIC 目标只能接自己的通道布局，设备的格式查询不受此限。 */
++    if (ctx->ops==&d2d_wic_render_target_ops && fmt.format!=ctx->desc.pixelFormat.format) return FALSE;
+     return d2d_format_supported(&fmt) && SUCCEEDED(ID3D11Device1_CheckFormatSupport(ctx->d3d_device,fmt.format,&flags))
+             && (flags & D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+ }
+@@ -4668,6 +4670,8 @@
+     render_target->IDWriteTextRenderer_iface.lpVtbl = &d2d_text_renderer_vtbl;
+     render_target->IUnknown_iface.lpVtbl = &d2d_device_context_inner_unknown_vtbl;
+     render_target->refcount = 1;
++    /* d2drest controls：精度自动，默认每块 1024×1024。 */
++    render_target->controls.tileSize.width=render_target->controls.tileSize.height=1024;
+     ID2D1Device1_GetFactory((ID2D1Device1 *)&device->ID2D1Device6_iface, &render_target->factory);
+     render_target->device = device;
+     ID2D1Device6_AddRef(&render_target->device->ID2D1Device6_iface);
+@@ -5247,6 +5251,8 @@
+ 
+     device->ID2D1Device6_iface.lpVtbl = &d2d_device_vtbl;
+     device->refcount = 1;
++    /* d2drest memory：设备初始纹理预算 128 MiB。 */
++    device->texture_limit=128u*1024*1024;
+     device->factory = factory;
+     ID2D1Factory1_AddRef(device->factory);
+     device->dxgi_device = dxgi_device;
+--- a/dlls/d2d1/wic_render_target.c
++++ b/dlls/d2d1/wic_render_target.c
+@@ -166,7 +166,7 @@
+     d2d_wic_render_target_Release,
+ };
+ 
+-static const struct d2d_device_context_ops d2d_wic_render_target_ops =
++const struct d2d_device_context_ops d2d_wic_render_target_ops =
+ {
+     d2d_wic_render_target_present,
+ };
+@@ -199,8 +199,10 @@
+     {
+         if (IsEqualGUID(formats[i].wic_format, wic_format))
+         {
+-            if (pixel_format->format != DXGI_FORMAT_UNKNOWN && pixel_format->format != formats[i].pixel_format.format)
+-                return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++            /* d2drest target 的 1、2：认得 WIC 格式以后，显式冲突是参数错。 */
++            if ((pixel_format->format && pixel_format->format != formats[i].pixel_format.format)
++                    || (pixel_format->alphaMode && pixel_format->alphaMode != formats[i].pixel_format.alphaMode))
++                return E_INVALIDARG;
+             if (pixel_format->format == DXGI_FORMAT_UNKNOWN)
+                 pixel_format->format = formats[i].pixel_format.format;
+             if (pixel_format->alphaMode == D2D1_ALPHA_MODE_UNKNOWN)

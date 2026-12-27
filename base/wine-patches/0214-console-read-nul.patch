@@ -1,0 +1,17 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 从 NUL 读控制台输入记录时保留设备错误
+
+依据 tools/nt-answers/conkeys/windows-2025.tsv 的 both/32。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -107,6 +107,8 @@
+     case STATUS_INVALID_PARAMETER:
+         break;
+     default:
++        /* conkeys 的 both/32：读输入记录要答 ERROR_INVALID_FUNCTION，问模式等仍答无效句柄。 */
++        if (code == IOCTL_CONDRV_READ_INPUT && status == STATUS_INVALID_DEVICE_REQUEST) break;
+         status = STATUS_INVALID_HANDLE;
+         break;
+     }

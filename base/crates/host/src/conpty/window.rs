@@ -11,7 +11,6 @@ pub(crate) const JOIN: u32 = 3;
 pub(crate) struct Session {
     pub line: Arc<UnixStream>,
     events: OnceLock<UnixStream>,
-    allocator: Option<u32>,
     hwnd: OnceLock<u32>,
 }
 
@@ -36,30 +35,27 @@ pub(crate) fn is_window(line: &Arc<UnixStream>) -> bool {
     window_line().is_some_and(|s| Arc::ptr_eq(&s, line))
 }
 
-// conwin/windows-2025 的「归属」：新建控制台的客户问到自己分配时的线程。
-// 只给公开查询用，窗口表、消息路由和窗口过程仍归画窗口的线程。继承和再接待 --owner。
+// conwin/windows-2025-more「首离开后问旧窗」：断开后问旧 HWND 仍答上次的身份。
+// 先由调用方确认真窗口还在。消息分派仍找创建窗口的线程。
+static LAST: Mutex<Option<(u32, u32, u32)>> = Mutex::new(None);
 pub(crate) fn allocator(hwnd: u32) -> Option<(u32, u32)> {
-    current().upgrade()?.allocator(hwnd)
+    if let Some(s) = current().upgrade().filter(|s| s.hwnd.get() == Some(&hwnd)) {
+        let mut reply = handoff(&s.line, &[3]).ok()?;
+        reply.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+        let mut pid = [0; 4];
+        let mut tid = [0; 4];
+        reply.read_exact(&mut pid).ok()?;
+        reply.read_exact(&mut tid).ok()?;
+        let owner = (hwnd, u32::from_le_bytes(pid), u32::from_le_bytes(tid));
+        *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner);
+        return Some((owner.1, owner.2));
+    }
+    let (window, pid, tid) = (*LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner))?;
+    (window == hwnd).then_some((pid, tid))
 }
 
-impl Session {
-    fn allocator(&self, hwnd: u32) -> Option<(u32, u32)> {
-        if self.hwnd.get() != Some(&hwnd) {
-            return None;
-        }
-        Some((base_nt::process::this_id(), self.allocator?))
-    }
-    pub(super) fn remember(&self, line: &Arc<UnixStream>, bytes: &[u8]) {
-        if Arc::ptr_eq(&self.line, line) {
-            if let Some(&word) = bytes.first_chunk() {
-                let _ = self.hwnd.set(u32::from_le_bytes(word));
-            }
-        }
-    }
-}
-
-fn join(line: Arc<UnixStream>, allocator: Option<u32>) -> Result<Arc<Session>, Status> {
-    let session = Arc::new(Session { line, events: OnceLock::new(), allocator, hwnd: OnceLock::new() });
+fn join(line: Arc<UnixStream>) -> Result<Arc<Session>, Status> {
+    let session = Arc::new(Session { line, events: OnceLock::new(), hwnd: OnceLock::new() });
     {
         let mut active = ACTIVE.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if active.strong_count() != 0 {
@@ -74,9 +70,18 @@ fn join(line: Arc<UnixStream>, allocator: Option<u32>) -> Result<Arc<Session>, S
 }
 
 pub(super) fn arrive_window(line: UnixStream) -> io::Result<()> {
-    let session = join(Arc::new(line), None).map_err(|_| io::ErrorKind::InvalidData)?;
+    let session = join(Arc::new(line)).map_err(|_| io::ErrorKind::InvalidData)?;
     *ARRIVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
     Ok(())
+}
+/// 进程要结束了：先从控制台的名单上走掉，再交退出码。等到它结束的人马上问，名单上就没有它
+/// （conwin/windows-2025-more「首进程退出后」）。只关往外写的那半：服务端看到断开，自己的事件线程不会当成窗口被关。
+/// 收尾时别的线程可能停在锁里，拿不到就算了，进程一没连接照样断。
+pub(crate) fn leave() {
+    let Some(Ok(active)) = ACTIVE.get().map(Mutex::try_lock) else { return };
+    if let Some(events) = active.upgrade().as_ref().and_then(|s| s.events.get()) {
+        let _ = events.shutdown(std::net::Shutdown::Write);
+    }
 }
 pub(super) fn owner() -> Option<Arc<Session>> {
     ARRIVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
@@ -86,15 +91,14 @@ pub(super) fn owner() -> Option<Arc<Session>> {
 pub(crate) fn bind(how: file::Open, line: Option<Arc<UnixStream>>) -> Result<File<MacFile>, Status> {
     let bound = OnceLock::new();
     if let Some(line) = line {
-        let thread = base_nt::thread::Thread::current().map(|t| t.id() as u32);
-        bound.set(join(line, thread)?).map_err(|_| Status::INVALID_HANDLE)?;
+        bound.set(join(line)?).map_err(|_| Status::INVALID_HANDLE)?;
     }
     device(how, Port::Binding(bound))
 }
 pub(super) fn attach(slot: &OnceLock<Arc<Session>>, input: &[u8]) -> Result<Vec<u8>, Status> {
     let id = u32::from_le_bytes(input.try_into().map_err(|_| Status::INVALID_PARAMETER)?);
     let line = peer::console_line(id).map_err(|_| Status::INVALID_HANDLE)?;
-    slot.set(join(Arc::new(line), None)?).map_err(|_| Status::ACCESS_DENIED)?;
+    slot.set(join(Arc::new(line))?).map_err(|_| Status::ACCESS_DENIED)?;
     Ok(Vec::new())
 }
 
@@ -114,7 +118,14 @@ pub(crate) fn handler(notify: crate::run::Control) -> io::Result<()> {
 }
 fn watch(session: &Arc<Session>) -> io::Result<()> {
     // 文档「GetConsoleProcessList」「HandlerRoutine」。先登记，再让程序拿到控制台。
-    let mut events = handoff(&session.line, &base_nt::process::this_id().to_le_bytes())?;
+    let tid = base_nt::thread::Thread::current().ok_or(io::ErrorKind::NotConnected)?.id() as u32;
+    let identity = [base_nt::process::this_id(), tid].map(u32::to_le_bytes);
+    let mut events = handoff(&session.line, identity.as_flattened())?;
+    let mut hwnd = [0; 4];
+    events.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+    events.read_exact(&mut hwnd)?;
+    events.set_read_timeout(None)?;
+    let _ = session.hwnd.set(u32::from_le_bytes(hwnd));
     session.events.set(events.try_clone()?).map_err(|_| io::ErrorKind::AlreadyExists)?;
     let weak = Arc::downgrade(session);
     ready().reset();
@@ -164,16 +175,9 @@ pub(crate) fn view(
     Ok([pictures.into(), events.into()])
 }
 
-// conwin 的「归属」「最后离开」。只有当前连接答过的 HWND 能用客户身份。
-#[test]
-fn client_identity_is_scoped_to_the_connection() -> io::Result<()> {
-    let (line, other) = UnixStream::pair()?;
-    let line = Arc::new(line);
-    let session = Session { line: line.clone(), events: OnceLock::new(), allocator: Some(123), hwnd: OnceLock::new() };
-    session.remember(&Arc::new(other), &47u32.to_le_bytes());
-    assert_eq!(session.allocator(47), None);
-    session.remember(&line, &47u32.to_le_bytes());
-    assert_eq!(session.allocator(47), Some((base_nt::process::this_id(), 123)));
-    assert_eq!(session.allocator(48), None);
-    Ok(())
+// 文档「SetConsoleCtrlHandler」：处理过的 Ctrl+C 交给控制处理函数。
+pub(super) fn interrupt() {
+    if let Some(handler) = HANDLER.get() {
+        handler.notify(0, false)
+    }
 }

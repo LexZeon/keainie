@@ -1,0 +1,114 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：校准八位软边均衡高斯模糊的离散权重
+
+依据：d2dnest blur 的两份输入及 d2ddraw bgra8/GaussianBlur/1，标准差为 2.5。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -249,12 +249,14 @@
+     fx_init(s);
+     s->c[2][2] = out->rect.left;
+     s->c[3][2] = out->rect.top;
++    /* d2dnest blur：按实际选定的中间纹理精度生成核，浮点输入不能提前量化。 */
++    if (FAILED(hr = fx_allocate(p,ctx,in,2,out))) goto done;
++    s->unorm8 = out->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++            out->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM;
+     while (count)
+         if (FAILED(hr = fx_operation(s,chain[--count]))) goto done;
+-    if (FAILED(hr = fx_allocate(p,ctx,in,2,out))) goto done;
+     /* d2dnest/twice、flood：逐字节复算时，内层先舍入至 UNORM 再合成才对。 */
+-    if (j->scope && (out->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+-            out->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM))
++    if (j->scope && s->unorm8)
+         hr = fx_append(s,fx_unorm_copy);
+     else hr = fx_append(s,"return a;}");
+     if (FAILED(hr) || FAILED(hr = fx_shaders(ctx,j->effect,FALSE,s->source,&ps))) goto done;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -34,7 +34,7 @@
+     float c[256][4];
+     unsigned int next;
+     D3D11_TEXTURE_ADDRESS_MODE x, y;
+-    BOOL point;
++    BOOL point, unorm8;
+ };
+ 
+ static void fx_init(struct fx_program *s)
+@@ -254,38 +254,54 @@
+             /* Learn「Gaussian blur effect」「Shadow effect」。d2ddraw/Shadow/0
+              * 只用模糊后的 alpha，颜色先预乘。优化模式用离散三角核近似重采样，
+              * 只接两种目标的样点都在容差内的组合，不能拿质量模式替代。 */
+-            BOOL shadow = e->kind == FX_Shadow, hard = !shadow && fx_uint(e,2);
++            BOOL shadow = e->kind == FX_Shadow, hard = !shadow && fx_uint(e,2), balanced;
+             float sigma = fx_float(e,0), weights[33] = {1}, sum = 0;
+             unsigned int radius, passes = 0;
+             mode = fx_uint(e,shadow ? 2 : 1);
+             if (!(sigma >= 0 && sigma <= 10) || mode > 2) return E_NOTIMPL;
+-            radius = floorf(sigma*3);
+-            if (sigma && mode != 2)
+-            {
+-                if (shadow && mode == 1 && sigma == 2) radius--;
+-                else if (!shadow && sigma == 2.5f) passes = hard && !mode ? 2 : 1;
+-                else return E_NOTIMPL;
+-            }
+-            if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            for (i=1; i<=radius; ++i) weights[i] = expf(-.5f*i*i/(sigma*sigma));
+-            for (j=0; j<passes; ++j)
+-            {
+-                float left = weights[1];
+-                ++radius;
+-                for (i=0; i<=radius; ++i)
++            /* d2dnest blur/first、other 和 d2ddraw bgra8/GaussianBlur/1。
++             * 以两张不同的输入拟合对称的离散核。中心加两侧共 1，末两格
++             * 之和小于 1/255，首个覆盖点落在第 10 行。只用于量过的
++             * 标准差、均衡模式和软边 8 位输出；半浮点仍走原来的核。 */
++            balanced = !shadow && !hard && mode == 1 && sigma == 2.5f && s->unorm8;
++            if (balanced)
++            {
++                static const float tap[] = {.1464f,.1424f,.1210f,.0782f,.0486f,.0269f,.0060f,.0035f,.0002f};
++                memcpy(weights,tap,sizeof(tap));
++                radius = ARRAY_SIZE(tap)-1;
++                sum = 1;
++            }
++            else
++            {
++                radius = floorf(sigma*3);
++                if (sigma && mode != 2)
+                 {
+-                    float center = weights[i];
+-                    weights[i] = (left+4*center+weights[i+1])/6;
+-                    left = center;
++                    if (shadow && mode == 1 && sigma == 2) radius--;
++                    else if (!shadow && sigma == 2.5f) passes = hard && !mode ? 2 : 1;
++                    else return E_NOTIMPL;
+                 }
+-            }
+-            for (i=0; i<=radius; ++i) sum += i ? 2*weights[i] : weights[i];
++                if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++                for (i=1; i<=radius; ++i) weights[i] = expf(-.5f*i*i/(sigma*sigma));
++                for (j=0; j<passes; ++j)
++                {
++                    float left = weights[1];
++                    ++radius;
++                    for (i=0; i<=radius; ++i)
++                    {
++                        float center = weights[i];
++                        weights[i] = (left+4*center+weights[i+1])/6;
++                        left = center;
++                    }
++                }
++                for (i=0; i<=radius; ++i) sum += i ? 2*weights[i] : weights[i];
++            }
++            if (s->next+radius+1 > ARRAY_SIZE(s->c)) return E_NOTIMPL;
+             for (i=0; i<=radius; ++i) s->c[s->next++][0] = weights[i]/sum;
+             v[0][0] = radius;
+             if (shadow) d2d_effect_get_value(e,1,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v[1],16);
+             sprintf(buf,"a=0;for(int j=-(int)u.x;j<=(int)u.x;++j)for(int i=-(int)u.x;i<=(int)u.x;++i)"
+                     "a+=readA(p+float2(i,j))*c[%u+abs(i)].x*c[%u+abs(j)].x;%s",n+6,n+6,
+-                    shadow ? "a=premul(v)*a.a;" : "");
++                    shadow ? "a=premul(v)*a.a;" : balanced ? "a=floor(saturate(a)*255.0+0.0001)/255.0;" : "");
+             code = buf;
+             break;
+         }

@@ -1,0 +1,189 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：调整墨迹细分，渐变片先预乘颜色并用控制网求界
+
+依据：d2drest 的 round、square、patch、mesh/0 和 extended。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1230,7 +1230,7 @@
+ 
+ /* Learn GetImageLocalBounds、DrawImage。每条命令先换到列表坐标，再合并。
+  * 子列表由 d2d_graph_bounds 限制递归深度。 */
+-HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
++HRESULT d2d_list_world(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth, const D2D1_MATRIX_3X2_F *world)
+ {
+     D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
+     struct d2d_command_list *list;
+@@ -1241,7 +1241,8 @@
+     size_t pos;
+ 
+     if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl)
+-        return d2d_source_bounds(image,r) ? S_OK : E_NOTIMPL;
++        return !world && d2d_source_bounds(image,r) ? S_OK : E_NOTIMPL;
++    if (world) m=*world;
+     list = impl_from_ID2D1CommandList((ID2D1CommandList *)image);
+     if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
+     *r = (D2D1_RECT_F){0};
+@@ -1256,6 +1257,7 @@
+         {
+             case D2D_COMMAND_SET_TRANSFORM:
+                 m = ((const struct d2d_command_set_transform *)cmd)->transform;
++                if (world) d2d_matrix_multiply(&m,world);
+                 continue;
+             case D2D_COMMAND_DRAW_IMAGE:
+             {
+@@ -1402,6 +1404,11 @@
+     return S_OK;
+ }
+ 
++HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
++{
++    return d2d_list_world(image,r,depth,NULL);
++}
++
+ HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw d)
+ {
+     struct d2d_command_list *list = ctx->target.command_list;
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -982,6 +982,7 @@
+ HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset);
+ BOOL d2d_source_bounds(ID2D1Image *img, D2D1_RECT_F *out);
+ HRESULT d2d_resolve_brush(struct d2d_device_context *ctx, struct d2d_brush *src, struct d2d_brush *dst);
++HRESULT d2d_list_world(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth, const D2D1_MATRIX_3X2_F *world);
+ HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2627,7 +2627,14 @@
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+     D2D1_RECT_F local;
+     HRESULT hr;
+-    if (!world_bounds) return E_INVALIDARG;
++    if (!image || !world_bounds) return E_INVALIDARG;
++    /* d2drest extended/1、3：各条命令在世界坐标下求界，不能变换合并后的大框。 */
++    if (context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ||
++            (context->desc.dpiX==96 && context->desc.dpiY==96))
++    {
++        hr=d2d_list_world(image,world_bounds,1,&context->drawing_state.transform);
++        if (hr!=E_NOTIMPL) return hr;
++    }
+     hr = d2d_device_context_GetImageLocalBounds(iface, image, &local);
+     if (SUCCEEDED(hr)) *world_bounds = d2d_graph_transform(local, &context->drawing_state.transform);
+     return hr;
+--- a/dlls/d2d1/rest_ink.h
++++ b/dlls/d2d1/rest_ink.h
+@@ -158,7 +158,9 @@
+     }
+     ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+     if (!(tolerance>0)) tolerance = .25f;
+-    n = square ? 4 : 32;
++    /* d2drest round 的两个半覆盖样点：28 边圆笔尖配下方的分段，
++     * 8×8 格得到 86、110，真机为 85、111。是近似，非系统的细分公式。 */
++    n = square ? 4 : 28;
+     for (i=0;i<n;i++)
+     {
+         float t = 6.283185307f*i/n;
+@@ -173,7 +175,9 @@
+         float len=0;
+         UINT steps;
+         for (k=1;k<4;k++) len += hypotf(c[k].x-c[k-1].x,c[k].y-c[k-1].y)+fabsf(c[k].radius-c[k-1].radius);
+-        steps = (UINT)fminf(256,fmaxf(1,ceilf(sqrtf(len/tolerance))));
++        /* d2drest round、square：相邻圆笔尖的凸包已盖住小弯，
++         * 方笔尖转角需要更密。整段按二分细化，保留中点。 */
++        for (steps=1;steps<256 && steps*steps*tolerance*(square ? 1 : 6)<len;steps*=2) ;
+         for (j=1;j<=steps;j++)
+         {
+             float w[4];
+--- a/dlls/d2d1/rest_mesh.h
++++ b/dlls/d2d1/rest_mesh.h
+@@ -30,6 +30,9 @@
+     UINT i,j;
+     memcpy(p,patch,sizeof(p));
+     memcpy(color,&patch->color00,sizeof(color));
++    /* d2drest patch：右下半透明角先预乘，再与其余三个角插值。 */
++    for (i=0;i<4;i++)
++        for (j=0;j<3;j++) color[i][j]*=color[i][3];
+     rest_weights(u,x); rest_weights(v,y);
+     for (i=0;i<4;i++)
+     {
+@@ -59,45 +62,15 @@
+             float *dst = pixels+4*(y*width+x);
+             if (s < -1e-6f || t < -1e-6f || q < -1e-6f) continue;
+             for (i=0;i<4;i++) dst[i] = s*a.color[i]+t*b.color[i]+q*c.color[i];
+-            for (i=0;i<3;i++) dst[i] *= dst[3];
+         }
+ }
+ 
+-/* 贝塞尔曲面的凸包性质。沿变化较大的方向分割控制网，四角给下界，
+- * 全部控制点给上界。预算耗尽仍取上界，避免采样没落在极值处时漏掉边缘。 */
+-static double mesh_maximum(const double p[16], double lower, UINT depth, UINT *budget)
+-{
+-    double upper=p[0], dx=0, dy=0, a[16],b[16],x,y;
+-    UINT i,j;
+-    for (i=0;i<16;i++)
+-    {
+-        double delta;
+-        upper = max(upper,p[i]);
+-        if (i%4) { delta=fabs(p[i]-p[i-1]); dx=max(dx,delta); }
+-        if (i>=4) { delta=fabs(p[i]-p[i-4]); dy=max(dy,delta); }
+-    }
+-    lower = max(lower,max(max(p[0],p[3]),max(p[12],p[15])));
+-    if (upper<=lower+.00001 || !depth || !*budget) return upper;
+-    --*budget;
+-    if (dx>=dy)
+-        for (i=0;i<16;i+=4) rest_split(p+i,a+i,b+i);
+-    else
+-        for (i=0;i<4;i++)
+-        {
+-            double row[4],left[4],right[4];
+-            for (j=0;j<4;j++) row[j]=p[i+4*j];
+-            rest_split(row,left,right);
+-            for (j=0;j<4;j++) { a[i+4*j]=left[j]; b[i+4*j]=right[j]; }
+-        }
+-    x=mesh_maximum(a,lower,depth-1,budget);
+-    y=mesh_maximum(b,lower,depth-1,budget);
+-    return max(x,y);
+-}
+-
++/* d2drest mesh/0：上界来自控制点 -9，不是曲面的极值 -4。
++ * extended/1 先逐点变换，再合并各片。 */
+ HRESULT d2d_mesh_bounds(ID2D1GradientMesh *obj, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *bounds)
+ {
+-    UINT i,j,k,count;
+-    double high[4]={-DBL_MAX,-DBL_MAX,-DBL_MAX,-DBL_MAX};
++    UINT i,j,count;
++    D2D1_RECT_F r={FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+     HRESULT hr;
+     if (!obj || !bounds || !(count=ID2D1GradientMesh_GetPatchCount(obj))) return E_INVALIDARG;
+     for (i=0;i<count;i++)
+@@ -106,21 +79,14 @@
+         D2D1_POINT_2F points[16];
+         if (FAILED(hr = ID2D1GradientMesh_GetPatches(obj,i,&patch,1))) return hr;
+         memcpy(points,&patch,sizeof(points));
+-        for (j=0;j<16;j++) points[j]=rest_point(points[j],m);
+-        for (k=0;k<4;k++)
++        for (j=0;j<16;j++)
+         {
+-            UINT budget=4096;
+-            double p[16],v;
+-            for (j=0;j<16;j++)
+-            {
+-                p[j]=(k<2?-1:1)*(k%2?points[j].y:points[j].x);
+-                if (!isfinite(p[j])) return E_INVALIDARG;
+-            }
+-            v=mesh_maximum(p,high[k],32,&budget);
+-            high[k]=max(high[k],v);
++            D2D1_POINT_2F p=rest_point(points[j],m);
++            if (!isfinite(p.x) || !isfinite(p.y)) return E_INVALIDARG;
++            rest_extend(&r,p);
+         }
+     }
+-    *bounds=(D2D1_RECT_F){-high[0],-high[1],high[2],high[3]};
++    *bounds=r;
+     return S_OK;
+ }
+ 

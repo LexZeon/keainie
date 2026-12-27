@@ -237,7 +237,7 @@ pub trait Storage {
     /// 写在当前位置，当前位置跟着走。管道和控制台只用这个。
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status>;
     /// 流设备可以另接控制台的字节接口，普通文件读写不必查是哪一种设备。
-    fn write_stream(&self, data: u64, len: u32) -> Result<(), Status> {
+    fn write_stream(&self, _stream: Stream, data: u64, len: u32) -> Result<(), Status> {
         self.write_here(data, len)
     }
     /// 写在 `at`，不动当前位置。
@@ -250,7 +250,7 @@ pub trait Storage {
     /// 从当前位置读进 `into`，当前位置跟着走。返回读到多少；普通文件读不满只因为到了末尾，0 就是在末尾。
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status>;
     /// 流设备可以另接控制台的字节接口，普通文件读写不必查是哪一种设备。
-    fn read_stream(&self, into: u64, len: u32) -> Result<u32, Status> {
+    fn read_stream(&self, _stream: Stream, into: u64, len: u32) -> Result<u32, Status> {
         self.read_here(into, len)
     }
     /// 从 `at` 读，不动当前位置。
@@ -856,7 +856,7 @@ impl<S: Storage> File<S> {
             // Adapters/device_read_c0000000
             (Kind::Stream(Stream::Network), _) => Err(Status::INVALID_DEVICE_REQUEST),
             // 管道、控制台：没有位置，读的时候可能要等，不占着「一次一个」，免得另一个线程往同一个句柄写也得等
-            (Kind::Stream(_), _) => self.storage.read_stream(into, len),
+            (Kind::Stream(stream), _) => self.storage.read_stream(stream, into, len),
             _ => {
                 let _turn = turn();
                 self.storage.read_here(into, len)
@@ -876,9 +876,9 @@ impl<S: Storage> File<S> {
             (Kind::Stream(Stream::Console(crate::console::End::Input)), _) => Err(Status::INVALID_HANDLE),
             // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
             // 而且排在坏地址前面（NtWriteFile/pipe_broken_zero、pipe_broken_null_buffer）
-            (Kind::Stream(_), _) => {
+            (Kind::Stream(stream), _) => {
                 let _turn = turn();
-                self.storage.write_stream(data, if readable { len } else { 0 })?;
+                self.storage.write_stream(stream, data, if readable { len } else { 0 })?;
                 if readable {
                     Ok(())
                 } else {

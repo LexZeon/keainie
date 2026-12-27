@@ -45,6 +45,16 @@ fn comes_first(slots: &[Slot], a: usize, b: usize) -> bool {
 }
 
 impl PaintOrder for Windows {
+    // 文档「WM_PAINT」：没有更新区，程序可以不叫 BeginPaint（tools/nt-answers/taskpaint.c）。
+    // 只消掉内部重画，更新区和欠着的边框留给画的时候。和 sync_paint 一样，先队列再窗口表。
+    fn take_internal(&self, hwnd: u32) -> bool {
+        self.with(u64::from(hwnd), |w| {
+            let update = &mut w.off_card().update;
+            std::mem::take(&mut update.internal) && !update.pending()
+        })
+        .unwrap_or(false)
+    }
+
     fn first(&self, pending: &[u32]) -> Option<u32> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = |&hwnd: &u32| Windows::find(&slots, u64::from(hwnd));
@@ -100,6 +110,45 @@ mod tests {
         let k = windows.add(child(b, 0)).unwrap();
         let i = windows.add(child(t, 0)).unwrap();
         (windows, [p, s, u, t, b, k, i])
+    }
+
+    #[test]
+    fn internal_paint_is_consumed_once_seen() {
+        use crate::queue::{Filter, Queue, Seen, Window as Which};
+        let (windows, [p, ..]) = scene();
+        let any = Filter { window: Which::Any, first: 0, last: 0, kinds: 0 };
+        let mut queue = Queue::default();
+        for frame in [false, true] {
+            windows.with(u64::from(p), |w| {
+                w.update.internal = true;
+                w.update.frame = frame;
+            });
+            queue.set_paint(p, true);
+            let (seen, _) = queue.take_marked(any, false, &windows).unwrap();
+            assert_eq!(seen.hwnd, p);
+            assert!(queue.take_marked(any, true, &Seen(&seen)).is_none());
+            assert_eq!(windows.with(u64::from(p), |w| w.update.internal), Some(false));
+            assert_eq!(queue.take_marked(any, true, &windows).is_some(), frame);
+        }
+    }
+
+    /// 看到一扇的内部重画、接着取它：别的窗口的、后面的定时器都还在（movepaint.c 的 `internal_plain_near`）
+    #[test]
+    fn taking_what_was_seen_leaves_the_rest() {
+        use crate::queue::{Filter, Queue, Seen, Window as Which};
+        let (windows, [p, s, u, ..]) = scene();
+        let any = Filter { window: Which::Any, first: 0, last: 0, kinds: 0 };
+        let mut queue = Queue::default();
+        for hwnd in [p, s, u] {
+            windows.with(u64::from(hwnd), |w| w.update.internal = true);
+            queue.set_paint(hwnd, true);
+        }
+        let mut got = Vec::new();
+        while let Some((seen, _)) = queue.take_marked(any, false, &windows) {
+            queue.take_marked(any, true, &Seen(&seen));
+            got.push(seen.hwnd);
+        }
+        assert_eq!(got, [p, s, u]);
     }
 
     /// 照次序一个个画完

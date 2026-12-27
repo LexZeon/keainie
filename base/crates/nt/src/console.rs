@@ -197,6 +197,16 @@ pub fn is_console_code(code: u32) -> bool {
     code >> 16 == 0x50
 }
 
+/// Console/mode_disk_file 和 conkeys 的 both/06、both/32：问模式答错误 6，
+/// 只有 NUL 读输入记录答错误 1。用 Wine 的状态表交给 kernelbase 补丁 0214 转换。
+pub fn non_console(kind: crate::file::Kind, code: u32) -> Status {
+    if kind == crate::file::Kind::Stream(crate::file::Stream::Null) && code == READ_INPUT {
+        Status::INVALID_DEVICE_REQUEST
+    } else {
+        Status::INVALID_HANDLE
+    }
+}
+
 /// 文档「SetConsoleMode」：输入端的位（ENABLE_PROCESSED_INPUT 到 ENABLE_VIRTUAL_TERMINAL_INPUT）
 const INPUT_BITS: u32 = 0x3ff;
 const ENABLE_LINE_INPUT: u32 = 0x2;
@@ -385,6 +395,16 @@ mod tests {
         assert!(!wants(Some(0), ITS_CONSOLE, true));
         assert!(!wants(Some(GIVE_HIDDEN.into()), ITS_CONSOLE, true));
         assert!(!needs_window(at_start(2, fresh), fresh, ITS_CONSOLE, true));
+    }
+
+    #[test]
+    fn conkeys_nul() {
+        use crate::file::{Kind, Stream};
+        let nul = Kind::Stream(Stream::Null);
+        assert_eq!(non_console(nul, READ_INPUT), Status::INVALID_DEVICE_REQUEST);
+        for code in [GET_MODE, SET_MODE, FLUSH, WRITE_INPUT, GET_INPUT_COUNT] {
+            assert_eq!(non_console(nul, code), Status::INVALID_HANDLE);
+        }
     }
 
     #[test]

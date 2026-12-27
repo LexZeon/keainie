@@ -63,6 +63,7 @@ impl Screen {
     pub(super) fn character(&mut self, c: char, alt: bool) {
         if c == '\x03' && self.console.mode(End::Input) & 1 != 0 {
             self.line.clear();
+            self.interrupted = self.local;
             self.notify(0);
             if let Some(r) = self.readers.pop_front() {
                 let size = if r.code == console::READ_CONTROL { 4 } else { 0 };

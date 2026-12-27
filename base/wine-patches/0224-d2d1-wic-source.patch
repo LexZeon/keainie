@@ -1,0 +1,110 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按输出轴缩放图像源，区分显式缓存和绘制读图
+
+依据：d2drest 的 source、wic/dpi、rotated、bgr/source。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2576,6 +2576,8 @@
+     D2D_SIZE_F size;
+ 
+     if (!image || !local_bounds) return E_INVALIDARG;
++    /* d2drest wic/dpi：图像源的本地范围与目标 DPI 无关。 */
++    if (d2d_source_bounds(image,local_bounds)) return S_OK;
+     TRACE("iface %p, image %p, local_bounds %p.\n", iface, image, local_bounds);
+ 
+     if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
+@@ -3146,18 +3148,23 @@
+         D2D1_ALPHA_MODE alpha_mode, ID2D1ImageSourceFromWic **image_source)
+ {
+     struct rest_source *s;
++    WICPixelFormatGUID format;
+     HRESULT hr;
+     if (!image_source) return E_POINTER;
+     *image_source = NULL;
+     if (!wic_bitmap_source || loading_options > D2D1_IMAGE_SOURCE_LOADING_OPTIONS_CACHE_ON_DEMAND)
+         return E_INVALIDARG;
++    /* d2drest bgr/source：24 位 BGR 在创建时就返回不支持的像素格式。 */
++    if (FAILED(hr=IWICBitmapSource_GetPixelFormat(wic_bitmap_source,&format))) return hr;
++    if (IsEqualGUID(&format,&GUID_WICPixelFormat24bppBGR)) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+     if (!(s = calloc(1,sizeof(*s)))) return E_OUTOFMEMORY;
++    s->on_demand=loading_options==D2D1_IMAGE_SOURCE_LOADING_OPTIONS_CACHE_ON_DEMAND;
+     REST_INIT(s,rest_source,impl_from_ID2D1DeviceContext(iface));
+     IWICBitmapSource_AddRef(s->wic = wic_bitmap_source);
+     s->alpha = alpha_mode;
+     hr = IWICBitmapSource_GetSize(s->wic,&s->width,&s->height);
+     if (SUCCEEDED(hr) && loading_options != D2D1_IMAGE_SOURCE_LOADING_OPTIONS_CACHE_ON_DEMAND)
+-        hr = rest_cache(&s->iface,NULL);
++        hr = rest_load(&s->iface,NULL);
+     if (FAILED(hr)) { rest_source_release(&s->iface); return hr; }
+     if (loading_options == D2D1_IMAGE_SOURCE_LOADING_OPTIONS_RELEASE_SOURCE)
+     {
+--- a/dlls/d2d1/rest_source.h
++++ b/dlls/d2d1/rest_source.h
+@@ -32,6 +32,7 @@
+     ID2D1Factory *factory;
+     IWICBitmapSource *wic;
+     IWICBitmap *cache;
++    BOOL on_demand;
+     UINT width, height;
+     D2D1_ALPHA_MODE alpha;
+ };
+@@ -51,7 +52,7 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI rest_cache(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
++static HRESULT rest_load(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
+ {
+     struct rest_source *s = (struct rest_source *)obj;
+     IWICImagingFactory *f;
+@@ -64,6 +65,13 @@
+     return hr;
+ }
+ 
++/* d2drest source/0～2：只有按需加载才允许显式 EnsureCached。
++ * 绘制与初始化仍可直接取整图。 */
++static HRESULT WINAPI rest_cache(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
++{
++    return ((struct rest_source *)obj)->on_demand ? rest_load(obj,rect) : D2DERR_UNSUPPORTED_OPERATION;
++}
++
+ static HRESULT WINAPI rest_trim(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
+ {
+     struct rest_source *s = (struct rest_source *)obj;
+@@ -123,8 +131,9 @@
+     {
+         struct rest_transformed *t = (struct rest_transformed *)img;
+         *m = axes[t->props.orientation - 1];
+-        m->_11 *= t->props.scaleX; m->_12 *= t->props.scaleX;
+-        m->_21 *= t->props.scaleY; m->_22 *= t->props.scaleY;
++        /* d2drest rotated：16×12 转向后沿输出的横轴放大两倍，得到 24×16。 */
++        m->_11 *= t->props.scaleX; m->_21 *= t->props.scaleX;
++        m->_12 *= t->props.scaleY; m->_22 *= t->props.scaleY;
+         if (mode) *mode = t->props.interpolationMode;
+         img = (ID2D1Image *)t->source;
+     }
+@@ -155,7 +164,7 @@
+     D2D1_RECT_F src;
+     HRESULT hr;
+     if (!s) return E_NOINTERFACE;
+-    if (FAILED(hr = rest_cache(&s->iface,NULL))) return hr;
++    if (FAILED(hr = rest_load(&s->iface,NULL))) return hr;
+     props.pixelFormat.alphaMode = s->alpha;
+     props.dpiX = props.dpiY = 96;
+     hr = d2d_bitmap_create_from_wic_bitmap(ctx,(IWICBitmapSource *)s->cache,&props,&b);
+@@ -176,11 +185,7 @@
+         IWICFormatConverter_Release(converter);
+     }
+     if (FAILED(hr)) return hr;
+-    if (ctx->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS)
+-    {
+-        m._11 *= 96/ctx->desc.dpiX; m._21 *= 96/ctx->desc.dpiX; m._31 *= 96/ctx->desc.dpiX;
+-        m._12 *= 96/ctx->desc.dpiY; m._22 *= 96/ctx->desc.dpiY; m._32 *= 96/ctx->desc.dpiY;
+-    }
++    /* d2drest wic/dpi：图像源坐标不除以目标 DPI，后续绘制统一换算。 */
+     src = (D2D1_RECT_F){0,0,s->width,s->height};
+     if (rect && d2d_matrix_invert(&inv,&m))
+     {

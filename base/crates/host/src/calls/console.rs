@@ -11,7 +11,7 @@ use base_nt::file::{Kind, Stream};
 static CONSOLE: std::sync::OnceLock<console::Console> = std::sync::OnceLock::new();
 
 /// 看不见的控制台（[`console::Start::Hidden`]）：照名字开的不接终端
-static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn the_console() -> &'static console::Console {
     CONSOLE.get_or_init(console::Console::default)
@@ -91,6 +91,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if crate::conpty::attached() {
             let (file, access) = crate::conpty::connection()?;
             handle = self.handles.insert(Object::File(Arc::new(file)), access) as u64;
+        } else if !allocate && crate::conpty::tty::paired() {
+            // 两头都是终端：给一个真的句柄。占位的 -4 在借来的 kernelbase 里是「外壳没有窗口」，
+            // 标题、代码页、进程列表在那边就被挡下，答错误 12
+            let how = file::open_options(0xc010_0000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
+            let access = how.access;
+            let file = crate::conpty::device(how, crate::conpty::Port::Local(End::Input))?;
+            handle = self.handles.insert(Object::File(Arc::new(file)), access) as u64;
         }
         self.patch(at, &handle.to_le_bytes()[..wide])
     }
@@ -119,7 +126,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtDeviceIoControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、
     /// 放回答的地方和长度。只做了控制台的（METHOD_BUFFERED）；事件、APC 不看。
-    /// 不是控制台的句柄问控制台的事答 C0000008（kernelbase 换成 ERROR_INVALID_HANDLE，真 Windows 的 Console/mode_disk_file 这些）
+    /// 普通文件和 NUL 见 console::non_console。
     pub(super) fn device_control(&self, a: &Arguments) -> Status {
         let (io_status_block, code) = (a.get(4), a.get(5) as u32);
         // 两个长度是 ULONG：高 32 位不算数（量到过 0x2_0000_0004 这样的）
@@ -147,7 +154,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ if matches!(file.storage().pty(), Some(crate::conpty::Port::Reference(line)) if crate::conpty::is_window(line)) => {
                 End::Input
             }
-            _ if console::is_console_code(code) => return Status::INVALID_HANDLE,
+            kind if console::is_console_code(code) => return console::non_console(kind, code),
             _ => {
                 if crate::verbose() {
                     eprintln!("底座：NtDeviceIoControlFile 还没做控制码 {code:#x}");
@@ -168,9 +175,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(bytes)
         };
         #[cfg(target_arch = "x86_64")]
-        if let Some(port) = file.storage().pty() {
+        if let Some(port) = file.storage().console_port(Stream::Console(end)) {
             // 文档「GetConsoleWindow」：伪控制台只用来收消息。进程内登记，不在 Mac 桌面建窗口。
-            if code == console::GET_WINDOW && matches!(port, crate::conpty::Port::Connection) {
+            if code == console::GET_WINDOW
+                && matches!(port, crate::conpty::Port::Connection | crate::conpty::Port::Local(_))
+            {
                 static WINDOW: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
                 let hwnd = WINDOW.get_or_init(|| {
                     self.windows.add(base_nt::window::Window {
@@ -185,6 +194,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if input_length > 1 << 20 {
                 return Status::INVALID_PARAMETER;
+            }
+            if code == console::SET_INPUT_INFO && matches!(port, crate::conpty::Port::Local(_)) {
+                if let Some(dir) = self.nls.get() {
+                    crate::conpty::tty::page_folder(dir);
+                }
             }
             let answer = read_input(input_length).and_then(|bytes| port.ask(end, code, output_length, &bytes));
             if code == console::PROCESS_LIST && output_length >= 4 {

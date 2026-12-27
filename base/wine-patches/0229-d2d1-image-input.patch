@@ -1,0 +1,124 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：由设备上下文负责把命令列表和图像源画进特效输入
+
+依据：Learn ID2D1Effect::SetInput、ID2D1ImageSource、ID2D1CommandList 和 d2drest image。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -1049,6 +1049,8 @@
+     D2D1_SPRITE_OPTIONS options;
+ };
+ HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw draw);
++HRESULT d2d_render_input(struct d2d_device_context *ctx, ID2D1Image *image, struct d2d_bitmap *target,
++        D2D1_POINT_2F offset);
+ HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
+         const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite);
+ HRESULT d2d_mesh_bounds(ID2D1GradientMesh *mesh, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *r);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2915,6 +2915,33 @@
+ 
+ #include "rest_source.h"
+ 
++/* Learn ID2D1Effect::SetInput、ID2D1ImageSource 和 ID2D1CommandList。
++ * 图求值只管区域与纹理，设备层分派非位图输入。独立上下文隔离裁剪和图层，
++ * 不再经由 DrawImage 递归求同一张图。 */
++HRESULT d2d_render_input(struct d2d_device_context *ctx, ID2D1Image *image, struct d2d_bitmap *target,
++        D2D1_POINT_2F offset)
++{
++    struct d2d_device_context *tmp;
++    ID2D1DeviceContext6 *dc;
++    D2D1_COLOR_F clear = {0};
++    HRESULT hr, end;
++
++    if (ctx->replay_depth >= 32) return D2DERR_CYCLIC_GRAPH;
++    if (FAILED(hr = ID2D1Device6_CreateDeviceContext(&ctx->device->ID2D1Device6_iface,0,&dc))) return hr;
++    tmp = CONTAINING_RECORD(dc,struct d2d_device_context,ID2D1DeviceContext6_iface);
++    tmp->replay_depth = ctx->replay_depth+1;
++    ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)&target->ID2D1Bitmap1_iface);
++    ID2D1DeviceContext6_SetDpi(dc,96,96);
++    ID2D1DeviceContext6_BeginDraw(dc);
++    ID2D1DeviceContext6_Clear(dc,&clear);
++    hr=d2d_replay(tmp,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    if (hr==E_NOINTERFACE)
++        hr=rest_draw_source(tmp,image,&offset,NULL,D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++    end = ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
++    ID2D1DeviceContext6_Release(dc);
++    return FAILED(hr) ? hr : end;
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
+         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
+         D2D1_COMPOSITE_MODE composite_mode)
+@@ -2959,13 +2986,17 @@
+             if (FAILED(replay)) d2d_device_context_set_error(context,replay);
+             return;
+         }
+-        HRESULT hr = d2d_draw_graph(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
+-        if (FAILED(hr) && image)
++        /* d2drest image：独立的图像源直接画，作为图输入才需要暂存图。 */
++        HRESULT hr=image ? rest_draw_source(context,image,target_offset,image_rect,interpolation_mode,composite_mode)
++                : E_INVALIDARG;
++        if (hr==E_NOINTERFACE)
+         {
+-            HRESULT source_hr = rest_draw_source(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
+-            if (source_hr == E_NOINTERFACE)
+-                source_hr = d2d_replay(context,image,target_offset,image_rect,composite_mode);
+-            if (source_hr != E_NOINTERFACE) hr = source_hr;
++            hr=d2d_draw_graph(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
++            if (FAILED(hr) && composite_mode!=D2D1_COMPOSITE_MODE_SOURCE_OVER)
++            {
++                replay=d2d_replay(context,image,target_offset,image_rect,composite_mode);
++                if (replay!=E_NOINTERFACE) hr=replay;
++            }
+         }
+         if (FAILED(hr)) d2d_device_context_set_error(context, hr);
+     }
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -147,31 +147,16 @@
+ 
+ /* Learn ID2D1Effect::SetInput、ID2D1CommandList：在需要的区域回放，
+  * 独立上下文隔开调用者的变换、裁剪和图层。 */
+-static HRESULT fx_list(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
++static HRESULT fx_image_input(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
+ {
+     struct fx_surface *out = &j->surface;
+-    struct d2d_device_context *tmp;
+-    ID2D1DeviceContext6 *dc;
+-    D2D1_COLOR_F clear = {0};
+     D2D1_POINT_2F offset;
+-    HRESULT hr, end;
+-
+-    if (ctx->replay_depth >= 32) return D2DERR_CYCLIC_GRAPH;
++    HRESULT hr;
+     out->rect = fx_cover(j->need);
+     if ((out->rect.right-out->rect.left)*(out->rect.bottom-out->rect.top) > 16777216) return E_OUTOFMEMORY;
+     offset = (D2D1_POINT_2F){-out->rect.left,-out->rect.top};
+     if (FAILED(hr = fx_allocate(p,ctx,NULL,0,out))) return hr;
+-    if (FAILED(hr = ID2D1Device6_CreateDeviceContext(&ctx->device->ID2D1Device6_iface,0,&dc))) return hr;
+-    tmp = CONTAINING_RECORD(dc,struct d2d_device_context,ID2D1DeviceContext6_iface);
+-    tmp->replay_depth = ctx->replay_depth+1;
+-    ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)&out->bitmap->ID2D1Bitmap1_iface);
+-    ID2D1DeviceContext6_SetDpi(dc,96,96);
+-    ID2D1DeviceContext6_BeginDraw(dc);
+-    ID2D1DeviceContext6_Clear(dc,&clear);
+-    hr = d2d_replay(tmp,j->image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
+-    end = ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
+-    ID2D1DeviceContext6_Release(dc);
+-    return FAILED(hr) ? hr : end;
++    return d2d_render_input(ctx,j->image,out->bitmap,offset);
+ }
+ 
+ static HRESULT fx_source(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
+@@ -181,7 +166,7 @@
+     HRESULT hr;
+     if (!e)
+     {
+-        if (!d2d_graph_bitmap((ID2D1Bitmap *)j->image)) return fx_list(p,ctx,j);
++        if (!d2d_graph_bitmap((ID2D1Bitmap *)j->image)) return fx_image_input(p,ctx,j);
+         out->rect = j->bounds;
+         out->bitmap = d2d_graph_bitmap((ID2D1Bitmap *)j->image);
+         d2d_bitmap_refresh(out->bitmap,ctx);

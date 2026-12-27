@@ -1,0 +1,18 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 默认关闭交给控制台通知的发起方收尾
+
+依据 tools/nt-answers/conwin/windows-2025-more.tsv（--details）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -72,6 +72,9 @@
+ static BOOL WINAPI default_ctrl_handler( DWORD type )
+ {
+     FIXME( "Terminating process %lx on event %lx\n", GetCurrentProcessId(), type );
++    /* conwin --details：默认处理和返回 TRUE 同码。让底座按窗口种类结束，
++     * 才能和用户的处理函数自己调用 ExitProcess(0) 分开。 */
++    if (type == CTRL_CLOSE_EVENT) return TRUE;
+     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT)
+         RtlExitUserProcess( STATUS_CONTROL_C_EXIT );
+     else

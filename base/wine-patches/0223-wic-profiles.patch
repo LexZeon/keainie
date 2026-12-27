@@ -1,0 +1,110 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs、d2d1：补 RGB64 和未校准 Exif，对齐自建配置的长度
+
+依据：d2dget 和 d2drest 的 profile、exif、cmyk。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2337,7 +2337,8 @@
+     if (type == WICColorContextExifColorSpace)
+     {
+         if (FAILED(hr = IWICColorContext_GetExifColorSpace(wic_color_context,&n))) return hr;
+-        if (n == 1) return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_SRGB,NULL,0,color_context);
++        /* d2drest exif/3：未校准的 65535 和 1 都返回 sRGB。 */
++        if (n == 1 || n == 65535) return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_SRGB,NULL,0,color_context);
+         if (n != 2) return E_NOTIMPL;
+         n = keainie_icc(generated,KEAINIE_WIDE);
+         return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_CUSTOM,generated,n,color_context);
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -1346,13 +1346,16 @@
+ /* d2dget 的 32bppCMYK 要 WICColorContextProfile。按 ICC.1 的输入配置和 lut16Type
+  * 写 2×2×2×2 个端点，使用 CSS Color 5 的无配置换算和 D50 的 RGB 到 XYZ 矩阵。
+  * 这份通用输入配置不描述任何具体打印机。 */
++/* d2dget 32bppCMYK、d2drest cmyk：WIC 给出 218103 字节。保留自建的
++ * 查表和 ICC 长度，在 WIC 缓冲尾部补零，不把多余字节算成查表数据。 */
++#define CMYK_BYTES 218103
+ static UINT pixel_cmyk_profile(BYTE *p)
+ {
+     static const double xyz[3][3] = {{.436075,.385065,.143080},{.222505,.716879,.060617},
+             {.013932,.097105,.714173}};
+     UINT i,j,k,pos;
+     BYTE *lut;
+-    memset(p,0,KEAINIE_ICC_CAPACITY);
++    memset(p,0,CMYK_BYTES);
+     icc_u32(p+8,0x04300000);
+     memcpy(p+12,"scnrCMYKXYZ ",12);
+     p[24]=7; p[25]=234; p[27]=p[29]=1;
+@@ -1383,7 +1386,7 @@
+         }
+     for (i=0;i<3;i++) icc_u32(lut+164+4*i,65535);
+     icc_u32(p,pos+176);
+-    return pos+176;
++    return CMYK_BYTES;
+ }
+ 
+ /* d2dget 的 GetColorContext：整型 RGB、灰度和索引色给 sRGB，浮点没有配置。 */
+@@ -1400,9 +1403,9 @@
+         &GUID_WICPixelFormat32bppRGB, &GUID_WICPixelFormat32bppBGR,
+         &GUID_WICPixelFormat32bppRGBA, &GUID_WICPixelFormat32bppBGRA,
+         &GUID_WICPixelFormat32bppPRGBA, &GUID_WICPixelFormat32bppPBGRA,
+-        &GUID_WICPixelFormat48bppRGB, &GUID_WICPixelFormat64bppRGBA, &GUID_WICPixelFormat64bppPRGBA,
++        &GUID_WICPixelFormat48bppRGB, &GUID_WICPixelFormat64bppRGB, &GUID_WICPixelFormat64bppRGBA, &GUID_WICPixelFormat64bppPRGBA,
+     };
+-    BYTE profile[KEAINIE_ICC_CAPACITY];
++    BYTE *profile;
+     IWICColorContext *context;
+     UINT i, size;
+     HRESULT hr;
+@@ -1413,8 +1416,14 @@
+     if (i == ARRAY_SIZE(srgb) && !IsEqualGUID(format,&GUID_WICPixelFormat32bppCMYK))
+         return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+     if (FAILED(hr = ColorContext_Create(&context))) return hr;
++    if (!(profile = malloc(i==ARRAY_SIZE(srgb) ? CMYK_BYTES : KEAINIE_ICC_CAPACITY)))
++    {
++        IWICColorContext_Release(context);
++        return E_OUTOFMEMORY;
++    }
+     size = i == ARRAY_SIZE(srgb) ? pixel_cmyk_profile(profile) : keainie_icc(profile,KEAINIE_SRGB);
+     hr = IWICColorContext_InitializeFromMemory(context,profile,size);
++    free(profile);
+     if (FAILED(hr)) IWICColorContext_Release(context);
+     else *out = context;
+     return hr;
+--- a/include/keainie_icc.h
++++ b/include/keainie_icc.h
+@@ -6,7 +6,9 @@
+ #define KEAINIE_ICC_H
+ 
+ enum keainie_space { KEAINIE_SRGB, KEAINIE_LINEAR, KEAINIE_WIDE };
+-#define KEAINIE_ICC_CAPACITY 640
++/* d2dget 和 d2drest profile、exif 的可见字节数。配置仍由本项目生成，
++ * 未用区清零。自定义配置原样保存，不将系统配置打包。 */
++#define KEAINIE_ICC_CAPACITY 3144
+ 
+ static void icc_u32(BYTE *p, UINT n)
+ {
+@@ -65,8 +67,8 @@
+     icc_u32(p+76,0xd32d);
+     icc_u32(p+128,10);
+     pos = icc_text(p,0,"desc",252,space == KEAINIE_SRGB ? "Keainie sRGB" :
+-            space == KEAINIE_LINEAR ? "Keainie linear RGB" : "Keainie wide RGB");
+-    pos = icc_text(p,1,"cprt",pos,"Keainie contributors");
++            space == KEAINIE_LINEAR ? "Keainie linear RGB" : "Wide RGB");
++    pos = icc_text(p,1,"cprt",pos,space == KEAINIE_WIDE ? "Keainie" : "Keainie contributors");
+     icc_tag(p,2,"wtpt",pos,20);
+     memcpy(p+pos,"XYZ ",4);
+     memcpy(p+pos+8,p+68,12);
+@@ -95,7 +97,8 @@
+         length = 16;
+     }
+     for (i=0; i<3; ++i) icc_tag(p,7+i,trc[i],pos,length);
+-    icc_u32(p,pos+length);
+-    return pos+length;
++    pos = space==KEAINIE_SRGB ? KEAINIE_ICC_CAPACITY : pos+length;
++    icc_u32(p,pos);
++    return pos;
+ }
+ #endif

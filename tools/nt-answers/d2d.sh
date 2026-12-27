@@ -7,7 +7,7 @@ set -u
 rt=$1 work=$2 here=$(cd "$(dirname "$0")" && pwd)
 [ -e "$work" ] && { echo "$work 已经有了，换一个"; exit 2; }
 export KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 KEAINIE_BASE_LANG=en-US
-libs="-ld2d1 -ld3d11 -ldxguid -luuid -lole32 -ld3dcompiler -lwindowscodecs -lgdi32 -luser32"
+libs="-ld2d1 -ld3d11 -ldxguid -luuid -lole32 -ldwrite -ld3dcompiler -lwindowscodecs -lgdi32 -luser32"
 bad=0
 # 一份 C 盘两百多兆，全部题共用一个
 home=$work/home; mkdir -p "$home/base/drive_c/t"
@@ -29,13 +29,18 @@ done << 'LIST'
 d2dflush 49
 d2dgrad 286
 d2dcustom 338
+d2drest 243
+d2dnest 328
+d2dnest2 243
+d2dshare 390
 d2ddraw 1800
 d2dprops 520
-d2dget 76
-d2dcolor1 30
-d2dround2 690
-d2daa 0
-d2ddash 20
+d2dget 85
+d2dlist 85
+d2dcolor1 31
+d2dround2 713
+d2daa 1522
+d2ddash 186
 d2dgeom 13390
 d2dgeom2 0
 LIST

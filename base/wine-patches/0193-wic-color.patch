@@ -1,0 +1,419 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按第二卷核对高位深、预乘、设备色和短缓冲区
+
+依据 tools/nt-answers/wic.c、wic2.c 和 wicfuzz.c，见 docs/research/wic.md（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -157,6 +157,8 @@
+ extern HRESULT DdsDecoder_CreateInstance(REFIID iid, void** ppv);
+ extern HRESULT DdsEncoder_CreateInstance(REFIID iid, void** ppv);
+ 
++extern const BYTE *bitmap_read_rows(IWICBitmapSource *source, const WICRect *rc, UINT bits,
++        const BYTE *dst, UINT size, UINT *stride);
+ extern HRESULT BitmapImpl_Create(UINT uiWidth, UINT uiHeight,
+     UINT stride, UINT datasize, void *view, UINT offset,
+     REFWICPixelFormatGUID pixelFormat, WICBitmapCreateCacheOption option,
+--- a/dlls/windowscodecs/bitmap.c
++++ b/dlls/windowscodecs/bitmap.c
+@@ -479,6 +479,28 @@
+     BitmapImpl_SetResolution
+ };
+ 
++/* IWICBitmapSource::CopyPixels 读矩形。转换器持有源引用，仅本模块自有、
++ * 按整字节存放且和目标无重叠的像素可以直接读。映射视图仍走复制路径。 */
++const BYTE *bitmap_read_rows(IWICBitmapSource *source, const WICRect *rc, UINT bits,
++        const BYTE *dst, UINT size, UINT *stride)
++{
++    BitmapImpl *bitmap;
++    ULONG_PTR a, b;
++
++    if ((const void *)source->lpVtbl != &BitmapImpl_Vtbl) return NULL;
++    bitmap = impl_from_IWICBitmap((IWICBitmap *)source);
++    if (bitmap->view || !bits || bitmap->bpp != bits || bits % 8 ||
++        (UINT)rc->X > bitmap->width || (UINT)rc->Width > bitmap->width - rc->X ||
++        (UINT)rc->Y > bitmap->height || (UINT)rc->Height > bitmap->height - rc->Y)
++        return NULL;
++
++    a = (ULONG_PTR)bitmap->data;
++    b = (ULONG_PTR)dst;
++    if (a <= b ? b - a < bitmap->stride * bitmap->height : a - b < size) return NULL;
++    *stride = bitmap->stride;
++    return bitmap->data + rc->Y * bitmap->stride + rc->X * (bits / 8);
++}
++
+ static HRESULT WINAPI IMILBitmapImpl_QueryInterface(IMILBitmap *iface, REFIID iid,
+     void **ppv)
+ {
+--- a/dlls/windowscodecs/converter.c
++++ b/dlls/windowscodecs/converter.c
+@@ -19,7 +19,7 @@
+ 
+ #include <stdarg.h>
+ #include <math.h>
+-#include <emmintrin.h>
++#include <tmmintrin.h>
+ 
+ #define COBJMACROS
+ 
+@@ -2559,7 +2559,9 @@
+     }
+     else if (f->coding == FIXED_COLOR)
+     {
+-        i = !(v > -128) ? INT_MIN : v >= 128 ? INT_MAX : (INT)roundf(v * 16777216);
++        /* 第二卷的 128bppRGBAFixedPoint：半透明度用单精度加半再取整。 */
++        i = !(v > -128) ? INT_MIN : v >= 128 ? INT_MAX :
++            v > 0 && v < 1 ? (INT)(v * 16777216 + .5f) : (INT)roundf(v * 16777216);
+         memcpy(p, &i, 4);
+     }
+     else memcpy(p, &v, 4);
+@@ -2617,17 +2619,30 @@
+         if (f->alpha) s->a = read_unit(p + n * f->depth / 8, f);
+     }
+ 
++    /* wic2 的 8bppAlpha 在白色上给透明度。 */
++    if (f->order == ALPHA_ORDER) c[0] = c[1] = c[2] = 1;
+     if (f->order == GRAY_ORDER) c[2] = c[1] = c[0];
+     if (f->order == BGR_ORDER) swap_rb(c);
+-    if (f->order == CMYK_ORDER)
++    /* 第二卷中四个及以上设备色通道的前四个与 CMYK 逐字节相同。
++     * 未知配置文件时仍用已有近似式，不从八个样点倒造颜色表。 */
++    if (f->order == CMYK_ORDER || (f->order == DEVICE_ORDER && n >= 4))
+     {
+         float black = read_unit(p + 3 * f->depth / 8, f);
+         for (i = 0; i < 3; i++) c[i] = (1 - c[i]) * (1 - black);
+     }
+     if (f->premultiplied)
+         for (i = 0; i < 3; i++) c[i] = s->a ? c[i] / s->a : 0;
+-    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR)
+-        for (i = 0; i < 3; i++) c[i] = from_sRGB_component(c[i]);
++    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR || f->coding == XR_COLOR)
++        for (i = 0; i < 3; i++)
++        {
++            /* 第二卷 128bppRGBAFixedPoint：避免先把输入舍入为单精度。 */
++            if (f->format == format_32bppBGRA)
++            {
++                double v = p[2-i] / 255.0;
++                c[i] = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
++            }
++            else c[i] = from_sRGB_component(c[i]);
++        }
+ }
+ 
+ static UINT nearest_color(const struct color_table *pal, float *c, BOOL transparent)
+@@ -2650,7 +2665,7 @@
+     return best;
+ }
+ 
+-static void pack_sample(const struct pixelformatinfo *f, BYTE *row, UINT x,
++static void pack_sample(const struct pixelformatinfo *src, const struct pixelformatinfo *f, BYTE *row, UINT x,
+         const struct color_table *pal, struct sample *s, double threshold)
+ {
+     BYTE *p = row + (SIZE_T)x * f->bits / 8;
+@@ -2659,9 +2674,11 @@
+ 
+     /* wic.c 的 load_png_8bppGray：在线性空间算亮度，最后转回 sRGB。 */
+     if (f->order == GRAY_ORDER) c[0] = .2126f*c[0] + .7152f*c[1] + .0722f*c[2];
+-    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR)
++    if (f->coding == UINT_COLOR || f->coding == PACKED_COLOR || f->coding == XR_COLOR)
+         for (i = 0; i < 3; i++) c[i] = to_sRGB_component(c[i]);
+-    if (f->order == CMYK_ORDER)
++    /* 第二卷中四个及以上设备色通道的前四个与 CMYK 逐字节相同。
++     * 未知配置文件时仍用已有近似式，不从八个样点倒造颜色表。 */
++    if (f->order == CMYK_ORDER || (f->order == DEVICE_ORDER && n >= 4))
+     {
+         float v = fmaxf(c[0], fmaxf(c[1], c[2]));
+         write_unit(p + 3 * f->depth / 8, f, 1 - v);
+@@ -2669,6 +2686,25 @@
+     }
+     if (f->premultiplied) for (i = 0; i < 3; i++) c[i] *= s->a;
+     if (f->order == BGR_ORDER) swap_rb(c);
++    /* wic2 的 13 位小数 scRGB：转回 sRGB 后取高八位。
++     * BGR555、565 把高位补到低位，RGBA1010102 丢低两位。 */
++    if (f->format == format_32bppBGRA && ((src->coding == FIXED_COLOR && src->depth == 16)
++            || (src->coding == PACKED_COLOR && src->format != format_32bppBGR101010)))
++    {
++        for (i = 0; i < 3; i++)
++        {
++            if (src->coding == PACKED_COLOR && src->depth == 5)
++            {
++                depth = 5 + (i == 1 && src->format == format_16bppBGR565);
++                u = quantize(c[i], (1u << depth) - 1);
++                p[i] = (u << (8-depth)) | (u >> (2*depth-8));
++            }
++            else if (src->coding == PACKED_COLOR) p[i] = quantize(c[i], 1023) >> 2;
++            else p[i] = !(c[i] > 0) ? 0 : c[i] >= 1 ? 255 : (BYTE)(c[i] * 256);
++        }
++        p[3] = quantize(s->a, 255);
++        return;
++    }
+     if (f->is_indexed_format || f->bits < 8)
+     {
+         u = f->is_indexed_format ? nearest_color(pal, c, s->a * 100 < threshold)
+@@ -2696,29 +2732,146 @@
+             offset += depth;
+         }
+         if (f->alpha) u |= quantize(s->a, (1u << (f->bits - offset)) - 1) << offset;
++        else if (f->format == format_32bppBGR101010) u |= 3u << 30; /* wic2 的空位 */
+         memcpy(p, &u, f->bits / 8);
+     }
+     else
+     {
+         for (i = 0; i < min(n, 3); i++) write_unit(p + i * f->depth / 8, f, c[i]);
+-        if (f->alpha) write_unit(p + n * f->depth / 8, f, s->a);
+-    }
+-}
+-
+-/* Learn 的预乘定义。与原先逐分量 (c*a+127)/255 和 c*255/a 一致。
+- * 除法的倒数向上取整，多出的部分小于 255/65536，小于 1/a。 */
++        if (f->alpha || f->format == format_128bppRGBFloat)
++            write_unit(p + n * f->depth / 8, f, s->a);
++    }
++}
++
++/* Learn 的预乘定义。与原先逐分量 (c*a+127)/255 一致。 */
+ static inline __m128i premultiply_pair(__m128i p)
+ {
+     __m128i a = _mm_shufflelo_epi16(p, 255);
+     a = _mm_shufflehi_epi16(a, 255);
+     p = _mm_add_epi16(_mm_mullo_epi16(p, a), _mm_set1_epi16(128));
+-    return _mm_srli_epi16(_mm_add_epi16(p, _mm_srli_epi16(p, 8)), 8);
++    /* 0 到 255² 上，(积 + 128) * 257 的高半字等于 (积 + 127) / 255。 */
++    return _mm_mulhi_epu16(p, _mm_set1_epi16(257));
++}
++
++/* 第二卷 48/64 位整数用高字节，预乘先在原位深除去透明度并饱和。
++ * 32 位 PRGBA 和 PBGRA 同样向下取整。三通道设备色则按满量程缩放后截断。 */
++static void integer_bgra(const struct pixelformatinfo *src, const BYTE *in, BYTE *out, UINT width)
++{
++    UINT i, x, step = src->depth / 8;
++    for (x = 0; x < width; x++, in += src->bits / 8, out += 4)
++    {
++        UINT a = src->alpha ? in[3*step] : 255;
++        if (step == 2) a |= (src->alpha ? in[7] : 255) << 8;
++        for (i = 0; i < 3; i++)
++        {
++            UINT v = in[i*step];
++            if (step == 2) v |= in[i*step+1] << 8;
++            if (src->premultiplied && a) v = min(v, a) * (step == 2 ? 65535u : 255u) / a;
++            if (step == 2) v = src->order == DEVICE_ORDER ? v / 257 : v >> 8;
++            out[src->order == BGR_ORDER ? i : 2-i] = v;
++        }
++        out[3] = step == 1 ? a : src->order == DEVICE_ORDER ? a / 257 : a >> 8;
++    }
++}
++
++/* 第二卷 32bppBGRA 到整数 RGB：32 位 BGR 留下源透明度，RGB 的空位填满。
++ * 预乘到 16 位时先扩展再做整数除法。 */
++static void expand_bgra(const struct pixelformatinfo *dst, const BYTE *in, BYTE *out, UINT width)
++{
++    UINT i, x;
++    for (x = 0; x < width; x++, in += 4, out += dst->bits / 8)
++    {
++        if (dst->depth == 8)
++        {
++            for (i = 0; i < 3; i++) out[i] = in[dst->order == BGR_ORDER ? i : 2-i];
++            out[3] = dst->order == BGR_ORDER ? in[3] : 255;
++        }
++        else
++        {
++            WORD v[4];
++            for (i = 0; i < 3; i++)
++            {
++                v[i] = in[dst->order == BGR_ORDER ? i : 2-i] * 257;
++                if (dst->premultiplied) v[i] = v[i] * in[3] / 255;
++            }
++            v[3] = dst->alpha ? in[3] * 257 : 65535;
++            memcpy(out, v, dst->bits / 8);
++        }
++    }
++}
++
++/* wic2 的 24bppBGR → 32bppBGRA。在支持 SSSE3 时一次扩四个像素，
++ * 最后不足 16 字节的输入仍逐个处理，不借下一行的字节。 */
++__attribute__((target("ssse3")))
++static UINT expand_four(const BYTE *in, BYTE *out, UINT width)
++{
++    const __m128i order = _mm_setr_epi8(0,1,2,-1,3,4,5,-1,6,7,8,-1,9,10,11,-1);
++    UINT x;
++    for (x = 0; x + 6 <= width; x += 4)
++    {
++        __m128i v = _mm_loadu_si128((const __m128i *)(in + x * 3));
++        v = _mm_or_si128(_mm_shuffle_epi8(v, order), _mm_set1_epi32(0xff000000));
++        _mm_storeu_si128((__m128i *)(out + x * 4), v);
++    }
++    return x;
++}
++
++/* wic2 的 BGRA ↔ PBGRA。用同一条通道重排指令取出四份透明度。
++ * 正向先把原透明度置满，这一位乘完正好是原值。 */
++__attribute__((target("ssse3")))
++static UINT alpha_four(const BYTE *in, BYTE *out, UINT width, BOOL reverse)
++{
++    const __m128i order = _mm_setr_epi8(3,3,3,3,7,7,7,7,11,11,11,11,15,15,15,15);
++    const __m128i mask = _mm_set1_epi32(0xff000000);
++    const __m128i zero = _mm_setzero_si128();
++    UINT x;
++    if (!reverse)
++    {
++        for (x = 0; x + 4 <= width; x += 4)
++        {
++            __m128i v = _mm_loadu_si128((const __m128i *)(in + 4*x));
++            __m128i a = _mm_shuffle_epi8(v, order), l, h;
++            v = _mm_or_si128(v, mask);
++            l = _mm_mullo_epi16(_mm_unpacklo_epi8(v, zero), _mm_unpacklo_epi8(a, zero));
++            h = _mm_mullo_epi16(_mm_unpackhi_epi8(v, zero), _mm_unpackhi_epi8(a, zero));
++            l = _mm_add_epi16(l, _mm_set1_epi16(128));
++            h = _mm_add_epi16(h, _mm_set1_epi16(128));
++            l = _mm_srli_epi16(_mm_add_epi16(l, _mm_srli_epi16(l, 8)), 8);
++            h = _mm_srli_epi16(_mm_add_epi16(h, _mm_srli_epi16(h, 8)), 8);
++            _mm_storeu_si128((__m128i *)(out + 4*x), _mm_packus_epi16(l, h));
++        }
++    }
++    else
++    {
++        for (x = 0; x + 4 <= width; x += 4)
++        {
++            __m128i v = _mm_loadu_si128((const __m128i *)(in + 4*x));
++            __m128i a = _mm_srli_epi32(v, 24);
++            __m128i m = _mm_set1_epi32(255), b, g, r;
++            /* 先饱和，分母为零沿用源分量。正偏差小于 1/255，避免整数商少一。 */
++            __m128i divisor = _mm_or_si128(a, _mm_and_si128(m, _mm_cmpeq_epi32(a, zero)));
++            __m128 scale = _mm_div_ps(_mm_set1_ps(255.0f + 1.0f/32768), _mm_cvtepi32_ps(divisor));
++            v = _mm_min_epu8(v, _mm_shuffle_epi8(_mm_slli_epi32(divisor, 24), order));
++            b = _mm_cvttps_epi32(_mm_mul_ps(scale, _mm_cvtepi32_ps(_mm_and_si128(v, m))));
++            g = _mm_cvttps_epi32(_mm_mul_ps(scale, _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(v, 8), m))));
++            r = _mm_cvttps_epi32(_mm_mul_ps(scale, _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(v, 16), m))));
++            v = _mm_or_si128(b, _mm_slli_epi32(g, 8));
++            v = _mm_or_si128(v, _mm_or_si128(_mm_slli_epi32(r, 16), _mm_slli_epi32(a, 24)));
++            _mm_storeu_si128((__m128i *)(out + 4*x), v);
++        }
++    }
++    return x;
+ }
+ 
+ static void convert_row(const struct pixelformatinfo *src, const struct pixelformatinfo *dst,
+-        const BYTE *in, BYTE *out, UINT width, const UINT *inverse)
++        const BYTE *in, BYTE *out, UINT width, BOOL shuffle)
+ {
+     UINT x = 0;
++    if (shuffle && (src->format == format_32bppPBGRA || dst->format == format_32bppPBGRA))
++    {
++        x = alpha_four(in, out, width, src->format == format_32bppPBGRA);
++        if (x == width) return;
++    }
+     if (src->format == format_8bppGray)
+     {
+         for (; x + 16 <= width; x += 16)
+@@ -2740,6 +2893,7 @@
+     }
+     else if (src->format == format_24bppBGR)
+     {
++        if (shuffle) x = expand_four(in, out, width);
+         for (; x + 1 < width; x++)
+         {
+             DWORD v;
+@@ -2770,22 +2924,32 @@
+     }
+     else
+     {
++        in += x * 4;
++        out += x * 4;
+         for (; x < width; x++, in += 4, out += 4)
+         {
+-            UINT k = inverse[in[3]];
+-            out[0] = in[0]*k >> 16;
+-            out[1] = in[1]*k >> 16;
+-            out[2] = in[2]*k >> 16;
++            UINT i, a = in[3];
++            for (i = 0; i < 3; i++) out[i] = a ? min(in[i], a) * 255 / a : in[i];
+             out[3] = in[3];
+         }
+     }
++}
++
++/* wic2/windows-2025{,-32}.tsv 的 14 行 88982f8c（缓冲区不足）。
++ * CanConvert 为真，最后一行没给够整个行距时，在动输出前返回。 */
++static BOOL needs_full_stride(const struct pixelformatinfo *dst)
++{
++    return dst->coding == RGBE_COLOR ||
++            (dst->coding == FLOAT_COLOR && dst->depth == 16) ||
++            (dst->coding == FIXED_COLOR && !(dst->order == RGB_ORDER && dst->alpha));
+ }
+ 
+ static HRESULT convert_rect(FormatConverter *conv, const WICRect *rc, UINT stride, UINT size, BYTE *buf)
+ {
+     const struct pixelformatinfo *src = conv->src_format, *dst = conv->dst_format;
+     struct color_table from, to;
+-    UINT pitch, used, inverse[256], x, y, rows;
++    UINT pitch, used, x, y, rows;
++    BOOL shuffle = FALSE;
+     WICRect part = *rc;
+     HRESULT hr = S_OK;
+     BYTE *data;
+@@ -2804,6 +2968,9 @@
+     if (stride < used || (ULONGLONG)stride * (rc->Height - 1) + used > size)
+         return WINCODEC_ERR_INSUFFICIENTBUFFER;
+ 
++    if (src->format == format_32bppBGRA && needs_full_stride(dst) && (ULONGLONG)stride * rc->Height > size)
++        return WINCODEC_ERR_INSUFFICIENTBUFFER;
++
+     /* 沿用已有的字节换序路径，不让无损换序绕到浮点。 */
+     if ((src->format == format_32bppBGRA && (dst->format == format_24bppBGR ||
+             dst->format == format_32bppRGBA)) ||
+@@ -2824,10 +2991,19 @@
+         if (FAILED(hr)) return hr;
+         if (!to.count) return WINCODEC_ERR_PALETTEUNAVAILABLE;
+     }
+-    if (src->format == format_32bppPBGRA && fast)
+-    {
+-        inverse[0] = 65536;
+-        for (x = 1; x < 256; x++) inverse[x] = (255*65536 + x-1) / x;
++    if (fast)
++    {
++        UINT source_stride;
++        const BYTE *pixels;
++        if (src->format != format_8bppGray)
++            shuffle = IsProcessorFeaturePresent(PF_SSSE3_INSTRUCTIONS_AVAILABLE);
++        pixels = bitmap_read_rows(conv->source, rc, src->bits, buf, size, &source_stride);
++        if (pixels)
++        {
++            for (y = 0; y < rc->Height; y++)
++                convert_row(src, dst, pixels + y * source_stride, buf + y * stride, rc->Width, shuffle);
++            return S_OK;
++        }
+     }
+     /* IWICBitmapSource::CopyPixels 允许分矩形取，限制中间缓冲的大小。 */
+     rows = min(rc->Height, max(1u, 262144u / pitch));
+@@ -2841,10 +3017,19 @@
+         {
+             BYTE *out = buf + (part.Y - rc->Y + y) * stride;
+             const BYTE *in = data + y * pitch;
+-            if (fast) convert_row(src, dst, in, out, rc->Width, inverse);
++            if (fast) convert_row(src, dst, in, out, rc->Width, shuffle);
++            else if (dst->format == format_32bppBGRA && src->coding == UINT_COLOR &&
++                    src->channels - src->alpha == 3 && (src->depth == 16 || src->premultiplied))
++                integer_bgra(src, in, out, rc->Width);
++            else if (src->format == format_32bppBGRA && (dst->format == format_32bppRGB ||
++                    dst->format == format_32bppBGR || (dst->coding == UINT_COLOR && dst->depth == 16 &&
++                    dst->channels - dst->alpha == 3)))
++                expand_bgra(dst, in, out, rc->Width);
+             else
+             {
+-                memset(out, 0, used);
++                /* wic2 的无透明度多通道，第四通道以后的哨兵保持不变。 */
++                if (!(src->format == format_32bppBGRA && dst->order == DEVICE_ORDER &&
++                        !dst->alpha && dst->channels > 4)) memset(out, 0, used);
+                 for (x = 0; x < rc->Width; x++)
+                 {
+                     struct sample s;
+@@ -2863,7 +3048,7 @@
+                         continue;
+                     }
+                     unpack_sample(src, in, x, &from, &s);
+-                    pack_sample(dst, out, x, &to, &s, conv->alpha_threshold);
++                    pack_sample(src, dst, out, x, &to, &s, conv->alpha_threshold);
+                 }
+             }
+         }

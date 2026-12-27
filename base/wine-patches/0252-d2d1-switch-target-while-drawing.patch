@@ -1,0 +1,353 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 画到一半也能换目标，命令列表接着录，关了就放开
+
+照 tools/nt-answers/d2dlist.c 问真 Windows 2025 的 86 行：正在画时换到命令列表就开始录，换走再换回来接着录；没画过的列表也能关；
+关了的不再是谁的目标，再拿来当目标答状态不对、还画在原来那里；没关就拿去画的从此不能用。没弹完的裁剪和层留在原来的目标上，
+换回来接着用，结束时谁那里还没弹完都答配不上。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -503,14 +503,15 @@
+ {
+     struct d2d_command_list *command_list = impl_from_ID2D1CommandList(iface);
+ 
+-    if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
++    /* d2dlist：没画过的也能关；关了就不再是谁的目标；裁剪没弹完的答配不上。 */
++    if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN && command_list->state != D2D_COMMAND_LIST_STATE_INITIAL)
+         return D2DERR_WRONG_STATE;
+ 
+-    command_list->state = D2D_COMMAND_LIST_STATE_CLOSED;
++    command_list->state = command_list->open ? D2D_COMMAND_LIST_STATE_ERROR : D2D_COMMAND_LIST_STATE_CLOSED;
++    if (command_list->recorder)
++        d2d_device_context_forget_list(command_list->recorder, command_list);
+ 
+-    /* FIXME: reset as a target */
+-
+-    return S_OK;
++    return command_list->open ? D2DERR_PUSH_POP_UNBALANCED : S_OK;
+ }
+ 
+ static const ID2D1CommandListVtbl d2d_command_list_vtbl =
+@@ -759,11 +760,9 @@
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list,
+         const struct d2d_device_context *context)
+ {
+-    if (command_list->state != D2D_COMMAND_LIST_STATE_INITIAL)
+-    {
+-        command_list->state = D2D_COMMAND_LIST_STATE_ERROR;
++    /* d2dlist「分两回画进列表」「两次画进列表」：接着往后录，先记下这时的状态。 */
++    if (command_list->state != D2D_COMMAND_LIST_STATE_INITIAL && command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
+         return;
+-    }
+ 
+     d2d_command_list_set_antialias_mode(command_list, context->drawing_state.antialiasMode);
+     d2d_command_list_set_primitive_blend(command_list, context->drawing_state.primitiveBlend);
+@@ -783,6 +782,7 @@
+ 
+     command = d2d_command_list_require_space(command_list, sizeof(*command));
+     command->c.op = D2D_COMMAND_PUSH_CLIP;
++    command_list->open++;
+     command->rect = *rect;
+     command->mode = mode;
+ }
+@@ -793,6 +793,7 @@
+ 
+     command = d2d_command_list_require_space(command_list, sizeof(*command));
+     command->op = D2D_COMMAND_POP_CLIP;
++    if (command_list->open) command_list->open--;
+ }
+ 
+ void d2d_command_list_push_layer(struct d2d_command_list *command_list, const struct d2d_device_context *context,
+@@ -813,6 +814,7 @@
+ 
+     command = d2d_command_list_require_space(command_list, sizeof(*command));
+     command->c.op = D2D_COMMAND_PUSH_LAYER;
++    command_list->open++;
+     command->params = *params;
+     command->params.opacityBrush = opacity_brush;
+     command->layer = layer;
+@@ -824,6 +826,7 @@
+ 
+     command = d2d_command_list_require_space(command_list, sizeof(*command));
+     command->op = D2D_COMMAND_POP_LAYER;
++    if (command_list->open) command_list->open--;
+ }
+ 
+ void d2d_command_list_clear(struct d2d_command_list *command_list, const D2D1_COLOR_F *color)
+@@ -1444,7 +1447,12 @@
+     HRESULT hr = S_OK;
+     if (img->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOINTERFACE;
+     list = (struct d2d_command_list *)img;
+-    if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
++    if (list->state != D2D_COMMAND_LIST_STATE_CLOSED)
++    {
++        /* d2dlist「没关就画」：这份列表从此也不能用了。 */
++        list->state = D2D_COMMAND_LIST_STATE_ERROR;
++        return D2DERR_WRONG_STATE;
++    }
+     if (ctx->replay_depth >= 64) return D2DERR_CYCLIC_GRAPH;
+     if (composite != D2D1_COMPOSITE_MODE_SOURCE_OVER) return E_NOTIMPL;
+     if (text) IDWriteRenderingParams_AddRef(text);
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -70,6 +70,17 @@
+     size_t count;
+ };
+ 
++/* d2dlist「裁着换」「层里换」：裁剪和层跟着画到哪走。换走时留在原处，换回来接着用。 */
++struct d2d_parked_target
++{
++    struct d2d_parked_target *next;
++    IUnknown *object;
++    struct d2d_bitmap *bitmap;
++    struct d2d_clip_stack clips;
++    struct aa_layer *layers;
++    UINT layer_count;
++};
++
+ struct d2d_error_state
+ {
+     HRESULT code;
+@@ -238,6 +249,7 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    struct d2d_parked_target *parked;
+     struct aa_cache *aa_cache[3];
+     struct aa_layer *aa_layer;
+     struct d2d_brush *mask_brush;
+@@ -1039,6 +1051,9 @@
+     ID2D1Factory *factory;
+     enum d2d_command_list_state state;
+     unsigned int flags;
++    /* 正拿它当目标、或给它留着裁剪的上下文；没推完的裁剪和层有几个 */
++    struct d2d_device_context *recorder;
++    unsigned int open;
+ 
+     size_t size;
+     size_t capacity;
+@@ -1074,6 +1089,7 @@
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list, const struct d2d_device_context *context);
++void d2d_device_context_forget_list(struct d2d_device_context *context, struct d2d_command_list *command_list);
+ void d2d_command_list_set_antialias_mode(struct d2d_command_list *command_list, D2D1_ANTIALIAS_MODE mode);
+ void d2d_command_list_set_primitive_blend(struct d2d_command_list *command_list,
+         D2D1_PRIMITIVE_BLEND primitive_blend);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -84,6 +84,7 @@
+ 
+ static void aa_drop(struct aa_cache *cache);
+ static void aa_unwind(struct d2d_device_context *ctx);
++static void d2d_device_context_drop_parked(struct d2d_device_context *context, IUnknown *object);
+ 
+ static BOOL d2d_clip_stack_init(struct d2d_clip_stack *stack)
+ {
+@@ -312,6 +313,7 @@
+     {
+         unsigned int i, j, k;
+ 
++        d2d_device_context_drop_parked(context, NULL);
+         aa_unwind(context);
+         for (unsigned int slot=0;slot<ARRAY_SIZE(context->aa_cache);slot++)
+             aa_drop(context->aa_cache[slot]);
+@@ -1987,8 +1989,10 @@
+     if (context->target.type == D2D_TARGET_BITMAP)
+         context->target.bitmap->revision = d2d_next_revision();
+ 
+-    if ((context->layer_count || context->clip_stack.count) && SUCCEEDED(context->error.code))
++    /* d2dlist「裁着换走就结束」：留在别处没弹的也算。 */
++    if ((context->layer_count || context->clip_stack.count || context->parked) && SUCCEEDED(context->error.code))
+         d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
++    d2d_device_context_drop_parked(context, NULL);
+     aa_unwind(context);
+     context->clip_stack.count = 0;
+     hr = d2d_device_context_take_error(context, tag1, tag2);
+@@ -2732,6 +2736,8 @@
+     if (!context->target.object)
+         return;
+ 
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++        context->target.command_list->recorder = NULL;
+     IUnknown_Release(context->target.object);
+     memset(&context->target, 0, sizeof(context->target));
+ 
+@@ -2744,6 +2750,109 @@
+     context->bs = NULL;
+ }
+ 
++/* 离开这个目标：没弹完的裁剪和层留给它。 */
++static HRESULT d2d_device_context_park_target(struct d2d_device_context *context)
++{
++    struct d2d_parked_target *parked = NULL;
++    struct d2d_command_list *list = NULL;
++
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++        list = context->target.command_list;
++    if (context->drawing && context->target.object && (context->clip_stack.count || context->layer_count))
++    {
++        if (!(parked = malloc(sizeof(*parked))))
++            return E_OUTOFMEMORY;
++        *parked = (struct d2d_parked_target){context->parked, (IUnknown *)context->target.object,
++                list ? NULL : context->target.bitmap, context->clip_stack, context->aa_layer, context->layer_count};
++        IUnknown_AddRef(parked->object);
++        context->parked = parked;
++        memset(&context->clip_stack, 0, sizeof(context->clip_stack));
++        context->aa_layer = NULL;
++        context->layer_count = 0;
++    }
++    if (context->drawing && context->target.type == D2D_TARGET_BITMAP)
++        unsafe_impl_from_ID2D1Bitmap((ID2D1Bitmap *)context->target.object)->revision = d2d_next_revision();
++    d2d_device_context_reset_target(context);
++    if (parked && list)
++        list->recorder = context;
++    return S_OK;
++}
++
++/* 回到这个目标：接着用留下的。 */
++static void d2d_device_context_unpark_target(struct d2d_device_context *context)
++{
++    struct d2d_parked_target **at, *parked;
++
++    for (at = &context->parked; (parked = *at); at = &parked->next)
++    {
++        if (parked->object != (IUnknown *)context->target.object)
++            continue;
++        *at = parked->next;
++        d2d_clip_stack_cleanup(&context->clip_stack);
++        context->clip_stack = parked->clips;
++        context->aa_layer = parked->layers;
++        context->layer_count = parked->layer_count;
++        if (parked->bitmap)
++            context->target.bitmap = parked->bitmap;
++        IUnknown_Release(parked->object);
++        free(parked);
++        return;
++    }
++}
++
++/* 留下的都扔掉；`object` 空着是全部。 */
++static void d2d_device_context_drop_parked(struct d2d_device_context *context, IUnknown *object)
++{
++    struct d2d_parked_target **at = &context->parked, *parked;
++
++    while ((parked = *at))
++    {
++        struct d2d_clip_stack clips = context->clip_stack;
++        struct d2d_bitmap *bitmap = context->target.bitmap;
++        struct aa_layer *layers = context->aa_layer;
++        UINT layer_count = context->layer_count;
++
++        if (object && parked->object != object)
++        {
++            at = &parked->next;
++            continue;
++        }
++        *at = parked->next;
++        if (parked->bitmap)
++        {
++            context->clip_stack = parked->clips;
++            context->target.bitmap = parked->bitmap;
++            context->aa_layer = parked->layers;
++            context->layer_count = parked->layer_count;
++            aa_unwind(context);
++            parked->clips = context->clip_stack;
++            context->clip_stack = clips;
++            context->target.bitmap = bitmap;
++            context->aa_layer = layers;
++            context->layer_count = layer_count;
++        }
++        else
++        {
++            unsafe_impl_from_ID2D1CommandList((ID2D1CommandList *)parked->object)->recorder = NULL;
++        }
++        d2d_clip_stack_cleanup(&parked->clips);
++        IUnknown_Release(parked->object);
++        free(parked);
++    }
++}
++
++void d2d_device_context_forget_list(struct d2d_device_context *context, struct d2d_command_list *command_list)
++{
++    IUnknown *object = (IUnknown *)&command_list->ID2D1CommandList_iface;
++
++    d2d_device_context_drop_parked(context, object);
++    if ((IUnknown *)context->target.object == object)
++    {
++        context->clip_stack.count = 0;
++        d2d_device_context_reset_target(context);
++    }
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_SetTarget(ID2D1DeviceContext6 *iface, ID2D1Image *target)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+@@ -2756,14 +2865,12 @@
+ 
+     TRACE("iface %p, target %p.\n", iface, target);
+ 
+-    if (context->layer_count)
+-    {
+-        d2d_device_context_set_error(context,D2DERR_PUSH_POP_UNBALANCED);
++    if (target && target == context->target.object)
+         return;
+-    }
+     if (!target)
+     {
+-        d2d_device_context_reset_target(context);
++        if (FAILED(hr = d2d_device_context_park_target(context)))
++            d2d_device_context_set_error(context, hr);
+         return;
+     }
+ 
+@@ -2778,7 +2885,12 @@
+             return;
+         }
+ 
+-        d2d_device_context_reset_target(context);
++        if (FAILED(hr = d2d_device_context_park_target(context)))
++        {
++            ID2D1Bitmap_Release(bitmap);
++            d2d_device_context_set_error(context, hr);
++            return;
++        }
+ 
+         /* Set sizes and pixel format. */
+         context->pixel_size = bitmap_impl->pixel_size;
+@@ -2799,16 +2911,32 @@
+         blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+         if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &context->bs)))
+             WARN("Failed to create blend state, hr %#lx.\n", hr);
++        d2d_device_context_unpark_target(context);
+     }
+     else if (SUCCEEDED(ID2D1Image_QueryInterface(target, &IID_ID2D1CommandList, (void **)&command_list)))
+     {
+         command_list_impl = unsafe_impl_from_ID2D1CommandList(command_list);
+ 
+-        d2d_device_context_reset_target(context);
++        /* d2dlist「关了的当目标」：答状态不对，还画在原来那里。 */
++        if (d2d_list_closed(command_list))
++            hr = D2DERR_WRONG_STATE;
++        else
++            hr = d2d_device_context_park_target(context);
++        if (FAILED(hr))
++        {
++            ID2D1CommandList_Release(command_list);
++            d2d_device_context_set_error(context, hr);
++            return;
++        }
+ 
+         context->target.command_list = command_list_impl;
+         context->target.object = target;
+         context->target.type = D2D_TARGET_COMMAND_LIST;
++        d2d_device_context_unpark_target(context);
++        command_list_impl->recorder = context;
++        /* d2dlist「中途换到列表」：正在画时换过来就开始录。 */
++        if (context->drawing)
++            d2d_command_list_begin_draw(command_list_impl, context);
+     }
+     else
+     {

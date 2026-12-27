@@ -1,0 +1,59 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：调整旋转方框的分点和圆角框外弧的取整次序
+
+依据：Server 2025 d2daa 不平滑转/方框和清单中的平滑转/圆角框。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_raster.h
++++ b/dlls/d2d1/geom_raster.h
+@@ -34,11 +34,12 @@
+     if (h-l<=2*w || b-t<=2*w || pen->join!=D2D1_LINE_JOIN_MITER)
+         return geom_rect_stroke(pen,r);
+     /* 不平滑转/方框、粗框：中心采样前保留更细的坐标。
+-     * 外边的分点取原角投影。 */
++     * 横边按行进方向，从原角投影到下一内角投影。
++     * 竖边两端都用原角投影。 */
+     if (mesh->aliased)
+     {
+         mesh->fine=true;
+-        v[1].x=v[8].x=l; v[2].x=v[7].x=h;
++        v[1].x=l; v[7].x=h;
+         v[4].y=v[11].y=t; v[5].y=v[10].y=b;
+     }
+     pen->shape.mode=D2D1_FILL_MODE_ALTERNATE;
+@@ -101,6 +102,7 @@
+         hr=geom_frame(&pen,g->u.rectangle.rect,mesh);
+     else
+     {
++        pen.rounded=GEOM_IS(g,rounded_rectangle_geometry) && !pen.count;
+         path.metric=pen.m;
+         if (FAILED(hr=geom_flat(&path,g,before,.25))) goto done;
+         for (i=0;i<path.n;i=j)
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -5,6 +5,7 @@
+ struct geom_pen
+ {
+     struct geom_path shape;
++    BOOL rounded;
+     double r, limit, period, offset, tolerance;
+     D2D1_CAP_STYLE start, end, dash;
+     D2D1_LINE_JOIN join;
+@@ -120,7 +121,15 @@
+     for (i = 0; i < pen->n; ++i)
+     {
+         if (i) geom_join(pen,v[i].a,v[i-1].end,v[i].dir,v[i].flags,FALSE);
+-        if (!v[i].dot) geom_pen_line(pen,gadd(v[i].b,geom_right(pen,v[i].end)));
++        if (!v[i].dot)
++        {
++            geom_pt p=gmap(pen->m,gadd(v[i].b,geom_right(pen,v[i].end)));
++            /* d2daa 平滑转/圆角框第 10～13 行：旋转后的外弧先落到子格。
++             * 提前转成 float 会把略过格线的端点舍回去。内圈和轴对齐框仍用单精度。 */
++            if (pen->rounded && (pen->m->_12 || pen->m->_21))
++                p=gp(ceil(p.x*16)/16,ceil(p.y*16)/16);
++            geom_line(&pen->shape,p);
++        }
+     }
+     if (seam)
+     {

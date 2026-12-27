@@ -592,14 +592,14 @@ set DOTNET_EventPipeOutputPath=C:\app.nettrace
 [Native Pixel Formats Overview](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-codec-native-pixel-formats)、
 ID2D1DeviceContext 到 5、ID2D1CommandList、ID2D1CommandSink 到 3、ID2D1PrintControl、ID2D1SvgDocument 和 ID2D1SvgElement 出题。
 按公开接口和同目录 d2dcolor1 的办法调用 MinGW 没有 C 写法的方法。沿用前两轮的离线条件，页名和链接没联网复核。
-本轮还没有真 Windows 答案。
+第三轮当时还没有真 Windows 答案。后来的 64 位答案和分段重问见第五轮。
 
-真 Windows 在空目录解开本工作区的 `target-cx/rest/windows-d2drest.zip`，运行 `windows.cmd`，回传
+真 Windows 在空目录解开本工作区的 `target-cx/b151b/windows-d2drest.zip`，运行 `windows.cmd`，回传
 `d2drest-x86_64.tsv` 和 `d2drest-i686.tsv`。包里只有两份题和批处理。手工编译可用
 
 ~~~bat
 x86_64-w64-mingw32-gcc -O2 -static -Wall -Wextra -Werror d2drest.c -o d2drest.exe -ld2d1 -ldxguid -luuid -lole32 -lwindowscodecs -ldwrite
-d2drest.exe > d2drest.tsv
+d2drest.exe 32bppPBGRA > d2drest-pbgra.tsv
 ~~~
 
 - 不主动建 D3D 设备。profile 问 WIC 配置类型和长度，wic 问建图，target 问建目标、实际格式、透明度模式、
@@ -734,3 +734,254 @@ END
 - SVG 不画文字和滤镜，不取外部资源。没有完整 CSS、组透明度离屏合成、完整渐变坐标系统、
   序列化、独立属性对象和浮点以外的类型化属性。接口次序、默认属性、非法输入及绘制误差仍待核对。
   清单里的其他桩，如 DXGI 图像源、彩色字形、特效资源和 GDI 图元，本轮未补。
+
+## 第四轮，嵌套特效和有向图（B151）
+
+依据 [d2dnest 的 Server 2025 答案](../../tools/nt-answers/d2dnest/windows-2025.tsv)、
+d2dcustom、d2ddraw，以及 Learn 的 ID2D1EffectContext、ID2D1TransformGraph、
+ID2D1Transform、ID2D1RenderInfo、ID2D1ComputeTransform 和各现成变换的公开接口。
+[0200](../../base/wine-patches/0200-d2d1-effect-graph.patch) 按 LGPL-2.1-or-later 发布。
+本轮离线，没有核对在线文档，没有改旧补丁。
+
+- one、bare、grow、late、preset、other。节点持有特效，每次包装有自己的身份。画时取当前属性，
+  输入接图上的线。换图更新版本，改变输入数量才重建图。空输出和缺输入分别报 8899001f、8899001e。
+- twice 和 chain。按接收口存线。每次求值用堆上的路径检查环，按图像身份或所在特效实例与节点查重，
+  顺序求外框，逆序合并需要的像素区，顺序画图。共用的结果到最后一个使用者用完才放回池子。
+  池子在本次绘制内最多留八张空闲图，按宽、高、格式复用。逐点变换仍每八层合成一次，遇到分支停下。
+  重复或镜像跨边时保留该轴的完整周期，投影仍保留有限源。显式限制纹理尺寸的旧代码还在。
+- d2dcustom/pair、compute 和 D2D1_INPUT_DESCRIPTION。绘制和计算变换按口绑定视图和采样器，
+  需要细节层时复制第零层，调用 GenerateMips。内建 Composite 和现成 Blend 按序逐张合成。
+  任意图只组合已经实现的效果和参数，不增加内建特效种类。旧的局部失效查询仍限单输入绘制路径。
+- d2dnest 有重复题名。旧判卷按名合并且略过 END，给真答案自比只有 331 项。
+  新判卷仅对这道题给同名项按次序编号，再按 d2dcustom 的字符串相等规则比，另查末尾 END。
+  真答案自比输出 `360 360`。这不是底座成绩，旧题的计分规则和底都没改。
+
+### 本机记录
+
+在工作区用已有的 target-cx/build，nice make -j 4，三个 Cargo 开关为 0，CARGO_TARGET_DIR 指向 target-cx。
+两个架构改前改后均链接成功。临时目录 target-cx/fx4，KEAINIE_BASE_HEADLESS=1，
+KEAINIE_HOME 和 KEAINIE_BASE_HOME 指向其中新建的 home。题旁放本次编的 DLL。
+没有提权或绕过沙盒。原命令报告以下限制后继续。以下是去掉工作区绝对路径前缀的摘录。
+
+~~~text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+err:   Not a DXMT adapter
+target-cx/fx4/64/after.dll: PE32+ executable (DLL) (console) x86-64, for MS Windows
+target-cx/fx4/32/after.dll: PE32 executable (DLL) (console) Intel 80386, for MS Windows
+base/wine-patches/0200-d2d1-effect-graph.patch 12 files identical
+~~~
+
+最后一行来自从改前文件重放补丁后逐文件比较。正式运行时硬件和 WARP 都没建成设备。
+d2dflush 用临时副本去掉最后开窗的 hwnd(f)，只到建目标。两种位数改前改后的标准输出逐字节相同，
+d2dcustom 33 行、d2ddraw 5 行、d2dflush 1 行、d2dnest 6 行。没有测到像素回归或 GPU 毫秒数。
+下面是两版 d2dfxspeed 的共同输出和 d2dflush 单独的一行，两题退出码都是 1。
+
+~~~text
+device/factory	00000000
+device/hardware	80070057
+device/warp	80070057
+device/context	80070057
+result	80004005
+END
+建目标 80070057
+~~~
+
+另编临时测试 DLL，只给上下文工厂、引用计数、DPI 和位图尺寸。用真实 CreateEffect、范围查询、反推替代实际绘制。
+d2dnest 略过设备、位图创建和读回项，end 只比较建图和反推的返回码。两个架构按顺序各对上 222 项（含 END）。
+另编译了八输入顶点着色器、合成和嵌套内建着色器。旧题 d2dcustom 跳过资源、顶点和 Load 方法，
+用占位图模拟缓存命中，只比编号回调和次数。d2ddraw 只比 BGRA8 的 local/world，略过命令列表。
+同样的离线方法重编改前源码，两题全部离线输出与改后相同。差的四项原来就有。
+
+~~~text
+64 custom 187 187 []
+64 draw 222 226 ['bgra8/2DAffineTransform/5/local', 'bgra8/2DAffineTransform/5/world', 'bgra8/graph/local', 'bgra8/graph/world']
+32 custom 187 187 []
+32 draw 222 226 ['bgra8/2DAffineTransform/5/local', 'bgra8/2DAffineTransform/5/world', 'bgra8/graph/local', 'bgra8/graph/world']
+64 cpucustom identical
+64 cpudraw identical
+32 cpucustom identical
+32 cpudraw identical
+1024 bounds 00000000 0 0 32 32
+1024 plan 00000000
+1024 cycle 88990020
+~~~
+
+最后三行是每层两个输入都接前一层的 1024 层 Composite，最后接回第一层。
+另用计数替身替换纹理创建、着色器创建和绘制，只测调度、合并与池子，请求区为 [3,4,18,19]。
+以下成功项的高十六位为绘制次数，低十六位为新建暂存图数，均为十六进制。没有执行 GPU 指令。
+
+~~~text
+diamond/first/end	00040003
+25 plan 00040002
+1024 plan 04000002
+~~~
+
+### 待真机核对
+
+1. [d2dnest2.c](../../tools/nt-answers/d2dnest2.c) 问三个采样口和细节层、三层嵌套、菱形、
+   重接已有输入、移除上游、换输出、外部改矩阵、三输入合成再接位移和边框及外框调整、带输入的计算变换、环。
+   接过的口沿用原有覆盖行为，何时拒绝环、改线返回码和实际采样仍待回答。
+   两种位数都已编译。本工作区的 `target-cx/fx4/windows-d2dnest2.zip` 解到空目录运行 `windows.cmd`，
+   只含两份自编题和批处理。回传 d2dnest2-64.tsv、d2dnest2-32.tsv。
+2. [d2dfxspeed.c](../../tools/base-bench/d2dfxspeed.c) 用预热后 200 帧的总毫秒数，每帧改最内层颜色矩阵，
+   末尾读回等 GPU。依次测 256×256 的 8 层、25 层和 1920×1080 的 8 层。
+   在这份工作区根目录执行 `bash target-cx/fx4/gpu.sh`，首行给出新目录。脚本按位数和改前改后分开存放，
+   一起跑无窗口旧题和两份嵌套题。脚本只做了语法检查，分项命令已在无显卡环境运行。未跑仓库全套检查。
+
+## 软件里还碰到的「没实现」（2026-12-27）
+
+把 `E_NOTIMPL` 临时换成会记行号的函数编一份，开一遍 paint.net，记下来的就三处：颜色管理特效只认 sRGB、scRGB（带配置文件的都不行），特效的精度属性不是 0 就不行，命令列表当图的一处问一问就走（正常）。`EndDraw` 因此失败，主窗口开出来几秒就退出。前两处是下一轮。这个办法比翻日志快：一次就把一个软件真碰到的缺口列全。
+## 第五轮，剩余方法第二次核对（B151）
+
+依据是本轮提供的 `cx-things/win64.txt`、`cx-things/our64.txt`，以及仓库里 d2daa、d2dnest、d2dnest2 的 Windows 答案。
+旧题的 64 位记录（已换成重问的）中，成功的 `target` 第三、四栏是返回地址的两半，已用两个短横线替换，不能用来推断格式。真机的 64 位记录到渐变为止。
+下文的对照都用 64 位答案，32 位真机还要重问。
+
+### 重问以后（2026-12-27）
+
+[题](../../tools/nt-answers/d2drest.c)不带参数就自己按段另起进程，每段印退出码。真 Windows 两种位数各 337 行、完全一样，没有一段崩；我们对 243 行，两种位数一样。差的：字形外框、排字的外框差一两格（几十行），半透明的颜色差 1（真的 80，我们 7f），高斯模糊两行、曲面网格一行逐点差 1，SVG 读回颜色的字母大小写。真显卡上 2000 段的折线，同一条第二回起从 16.9 毫秒降到 1 毫秒左右，头一回 9 毫秒；一万方块 193 到 205、一万圆角 300 到 315，没有变慢。
+
+- 依 Windows C++ 结构返回约定，GetPixelFormat 在 this 后传结果地址。按 Learn 的 ID2D1SvgElement 重载和
+  自写同形接口的 Windows 目标虚表布局，字符串写、读用第 29、32 槽（从零起）。0221 同步改底座。
+  两种位数在本地离屏接口上都读到 `slot50 87 1` 和 `svg slots 00000000 #00ff00`。真机崩溃是否消失待确认。
+- 0227 依据 GetAlphaTextureBounds 取整像素边界，侧排按竖排原点逐字转向。原题取系统第一个字体族，
+  九个非空字形框仍有最多 2 像素误差，例如第 0 项真机为 −1、16、27、45，本机为 −1、18、26、45。
+  空串三项一致。新增 `glyphgrid` 同问字体设计度量、原大小、两倍、直角旋转和原矩阵下的字形纹理边和世界边。
+  要核对的是同一台机器上这两种边相差多少，以及差值是否随方向和测量模式改变。
+- 0228 的 8 位软边均衡核是用两张图拟合的近似，只用于标准差 2.5。新增 `blur` 问一列白色和半张白色的中线，
+  以便分开看单点权重和尾部累计覆盖。未改通用半透明取整、阴影、硬边和浮点核。
+
+### 去锯齿和分账
+
+0217 调整旋转方框的内外分点和圆角外弧取整顺序。以下两行依次为改前、改后的无设备重放。
+
+~~~text
+真机 1522 行，实测 1522 行，缺 0，多 0，共差 5 行 6 点，最大 255
+真机 1522 行，实测 1522 行，缺 0，多 0，共差 0 行 0 点，最大 0
+~~~
+
+`d2daa.mk check` 仍因线宽附题逐字节比较失败。改前改后的 widths.tsv 用 cmp 比较相同。
+没在显卡上复测完整 d2ddash。另用新旧扫描器对同一批路径、矩形逐字节比顶点。
+
+~~~text
+非有限数、零面积、十亿坐标、50000 段通过
+两种模式各 4096 个矩形与路径逐格一致
+长短路径、反向重合和两种填充的顶点一致
+126 条长路径、50000 个矩形的顶点逐字节一致
+线宽0 差 1 格，最大 1
+线宽1 差 4 格，最大 1
+线宽2 差 0 格，最大 0
+make: *** [check] Error 1
+~~~
+
+0218 依据星绕、星交替和 d2dspeed，把至少 512 条边、宽不超过 4096 像素的平滑路径按子行分桶。
+原来没有独立的线段并集步骤，时间主要花在每个子行求交和排序。现在把带符号的穿越次数直接加到子列，
+沿有交点的列累计环绕数。短路径在一行两端各留 16 列，放不下再排序。
+以下是 [d2daa-cpu.c](../../tools/nt-answers/d2daa-cpu.c) 的 bench，原生 arm64，改前改后交替九轮的中位数。
+依次为图形、次数、顶点数、耗时。没有缓存、上传、绘制和读回。
+
+~~~text
+before 方块 10000 540000 0.823 ms
+after 方块 10000 540000 0.757 ms
+before 圆角 10000 2400000 36.936 ms
+after 圆角 10000 2400000 28.173 ms
+before 大圆 1 23742 0.256 ms
+after 大圆 1 23742 0.179 ms
+before 折线 1 207996 5.849 ms
+after 折线 1 207996 1.936 ms
+~~~
+
+另对每个子行读两次单调时钟，80 回取均值，含计时开销。交点时间包括改前排序或改后入桶，
+后面三个数是扩轮廓、建边、扫描总计，单位毫秒。扫描减交点，余下的覆盖累加和顶点输出约从 1.641 降到 1.003 毫秒。
+
+~~~text
+子行交点 4.2420 ms 4824 次 0.1188 0.1302 5.8829 折线 1 207996 6.132 ms
+子行交点 0.7074 ms 4816 次 0.1151 0.1251 1.7106 折线 1 207996 1.951 ms
+~~~
+
+0219 在每个上下文分别保留一份描边、椭圆填充、其他填充，每份最多 4 MiB。椭圆按值匹配，
+其余按几何对象匹配。画笔、目标像素不入缓存。0220 编译时定义 `D2D_AA_TIMING` 可看大图形分账，
+[d2dspeed.c](../../tools/base-bench/d2dspeed.c) 从首回起分开印 Draw 和 EndDraw。正常版不在光栅器读时钟。
+
+以下是底座 x86_64 上实际 aa_submit 交替画大圆和折线的输出。测试用内存复制代替建显卡缓冲，
+提交是空操作，没有穿插一万个小图形。首回折线在这个环境仍约 8.07 毫秒。两种位数第二回都跳过光栅和复制，
+改线宽、再改变换各重建一次。真显卡首回和第二回、2 毫秒目标、方块 193 和圆角 315 毫秒的上限均待测。
+
+~~~text
+d2d1 23742 新建 扩边 0.4796 建边 0.1256 扫描 0.9382 缓冲 0.0909 提交 0.0001 ms
+d2d1 207996 新建 扩边 1.8053 建边 0.6318 扫描 4.8150 缓冲 0.8147 提交 0.0002 ms
+d2d1 23742 复用 扩边 0.0000 建边 0.0000 扫描 0.0000 缓冲 0.0048 提交 0.0001 ms
+d2d1 207996 复用 扩边 0.0000 建边 0.0000 扫描 0.0000 缓冲 0.0003 提交 0.0001 ms
+pass 1 uploads 2
+pass 2 uploads 2
+pass 3 uploads 2
+changed width/transform uploads 4
+~~~
+
+### WIC、网格、墨迹和嵌套特效
+
+0222 按 target 的返回码区分不支持的格式与显式参数冲突。WIC 目标的 IsSupported 还要匹配目标格式。
+按 memory、controls 设初值 134217728 和 1024×1024。0223 的配置仍由项目生成，对齐类型和字节数，
+其中 CMYK 在自建 ICC 数据后补零到 218103 字节，未复刻系统配置，未验证颜色转换等价。
+0224 只允许按需图像源显式缓存，按旋转后的轴缩放，源外框不随目标 DPI 缩放。
+0225 对网格控制点求外框，四角色先预乘再插值，列表中逐条命令求世界边界再合并。
+
+两种位数都编过 d2d1 普通版、计时版和题。windowscodecs 的 info.c 只用本地头文件适配过调试字段后编成对象，
+没链接整套 windowscodecs。工作区 `target-cx/b151b` 的离屏程序直接调用格式选择函数和配置生成函数，
+后者通过 WIC 工厂建颜色上下文。列表测试用只提供引用计数的对象占位精灵位图。以下是和 win64.txt
+比对的匹配数、总数、差异，target 仅比返回码。两个程序输出用 cmp 比较相同。
+
+~~~text
+x86_64 cxoffline exit=0
+i686 cxoffline exit=0
+x86_64 target/ 45 45 []
+x86_64 profile/ 15 15 []
+x86_64 ink/ 2 2 []
+x86_64 exif/ 4 4 []
+x86_64 source/ 4 4 []
+x86_64 wic/dpi/ 4 4 []
+x86_64 rotated/ 4 4 []
+x86_64 bgr/source 1 1 []
+icc 0 218103 CMYK
+extended -1 -9 34 32
+extended world -13 -11.5 35 76.5
+~~~
+
+用题的几何和颜色单独跑墨迹轮廓、扫描和网格插值。圆头部分覆盖的两点为 86、110，真机 85、111。
+方头边缘为 12，真机 11。网格 16 个样点每通道最多差 1。没有设备，未验证 WIC 实际写回、
+IsSupported、设备默认值和整幅绘制。
+
+0226 按 remove/second，在准备完成后移除节点，编辑接口立即隐藏它，已准备的接线留到下次准备或清图。
+用两个位移节点手动标记图已准备，检查移除后的可见性、下游连接和再次移除的返回码。
+0229 把命令列表回放和 WIC 源绘制放进设备上下文共用的输入处理函数。图求值只分配所需区域的暂存图。
+防递归深度限制仍在。没有跑完整嵌套绘制。
+
+~~~text
+removed hidden 1 connected 1 repeat 80070490
+unorm 1 constants 20
+blur ps_4_0 OK
+~~~
+
+0228 在底座编译了着色器。另按相同的权重、采样顺序和两份输入在 CPU 复算。
+依次为覆盖数、首点横纵坐标、采样最大字节差。真机为 1572、25、10 和 1802、15、10。
+复算仍少 17 和 9 个覆盖像素。旧核的复算首点横坐标也和已有显卡记录相差 1，不能用它替代显卡实测。
+
+~~~text
+before first 1687 26 9 max 2
+before other 1927 16 9 max 2
+after first 1555 25 10 max 1
+after other 1793 15 10 max 1
+~~~
+
+在改前源码副本上按编号用 `patch -p1 -f -F 0` 重放 0217～0229，逐文件与工作树一致。
+没有跑全仓检查。沙盒不允许调整优先级，nice 报错后仍执行了 make。底座启动时报告跨进程句柄和缓存路径问题，
+创建设备报错后停止显卡测试。没有提权。
+
+~~~text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+err:   Not a DXMT adapter
+~~~

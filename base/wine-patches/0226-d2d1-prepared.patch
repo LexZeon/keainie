@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：保留已经准备好的变换图上被移除节点的接线
+
+依据：d2dnest2 remove/second、switch/second 和 ID2D1EffectImpl::PrepareForRender。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -850,6 +850,7 @@
+     struct list entry;
+     ID2D1TransformNode *object;
+     struct d2d_render_info *render_info;
++    bool removed;
+     struct fx_connection
+     {
+         struct d2d_transform_node *source;
+@@ -868,6 +869,7 @@
+ 
+     struct d2d_transform_node *output;
+ 
++    bool prepared;
+     bool passthrough;
+     unsigned int passthrough_input;
+ 
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -611,7 +611,7 @@
+ 
+     LIST_FOR_EACH_ENTRY(node, &graph->nodes, struct d2d_transform_node, entry)
+     {
+-        if (node->object == object)
++        if (!node->removed && node->object == object)
+             return node;
+     }
+ 
+@@ -700,6 +700,7 @@
+     {
+         d2d_transform_graph_delete_node(graph, node, TRUE);
+     }
++    graph->prepared = false;
+     graph->passthrough = false;
+ }
+ 
+@@ -813,7 +814,11 @@
+     if (!(node = d2d_transform_graph_get_node(graph, object)))
+         return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ 
+-    d2d_transform_graph_delete_node(graph, node, FALSE);
++    /* d2dnest2 remove/second：已准备的图仍使用原接线。编辑接口立即
++     * 看不到这个节点，待再次准备或清图时再断线并释放引用。
++     * switch/second 的 SetOutputNode 照常立即切换，不能冻结整张图。 */
++    if (graph->prepared) node->removed = true;
++    else d2d_transform_graph_delete_node(graph, node, FALSE);
+     return S_OK;
+ }
+ 
+--- a/dlls/d2d1/effect_plan.h
++++ b/dlls/d2d1/effect_plan.h
+@@ -150,7 +150,16 @@
+         if (e->change)
+         {
+             D2D1_CHANGE_TYPE change = e->change;
++            struct d2d_transform_node *old, *next;
+             e->change = D2D1_CHANGE_TYPE_NONE;
++            /* d2dnest2 remove：旧图只保留到下一次 PrepareForRender。
++             * 回调里的删点按普通编辑处理。 */
++            if ((g=e->graph))
++            {
++                g->prepared=false;
++                LIST_FOR_EACH_ENTRY_SAFE(old,next,&g->nodes,struct d2d_transform_node,entry)
++                    if (old->removed) d2d_transform_graph_delete_node(g,old,FALSE);
++            }
+             if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(e->impl,change)))
+             {
+                 e->change = change;
+@@ -158,6 +167,7 @@
+             }
+         }
+         if (!(g = e->graph) || g->input_count != j->count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        g->prepared=true;
+         ID2D1TransformGraph_AddRef(&g->ID2D1TransformGraph_iface);
+         j->graph = g;
+         j->graph_version = g->revision;

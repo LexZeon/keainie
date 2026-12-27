@@ -1,0 +1,498 @@
+From: Keainie contributors
+Subject: [PATCH] d3dcompiler: 按字节码答最低功能级别、功能标志、统计和低精度签名
+
+依据 tools/nt-answers/d3drefl.c 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d3dcompiler_43/reflection.c
++++ b/dlls/d3dcompiler_43/reflection.c
+@@ -46,7 +46,13 @@
+ {
+     D3DCOMPILER_SIGNATURE_ELEMENT_SIZE6 = 6,
+     D3DCOMPILER_SIGNATURE_ELEMENT_SIZE7 = 7,
++    D3DCOMPILER_SIGNATURE_ELEMENT_SIZE8 = 8,
+ };
++
++#define TAG_ISG1 MAKE_TAG('I', 'S', 'G', '1')
++#define TAG_OSG1 MAKE_TAG('O', 'S', 'G', '1')
++#define TAG_PSG1 MAKE_TAG('P', 'S', 'G', '1')
++#define TAG_SFI0 MAKE_TAG('S', 'F', 'I', '0')
+ 
+ #define D3DCOMPILER_SHADER_TARGET_VERSION_MASK 0xffff
+ #define D3DCOMPILER_SHADER_TARGET_SHADERTYPE_MASK 0xffff0000
+@@ -139,6 +145,15 @@
+     UINT constant_buffer_count;
+ 
+     UINT mov_instruction_count;
++    UINT movc_instruction_count;
++    UINT bitwise_instruction_count;
++    UINT gs_instance_count;
++    UINT barrier_instructions;
++    UINT interlocked_instructions;
++    UINT texture_store_instructions;
++    BOOL sample_frequency;
++    UINT64 requires_flags;
++    D3D_FEATURE_LEVEL level_9;
+     UINT conversion_instruction_count;
+     UINT instruction_count;
+     UINT emit_instruction_count;
+@@ -397,7 +412,7 @@
+ {
+     struct d3dcompiler_shader_reflection *reflection = impl_from_ID3D11ShaderReflection(iface);
+ 
+-    FIXME("iface %p, desc %p partial stub!\n", iface, desc);
++    TRACE("iface %p, desc %p.\n", iface, desc);
+ 
+     if (!desc)
+     {
+@@ -436,14 +451,14 @@
+ #if D3D_COMPILER_VERSION
+     desc->InputPrimitive = reflection->input_primitive;
+     desc->PatchConstantParameters = reflection->pcsg ? reflection->pcsg->element_count : 0;
+-    desc->cGSInstanceCount = 0;
++    desc->cGSInstanceCount = reflection->gs_instance_count;
+     desc->cControlPoints = reflection->c_control_points;
+     desc->HSOutputPrimitive = reflection->hs_output_primitive;
+     desc->HSPartitioning = reflection->hs_partitioning;
+     desc->TessellatorDomain = reflection->tessellator_domain;
+-    desc->cBarrierInstructions = 0;
+-    desc->cInterlockedInstructions = 0;
+-    desc->cTextureStoreInstructions = 0;
++    desc->cBarrierInstructions = reflection->barrier_instructions;
++    desc->cInterlockedInstructions = reflection->interlocked_instructions;
++    desc->cTextureStoreInstructions = reflection->texture_store_instructions;
+ #endif
+ 
+     return S_OK;
+@@ -650,9 +665,7 @@
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetMovcInstructionCount(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflection(iface)->movc_instruction_count;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetConversionInstructionCount(
+@@ -668,25 +681,19 @@
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetBitwiseInstructionCount(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflection(iface)->bitwise_instruction_count;
+ }
+ 
+ static D3D_PRIMITIVE STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetGSInputPrimitive(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflection(iface)->input_primitive;
+ }
+ 
+ static BOOL STDMETHODCALLTYPE d3dcompiler_shader_reflection_IsSampleFrequencyShader(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return FALSE;
++    return impl_from_ID3D11ShaderReflection(iface)->sample_frequency;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetNumInterfaceSlots(
+@@ -700,9 +707,22 @@
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetMinFeatureLevel(
+         ID3D11ShaderReflection *iface, D3D_FEATURE_LEVEL *level)
+ {
+-    FIXME("iface %p, level %p stub!\n", iface, level);
+-
+-    return E_NOTIMPL;
++    struct d3dcompiler_shader_reflection *r = impl_from_ID3D11ShaderReflection(iface);
++
++    /* d3drefl：有 Aon9 时看里面的旧程序。否则按模型取下限，64 UAV
++     * 要 11_1，双精度扩展、提前测深度和最低精度本身不抬高它。 */
++    if (!level) return E_INVALIDARG;
++    if (r->level_9)
++        *level = r->level_9;
++    else if (r->requires_flags & D3D_SHADER_REQUIRES_64_UAVS)
++        *level = D3D_FEATURE_LEVEL_11_1;
++    else if ((r->version & 0xffff) >= 0x50)
++        *level = D3D_FEATURE_LEVEL_11_0;
++    else if ((r->version & 0xffff) == 0x41)
++        *level = D3D_FEATURE_LEVEL_10_1;
++    else
++        *level = D3D_FEATURE_LEVEL_10_0;
++    return S_OK;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetThreadGroupSize(
+@@ -728,9 +748,7 @@
+ static UINT64 STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetRequiresFlags(
+         ID3D11ShaderReflection *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID3D11ShaderReflection(iface)->requires_flags;
+ }
+ #endif
+ 
+@@ -1130,6 +1148,10 @@
+ 
+     TRACE("Size %Iu.\n", size);
+ 
++    /* Wine 原来认三种长度，先验完再取值。格号从零算，见 d3drefl 的 count、more、geom、tex。 */
++    if (data_size != 28 * 4 && data_size != 29 * 4 && data_size != 37 * 4)
++        return E_FAIL;
++
+     r->instruction_count = read_u32(&ptr);
+     TRACE("InstructionCount: %u.\n", r->instruction_count);
+ 
+@@ -1190,12 +1212,13 @@
+     r->mov_instruction_count = read_u32(&ptr);
+     TRACE("MovInstructionCount: %u.\n", r->mov_instruction_count);
+ 
+-    skip_u32_unknown(&ptr, 1);
++    r->movc_instruction_count = read_u32(&ptr);
+ 
+     r->conversion_instruction_count = read_u32(&ptr);
+     TRACE("ConversionInstructionCount: %u.\n", r->conversion_instruction_count);
+ 
+-    skip_u32_unknown(&ptr, 1);
++    /* vkd3d tpf_write_stat 的 VKD3D_STAT_BITWISE。d3drefl 里移位、按位与、countbits 都报零。 */
++    r->bitwise_instruction_count = read_u32(&ptr);
+ 
+     r->input_primitive = read_u32(&ptr);
+     TRACE("InputPrimitive: %x.\n", r->input_primitive);
+@@ -1208,15 +1231,10 @@
+ 
+     skip_u32_unknown(&ptr, 2);
+ 
+-    /* old dx10 stat size */
+     if (size == 28) return S_OK;
+-
+-    skip_u32_unknown(&ptr, 1);
+-
+-    /* dx10 stat size */
++    r->sample_frequency = !!read_u32(&ptr);
+     if (size == 29) return S_OK;
+-
+-    skip_u32_unknown(&ptr, 1);
++    r->gs_instance_count = read_u32(&ptr);
+ 
+     r->c_control_points = read_u32(&ptr);
+     TRACE("cControlPoints: %u.\n", r->c_control_points);
+@@ -1230,14 +1248,21 @@
+     r->tessellator_domain = read_u32(&ptr);
+     TRACE("TessellatorDomain: %x.\n", r->tessellator_domain);
+ 
+-    skip_u32_unknown(&ptr, 3);
+-
+-    /* dx11 stat size */
+-    if (size == 37) return S_OK;
+-
+-    FIXME("Unhandled size %Iu.\n", size);
+-
+-    return E_FAIL;
++    r->barrier_instructions = read_u32(&ptr);
++    r->interlocked_instructions = read_u32(&ptr);
++    r->texture_store_instructions = read_u32(&ptr);
++    return S_OK;
++}
++
++/* Wine 的段内地址是相对段首的字节数。先做减法、除法，32 位也不会乘溢出。 */
++static BOOL has_table(size_t size, uint32_t offset, uint32_t count, size_t stride)
++{
++    return offset <= size && count <= (size - offset) / stride;
++}
++
++static BOOL has_string(const char *data, size_t size, uint32_t offset)
++{
++    return offset < size && memchr(data + offset, 0, size - offset);
+ }
+ 
+ static HRESULT d3dcompiler_parse_type_members(struct d3dcompiler_shader_reflection *ref,
+@@ -1681,8 +1706,15 @@
+     unsigned int i, count;
+     char *string_data;
+ 
++    /* vkd3d 的 dxbc.c 和 d3drefl 两份低精度题：流号在前，最低精度在后。 */
+     switch (section->tag)
+     {
++        case TAG_ISG1:
++        case TAG_OSG1:
++        case TAG_PSG1:
++            element_size = D3DCOMPILER_SIGNATURE_ELEMENT_SIZE8;
++            break;
++
+         case TAG_OSG5:
+             element_size = D3DCOMPILER_SIGNATURE_ELEMENT_SIZE7;
+             break;
+@@ -1699,7 +1731,10 @@
+             break;
+     }
+ 
++    if (section->data.size < 8) return E_FAIL;
+     count = read_u32(&ptr);
++    if (!has_table(section->data.size, 8, count, 4 * element_size)) return E_FAIL;
++    if (!count) return S_OK;
+     TRACE("%u elements\n", count);
+ 
+     skip_u32_unknown(&ptr, 1);
+@@ -1728,18 +1763,24 @@
+     {
+         uint32_t name_offset, mask;
+ 
+-#if D3D_COMPILER_VERSION >= 46
+-        /* FIXME */
+-        d[i].MinPrecision = D3D_MIN_PRECISION_DEFAULT;
++        if (element_size >= D3DCOMPILER_SIGNATURE_ELEMENT_SIZE7)
++        {
++            uint32_t stream = read_u32(&ptr);
++#if D3D_COMPILER_VERSION
++            d[i].Stream = stream;
++#else
++            (void)stream;
+ #endif
+-#if D3D_COMPILER_VERSION
+-        if (element_size == D3DCOMPILER_SIGNATURE_ELEMENT_SIZE7)
+-        {
+-            d[i].Stream = read_u32(&ptr);
+-        }
+-#endif
++        }
+ 
+         name_offset = read_u32(&ptr);
++        if (name_offset < string_data_offset
++                || !has_string(string_data, string_data_size, name_offset - string_data_offset))
++        {
++            free(string_data);
++            free(d);
++            return E_FAIL;
++        }
+         d[i].SemanticName = string_data + (name_offset - string_data_offset);
+         d[i].SemanticIndex = read_u32(&ptr);
+         d[i].SystemValueType = read_u32(&ptr);
+@@ -1748,6 +1789,15 @@
+         mask = read_u32(&ptr);
+         d[i].ReadWriteMask = (mask >> 8) & 0xff;
+         d[i].Mask = mask & 0xff;
++        if (element_size == D3DCOMPILER_SIGNATURE_ELEMENT_SIZE8)
++        {
++            uint32_t precision = read_u32(&ptr);
++#if D3D_COMPILER_VERSION >= 46
++            d[i].MinPrecision = precision;
++#else
++            (void)precision;
++#endif
++        }
+ 
+         if (!stricmp(d[i].SemanticName, "sv_depth"))
+             d[i].SystemValueType = D3D_NAME_DEPTH;
+@@ -1774,6 +1824,7 @@
+ 
+ enum sm4_opcode
+ {
++    SM4_OP_DCL_GLOBAL_FLAGS                 = 0x6a,
+     SM5_OP_DCL_THREAD_GROUP                 = 0x9b,
+ };
+ 
+@@ -1782,33 +1833,28 @@
+     uint32_t opcode_token, opcode;
+     uint32_t size, shader_type;
+     const char *ptr = data;
+-    const uint32_t *u_ptr;
++    const char *next;
+     unsigned int len;
+ 
++    if (data_size < 8 || data_size % 4) return E_FAIL;
+     r->version = read_u32(&ptr);
+     TRACE("Shader version: %u\n", r->version);
+ 
+     shader_type = (r->version & D3DCOMPILER_SHADER_TARGET_SHADERTYPE_MASK)
+             >> D3DCOMPILER_SHADER_TARGET_SHADERTYPE_SHIFT;
+ 
+-    if (shader_type != D3DCOMPILER_SHADER_TYPE_CS)
+-    {
+-        /* TODO: Check if anything else is needed from the SHDR or SHEX blob. */
+-        return S_OK;
+-    }
+-
+     size = read_u32(&ptr);
+     TRACE("size %u.\n", size);
+-    if (size * sizeof(uint32_t) != data_size || size < 2)
++    if (size != data_size / sizeof(uint32_t) || size < 2)
+     {
+         WARN("Invalid size %u.\n", size);
+         return E_FAIL;
+     }
+     size -= 2;
+-    u_ptr = (uint32_t *)ptr;
+     while (size)
+     {
+-        opcode_token = *u_ptr;
++        next = ptr;
++        opcode_token = read_u32(&next);
+         opcode = opcode_token & SM4_OPCODE_MASK;
+         len = (opcode_token & SM4_INSTRUCTION_LENGTH_MASK) >> SM4_INSTRUCTION_LENGTH_SHIFT;
+         if (!len)
+@@ -1818,28 +1864,40 @@
+                 WARN("End of byte-code, failed to read length token.\n");
+                 return E_FAIL;
+             }
+-            len = u_ptr[1];
++            len = read_u32(&next);
++            next = ptr + sizeof(uint32_t);
+         }
+         if (!len || size < len)
+         {
+             WARN("Invalid instruction length %u, size %u.\n", len, size);
+             return E_FAIL;
+         }
+-        if (opcode == SM5_OP_DCL_THREAD_GROUP)
++        /* vkd3d tpf.c、vsir_global_flags。d3drefl 的 early 没有 SFI0，
++         * 双精度、低精度等声明与 SFI0 按位合并，段序无关。 */
++        if (opcode == SM4_OP_DCL_GLOBAL_FLAGS)
++        {
++            uint32_t flags = opcode_token >> 11;
++            if (flags & 0x02) r->requires_flags |= D3D_SHADER_REQUIRES_DOUBLES;
++            if (flags & 0x04) r->requires_flags |= D3D_SHADER_REQUIRES_EARLY_DEPTH_STENCIL;
++            if (flags & 0x20) r->requires_flags |= D3D_SHADER_REQUIRES_MINIMUM_PRECISION;
++            if (flags & 0x40) r->requires_flags |= D3D_SHADER_REQUIRES_11_1_DOUBLE_EXTENSIONS;
++            if (flags & 0x80) r->requires_flags |= D3D_SHADER_REQUIRES_11_1_SHADER_EXTENSIONS;
++        }
++        if (shader_type == D3DCOMPILER_SHADER_TYPE_CS && opcode == SM5_OP_DCL_THREAD_GROUP)
+         {
+             if (len != 4)
+             {
+                 WARN("Invalid dcl_thread_group opcode length %u.\n", len);
+                 return E_FAIL;
+             }
+-            r->thread_group_size_x = u_ptr[1];
+-            r->thread_group_size_y = u_ptr[2];
+-            r->thread_group_size_z = u_ptr[3];
++            r->thread_group_size_x = read_u32(&next);
++            r->thread_group_size_y = read_u32(&next);
++            r->thread_group_size_z = read_u32(&next);
+             TRACE("Found dcl_thread_group %u, %u, %u.\n",
+                     r->thread_group_size_x, r->thread_group_size_y, r->thread_group_size_z);
+         }
+         size -= len;
+-        u_ptr += len;
++        ptr += len * sizeof(uint32_t);
+     }
+     return S_OK;
+ }
+@@ -1852,6 +1910,12 @@
+     HRESULT hr = S_OK;
+     unsigned int i;
+     int ret;
++    const char *header = data;
++
++    /* vkd3d parse_dxbc 会检查各段，读偏移表和分配段数组之前还要先验段数。 */
++    if (!data || data_size < 32) return E_FAIL;
++    header += 28;
++    if (!has_table(data_size, 32, read_u32(&header), 4)) return E_FAIL;
+ 
+     wine_rb_init(&reflection->types, d3dcompiler_shader_reflection_type_compare);
+ 
+@@ -1867,7 +1931,37 @@
+ 
+         switch (section->tag)
+         {
++            case TAG_SFI0:
++            {
++                UINT64 flags;
++                if (section->data.size < sizeof(flags)) goto invalid;
++                memcpy(&flags, section->data.code, sizeof(flags));
++                reflection->requires_flags |= flags;
++                break;
++            }
++
++            case TAG_Aon9:
++            {
++                const char *p = section->data.code;
++                uint32_t offset;
++
++                /* d3drefl：外头都是 2.0。第 3 格指向内嵌程序，2.0 对应 9_1，2.x 对应 9_3。 */
++                if (section->data.size < 16) goto invalid;
++                p += 12;
++                offset = read_u32(&p);
++                if (!has_table(section->data.size, offset, 1, 4)) goto invalid;
++                p = (const char *)section->data.code + offset;
++                switch (read_u32(&p) & 0xffff)
++                {
++                    case 0x0200: reflection->level_9 = D3D_FEATURE_LEVEL_9_1; break;
++                    case 0x0201: reflection->level_9 = D3D_FEATURE_LEVEL_9_3; break;
++                    default: goto invalid;
++                }
++                break;
++            }
++
+             case TAG_RDEF:
++                if (reflection->creator) goto invalid;
+                 hr = d3dcompiler_parse_rdef(reflection, section->data.code, section->data.size);
+                 if (FAILED(hr))
+                 {
+@@ -1876,7 +1970,9 @@
+                 }
+                 break;
+ 
++            case TAG_ISG1:
+             case TAG_ISGN:
++                if (reflection->isgn) goto invalid;
+                 reflection->isgn = calloc(1, sizeof(*reflection->isgn));
+                 if (!reflection->isgn)
+                 {
+@@ -1894,7 +1990,9 @@
+                 break;
+ 
+             case TAG_OSG5:
++            case TAG_OSG1:
+             case TAG_OSGN:
++                if (reflection->osgn) goto invalid;
+                 reflection->osgn = calloc(1, sizeof(*reflection->osgn));
+                 if (!reflection->osgn)
+                 {
+@@ -1911,7 +2009,9 @@
+                 }
+                 break;
+ 
++            case TAG_PSG1:
+             case TAG_PCSG:
++                if (reflection->pcsg) goto invalid;
+                 reflection->pcsg = calloc(1, sizeof(*reflection->pcsg));
+                 if (!reflection->pcsg)
+                 {
+@@ -1957,6 +2057,8 @@
+ 
+     return hr;
+ 
++invalid:
++    hr = E_FAIL;
+ err_out:
+     reflection_cleanup(reflection);
+     vkd3d_shader_free_dxbc(&src_dxbc_desc);
+@@ -2001,7 +2103,7 @@
+ HRESULT WINAPI D3DReflect(const void *data, SIZE_T data_size, REFIID riid, void **reflector)
+ {
+     struct d3dcompiler_shader_reflection *object;
+-    const uint32_t *temp = data;
++    const char *temp = data;
+     HRESULT hr;
+ 
+     TRACE("data %p, data_size %Iu, riid %s, blob %p.\n", data, data_size, debugstr_guid(riid), reflector);
+@@ -2016,7 +2118,8 @@
+         return E_FAIL;
+     }
+ 
+-    if (temp[6] != data_size)
++    temp += 24;
++    if (read_u32(&temp) != data_size)
+     {
+         WARN("Wrong size supplied.\n");
+         if (D3D_COMPILER_VERSION >= 46)

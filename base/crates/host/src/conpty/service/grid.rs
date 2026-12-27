@@ -68,8 +68,8 @@ pub(super) struct Grid {
     pub extra: Extra,
     pub mode: u32,
     pub cells: rows::Rows,
-    pub top: u16,
-    pub bottom: u16,
+    // vtwin「边距从头」：相对窗口记，窗口下移后仍是同一段。
+    pub margins: Option<(u16, u16)>,
     pub saved: (u16, u16, u16, Extra),
     pub origin: bool,
     pub wrap: bool,
@@ -99,8 +99,7 @@ impl Grid {
             extra: Extra::default(),
             mode: 7,
             cells: rows::Rows::new(w, h, Cell::plain(32, 7)),
-            top: 0,
-            bottom: h - 1,
+            margins: None,
             saved: (0, 0, 7, Extra::default()),
             origin: false,
             wrap: true,
@@ -119,8 +118,7 @@ impl Grid {
         self.h = h;
         self.x = self.x.min(w - 1);
         self.y = self.y.min(h - 1);
-        self.top = 0;
-        self.bottom = h - 1;
+        self.margins = None;
         if external {
             self.win = [0, 0, w - 1, h - 1];
         }
@@ -283,6 +281,10 @@ impl Screen {
                     return Err(BAD);
                 }
                 g.cursor = cursor;
+                // XTerm DECSCUSR：百分比在格子里原样留，终端只能选方块、下划线。
+                if self.local {
+                    self.emit(if cursor as u16 > 50 { "\x1b[2 q" } else { "\x1b[4 q" });
+                }
                 self.emit(if cursor >> 16 != 0 { "\x1b[?25h" } else { "\x1b[?25l" });
             }
             2 => {
@@ -334,6 +336,7 @@ impl Screen {
                     let changed = r - l != g.win[2] - g.win[0] || d - t != g.win[3] - g.win[1];
                     g.win = [l, t, r, d];
                     if changed {
+                        g.margins = None;
                         self.size_event();
                     }
                     self.dirty = true;

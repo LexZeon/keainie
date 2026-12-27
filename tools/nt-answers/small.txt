@@ -19,7 +19,9 @@ threadid.c	threadid/windows-2025.txt	16	-m32 -luser32
 startup.c	startup/windows-2025.tsv	32	-
 sysreg.c	sysreg/windows-2025.tsv	157	-ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	targets/windows-2025.tsv	40	-
-wic.c	wic/windows-2025.tsv	317	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic.c	wic/windows-2025.tsv	348	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic2.c	wic2/windows-2025.tsv	303	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+xmlcut.c	xmlcut/windows-2025.tsv	3253	-lxmllite -lshlwapi -lole32 -luuid
 winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
 chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
@@ -79,7 +81,9 @@ rename.c	small32/rename.windows-2025.txt	95	-m32 -lntdll
 startup.c	small32/startup.windows-2025.txt	32	-m32
 sysreg.c	small32/sysreg.windows-2025.txt	155	-m32 -ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	small32/targets.windows-2025.txt	39	-m32
-wic.c	small32/wic.windows-2025.txt	324	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic.c	small32/wic.windows-2025.txt	349	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic2.c	wic2/windows-2025-32.tsv	303	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+xmlcut.c	xmlcut/windows-2025.tsv	3253	-m32 -lxmllite -lshlwapi -lole32 -luuid
 winscard.c	small32/winscard.windows-2025.txt	222	-m32 -lwinscard -ladvapi32
 chromium/closeport.c	small32/closeport.windows-2025.txt	15	-m32
 chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32
@@ -481,3 +485,17 @@ postdrop.c	postdrop/windows-2025.tsv	17	-m32 -lshell32
 # 原始 conwin/windows-2025.tsv 共 49 行，六处最大尺寸按 1024×697 最大化客户区、8×16 格换算；含 END。改标题那一行真 Windows 隔一会儿才看得到，我们有时当场就到，底是 48。
 conwin.c	conwin/windows-2025-relative.tsv	48	-municode -ladvapi32 -luser32
 conwin.c	conwin/windows-2025-relative.tsv	48	-m32 -municode -ladvapi32 -luser32
+# taskdlg 真机桌面 1024×768，本机无窗口时 1280 宽，顶到工作区的尺寸不同
+taskdlg.c	taskdlg/windows-2025.tsv	105	-lcomctl32 -lgdi32
+taskdlg.c	taskdlg/windows-2025.tsv	105	-m32 -lcomctl32 -lgdi32
+taskpaint.c	taskpaint/windows-2025.tsv	60	-luser32
+taskpaint.c	taskpaint/windows-2025.tsv	60	-m32 -luser32
+# 回放真机字节码，只比反射和 END，扣掉 44 对 compile、码。
+d3drefl.c	d3drefl/windows-2025.tsv.gz	575	-ld3dcompiler_47 -ldxguid -luuid
+d3drefl.c	d3drefl/windows-2025.tsv.gz	575	-m32 -ld3dcompiler_47 -ldxguid -luuid
+conkeys.c	conkeys/windows-2025.tsv	118	-ladvapi32
+conkeys.c	conkeys/windows-2025.tsv	118	-m32 -ladvapi32
+vtwin.c	vtwin/windows-2025.tsv	131	-ladvapi32
+vtwin.c	vtwin/windows-2025.tsv	131	-m32 -ladvapi32
+coninherit.c	coninherit/windows-2025.tsv	10	-ladvapi32
+coninherit.c	coninherit/windows-2025.tsv	10	-m32 -ladvapi32

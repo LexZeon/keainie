@@ -83,18 +83,93 @@ impl Grid {
     pub(super) fn blank(&self) -> Cell {
         Cell { scalar: 32, attr: self.attr, extra: self.extra }
     }
-    /// 从 `from` 行到底边界，整段往下（或往上）挪 `n` 行，空出来的填现在的颜色。
-    fn shift(&mut self, from: u16, n: u16, down: bool) {
-        self.cells.shift(from, self.bottom, n, down, self.blank());
-    }
-    fn down(&mut self) {
-        if self.y == self.bottom {
-            self.shift(self.top, 1, false);
+    // 微软「Console Virtual Terminal Sequences」、vtwin「回家」「问光标」。
+    // 只有普通窗口有历史。ptyvt「缓冲变大」后仍按原来的整个缓冲处理。
+    fn view(&self, window: bool) -> [u16; 4] {
+        if window {
+            self.win
         } else {
-            self.y = (self.y + 1).min(self.h - 1)
+            [0, 0, self.w - 1, self.h - 1]
         }
     }
-    fn put(&mut self, c: char) {
+    fn region(&self, t: u16, d: u16) -> (u16, u16) {
+        self.margins.map_or((t, d), |(a, b)| (t + a.min(d - t), t + b.min(d - t)))
+    }
+    fn down(&mut self, window: bool) {
+        let [_, t, _, d] = self.view(window);
+        let (top, bottom) = self.region(t, d);
+        if self.y != bottom {
+            self.y = (self.y + 1).min(d);
+        } else if top != t {
+            self.cells.shift(top, bottom, 1, false, self.blank());
+        } else if d == self.h - 1 {
+            // vtwin「缓冲写满」：没地方再挪窗口，把历史连同滚动区上移。
+            self.cells.shift(0, bottom, 1, false, self.blank());
+        } else {
+            // vtwin「边距从头」：换行把顶行留在历史里。下边距外的字随窗口下移。
+            self.win[1] += 1;
+            self.win[3] += 1;
+            self.y += 1;
+            if bottom < d {
+                self.cells.shift(bottom + 1, d + 1, 1, true, self.blank());
+            }
+        }
+    }
+
+    // vtwin「清屏」「清两回」「清历史」：光标在屏内的位置不变，历史不够放才丢最早的行。
+    fn clear_view(&mut self, history: bool) {
+        let [_, t, _, d] = self.win;
+        let height = d - t + 1;
+        let row = self.y - t;
+        let top = if history {
+            self.cells.discard(t);
+            0
+        } else {
+            let next = self.cells.after_text().max(t);
+            let top = next.min(self.h - height);
+            self.cells.discard(next - top);
+            self.cells.erase(self.at(0, top)..self.at(0, top + height), self.blank());
+            top
+        };
+        self.win[1] = top;
+        self.win[3] = top + height - 1;
+        self.y = top + row;
+    }
+    // 文档「WriteConsole」「SetConsoleMode」。一段可打印的单格字和可选的回车换行，
+    // 整段在同一行就一次借出行，首尾双格字的处理和 put 一样。别的交回逐字处理。
+    pub(super) fn ascii_line(&mut self, bytes: &[u8]) -> bool {
+        let text = bytes.strip_suffix(b"\r\n").unwrap_or(bytes);
+        let start = usize::from(self.x);
+        let end = start + text.len();
+        if end > usize::from(self.w)
+            || self.drawing
+            || !self.escape.is_empty()
+            || !text.iter().all(|b| (32..127).contains(b))
+        {
+            return false;
+        }
+        if let Some(&last) = text.last() {
+            let blank = self.blank();
+            let row = self.cells.writable(self.y.into(), end);
+            if start > 0 && row[start].attr & 512 != 0 {
+                row[start - 1] = blank;
+            }
+            if end < row.len() && row[end - 1].attr & 256 != 0 {
+                row[end] = blank;
+            }
+            for (cell, &b) in row[start..end].iter_mut().zip(text) {
+                *cell = Cell { scalar: b.into(), attr: self.attr, extra: self.extra };
+            }
+            self.last = last.into();
+            self.x = end as u16;
+        }
+        if bytes.len() != text.len() {
+            self.put('\r', false);
+            self.put('\n', false);
+        }
+        true
+    }
+    fn put(&mut self, c: char, window: bool) {
         match c {
             '\r' => self.x = 0,
             '\n' | '\x0b' | '\x0c' => {
@@ -103,7 +178,7 @@ impl Grid {
                     self.x = 0;
                 }
                 self.cells.wrap(self.y, None);
-                self.down()
+                self.down(window)
             }
             '\x08' => self.x = self.x.min(self.w - 1).saturating_sub(1),
             '\t' => self.x = ((self.x / 8 + 1) * 8).min(self.w - 1),
@@ -114,7 +189,7 @@ impl Grid {
                     if self.mode & 2 != 0 && self.wrap {
                         self.cells.wrap(self.y, Some(self.x));
                         self.x = 0;
-                        self.down()
+                        self.down(window)
                     } else {
                         self.x = self.w - n
                     }
@@ -209,25 +284,25 @@ impl Grid {
             }
         }
     }
-    fn save(&mut self) {
-        self.saved = (self.x.min(self.w - 1), self.y, self.attr, self.extra)
+    // vtwin「存了又滚」：存的是屏内坐标，恢复时用当时的窗口。
+    fn save(&mut self, [l, t, r, d]: [u16; 4]) {
+        self.saved = (self.x.clamp(l, r) - l, self.y.clamp(t, d) - t, self.attr, self.extra)
     }
-    fn restore(&mut self) {
+    fn restore(&mut self, [l, t, r, d]: [u16; 4]) {
         let (x, y, attr, extra) = self.saved;
         self.extra = extra;
-        (self.x, self.y, self.attr) = (x.min(self.w - 1), y.min(self.h - 1), attr)
+        (self.x, self.y, self.attr) = (l + x.min(r - l), t + y.min(d - t), attr)
     }
-    /// 行号从 1 数；说了照滚动区算的（原点模式）就从区顶算起。
-    fn row(&self, n: u16) -> u16 {
-        let n = n.saturating_sub(1);
+    // vtwin「原点」：开了原点模式，第一行和最后一行是滚动区两端。
+    fn vertical(&self, t: u16, d: u16) -> (u16, u16) {
         if self.origin {
-            self.top.saturating_add(n).min(self.bottom)
+            self.region(t, d)
         } else {
-            n.min(self.h - 1)
+            (t, d)
         }
     }
     fn soft_reset(&mut self) {
-        (self.top, self.bottom, self.origin, self.wrap, self.drawing) = (0, self.h - 1, false, true, false);
+        (self.margins, self.origin, self.wrap, self.drawing) = (None, false, true, false);
         self.extra = Extra::default();
         (self.attr, self.saved) = (7, (0, 0, 7, self.extra));
         self.cursor |= 1 << 16;
@@ -236,6 +311,11 @@ impl Grid {
 
 impl Screen {
     pub(super) fn print(&mut self, text: &str) {
+        let window = self.hwnd.is_some();
+        // vtwin「放光标」、文档「SetConsoleCursorPosition」：先让光标可见再解释第一条指令。
+        if window && !text.is_empty() {
+            self.follow();
+        }
         let mut plain = String::new();
         for c in text.chars() {
             if c == '\x1b'
@@ -249,6 +329,12 @@ impl Screen {
                 continue;
             }
             if self.grid.escape.is_empty() {
+                // 窗口只取格子重画，不用另拼一份发给外面终端的字节。
+                if window {
+                    let c = if self.grid.drawing && !c.is_control() { drawing(c) } else { c };
+                    self.grid.put(c, true);
+                    continue;
+                }
                 match c {
                     '\n' | '\x0b' | '\x0c' => {
                         if self.grid.mode & 8 == 0 && self.grid.x != 0 {
@@ -262,11 +348,11 @@ impl Screen {
                     _ => {
                         let c = if self.grid.drawing { drawing(c) } else { c };
                         plain.push(c);
-                        self.grid.put(c);
+                        self.grid.put(c, false);
                         continue;
                     }
                 }
-                self.grid.put(c);
+                self.grid.put(c, false);
                 continue;
             }
             if self.grid.escape.len() >= 4096 {
@@ -305,21 +391,37 @@ impl Screen {
 
     fn order(&mut self, seq: &str) -> bool {
         let g = &mut self.grid;
+        let window = self.hwnd.is_some();
+        let view = g.view(window);
+        let [l, t, r, d] = view;
+        let (top, bottom) = g.region(t, d);
         match seq {
-            "7" => g.save(),
-            "8" => g.restore(),
-            "D" => g.down(),
+            "7" => g.save(view),
+            "8" => g.restore(view),
+            "D" => g.down(window),
             "E" => {
-                g.x = 0;
-                g.down()
+                g.x = l;
+                g.down(window)
             }
-            "M" if g.y == g.top => g.shift(g.top, 1, true),
-            "M" => g.y = g.y.saturating_sub(1),
+            "M" if g.y == top => g.cells.shift(top, bottom, 1, true, g.blank()),
+            "M" => g.y = g.y.saturating_sub(1).max(t),
+            // vtwin「填满」：DECALN 只填可见屏。
+            "#8" if window => {
+                for y in t..=d {
+                    g.cells.writable(y.into(), usize::from(r) + 1)[usize::from(l)..=usize::from(r)]
+                        .fill(Cell::plain(69, 7));
+                    g.cells.wrap(y, None);
+                }
+                (g.x, g.y) = (l, t);
+            }
             "c" => {
                 self.mouse.request = Default::default();
                 self.mouse.pressed = 0;
                 g.soft_reset();
                 (g.x, g.y) = (0, 0);
+                if window {
+                    g.win = [0, 0, r - l, d - t];
+                }
                 g.cells.fill(Cell::plain(32, 7));
                 self.sync_mouse();
                 self.redraw();
@@ -343,19 +445,18 @@ impl Screen {
             match mode {
                 "6" => {
                     g.origin = on;
-                    (g.x, g.y) = (0, if on { g.top } else { 0 });
+                    let [l, t, _, d] = g.view(self.hwnd.is_some());
+                    (g.x, g.y) = (l, g.vertical(t, d).0);
                 }
                 "7" => g.wrap = on,
                 "25" => g.cursor = g.cursor & 65535 | u32::from(on) << 16,
                 "1049" => {
                     if on && self.alt.is_none() {
-                        let [l, t, r, d] = g.win;
-                        let mut new =
-                            if self.hwnd.is_some() { Grid::new(r - l + 1, d - t + 1) } else { Grid::new(g.w, g.h) };
-                        (new.x, new.y, new.attr, new.mode, new.cursor) =
-                            (g.x.min(g.w - 1), g.y, g.attr, g.mode, g.cursor);
-                        new.x = new.x.min(new.w - 1);
-                        new.y = new.y.min(new.h - 1);
+                        // vtwin「另一屏」：新屏只有窗口大，主屏连同窗口一起留着。
+                        let [l, t, r, d] = g.view(self.hwnd.is_some());
+                        let mut new = Grid::new(r - l + 1, d - t + 1);
+                        (new.x, new.y) = (g.x.clamp(l, r) - l, g.y.clamp(t, d) - t);
+                        (new.attr, new.mode, new.cursor) = (g.attr, g.mode, g.cursor);
                         new.extra = g.extra;
                         new.cells.fill(g.blank());
                         self.alt = Some(std::mem::replace(g, new));
@@ -400,12 +501,16 @@ impl Screen {
             _ => (' ', params),
         };
         let g = &mut self.grid;
-        let x = g.x.min(g.w - 1);
+        let window = self.hwnd.is_some();
+        let view = g.view(window);
+        let [l, t, r, d] = view;
+        let x = g.x.clamp(l, r);
+        let (row, col) = (g.y.clamp(t, d) - t + 1, x - l + 1);
         match (private, between, op) {
             (' ', "", _) => {}
             ('?', "", 'h' | 'l') => return self.modes(params, op == 'h'),
             ('?', "", 'n') if params == "6" => {
-                let answer = format!("\x1b[?{};{};1R", g.y + 1, x + 1);
+                let answer = format!("\x1b[?{};{};1R", row, col);
                 self.reply(&answer);
                 return false;
             }
@@ -429,25 +534,34 @@ impl Screen {
         let n = args.next().unwrap_or(0);
         let step = n.max(1);
         let at = g.at(x, g.y);
-        let first = g.at(0, g.y);
-        let last = first + g.w as usize;
+        let first = g.at(l, g.y);
+        let last = g.at(r, g.y) + 1;
         let blank = g.blank();
-        let within = (g.top..=g.bottom).contains(&g.y);
-        let wide = usize::from(step.min(g.w - x));
+        let (top, bottom) = g.region(t, d);
+        let (start, end) = g.vertical(t, d);
+        let within = (top..=bottom).contains(&g.y);
+        let wide = usize::from(step.min(r - x + 1));
         match op {
-            'A' => g.y = g.y.saturating_sub(step),
-            'B' | 'e' => g.y = g.y.saturating_add(step).min(g.h - 1),
-            'C' | 'a' => g.x = x.saturating_add(step).min(g.w - 1),
-            'D' => g.x = x.saturating_sub(step),
-            'E' | 'F' => {
-                g.x = 0;
-                g.y = if op == 'E' { g.y.saturating_add(step).min(g.h - 1) } else { g.y.saturating_sub(step) }
+            'A' | 'F' | 'B' | 'e' | 'E' => {
+                if matches!(op, 'E' | 'F') {
+                    g.x = l;
+                }
+                // 伪控制台和本地终端沿用原来的相对移动边界。
+                let (start, end) = if window { (start, end) } else { (t, d) };
+                g.y = if matches!(op, 'A' | 'F') {
+                    g.y.saturating_sub(step).max(start)
+                } else {
+                    g.y.saturating_add(step).min(end)
+                };
             }
-            'G' | '\x60' => g.x = (step - 1).min(g.w - 1),
-            'd' => g.y = g.row(step),
-            'H' | 'f' => {
-                g.y = g.row(step);
-                g.x = args.next().unwrap_or(0).saturating_sub(1).min(g.w - 1)
+            'C' | 'a' => g.x = x.saturating_add(step).min(r),
+            'D' => g.x = x.saturating_sub(step).max(l),
+            'G' | '`' => g.x = l + (step - 1).min(r - l),
+            'd' | 'H' | 'f' => {
+                g.y = start + (step - 1).min(end - start);
+                if op != 'd' {
+                    g.x = l + args.next().unwrap_or(0).saturating_sub(1).min(r - l);
+                }
             }
             'K' => match n {
                 0 => g.cells.erase(at..last, blank),
@@ -456,8 +570,17 @@ impl Screen {
                 _ => return false,
             },
             'J' => match n {
-                0 => g.cells.erase(at..g.cells.len(), blank),
-                1 => g.cells.erase(0..at + 1, blank),
+                0 if l == 0 && r == g.w - 1 => g.cells.erase(at..g.at(0, d + 1), blank),
+                1 if l == 0 && r == g.w - 1 => g.cells.erase(g.at(0, t)..at + 1, blank),
+                0 | 1 => {
+                    let (a, b) = if n == 0 { (g.y, d) } else { (t, g.y) };
+                    for y in a..=b {
+                        let from = if y == g.y && n == 0 { at } else { g.at(l, y) };
+                        let to = if y == g.y && n == 1 { at + 1 } else { g.at(r, y) + 1 };
+                        g.cells.erase(from..to, blank);
+                    }
+                }
+                2 | 3 if window && g.h > d - t + 1 => g.clear_view(n == 3),
                 2 => g.cells.fill(blank),
                 _ => return false,
             },
@@ -465,23 +588,26 @@ impl Screen {
             '@' => {
                 g.cells
                     .writable(g.y.into(), g.w.into())
-                    .copy_within(at - first..last - first - wide, at - first + wide);
+                    .copy_within(usize::from(x)..usize::from(r) + 1 - wide, usize::from(x) + wide);
                 g.cells.erase(at..at + wide, blank)
             }
             'P' => {
-                g.cells.writable(g.y.into(), g.w.into()).copy_within(at - first + wide..last - first, at - first);
+                g.cells
+                    .writable(g.y.into(), g.w.into())
+                    .copy_within(usize::from(x) + wide..usize::from(r) + 1, usize::from(x));
                 g.cells.erase(last - wide..last, blank)
             }
             'L' | 'M' => {
                 if within {
-                    g.shift(g.y, step, op == 'L')
+                    g.cells.shift(g.y, bottom, step, op == 'L', blank)
                 }
-                g.x = 0
+                g.x = l
             }
-            'S' | 'T' => g.shift(g.top, step, op == 'T'),
+            // vtwin「滚上去两行」：显式滚屏不产生历史。
+            'S' | 'T' => g.cells.shift(top, bottom, step, op == 'T', blank),
             'Z' => {
-                for _ in 0..step.min(g.w) {
-                    g.x = g.x.min(g.w - 1).saturating_sub(1) / 8 * 8
+                for _ in 0..step.min(r - l + 1) {
+                    g.x = l + (g.x.clamp(l, r) - l).saturating_sub(1) / 8 * 8
                 }
             }
             'b' => {
@@ -489,27 +615,33 @@ impl Screen {
                 let count = usize::from(step).min(g.cells.len());
                 let text: String = std::iter::repeat_n(g.last, count).collect();
                 for c in text.chars() {
-                    g.put(c)
+                    g.put(c, window)
                 }
                 self.emit(&text);
                 return false;
             }
-            's' => g.save(),
-            'u' => g.restore(),
+            's' => g.save(view),
+            'u' => g.restore(view),
             'r' => {
-                let end = args.next().filter(|&v| v != 0).unwrap_or(g.h).min(g.h);
+                let height = d - t + 1;
+                let end = args.next().filter(|&v| v != 0).unwrap_or(height).min(height);
                 if step >= end {
                     return false;
                 }
-                g.top = step - 1;
-                g.bottom = end - 1;
-                g.x = 0;
-                g.y = if g.origin { g.top } else { 0 };
+                g.margins = (step != 1 || end != height).then_some((step - 1, end - 1));
+                g.x = l;
+                g.y = g.vertical(t, d).0;
+            }
+            // vtwin「改大小」：和拖动窗口一样，改列数，保留缓冲高度。
+            't' if window && n == 8 => {
+                if let (Some(h), Some(w)) = (args.next(), args.next()) {
+                    self.resize_view(w, h);
+                }
             }
             'n' | 'c' | 't' => {
                 let answer = match (op, n) {
                     ('n', 5) => "\x1b[0n".into(),
-                    ('n', 6) => format!("\x1b[{};{}R", g.y + 1, x + 1),
+                    ('n', 6) => format!("\x1b[{};{}R", row, col),
                     ('c', 0) => "\x1b[?61;6;7;21;22;23;24;28;32;42c".into(),
                     ('t', 18) => format!("\x1b[8;{};{}t", g.win[3] - g.win[1] + 1, g.win[2] - g.win[0] + 1),
                     _ => return false,

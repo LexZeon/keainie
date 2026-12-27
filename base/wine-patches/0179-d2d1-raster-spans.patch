@@ -1,0 +1,171 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：合并相邻实心块并加快小集合排序
+
+依据：d2dspeed 的圆角和大圆每条子行通常只穿过两条边，d2daa 逐点复核。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/raster.h
++++ b/dlls/d2d1/raster.h
+@@ -13,7 +13,7 @@
+     struct aa_box clip;
+     bool aliased, winding, fine;
+     struct aa_vertex *vertices;
+-    size_t count, capacity;
++    size_t count, capacity, solid;
+     struct aa_edge *edges;
+     size_t n, cap;
+ };
+--- a/dlls/d2d1/raster.c
++++ b/dlls/d2d1/raster.c
+@@ -22,12 +22,9 @@
+     return true;
+ }
+ 
+-static bool block(struct aa_mesh *m, int l, int t, int r, int b, float a)
+-{
+-    struct aa_vertex *p;
+-    if (a <= 0 || r <= l || b <= t) return true;
+-    if (!grow((void **)&m->vertices,&m->capacity,m->count+6,sizeof(*p))) return false;
+-    p = m->vertices+m->count;
++static void emit(struct aa_mesh *m, int l, int t, int r, int b, float a)
++{
++    struct aa_vertex *p = m->vertices+m->count;
+     p[0] = (struct aa_vertex){l,t,a};
+     p[1] = (struct aa_vertex){r,t,a};
+     p[2] = (struct aa_vertex){l,b,a};
+@@ -35,6 +32,25 @@
+     p[4] = p[1];
+     p[5] = (struct aa_vertex){r,b,a};
+     m->count += 6;
++}
++
++static bool block(struct aa_mesh *m, int l, int t, int r, int b, float a)
++{
++    struct aa_vertex *p;
++    if (a <= 0 || r <= l || b <= t) return true;
++    /* 相邻行左右端相同的实心段直接加高，索引在扩容后仍有效。 */
++    if (a==1 && m->solid)
++    {
++        p=m->vertices+m->solid-6;
++        if (p[0].x==l && p[5].x==r && p[5].y==t)
++        {
++            p[2].y=p[3].y=p[5].y=b;
++            return true;
++        }
++    }
++    if (!grow((void **)&m->vertices,&m->capacity,m->count+6,sizeof(*p))) return false;
++    emit(m,l,t,r,b,a);
++    if (a==1) m->solid=m->count;
+     return true;
+ }
+ 
+@@ -104,6 +120,11 @@
+         }
+     }
+     for (i=0;i<n;i++) alpha[i]=length(l,r,x[i]);
++    if (n==3 && alpha[0]==1 && alpha[2]==1 && a<=x[0] && b>=x[3])
++    {
++        x[1]=x[3];
++        return 1;
++    }
+     return n;
+ }
+ 
+@@ -114,6 +135,15 @@
+     if (!valid(b) || !target(m->clip)) return false;
+     nx = cuts(b.l,b.r,m->clip.l,m->clip.r,s,x,ax);
+     ny = cuts(b.t,b.b,m->clip.t,m->clip.b,s,y,ay);
++    if (!nx || !ny) return true;
++    if (x[0]>=m->clip.l && y[0]>=m->clip.t && x[nx]<=m->clip.r && y[ny]<=m->clip.b)
++    {
++        if (!grow((void **)&m->vertices,&m->capacity,m->count+nx*ny*6,sizeof(*m->vertices))) return false;
++        for (j=0;j<ny;j++)
++            for (i=0;i<nx;i++)
++                emit(m,x[i],y[j],x[i+1],y[j+1],ax[i]*ay[j]);
++        return true;
++    }
+     for (j=0;j<ny;j++)
+         for (i=0;i<nx;i++)
+             if (!block(m,x[i],y[j],x[i+1],y[j+1],clipped(ax[i]*ay[j],
+@@ -166,6 +196,23 @@
+     return *(const int *)a - *(const int *)b;
+ }
+ 
++/* d2dspeed 圆角和大圆：子行大多只有两个交点。大集合仍交给库排序。 */
++static void sort_x(struct delta *d, size_t n)
++{
++    size_t i,j;
++    if (n>32)
++    {
++        qsort(d,n,sizeof(*d),by_x);
++        return;
++    }
++    for (i=1;i<n;i++)
++    {
++        struct delta item=d[i];
++        for (j=i;j && d[j-1].x>item.x;j--) d[j]=d[j-1];
++        d[j]=item;
++    }
++}
++
+ static void endpoint(struct delta *d, int x, int sign, int s)
+ {
+     d[0] = (struct delta){x/s,sign*(s-x%s)};
+@@ -177,6 +224,7 @@
+     struct aa_edge **active = NULL;
+     struct delta *hits = NULL;
+     struct delta *d = NULL;
++    int *bins=NULL;
+     size_t i, j, pos=0, n=0, count=0, cap=0, budget=33554432;
+     int y, k, s=m->aliased ? 1 : 8, l, r;
+     bool ok = false;
+@@ -209,7 +257,7 @@
+             }
+             n=j;
+             if (!n) continue;
+-            qsort(hits,n,sizeof(*hits),by_x);
++            sort_x(hits,n);
+             if (!grow((void **)&d,&cap,count+2*n,sizeof(*d))) goto done;
+             for (i=0;i<n;i++)
+             {
+@@ -225,17 +273,37 @@
+             }
+         }
+         if (!count) continue;
+-        qsort(d,count,sizeof(*d),by_x);
++        /* d2dspeed 折线：同一行的交点密时直接按列累加差分。
++         * 只有列数不超过差分数四倍时才扫整行，仍只在覆盖率变化处出块。 */
++        if (count>=64 && (size_t)(r-l)<=4*count*s)
++        {
++            int x;
++            if (!bins && !(bins=calloc(r/s+2,sizeof(*bins)))) goto done;
++            for (i=0;i<count;i++) bins[d[i].x]+=d[i].value;
++            for (x=l/s;x<=r/s;x++)
++            {
++                if (!bins[x]) continue;
++                if (value && !span(m,prev,x,y,(float)value/(s*s))) goto done;
++                value+=bins[x];
++                bins[x]=0;
++                prev=x;
++            }
++            continue;
++        }
++        sort_x(d,count);
+         for (i=0;i<count;)
+         {
+             int x=d[i].x;
+-            if (value && !span(m,prev,x,y,(float)value/(s*s))) goto done;
++            int old=value;
+             do value+=d[i++].value; while (i<count && d[i].x==x);
++            if (old==value) continue;
++            if (old && !span(m,prev,x,y,(float)old/(s*s))) goto done;
+             prev=x;
+         }
+     }
+     ok=true;
+ done:
++    free(bins);
+     free(d);
+     free(hits);
+     free(active);

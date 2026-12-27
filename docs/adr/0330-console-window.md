@@ -1,6 +1,6 @@
 # 0330 控制台服务和窗口放在同一个进程
 
-- 状态：已采纳（2026-12-27，49 行真答案两种位数都对，台子全过，冷启动没变）。还没做：先开的程序走了以后归属换人、处理函数里自己退 0，真答案在 windows-2025-more.tsv
+- 状态：已采纳（2026-12-27，49 行真答案两种位数都对，台子全过，冷启动没变）。[第三轮](../research/conwin3.md) 按 windows-2025-more.tsv 改了窗口归属和退出码，还要带补丁 0213 复测
 - 日期：2026-12-27
 - 依据：[第一性 2、3](0202-first-principles.md)、[外壳只用公开 Win32](0313-own-shell-documented-win32-only.md)、[伪控制台第四轮](../research/conpty4.md)
 - 对应 B153。[第一轮](../research/conwin.md)、[第二轮的题、实测和没验的](../research/conwin2.md)

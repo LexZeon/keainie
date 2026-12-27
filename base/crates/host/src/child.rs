@@ -861,6 +861,7 @@ mod tests {
                             hides_links: false,
                             link: None,
                             leaves: Some((5 << 32 | 6, 7)),
+                            console: None,
                         }),
                         security: Vec::new(),
                     },

@@ -62,6 +62,14 @@ impl Rows {
     pub fn wrap(&mut self, y: u16, used: Option<u16>) {
         self.line(y.into()).wrapped = used.map(usize::from);
     }
+    // vtwin「清两回」「放光标/3」：要找整份缓冲最后一个有字的行，空白的尾巴不用展开。
+    pub fn after_text(&self) -> u16 {
+        self.lines.iter().rposition(|row| row.text.iter().any(|c| c.scalar != 32)).map_or(0, |y| y as u16 + 1)
+    }
+    // vtwin「清历史」「缓冲写满清屏」：丢掉行头，后面没写过的行还是共用的空白。
+    pub fn discard(&mut self, n: u16) {
+        self.lines.drain(..usize::from(n).min(self.lines.len()));
+    }
     pub fn fill(&mut self, blank: Cell) {
         self.lines.clear();
         self.blank = blank;

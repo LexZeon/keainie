@@ -1,5 +1,134 @@
 # 图片编解码（WIC，B154）
 
+## 第二轮，0190～0194
+
+[第二卷 64 位](../../tools/nt-answers/wic2/windows-2025.tsv)和 [32 位](../../tools/nt-answers/wic2/windows-2025-32.tsv)
+各有 362 行题。原始整行交集从 193、203 到 243、253。只去掉新建位图行末的 `first` 后，两边都是 **253 → 303**，原来答对的没有丢。
+同一格式正反序、不同位数读到的旧内存不一样。保持本地清零，不模仿这个值。[wic.py](../../tools/nt-answers/wic.py) 的
+`--score 真答案 本地输出` 只在两边的位图行删这一栏，再按重复次数求交集。`small.sh` 对两卷调用它，原先生成登记表的用法不变。
+第一卷原始得分仍为 317、324。去掉这一栏后有效题各 348/349，差 WMPhoto 编码器。32 位答案另含一行 `END`，照 small.sh 旧口径计入，所以底是 348、349。
+
+### 先验查界，再跑坏图
+
+依据 PNG、GIF89a、TIFF 6.0、T.81 和 BITMAPINFOHEADER，[wicfuzz.c](../../tools/nt-answers/wicfuzz.c)
+直接拼出五张单像素图。TIFF、JPEG 带 Exif 和 GPS，JPEG 再带 XMP，GIF 有两帧、控制块、注释和应用扩展。
+先把 PNG tEXt 键名上限从 79 临时改为 3。四字节的 Note 读不到了，虽然还能取一项未知数据。两种位数都输出如下，随后还原原文件。
+
+```text
+png seed frames=1 items=1 text=0 xmp=0
+exit=1
+```
+
+随机数种子为 0xb1542025，按序号派生。四份里一份截断、一份改长度、两份改一至六处字节，PNG 对仍完整的块重算 CRC。
+拒绝坏图允许返回失败。对成功打开的每帧读原像素、转 BGRA、检查写入界限，对容器和帧的块按索引、枚举器两条路取属性，
+递归读子目录。原图另查帧数、枚举计数和关键块。份数按调用计，截断等操作可能产生重复输入。
+
+初版在 JPEG 第 279 份卡住。XML 1.0 的元素必须闭合。这里 XMP 最后一个结束标签破损，XmlLite 在同步流尾反复返回同一文字节点。
+0192 对这种截断和未结束的注释、处理指令、CDATA 返回错误，也传回实体引用错误。可用 `wicfuzz.exe 1 jpeg 279` 单跑。
+测试加了进度监测线程，间隔五秒两次看到同一序号就退出 4。修复前两次试跑没有这个保护。第一份没有记录启动 PID，
+第二份按启动时记录的 PID 发停止信号被拒，没改用别的办法，未确认它们退出。计时期间存在额外负载。
+
+0190、0191 在乘法前核算扫描行、像素和 TIFF 向量，限制 GIF 码长、前缀栈、扩展块长度，失败时回收已读属性和待交给下一帧的扩展块。
+本地单次预算为图像或图块 128 MiB、单项元数据 16 MiB，超出可能拒绝合法大图。不是整进程上限。
+两种位数各 25 万份输出相同，frames 是成功转出的帧数，items 是按索引读到的属性数。一次坏图也可能有多帧。
+
+```text
+png seed frames=1 items=1 text=1 xmp=0
+png done=50000 frames=7140 items=3993
+gif seed frames=2 items=38 text=0 xmp=0
+gif done=50000 frames=15068 items=296604
+tiff seed frames=1 items=13 text=0 xmp=0
+tiff done=50000 frames=9553 items=31040
+jpeg seed frames=1 items=16 text=0 xmp=2
+jpeg done=50000 frames=16759 items=145246
+bmp seed frames=1 items=0 text=0 xmp=0
+bmp done=50000 frames=13256 items=0
+```
+
+### 像素、短缓冲区和还要问的题
+
+第二卷的 48、64 位整数 RGB/BGR、RGBA/BGRA 取高字节。比如 0x02f1 取 2，而非四舍五入到 3。
+预乘先在原位深反算、截断并饱和。正向先把字节扩成重复两次的字，再按透明度整除。13 位小数的定点颜色转到 sRGB 后取高八位。
+0194 按第一卷的名称、第二卷的掩码补齐四个 GUID，8 位有 Depth 和 Gain 两项。没有据此添加新的转换对。
+
+```text
+Wic2/format_{4c9c9f45-1d89-4e31-9bc7-69343a0dca69}	0 8 1 2 0 0/ff
+Wic2/format_{a884022a-af13-4c16-b746-619bf618b878}	0 8 1 2 0 0/ff
+Wic2/format_{a5022b24-7109-443b-9948-25b6ed8f39fd}	0 24 3 2 0 0/ff0000 0/00ff00 0/0000ff
+Wic2/format_{837d6738-208a-43e0-8995-79ab74407402}	0 32 3 2 0 0/ff000000 0/00ff0000 0/0000ff00
+Wic2/64bppPBGRA_32bppBGRA	0 a5,a5 2971b87affffff024281c08affffff12568ec79affff07226699ccaaffff5632
+```
+
+两份真答案的 CanConvert 都通过了下列组合，但后续操作答 `88982f8c`（WINCODEC_ERR_INSUFFICIENTBUFFER），像素和哨兵都没动。
+源全是 32bppBGRA，目标共 14 个。
+
+| 位深 | 目标 |
+|---|---|
+| 16 | GrayFixedPoint、GrayHalf |
+| 32 | GrayFixedPoint、RGBE |
+| 48 | BGRFixedPoint、RGBFixedPoint、RGBHalf |
+| 64 | BGRAFixedPoint、PRGBAHalf、RGBAHalf、RGBFixedPoint、RGBHalf |
+| 96 | RGBFixedPoint |
+| 128 | RGBFixedPoint |
+
+原题给两行，每行间距 160 字节，最后只给有效字节。0193 在 CopyPixels 的短缓冲区检查返回该错误。
+原题合并了 Initialize 和 CopyPixels 的结果，尚不能从答案证明具体失败在哪一步，也没测过 Windows 给足末行的行为。
+本地两种位数依次跑无参数、all、full。前两次退出 1 是题里把失败算进 bad，full 给足 320 字节并保留哨兵检查。
+
+```text
+Wic2/matrix	tested=159 bad=14 skipped=4
+Wic2/matrix	tested=6410 bad=14 skipped=0
+Wic2/matrix	tested=6410 bad=0 skipped=0
+```
+
+还差 59 行，其中 48 行是 CMYK 和四个以上设备色通道。三通道 16 位缩到 8 位按 257 整除。四通道及以上与 CMYK 的前四通道行为相同，
+无透明度的多余位置保留哨兵，有透明度的多余位置填零。真机纯红转 CMYK 是 00 fe fe 02，白色转 64 位 CMYK 是 0000 0e00 0600 0000。
+简单取补色和黑版不能复现，仍保留近似换算。八个样点无法确定具体配置或插值方法。其他 11 行涉及浮点、半精度、16 位灰、101010、XR 和 RGBE。
+例如 64bppPRGBAHalf 转回最后一个蓝分量是真机 0b、本地 0a。
+
+下一次请在真 Windows 上分别记录 Initialize 和 CopyPixels 的返回值，末行给有效长度、少一字节、整行三种，另跑 `wic2.exe full`。
+对 CMYK 请记录默认颜色配置的公开名称，测灰阶、各单通道斜坡、只变黑版、只变第五通道，分别对照显式指定颜色配置和未指定的结果。
+
+### 常用转换
+
+按上轮的 `wic2 bench` 预热一次、七次取中位数，4096×4096 每张毫秒。对照是给定源码重编的 0159，两个位数都在测试运行时副本里交替换 DLL，
+每轮对调先后，各跑五轮再取中位数。最后又补了 TIFF 分平面临时缓冲、PNG 和 JPEG 的块表、空 GIF 控制块的查界，没动转换代码。
+负载波动明显，例如 64 位旧版 BGR → BGRA 五轮是 12.966、12.680、16.051、14.534、10.122，不能把本次差值当成所有机器的提速幅度。
+
+| 转换 | 64 位原版 → 改后 | 32 位原版 → 改后 |
+|---|---:|---:|
+| BGRA → PBGRA | 18.423 → 6.923 | 14.250 → 6.720 |
+| PBGRA → BGRA | 33.451 → 14.864 | 33.330 → 12.661 |
+| BGR → BGRA | 12.966 → 2.671 | 10.283 → 2.264 |
+| Gray → BGRA | 1.971 → 1.630 | 1.936 → 1.517 |
+
+只加向量换算时 Gray → BGRA 从 1.890、1.983 到 1.992、2.005。最终对模块自有、无映射且输出不重叠的位图直接逐行读，免去中转复制。
+其他源照旧调 CopyPixels。按 IsProcessorFeaturePresent 选择 SSSE3，末尾单独处理。两种位数各用临时程序把 256 种分量与 256 种透明度组合，
+逐字节对照整数预乘、反算和行尾哨兵。透明度零时反算沿用旧路径保留分量的做法，这点还要问真机。
+
+```text
+alpha pairs=65536 directions=2 widths=253..256 bad=0
+20 bench runs: pixels OK
+5 patches OK
+```
+
+### 重跑第二轮
+
+按上文的参数编译，再把 `dlls/xmllite/{x86_64,i386}-windows/xmllite.dll` 也编出来并换进测试副本。wicfuzz 和两卷用相同的库。
+用新的 KEAINIE_HOME，打开无窗口模式。每个位数运行 `wicfuzz.exe`、`wic.exe`、`wic2.exe`，再给第二卷分别传入 `all`、`full`、`meta`、`bench`。
+用 `patch -p1 -F 0` 从给定源码副本重放 0190～0194，和实测源码逐文件比较相同。没有在真 Windows 上重跑，没跑全仓检查。
+未提权。调优先级、跨进程放句柄、向旧复现进程发信号、读取计时统计的限制如下。没有取得内存峰值，也没拦截底层库的每次分配。
+
+```text
+nice: setpriority: Operation not permitted
+zsh:11: nice(5) failed: operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+zsh:kill:1: kill 76533 failed: operation not permitted
+time: sysctl kern.clockrate: Operation not permitted
+```
+
+## 第一轮，0150～0159
+
 对照 [Windows Server 2025 的 64 位答案](../../tools/nt-answers/wic/windows-2025.tsv)，三份合起来从 233/598 到 402/598。
 单跑 [wic.c](../../tools/nt-answers/wic.c) 无参数，64 位从 178 到 317，按 [32 位答案](../../tools/nt-answers/small32/wic.windows-2025.txt) 从 184 到 323，各 349 行。
 两个位数的格式、转换表、读写样图、坏图识别和 GDI+ 都对上了。还差新位图的首字节和 JPEG XR 编码器。组件清单差得更多。
@@ -116,7 +245,7 @@ Wic2/meta_XMP	0 n=2 [http://ns.adobe.com/xap/1.0/] CreatorTool=31/Brush [http://
 Wic2/container_xmp	0 same=1 n=1
 ```
 
-下一步在真 Windows 两种位数各跑两次不带参数的 wic2.exe。它正反序建位图，问四种未登记格式的通道掩码、BGRA 到各格式及转回的首行字节、元数据类型和值。
+第一轮结束时计划在真 Windows 两种位数各跑两次不带参数的 wic2.exe。它正反序建位图，问四种未登记格式的通道掩码、BGRA 到各格式及转回的首行字节、元数据类型和值。
 本地默认模式两边都是 `tested=159 bad=0 skipped=4`。要另取 32 位第一卷的 info 和 reg 才能给这两项打分。
 
 ## 4096×4096 每张用时

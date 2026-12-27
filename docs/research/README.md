@@ -22,6 +22,8 @@
 
 | 试了什么 | 结果 | 记录 |
 |---|---|---|
+| XmlLite 读损坏的 XML（B157） | 两种位数各 3253 行都对上了，截断、坏编码、非法引用都能结束 | [xmllite.md](xmllite.md) |
+| 着色器反射（D3DReflect）缺哪些 | 575 行真答案两种位数全对；最低功能级别由目标、标志、用到的功能决定，规律写在里面；坏字节码喂过十七万次 | [d3drefl.md](d3drefl.md) |
 | 环境重启时换文件、接着安装 | 两种位数的登记、断点续做、改盘符和取消。安装验收 92 项全过 | [reboot.md](reboot.md) |
 | D3D10/11 走 DXMT 直接到 Metal | 现在的默认图形后端 | [graphics-m2.md](graphics-m2.md)、[bgfx-d3d11.md](bgfx-d3d11.md) |
 | 窗口出图只有 120 fps | 起先误以为是 macOS 对所有窗口的限制；其实只限不在前台的窗口，玩的时候不受影响，不用改 | [graphics-m2.md](graphics-m2.md)、[ADR 0118](../adr/0118-present-cap-only-in-background.md) |
@@ -39,7 +41,9 @@
 | 在查什么 | 到哪一步 | 记录 |
 |---|---|---|
 | 图片编解码（WIC，B154） | 无参数 64 位 178 → 317，32 位 184 → 323（各 349 行）。6410 对转换能取像素，颜色细节和缺的组件待补 | [wic.md](wic.md) |
+| Direct2D 颜色配置和特效精度（B151） | 0250、0251 接 ICC 曲线、三维表和五种中间格式。两种位数离线验证，像素和 1080p 耗时待真机 | [d2dcolor2.md](d2dcolor2.md) |
 | Direct2D 内建和自定义特效（B151） | 登记 66 种，自定义特效 339 行一字不差，真显卡上画图 228 组对 218 组；31 种还没做 | [d2deffects.md](d2deffects.md) |
+| Direct2D 图形边缘平滑（B155） | 无显卡逐点对 1517 / 1522 行，固定线宽虚线的格均值最大差从 66 降到 1；两种位数编过，显卡待测 | [d2daa.md](d2daa.md) |
 | Direct2D 图形运算（B151） | 六类图形的查询、布尔和描边都接上了，13483 题和真 Windows 对上 13392；第二卷新问的 409 题对 227 | [第一轮](d2dgeom.md)、[第二轮](d2dgeom2.md) |
 | Windows 动画库（uianimation） | 变量、过渡、故事板、计时器都接上了，paint.net 过得去；2536 行和真 Windows 对上 2535；第二卷 1569 行对 1389，差的是循环 | [uianimation.md](uianimation.md) |
 | Direct2D 内建和自定义特效（B151） | 已收 Server 2025 答案，登记 65 项。两种位数编过，单测矩形和回调，像素待在沙盒外对照 | [d2deffects.md](d2deffects.md) |
@@ -51,6 +55,8 @@
 | 底座按上下文选 Mac 版 Mesa | 真显卡上两种位数 40 项全过，没指定核心版的都给 4.5 兼容；每画一笔比苹果快一倍，老 Direct3D 也走它 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
 | 没有终端时的控制台窗口（B153），头一轮 | 和控制台服务放在同一个进程，真 Windows 49 行，台子全过 | [conwin.md](conwin.md)、[ADR 0330](../adr/0330-console-window.md) |
 | 控制台窗口第二轮 | 归属、9001 行、改大小折行、关窗口的退出码照真 Windows；滚一万行 4.5 秒变 0.02 秒 | [conwin2.md](conwin2.md) |
+| 控制台第三轮 | 首进程离开后的归属、关闭码和 Mac 终端逐键读写，附假终端实测和真机题 | [conwin3.md](conwin3.md) |
+| 控制台第四轮 | 转义里的坐标、边距、清屏按看得见的那一屏算，不按九千行缓冲；131 行真答案，一万行滚动 4.6 毫秒变 2.9 | [conwin4.md](conwin4.md) |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |
 | powershell.exe 是空壳怎么办 | 自己写一个，把命令原样转给装着的 PowerShell 7；没装时说清楚 | [powershell.md](powershell.md) |
 | 再扫一批没试过的软件，按根归类 | 二十四款头一遍 16 款开得了，挡着的多半是几类共同的缺口 | [sweep2.md](sweep2.md)、[sweep4.md](sweep4.md) |

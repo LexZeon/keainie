@@ -1,0 +1,123 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：开发构建可单独量扩边、建边、扫描、缓冲和提交
+
+依据：d2dspeed 分账，定义 D2D_AA_TIMING 时启用。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/aa_draw.h
++++ b/dlls/d2d1/aa_draw.h
+@@ -3,6 +3,9 @@
+  * ID2D1Geometry、ID2D1StrokeStyle 不可变，按上下文分别留描边、椭圆和其余填充的顶点。
+  * 不缓存画笔、透明度和目标纹理。 */
+ #include "raster.h"
++#ifdef D2D_AA_TIMING
++#include <stdio.h>
++#endif
+ struct aa_key
+ {
+     const struct d2d_geometry *geometry;
+@@ -34,7 +37,7 @@
+ {
+     struct d2d_stroke_style *pen=unsafe_impl_from_ID2D1StrokeStyle(style);
+     struct aa_key key;
+-    unsigned int slot=stroke ? 0 : d2d_raster_ellipse(g) ? 1 : 2;
++    unsigned int slot=stroke ? 0 : g && d2d_raster_ellipse(g) ? 1 : 2;
+     struct aa_cache *cache=ctx->aa_cache[slot];
+     struct aa_mesh mesh={0};
+     D2D1_MATRIX_3X2_F pixel, inv;
+@@ -44,6 +47,11 @@
+     UINT count;
+     HRESULT hr;
+ 
++#ifdef D2D_AA_TIMING
++    LARGE_INTEGER start, scanned, uploaded, end, freq;
++    QueryPerformanceCounter(&start);
++    scanned=mesh.expanded=mesh.built=start;
++#endif
+     memset(&key,0,sizeof(key));
+     key.geometry=g;
+     key.style=style;
+@@ -76,6 +84,9 @@
+         mesh.clip=key.clip;
+         mesh.aliased=key.aliased;
+         hr=d2d_raster_geometry(&mesh,g,&key.world,&key.dpi,stroke,width,style,pen ? pen->desc.transformType : 0);
++#ifdef D2D_AA_TIMING
++        QueryPerformanceCounter(&scanned);
++#endif
+         free(mesh.edges);
+         if (hr!=S_OK || !mesh.count)
+         {
+@@ -103,6 +114,9 @@
+             }
+         }
+     }
++#ifdef D2D_AA_TIMING
++    QueryPerformanceCounter(&uploaded);
++#endif
+     pixel=key.world;
+     d2d_matrix_multiply(&pixel,&key.dpi);
+     hr=S_OK;
+@@ -111,6 +125,18 @@
+             && SUCCEEDED(hr=d2d_device_context_update_ps_cb(ctx,brush,opacity,FALSE,FALSE)))
+         d2d_device_context_draw(ctx,D2D_SHAPE_TYPE_COVERAGE,NULL,count,vb,sizeof(struct aa_vertex),brush,opacity);
+     ID3D11Buffer_Release(vb);
++#ifdef D2D_AA_TIMING
++    /* d2dspeed 大圆和折线。这里只量提交，等待和读回在题里的 EndDraw。 */
++    QueryPerformanceCounter(&end);
++    if (count>=4096 && QueryPerformanceFrequency(&freq) && freq.QuadPart)
++    {
++        double ms=1000./freq.QuadPart;
++        fprintf(stderr,"d2d1 %u %s 扩边 %.4f 建边 %.4f 扫描 %.4f 缓冲 %.4f 提交 %.4f ms\n",
++                count,mesh.count ? "新建" : "复用",(mesh.expanded.QuadPart-start.QuadPart)*ms,
++                (mesh.built.QuadPart-mesh.expanded.QuadPart)*ms,(scanned.QuadPart-mesh.built.QuadPart)*ms,
++                (uploaded.QuadPart-scanned.QuadPart)*ms,(end.QuadPart-uploaded.QuadPart)*ms);
++    }
++#endif
+     return hr;
+ }
+ 
+--- a/dlls/d2d1/geom_raster.h
++++ b/dlls/d2d1/geom_raster.h
+@@ -7,6 +7,9 @@
+ static HRESULT geom_emit(struct aa_mesh *mesh, const struct geom_path *path)
+ {
+     size_t i,j,k;
++#ifdef D2D_AA_TIMING
++    QueryPerformanceCounter(&mesh->expanded);
++#endif
+     mesh->winding = path->mode == D2D1_FILL_MODE_WINDING;
+     for (i=0;i<path->n;i=j)
+     {
+@@ -18,6 +21,9 @@
+             if (!aa_edge(mesh,(float)p.x,(float)p.y,(float)q.x,(float)q.y)) return E_OUTOFMEMORY;
+         }
+     }
++#ifdef D2D_AA_TIMING
++    QueryPerformanceCounter(&mesh->built);
++#endif
+     return aa_scan(mesh) ? S_OK : E_OUTOFMEMORY;
+ }
+ 
+--- a/dlls/d2d1/raster.h
++++ b/dlls/d2d1/raster.h
+@@ -4,12 +4,19 @@
+ #define D2D_RASTER_H
+ #include <stddef.h>
+ #include <stdbool.h>
++#ifdef D2D_AA_TIMING
++#include "windef.h"
++#include "winbase.h"
++#endif
+ 
+ struct aa_vertex { float x, y, coverage; };
+ struct aa_box { float l, t, r, b; };
+ struct aa_edge;
+ struct aa_mesh
+ {
++#ifdef D2D_AA_TIMING
++    LARGE_INTEGER expanded, built;
++#endif
+     struct aa_box clip;
+     bool aliased, winding, fine;
+     struct aa_vertex *vertices;

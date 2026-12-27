@@ -6,6 +6,7 @@
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
 use crate::pipes::{Handed, Home};
+use base_nt::console::End;
 use base_nt::handles::HandleFlags;
 use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
@@ -141,6 +142,7 @@ impl Body {
                 hides_links,
                 link,
                 leaves,
+                console,
             }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
@@ -157,6 +159,8 @@ impl Body {
                     None => body.byte(0),
                     Some((who, number)) => body.byte(1).wide(*who).wide(*number),
                 };
+                let (end, screen) = console.map_or((0, 0), |(end, id)| (1 + u8::from(end == End::Output), id));
+                let body = body.byte(end).number(screen);
                 let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
                 pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
@@ -276,6 +280,11 @@ impl<'a> Fields<'a> {
                     }),
                 },
                 leaves: if self.byte()? != 0 { Some((self.wide()?, self.wide()?)) } else { None },
+                console: match (self.byte()?, self.number()?) {
+                    (0, _) => None,
+                    (1, id) => Some((End::Input, id)),
+                    (_, id) => Some((End::Output, id)),
+                },
                 socket: crate::net::Carried::unpack(self.wide()?),
                 pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
@@ -331,6 +340,7 @@ mod tests {
             hides_links: false,
             link: None,
             leaves: None,
+            console: None,
         };
         let handed = |left: Option<u32>| Handed {
             server: left.is_some(),
@@ -375,6 +385,8 @@ mod tests {
                 ..passed(None)
             }),
             What::File(crate::files::Passed { link: named(None), ..passed(None) }),
+            What::File(crate::files::Passed { console: Some((End::Input, 0)), ..passed(None) }),
+            What::File(crate::files::Passed { console: Some((End::Output, 7)), ..passed(None) }),
             What::File(crate::files::Passed { guarded: false, leaves: Some((1 << 40 | 3, 9)), ..passed(None) }),
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),

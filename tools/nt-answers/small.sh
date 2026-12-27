@@ -7,7 +7,7 @@
 # 底只许往上改：比 origin/main 那份低的先说出来、算退步。v5-97 合并时有一份从 24 退到 16，当时照新数登记成了底，
 # VS Code、火狐的画面空了一下午，这里一直报「没有退步」。真要往下改（题改了），SMALL_LOWER=1。同一份答案几种跑法的，照第四栏分开比。
 # small.txt 一行一份：题的源文件、答案文件、至少对几行、要的库（没有就写 -），制表符隔开。库前面写 -m32 的编成 32 位程序跑，
-# 再前面写 lang=ru-RU 的，系统语言照它（别的都是 en-US）。
+# 再前面写 lang=ru-RU 的，系统语言照它（别的都是 en-US）。.gz 答案解到各自工作目录，文件名传给题作输入。
 set -u
 base=${1:?底座的程序} runtime=${2:?运行时文件夹} work=${3:?工作文件夹}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,6 +27,7 @@ for bits in x86_64 i686; do
 done
 
 one() { # 源文件 答案 底 库
+    local answer="$here/$2" args=()
     local name libraries home same compiler=x86_64-w64-mingw32-gcc lang=en-US
     name=$(printf '%s' "${1%.c}" | tr / -)
     [ "$4" = - ] && libraries=() || read -ra libraries <<< "$4"
@@ -43,11 +44,28 @@ one() { # 源文件 答案 底 库
     rm -rf "${home:?}"
     cp -cR "$warm" "$home" 2> /dev/null || { rm -rf "${home:?}" && cp -R "$warm" "$home"; } || return
     "$here/links.sh" "$here/$1" "$home" || return
-    (cd "$home" && KEAINIE_BASE_LANG=$lang KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" < /dev/null 2> "$work/$name.err") |
+    case $answer in
+        *.gz)
+            # d3drefl 用真答案里的字节码。只传相对文件名，两种位数各读自己的副本。
+            if ! gzip -dc "$answer" > "$home/answers.tsv"; then
+                printf '%s\t0\t%s\n' "$1" "$3"
+                rm -rf "${home:?}"
+                return
+            fi
+            answer="$home/answers.tsv"
+            args=(answers.tsv)
+            ;;
+    esac
+    (cd "$home" && KEAINIE_BASE_LANG=$lang KEAINIE_HOME="$home" timeout 75 "$base" --ntdll-start "$ntdll" "$work/$name.exe" ${args[@]+"${args[@]}"} < /dev/null 2> "$work/$name.err") |
         tr -d '\r' > "$work/$name.txt"
-    rm -rf "${home:?}"
     # 答案里每一行最多数一次：少跑了的、多打了的都不算
-    same=$(LC_ALL=C comm -12 <(LC_ALL=C sort "$here/$2") <(LC_ALL=C sort "$work/$name.txt") | grep -c .)
+    if [ "$1" = wic.c ] || [ "$1" = wic2.c ]; then
+        # 两卷只忽略新建位图未初始化的 first，规则见 wic.py。
+        same=$(python3 "$here/wic.py" --score "$answer" "$work/$name.txt") || same=0
+    else
+        same=$(LC_ALL=C comm -12 <(LC_ALL=C sort "$answer") <(LC_ALL=C sort "$work/$name.txt") | grep -c .)
+    fi
+    rm -rf "${home:?}"
     printf '%s\t%s\t%s\n' "$1" "$same" "$3"
 }
 

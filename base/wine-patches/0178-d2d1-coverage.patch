@@ -1,0 +1,1189 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：画笔乘覆盖率并在图层、命令列表和特效输入中复用
+
+依据：d2daa 图、层、半透明和并排，Learn PushLayer、PopLayer、ID2D1CommandList 和 ID2D1Effect::SetInput。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -53,6 +53,7 @@
+     D2D_SHAPE_TYPE_ARC_OUTLINE,
+     D2D_SHAPE_TYPE_TRIANGLE,
+     D2D_SHAPE_TYPE_CURVE,
++    D2D_SHAPE_TYPE_COVERAGE,
+     D2D_SHAPE_TYPE_COUNT,
+ };
+ 
+@@ -222,6 +223,11 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    struct aa_cache *aa_cache;
++    struct aa_layer *aa_layer;
++    struct d2d_brush *mask_brush;
++    UINT layer_count;
++    ID3D11PixelShader *coverage_ps;
+     UINT replay_depth;
+     D2D1_RENDERING_CONTROLS controls;
+ 
+@@ -681,6 +687,7 @@
+     D2D1_RENDERING_PRIORITY priority;
+ 
+     ID3D10Blob *precompiled_shape_vs[D2D_SHAPE_TYPE_COUNT];
++    ID3D10Blob *precompiled_coverage_ps;
+     ID3D10Blob *precompiled_shape_ps;
+ 
+     struct d2d_indexed_objects shaders;
+@@ -970,6 +977,7 @@
+ HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset);
+ BOOL d2d_source_bounds(ID2D1Image *img, D2D1_RECT_F *out);
++HRESULT d2d_resolve_brush(struct d2d_device_context *ctx, struct d2d_brush *src, struct d2d_brush *dst);
+ HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
+--- /dev/null
++++ b/dlls/d2d1/aa_draw.h
+@@ -0,0 +1,166 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2daa 方、图、半透明：位置用设备像素，反变换回画笔空间取色。
++ * ID2D1Geometry、ID2D1StrokeStyle 不可变，按上下文留最后一份顶点。
++ * 不缓存画笔、透明度和目标纹理。 */
++#include "raster.h"
++struct aa_key
++{
++    const struct d2d_geometry *geometry;
++    ID2D1StrokeStyle *style;
++    D2D1_MATRIX_3X2_F world, dpi;
++    struct aa_box clip;
++    float width;
++    BOOL stroke, aliased;
++};
++
++struct aa_cache
++{
++    struct aa_key key;
++    ID3D11Buffer *buffer;
++    UINT count;
++};
++
++static void aa_drop(struct aa_cache *c)
++{
++    if (!c) return;
++    ID2D1Geometry_Release((ID2D1Geometry *)c->key.geometry);
++    if (c->key.style) ID2D1StrokeStyle_Release(c->key.style);
++    ID3D11Buffer_Release(c->buffer);
++    free(c);
++}
++
++static HRESULT aa_submit(struct d2d_device_context *ctx, const struct d2d_geometry *g,
++        struct d2d_brush *brush, struct d2d_brush *opacity, BOOL stroke, float width, ID2D1StrokeStyle *style)
++{
++    struct d2d_stroke_style *pen=unsafe_impl_from_ID2D1StrokeStyle(style);
++    struct aa_key key;
++    struct aa_cache *cache=ctx->aa_cache;
++    struct aa_mesh mesh={0};
++    D2D1_MATRIX_3X2_F pixel, inv;
++    D3D11_BUFFER_DESC desc={0,D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
++    D3D11_SUBRESOURCE_DATA data={0};
++    ID3D11Buffer *vb=NULL;
++    UINT count;
++    HRESULT hr;
++
++    memset(&key,0,sizeof(key));
++    key.geometry=g;
++    key.style=style;
++    key.stroke=stroke;
++    key.width=width;
++    key.world=ctx->drawing_state.transform;
++    key.dpi._11=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiX/96;
++    key.dpi._22=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiY/96;
++    key.aliased=ctx->drawing_state.antialiasMode==D2D1_ANTIALIAS_MODE_ALIASED;
++    key.clip=(struct aa_box){0,0,ctx->pixel_size.width,ctx->pixel_size.height};
++    if (ctx->clip_stack.count)
++    {
++        D2D1_RECT_F r=ctx->clip_stack.stack[ctx->clip_stack.count-1];
++        key.clip=(struct aa_box){fmaxf(0,r.left),fmaxf(0,r.top),
++                fminf(key.clip.r,r.right),fminf(key.clip.b,r.bottom)};
++    }
++    if (key.clip.l>=key.clip.r || key.clip.t>=key.clip.b) return S_OK;
++    if (cache && !memcmp(&key,&cache->key,sizeof(key)))
++    {
++        vb=cache->buffer;
++        count=cache->count;
++        ID3D11Buffer_AddRef(vb);
++    }
++    else
++    {
++        mesh.clip=key.clip;
++        mesh.aliased=key.aliased;
++        hr=d2d_raster_geometry(&mesh,g,&key.world,&key.dpi,stroke,width,style,pen ? pen->desc.transformType : 0);
++        free(mesh.edges);
++        if (hr!=S_OK || !mesh.count)
++        {
++            free(mesh.vertices);
++            return hr;
++        }
++        count=mesh.count;
++        desc.ByteWidth=count*sizeof(*mesh.vertices);
++        data.pSysMem=mesh.vertices;
++        hr=ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&vb);
++        free(mesh.vertices);
++        if (FAILED(hr)) return hr;
++        if (desc.ByteWidth<=4194304 && (cache=malloc(sizeof(*cache))))
++        {
++            cache->key=key;
++            cache->buffer=vb;
++            cache->count=count;
++            ID3D11Buffer_AddRef(vb);
++            ID2D1Geometry_AddRef((ID2D1Geometry *)g);
++            if (style) ID2D1StrokeStyle_AddRef(style);
++            aa_drop(ctx->aa_cache);
++            ctx->aa_cache=cache;
++        }
++    }
++    pixel=key.world;
++    d2d_matrix_multiply(&pixel,&key.dpi);
++    hr=S_OK;
++    if (d2d_matrix_invert(&inv,&pixel)
++            && SUCCEEDED(hr=d2d_device_context_update_vs_cb(ctx,&inv,0))
++            && SUCCEEDED(hr=d2d_device_context_update_ps_cb(ctx,brush,opacity,FALSE,FALSE)))
++        d2d_device_context_draw(ctx,D2D_SHAPE_TYPE_COVERAGE,NULL,count,vb,sizeof(struct aa_vertex),brush,opacity);
++    ID3D11Buffer_Release(vb);
++    return hr;
++}
++
++static HRESULT aa_draw(struct d2d_device_context *ctx, const struct d2d_geometry *g,
++        struct d2d_brush *brush, struct d2d_brush *opacity, BOOL stroke, float width, ID2D1StrokeStyle *style)
++{
++    struct d2d_brush color, alpha;
++    HRESULT hr;
++    if (brush && brush->type==D2D_BRUSH_TYPE_IMAGE)
++    {
++        if (FAILED(hr=d2d_resolve_brush(ctx,brush,&color))) return hr;
++        brush=&color;
++    }
++    if (opacity && opacity->type==D2D_BRUSH_TYPE_IMAGE)
++    {
++        if (FAILED(hr=d2d_resolve_brush(ctx,opacity,&alpha))) goto done;
++        opacity=&alpha;
++    }
++    hr=aa_submit(ctx,g,brush,opacity,stroke,width,style);
++    if (hr==S_FALSE)
++    {
++        d2d_device_context_fill_geometry(ctx,g,brush,opacity);
++        hr=S_OK;
++    }
++done:
++    if (brush==&color) ID2D1Bitmap1_Release(&color.u.bitmap.bitmap->ID2D1Bitmap1_iface);
++    if (opacity==&alpha) ID2D1Bitmap1_Release(&alpha.u.bitmap.bitmap->ID2D1Bitmap1_iface);
++    return hr;
++}
++
++/* d2daa 方块挪00：整点仍用原三角形着色器。把清屏用的常驻四边形映到
++ * 原矩形，不再为每次 FillRectangle 建几何、索引和顶点缓冲。 */
++static BOOL aa_integer_rect(struct d2d_device_context *ctx, const D2D1_RECT_F *r, ID2D1Brush *brush)
++{
++    const D2D1_MATRIX_3X2_F *w=&ctx->drawing_state.transform;
++    D2D1_MATRIX_3X2_F box={0};
++    struct d2d_brush *b=unsafe_impl_from_ID2D1Brush(brush);
++    float x=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiX/96;
++    float y=ctx->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : ctx->desc.dpiY/96;
++    float l,t,h,v;
++    HRESULT hr;
++    if (w->_12 || w->_21 || ctx->clip_stack.count || !b || b->type==D2D_BRUSH_TYPE_IMAGE) return FALSE;
++    l=(r->left*w->_11+w->_31)*x;
++    h=(r->right*w->_11+w->_31)*x;
++    t=(r->top*w->_22+w->_32)*y;
++    v=(r->bottom*w->_22+w->_32)*y;
++    if (!isfinite(l) || !isfinite(h) || !isfinite(t) || !isfinite(v)
++            || fabsf(l)>65536 || fabsf(h)>65536 || fabsf(t)>65536 || fabsf(v)>65536
++            || floorf(l)!=l || floorf(h)!=h || floorf(t)!=t || floorf(v)!=v) return FALSE;
++    if (!d2d_device_context_can_use_brush(ctx,b)) return TRUE;
++    box._11=r->right*.5f-r->left*.5f;
++    box._22=r->bottom*.5f-r->top*.5f;
++    box._31=r->right*.5f+r->left*.5f;
++    box._32=r->bottom*.5f+r->top*.5f;
++    if (FAILED(hr=d2d_device_context_update_vs_cb(ctx,&box,0))
++            || FAILED(hr=d2d_device_context_update_ps_cb(ctx,b,NULL,FALSE,FALSE)))
++        d2d_device_context_set_error(ctx,hr);
++    else
++        d2d_device_context_draw(ctx,D2D_SHAPE_TYPE_TRIANGLE,ctx->ib,6,ctx->vb,ctx->vb_stride,b,NULL);
++    return TRUE;
++}
+--- /dev/null
++++ b/dlls/d2d1/aa_layer.h
+@@ -0,0 +1,129 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn PushLayer、PopLayer，d2daa 层：内容先合成，弹出时只乘一次形状和透明度。
++ * 外面的裁剪也只在弹出时用。 */
++struct aa_layer
++{
++    struct aa_layer *prev;
++    struct d2d_bitmap *parent;
++    struct d2d_clip_stack clips;
++    D2D1_DRAWING_STATE_DESCRIPTION1 state;
++    D2D1_LAYER_PARAMETERS1 params;
++};
++
++static void aa_push(struct d2d_device_context *ctx, const D2D1_LAYER_PARAMETERS1 *p)
++{
++    D2D1_BITMAP_PROPERTIES1 props={ctx->desc.pixelFormat,96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
++    ID3D11DeviceContext *dc;
++    static const float clear[4];
++    struct d2d_bitmap *b;
++    struct aa_layer *l;
++    HRESULT hr;
++
++    if (!d2d_device_context_can_draw(ctx)) return;
++    if (ctx->target.type!=D2D_TARGET_BITMAP)
++    {
++        d2d_device_context_set_error(ctx,D2DERR_WRONG_STATE);
++        return;
++    }
++    if (ctx->layer_count>=32 || (UINT64)ctx->pixel_size.width*ctx->pixel_size.height*(ctx->layer_count+1)>33554432
++            || !(l=malloc(sizeof(*l))))
++    {
++        d2d_device_context_set_error(ctx,E_OUTOFMEMORY);
++        return;
++    }
++    props.pixelFormat.alphaMode=D2D1_ALPHA_MODE_PREMULTIPLIED;
++    if (FAILED(hr=d2d_bitmap_create(ctx,ctx->pixel_size,NULL,0,&props,&b)))
++    {
++        free(l);
++        d2d_device_context_set_error(ctx,hr);
++        return;
++    }
++    ID3D11Device1_GetImmediateContext(ctx->d3d_device,&dc);
++    ID3D11DeviceContext_ClearRenderTargetView(dc,b->rtv,clear);
++    ID3D11DeviceContext_Release(dc);
++    *l=(struct aa_layer){ctx->aa_layer,ctx->target.bitmap,ctx->clip_stack,ctx->drawing_state,*p};
++    if (p->geometricMask) ID2D1Geometry_AddRef(p->geometricMask);
++    if (p->opacityBrush) ID2D1Brush_AddRef(p->opacityBrush);
++    ctx->aa_layer=l;
++    ctx->layer_count++;
++    ctx->target.bitmap=b;
++    memset(&ctx->clip_stack,0,sizeof(ctx->clip_stack));
++}
++
++static void aa_pop(struct d2d_device_context *ctx, BOOL draw)
++{
++    ID2D1DeviceContext6 *dc=&ctx->ID2D1DeviceContext6_iface;
++    struct aa_layer *l=ctx->aa_layer;
++    struct d2d_bitmap *b=ctx->target.bitmap;
++    D2D1_DRAWING_STATE_DESCRIPTION1 saved=ctx->drawing_state;
++    D2D1_BITMAP_BRUSH_PROPERTIES1 bp={0};
++    D2D1_BRUSH_PROPERTIES props;
++    D2D1_MATRIX_3X2_F pixel;
++    struct d2d_brush *brush;
++    HRESULT hr=S_OK;
++    if (!l)
++    {
++        d2d_device_context_set_error(ctx,D2DERR_PUSH_POP_UNBALANCED);
++        return;
++    }
++    if (draw && ctx->clip_stack.count) d2d_device_context_set_error(ctx,D2DERR_PUSH_POP_UNBALANCED);
++    d2d_clip_stack_cleanup(&ctx->clip_stack);
++    ctx->clip_stack=l->clips;
++    ctx->target.bitmap=l->parent;
++    ctx->aa_layer=l->prev;
++    --ctx->layer_count;
++    if (draw && SUCCEEDED(ctx->error.code))
++    {
++        size_t clips=ctx->clip_stack.count;
++        ctx->drawing_state=l->state;
++        ID2D1DeviceContext6_PushAxisAlignedClip(dc,&l->params.contentBounds,D2D1_ANTIALIAS_MODE_ALIASED);
++        ctx->drawing_state.antialiasMode=l->params.maskAntialiasMode;
++        pixel=l->state.transform;
++        if (l->state.unitMode==D2D1_UNIT_MODE_DIPS)
++        {
++            D2D1_MATRIX_3X2_F dpi={ctx->desc.dpiX/96,0,0,ctx->desc.dpiY/96,0,0};
++            d2d_matrix_multiply(&pixel,&dpi);
++        }
++        props.opacity=l->params.opacity;
++        if (ctx->clip_stack.count>clips && d2d_matrix_invert(&props.transform,&pixel) && SUCCEEDED(hr=d2d_bitmap_brush_create(ctx->factory,
++                (ID2D1Bitmap *)&b->ID2D1Bitmap1_iface,&bp,&props,&brush)))
++        {
++            ID2D1RectangleGeometry *rect=NULL;
++            ID2D1TransformedGeometry *transformed=NULL;
++            ID2D1Geometry *mask=l->params.geometricMask;
++            if (mask)
++            {
++                hr=ID2D1Factory_CreateTransformedGeometry(ctx->factory,mask,&l->params.maskTransform,&transformed);
++                mask=(ID2D1Geometry *)transformed;
++            }
++            else
++            {
++                /* 无遮罩时内容界限已由上面的裁剪框处理。只画有限视口，
++                 * 避免把默认的无穷大界限送进变换。 */
++                D2D1_RECT_F viewport={0,0,ctx->pixel_size.width,ctx->pixel_size.height};
++                hr=ID2D1Factory_CreateRectangleGeometry(ctx->factory,&viewport,&rect);
++                if (SUCCEEDED(hr)) hr=ID2D1Factory_CreateTransformedGeometry(ctx->factory,
++                        (ID2D1Geometry *)rect,&props.transform,&transformed);
++                mask=(ID2D1Geometry *)transformed;
++            }
++            ctx->mask_brush=brush;
++            if (SUCCEEDED(hr)) ID2D1DeviceContext6_FillGeometry(dc,mask,&brush->ID2D1Brush_iface,l->params.opacityBrush);
++            ctx->mask_brush=NULL;
++            if (transformed) ID2D1TransformedGeometry_Release(transformed);
++            if (rect) ID2D1RectangleGeometry_Release(rect);
++            ID2D1Brush_Release(&brush->ID2D1Brush_iface);
++        }
++        ctx->drawing_state=saved;
++        ctx->clip_stack.count=clips;
++        if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
++    }
++    if (l->params.geometricMask) ID2D1Geometry_Release(l->params.geometricMask);
++    if (l->params.opacityBrush) ID2D1Brush_Release(l->params.opacityBrush);
++    ID2D1Bitmap1_Release(&b->ID2D1Bitmap1_iface);
++    free(l);
++}
++
++static void aa_unwind(struct d2d_device_context *ctx)
++{
++    while (ctx->aa_layer) aa_pop(ctx,FALSE);
++}
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -1584,9 +1584,9 @@
+             b = brush->transform;
+             dpi_scale = bitmap->pixel_size.width * (96.0f / bitmap->dpi_x);
+             b._11 *= dpi_scale;
++            b._12 *= dpi_scale;
++            dpi_scale = bitmap->pixel_size.height * (96.0f / bitmap->dpi_y);
+             b._21 *= dpi_scale;
+-            dpi_scale = bitmap->pixel_size.height * (96.0f / bitmap->dpi_y);
+-            b._12 *= dpi_scale;
+             b._22 *= dpi_scale;
+ 
+             /* Invert the matrix. (Because the matrix is applied to the
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1288,6 +1288,27 @@
+                 transformed = TRUE;
+                 break;
+             }
++            /* Learn D2D1_LAYER_PARAMETERS1：列表作为特效输入时，图层的内容界限
++             * 和几何遮罩都约束取样范围。 */
++            case D2D_COMMAND_PUSH_LAYER:
++            {
++                const struct d2d_command_push_layer *c=(const void *)cmd;
++                D2D1_RECT_F bounds=d2d_graph_transform(c->params.contentBounds,&m);
++                if (clip_count==ARRAY_SIZE(clips)) return E_OUTOFMEMORY;
++                if (c->params.geometricMask)
++                {
++                    D2D1_MATRIX_3X2_F mask=c->params.maskTransform;
++                    D2D1_RECT_F r;
++                    d2d_matrix_multiply(&mask,&m);
++                    if (FAILED(hr=ID2D1Geometry_GetBounds(c->params.geometricMask,&mask,&r))) return hr;
++                    bounds.left=fmaxf(bounds.left,r.left);
++                    bounds.top=fmaxf(bounds.top,r.top);
++                    bounds.right=fminf(bounds.right,r.right);
++                    bounds.bottom=fminf(bounds.bottom,r.bottom);
++                }
++                clips[clip_count++]=bounds;
++                continue;
++            }
+             case D2D_COMMAND_PUSH_CLIP:
+             {
+                 const struct d2d_command_push_clip *c = (const void *)cmd;
+@@ -1295,6 +1316,7 @@
+                 clips[clip_count++] = d2d_graph_transform(c->rect,&m);
+                 continue;
+             }
++            case D2D_COMMAND_POP_LAYER:
+             case D2D_COMMAND_POP_CLIP:
+                 if (!clip_count) return D2DERR_PUSH_POP_UNBALANCED;
+                 clip_count--;
+@@ -1410,6 +1432,7 @@
+     D2D1_DRAWING_STATE_DESCRIPTION1 saved = ctx->drawing_state;
+     D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
+     IDWriteRenderingParams *text = ctx->text_rendering_params;
++    UINT layers=ctx->layer_count;
+     size_t pos, clips = ctx->clip_stack.count, base;
+     HRESULT hr = S_OK;
+     if (img->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOINTERFACE;
+@@ -1521,6 +1544,16 @@
+                 ID2D1DeviceContext6_DrawGlyphRun(dc,c->origin,&c->run,c->run_desc,c->brush,c->measuring_mode);
+                 break;
+             }
++            case D2D_COMMAND_PUSH_LAYER:
++            {
++                const struct d2d_command_push_layer *c=(const void *)cmd;
++                ID2D1DeviceContext6_PushLayer(dc,&c->params,c->layer);
++                break;
++            }
++            case D2D_COMMAND_POP_LAYER:
++                if (ctx->layer_count>layers) ID2D1DeviceContext6_PopLayer(dc);
++                else hr=D2DERR_PUSH_POP_UNBALANCED;
++                break;
+             case D2D_COMMAND_PUSH_CLIP:
+             {
+                 const struct d2d_command_push_clip *c = (const void *)cmd;
+@@ -1528,7 +1561,7 @@
+                 break;
+             }
+             case D2D_COMMAND_POP_CLIP:
+-                if (ctx->clip_stack.count > base) ID2D1DeviceContext6_PopAxisAlignedClip(dc);
++                if (ctx->clip_stack.count > (ctx->layer_count>layers ? 0 : base)) ID2D1DeviceContext6_PopAxisAlignedClip(dc);
+                 else hr = D2DERR_PUSH_POP_UNBALANCED;
+                 break;
+             case D2D_COMMAND_EXTENDED:
+@@ -1542,6 +1575,8 @@
+             default: hr = E_NOTIMPL;
+         }
+     }
++    if (ctx->layer_count>layers && SUCCEEDED(hr)) hr=D2DERR_PUSH_POP_UNBALANCED;
++    while (ctx->layer_count>layers) ID2D1DeviceContext6_PopLayer(dc);
+     ctx->clip_stack.count = clips;
+     ctx->drawing_state = saved;
+     if (ctx->text_rendering_params) IDWriteRenderingParams_Release(ctx->text_rendering_params);
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -384,7 +384,38 @@
+     if (FAILED(hr = d2d_graph_bounds(image,&out->rect,depth))) return hr;
+     if (!e)
+     {
+-        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return E_NOTIMPL;
++        /* Learn ID2D1Effect::SetInput、ID2D1CommandList：在需要的区域回放，
++         * 独立上下文隔开调用者的变换、裁剪和图层。 */
++        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap)))
++        {
++            ID2D1DeviceContext6 *dc;
++            struct d2d_device_context *tmp;
++            D2D1_COLOR_F clear={0};
++            D2D1_POINT_2F offset;
++            HRESULT end;
++
++            if (ctx->replay_depth>=32) return D2DERR_CYCLIC_GRAPH;
++            out->rect=fx_intersect(fx_cover(out->rect),fx_cover(need));
++            if ((out->rect.right-out->rect.left)*(out->rect.bottom-out->rect.top)>16777216)
++                return E_OUTOFMEMORY;
++            offset=(D2D1_POINT_2F){-out->rect.left,-out->rect.top};
++            if (FAILED(hr=fx_allocate(ctx,in,out))) return hr;
++            if (SUCCEEDED(hr=ID2D1Device6_CreateDeviceContext(&ctx->device->ID2D1Device6_iface,0,&dc)))
++            {
++                tmp=CONTAINING_RECORD(dc,struct d2d_device_context,ID2D1DeviceContext6_iface);
++                tmp->replay_depth=ctx->replay_depth+1;
++                ID2D1DeviceContext6_SetTarget(dc,(ID2D1Image *)&out->bitmap->ID2D1Bitmap1_iface);
++                ID2D1DeviceContext6_SetDpi(dc,96,96);
++                ID2D1DeviceContext6_BeginDraw(dc);
++                ID2D1DeviceContext6_Clear(dc,&clear);
++                hr=d2d_replay(tmp,image,&offset,NULL,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++                end=ID2D1DeviceContext6_EndDraw(dc,NULL,NULL);
++                if (SUCCEEDED(hr)) hr=end;
++                ID2D1DeviceContext6_Release(dc);
++            }
++            if (FAILED(hr)) { fx_release(out); out->bitmap=NULL; }
++            return hr;
++        }
+         if (!(out->bitmap = d2d_graph_bitmap(bitmap)))
+         {
+             ID2D1Bitmap_Release(bitmap);
+@@ -479,6 +510,27 @@
+     fx_release(&in[0]); fx_release(&in[1]);
+     free(s);
+     return hr;
++}
++
++/* Learn ID2D1ImageBrush：先求图像再绑定资源，避免在绘制锁里回调特效。 */
++HRESULT d2d_resolve_brush(struct d2d_device_context *ctx, struct d2d_brush *src, struct d2d_brush *dst)
++{
++    struct fx_surface out={0};
++    D2D1_RECT_F r=src->u.image.source_rect;
++    D2D1_MATRIX_3X2_F m={1,0,0,1,0,0};
++    HRESULT hr;
++    if (FAILED(hr=fx_eval(ctx,src->u.image.image,r,&out,0))) return hr;
++    *dst=*src;
++    dst->type=D2D_BRUSH_TYPE_BITMAP;
++    dst->u.bitmap.bitmap=out.bitmap;
++    dst->u.bitmap.extend_mode_x=src->u.image.extend_mode_x;
++    dst->u.bitmap.extend_mode_y=src->u.image.extend_mode_y;
++    dst->u.bitmap.interpolation_mode=src->u.image.interpolation_mode;
++    m._31=out.rect.left;
++    m._32=out.rect.top;
++    d2d_matrix_multiply(&m,&src->transform);
++    dst->transform=m;
++    return S_OK;
+ }
+ 
+ /* Learn「Histogram effect」与 d2ddraw/Histogram/bins：BGRA8 先去预乘，
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -81,6 +81,9 @@
+     dst->height = height;
+ }
+ 
++static void aa_drop(struct aa_cache *cache);
++static void aa_unwind(struct d2d_device_context *ctx);
++
+ static BOOL d2d_clip_stack_init(struct d2d_clip_stack *stack)
+ {
+     if (!(stack->stack = malloc(INITIAL_CLIP_STACK_SIZE * sizeof(*stack->stack))))
+@@ -154,17 +157,17 @@
+     ID3D11DeviceContext1_VSSetConstantBuffers(context, 0, 1, &vs_cb);
+     ID3D11DeviceContext1_VSSetShader(context, shape_resources->vs, NULL, 0);
+     ID3D11DeviceContext1_PSSetConstantBuffers(context, 0, 1, &ps_cb);
+-    ID3D11DeviceContext1_PSSetShader(context, render_target->ps, NULL, 0);
++    ID3D11DeviceContext1_PSSetShader(context, shape_type==D2D_SHAPE_TYPE_COVERAGE ? render_target->coverage_ps : render_target->ps, NULL, 0);
+     ID3D11DeviceContext1_RSSetViewports(context, 1, &vp);
+     if (render_target->clip_stack.count)
+     {
+         const D2D1_RECT_F *clip_rect;
+ 
+         clip_rect = &render_target->clip_stack.stack[render_target->clip_stack.count - 1];
+-        scissor_rect.left = ceilf(clip_rect->left - 0.5f);
+-        scissor_rect.top = ceilf(clip_rect->top - 0.5f);
+-        scissor_rect.right = ceilf(clip_rect->right - 0.5f);
+-        scissor_rect.bottom = ceilf(clip_rect->bottom - 0.5f);
++        scissor_rect.left = floorf(clip_rect->left);
++        scissor_rect.top = floorf(clip_rect->top);
++        scissor_rect.right = ceilf(clip_rect->right);
++        scissor_rect.bottom = ceilf(clip_rect->bottom);
+     }
+     else
+     {
+@@ -308,6 +311,9 @@
+     {
+         unsigned int i, j, k;
+ 
++        aa_unwind(context);
++        aa_drop(context->aa_cache);
++        ID3D11PixelShader_Release(context->coverage_ps);
+         d2d_clip_stack_cleanup(&context->clip_stack);
+         IDWriteRenderingParams_Release(context->default_text_rendering_params);
+         if (context->text_rendering_params)
+@@ -698,6 +704,8 @@
+     ID2D1RectangleGeometry_Release(geometry);
+ }
+ 
++static BOOL aa_integer_rect(struct d2d_device_context *ctx, const D2D1_RECT_F *r, ID2D1Brush *brush);
++
+ static void STDMETHODCALLTYPE d2d_device_context_FillRectangle(ID2D1DeviceContext6 *iface,
+         const D2D1_RECT_F *rect, ID2D1Brush *brush)
+ {
+@@ -715,6 +723,8 @@
+         d2d_command_list_fill_rectangle(context->target.command_list, context, rect, brush);
+         return;
+     }
++
++    if (context->target.type==D2D_TARGET_BITMAP && aa_integer_rect(context,rect,brush)) return;
+ 
+     if (FAILED(hr = ID2D1Factory_CreateRectangleGeometry(context->factory, rect, &geometry)))
+     {
+@@ -837,7 +847,9 @@
+     cb_data = map_desc.pData;
+     cb_data->outline = outline;
+     cb_data->is_arc = is_arc;
+-    cb_data->pad[0] = 0;
++    cb_data->pad[0] = brush && brush==context->mask_brush
++            && (context->desc.pixelFormat.format==DXGI_FORMAT_B8G8R8A8_UNORM
++            || context->desc.pixelFormat.format==DXGI_FORMAT_R8G8B8A8_UNORM);
+     cb_data->pad[1] = 0;
+     if (!d2d_brush_fill_cb(brush, &cb_data->colour_brush))
+         WARN("Failed to initialize colour brush buffer.\n");
+@@ -882,13 +894,13 @@
+ 
+     w = &context->drawing_state.transform;
+ 
+-    tmp_x = context->desc.dpiX / 96.0f;
++    tmp_x = context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiX / 96.0f;
+     cb_data->transform_rtx.x = w->_11 * tmp_x;
+     cb_data->transform_rtx.y = w->_21 * tmp_x;
+     cb_data->transform_rtx.z = w->_31 * tmp_x;
+     cb_data->transform_rtx.w = 2.0f / context->pixel_size.width;
+ 
+-    tmp_y = context->desc.dpiY / 96.0f;
++    tmp_y = context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiY / 96.0f;
+     cb_data->transform_rty.x = w->_12 * tmp_y;
+     cb_data->transform_rty.y = w->_22 * tmp_y;
+     cb_data->transform_rty.z = w->_32 * tmp_y;
+@@ -900,26 +912,53 @@
+     return S_OK;
+ }
+ 
+-static void d2d_device_context_draw_geometry(struct d2d_device_context *render_target,
+-        const struct d2d_geometry *geometry, struct d2d_brush *brush, float stroke_width)
++static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
++        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush);
++
++#include "aa_draw.h"
++
++static void STDMETHODCALLTYPE d2d_device_context_DrawGeometry(ID2D1DeviceContext6 *iface,
++        ID2D1Geometry *geometry, ID2D1Brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style)
++{
++    const struct d2d_geometry *geometry_impl = unsafe_impl_from_ID2D1Geometry(geometry);
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_brush *brush_impl = unsafe_impl_from_ID2D1Brush(brush);
++    HRESULT hr;
++
++    TRACE("iface %p, geometry %p, brush %p, stroke_width %.8e, stroke_style %p.\n",
++            iface, geometry, brush, stroke_width, stroke_style);
++
++    if (!d2d_device_context_can_draw(context))
++        return;
++
++    if (!d2d_device_context_can_use_brush(context, brush_impl))
++        return;
++
++    if (context->target.type == D2D_TARGET_UNKNOWN)
++    {
++        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
++        return;
++    }
++
++    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++    {
++        d2d_command_list_draw_geometry(context->target.command_list, context, geometry, brush,
++                stroke_width, stroke_style);
++        return;
++    }
++
++    if (FAILED(hr=aa_draw(context,geometry_impl,brush_impl,NULL,TRUE,stroke_width,stroke_style)))
++        d2d_device_context_set_error(context,hr);
++}
++
++static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
++        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush)
+ {
+     D3D11_SUBRESOURCE_DATA buffer_data;
+     D3D11_BUFFER_DESC buffer_desc;
+     ID3D11Buffer *ib, *vb;
+     HRESULT hr;
+ 
+-    if (FAILED(hr = d2d_device_context_update_vs_cb(render_target, &geometry->transform, stroke_width)))
+-    {
+-        WARN("Failed to update vs constant buffer, hr %#lx.\n", hr);
+-        return;
+-    }
+-
+-    if (FAILED(hr = d2d_device_context_update_ps_cb(render_target, brush, NULL, TRUE, FALSE)))
+-    {
+-        WARN("Failed to update ps constant buffer, hr %#lx.\n", hr);
+-        return;
+-    }
+-
+     buffer_desc.Usage = D3D11_USAGE_DEFAULT;
+     buffer_desc.CPUAccessFlags = 0;
+     buffer_desc.MiscFlags = 0;
+@@ -927,11 +966,23 @@
+     buffer_data.SysMemPitch = 0;
+     buffer_data.SysMemSlicePitch = 0;
+ 
+-    if (geometry->outline.face_count)
+-    {
+-        buffer_desc.ByteWidth = geometry->outline.face_count * sizeof(*geometry->outline.faces);
++    if (FAILED(hr = d2d_device_context_update_vs_cb(render_target, &geometry->transform, 0.0f)))
++    {
++        WARN("Failed to update vs constant buffer, hr %#lx.\n", hr);
++        return;
++    }
++
++    if (FAILED(hr = d2d_device_context_update_ps_cb(render_target, brush, opacity_brush, FALSE, FALSE)))
++    {
++        WARN("Failed to update ps constant buffer, hr %#lx.\n", hr);
++        return;
++    }
++
++    if (geometry->fill.face_count)
++    {
++        buffer_desc.ByteWidth = geometry->fill.face_count * sizeof(*geometry->fill.faces);
+         buffer_desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.faces;
++        buffer_data.pSysMem = geometry->fill.faces;
+ 
+         if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &ib)))
+         {
+@@ -939,9 +990,9 @@
+             return;
+         }
+ 
+-        buffer_desc.ByteWidth = geometry->outline.vertex_count * sizeof(*geometry->outline.vertices);
++        buffer_desc.ByteWidth = geometry->fill.vertex_count * sizeof(*geometry->fill.vertices);
+         buffer_desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.vertices;
++        buffer_data.pSysMem = geometry->fill.vertices;
+ 
+         if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &vb)))
+         {
+@@ -950,216 +1001,6 @@
+             return;
+         }
+ 
+-        d2d_device_context_draw(render_target, D2D_SHAPE_TYPE_OUTLINE, ib, 3 * geometry->outline.face_count, vb,
+-                sizeof(*geometry->outline.vertices), brush, NULL);
+-
+-        ID3D11Buffer_Release(vb);
+-        ID3D11Buffer_Release(ib);
+-    }
+-
+-    if (geometry->outline.bezier_face_count)
+-    {
+-        buffer_desc.ByteWidth = geometry->outline.bezier_face_count * sizeof(*geometry->outline.bezier_faces);
+-        buffer_desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.bezier_faces;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &ib)))
+-        {
+-            WARN("Failed to create curves index buffer, hr %#lx.\n", hr);
+-            return;
+-        }
+-
+-        buffer_desc.ByteWidth = geometry->outline.bezier_count * sizeof(*geometry->outline.beziers);
+-        buffer_desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.beziers;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &vb)))
+-        {
+-            ERR("Failed to create curves vertex buffer, hr %#lx.\n", hr);
+-            ID3D11Buffer_Release(ib);
+-            return;
+-        }
+-
+-        d2d_device_context_draw(render_target, D2D_SHAPE_TYPE_BEZIER_OUTLINE, ib,
+-                3 * geometry->outline.bezier_face_count, vb,
+-                sizeof(*geometry->outline.beziers), brush, NULL);
+-
+-        ID3D11Buffer_Release(vb);
+-        ID3D11Buffer_Release(ib);
+-    }
+-
+-    if (geometry->outline.arc_face_count)
+-    {
+-        buffer_desc.ByteWidth = geometry->outline.arc_face_count * sizeof(*geometry->outline.arc_faces);
+-        buffer_desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.arc_faces;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &ib)))
+-        {
+-            WARN("Failed to create arcs index buffer, hr %#lx.\n", hr);
+-            return;
+-        }
+-
+-        buffer_desc.ByteWidth = geometry->outline.arc_count * sizeof(*geometry->outline.arcs);
+-        buffer_desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+-        buffer_data.pSysMem = geometry->outline.arcs;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &vb)))
+-        {
+-            ERR("Failed to create arcs vertex buffer, hr %#lx.\n", hr);
+-            ID3D11Buffer_Release(ib);
+-            return;
+-        }
+-
+-        if (SUCCEEDED(d2d_device_context_update_ps_cb(render_target, brush, NULL, TRUE, TRUE)))
+-            d2d_device_context_draw(render_target, D2D_SHAPE_TYPE_ARC_OUTLINE, ib,
+-                    3 * geometry->outline.arc_face_count, vb,
+-                    sizeof(*geometry->outline.arcs), brush, NULL);
+-
+-        ID3D11Buffer_Release(vb);
+-        ID3D11Buffer_Release(ib);
+-    }
+-}
+-
+-static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
+-        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush);
+-
+-/* 原来那条路画的就是平头、尖角、实线。 */
+-static BOOL d2d_stroke_style_changes_shape(const struct d2d_stroke_style *style)
+-{
+-    const D2D1_STROKE_STYLE_PROPERTIES1 *desc = &style->desc;
+-
+-    return desc->dashStyle != D2D1_DASH_STYLE_SOLID || desc->startCap != D2D1_CAP_STYLE_FLAT
+-            || desc->endCap != D2D1_CAP_STYLE_FLAT || desc->lineJoin != D2D1_LINE_JOIN_MITER;
+-}
+-
+-/* 虚线、线头、线角先扩成轮廓再填。scale 是图形坐标一格合几个像素，误差留四分之一个像素。 */
+-static BOOL d2d_device_context_fill_stroke(struct d2d_device_context *context, ID2D1Geometry *geometry,
+-        struct d2d_brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style, float scale)
+-{
+-    ID2D1PathGeometry *path;
+-    ID2D1GeometrySink *sink;
+-    HRESULT hr;
+-
+-    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(context->factory, &path)))
+-        return FALSE;
+-    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
+-    {
+-        hr = ID2D1Geometry_Widen(geometry, stroke_width, stroke_style, NULL,
+-                0.25f / max(scale, 0.001f), (ID2D1SimplifiedGeometrySink *)sink);
+-        if (FAILED(ID2D1GeometrySink_Close(sink)))
+-            hr = E_FAIL;
+-        ID2D1GeometrySink_Release(sink);
+-    }
+-    if (SUCCEEDED(hr))
+-        d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path), brush, NULL);
+-    else
+-        WARN("Failed to widen the stroke, hr %#lx.\n", hr);
+-    ID2D1PathGeometry_Release(path);
+-
+-    return SUCCEEDED(hr);
+-}
+-
+-static void STDMETHODCALLTYPE d2d_device_context_DrawGeometry(ID2D1DeviceContext6 *iface,
+-        ID2D1Geometry *geometry, ID2D1Brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style)
+-{
+-    const struct d2d_geometry *geometry_impl = unsafe_impl_from_ID2D1Geometry(geometry);
+-    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+-    struct d2d_brush *brush_impl = unsafe_impl_from_ID2D1Brush(brush);
+-    struct d2d_stroke_style *stroke_style_impl = unsafe_impl_from_ID2D1StrokeStyle(stroke_style);
+-
+-    TRACE("iface %p, geometry %p, brush %p, stroke_width %.8e, stroke_style %p.\n",
+-            iface, geometry, brush, stroke_width, stroke_style);
+-
+-    if (!d2d_device_context_can_draw(context))
+-        return;
+-
+-    if (!d2d_device_context_can_use_brush(context, brush_impl))
+-        return;
+-
+-    if (context->target.type == D2D_TARGET_UNKNOWN)
+-    {
+-        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+-        return;
+-    }
+-
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-    {
+-        d2d_command_list_draw_geometry(context->target.command_list, context, geometry, brush,
+-                stroke_width, stroke_style);
+-        return;
+-    }
+-
+-    if (stroke_style_impl)
+-    {
+-        const D2D1_MATRIX_3X2_F *m = &context->drawing_state.transform;
+-        float scale = sqrtf(fabsf(m->m11 * m->m22 - m->m12 * m->m21));
+-
+-        /* D2D1_STROKE_TRANSFORM_TYPE：FIXED 不跟着变换变粗，HAIRLINE 永远一个像素。 */
+-        if (scale > 0.0f && stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_FIXED)
+-            stroke_width /= scale;
+-        else if (scale > 0.0f && stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE)
+-            stroke_width = 96.0f / context->desc.dpiX / scale;
+-
+-        if (d2d_stroke_style_changes_shape(stroke_style_impl)
+-                && d2d_device_context_fill_stroke(context, geometry, brush_impl, stroke_width, stroke_style,
+-                scale * context->desc.dpiX / 96.0f))
+-            return;
+-    }
+-
+-    d2d_device_context_draw_geometry(context, geometry_impl, brush_impl, stroke_width);
+-}
+-
+-static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
+-        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush)
+-{
+-    D3D11_SUBRESOURCE_DATA buffer_data;
+-    D3D11_BUFFER_DESC buffer_desc;
+-    ID3D11Buffer *ib, *vb;
+-    HRESULT hr;
+-
+-    buffer_desc.Usage = D3D11_USAGE_DEFAULT;
+-    buffer_desc.CPUAccessFlags = 0;
+-    buffer_desc.MiscFlags = 0;
+-
+-    buffer_data.SysMemPitch = 0;
+-    buffer_data.SysMemSlicePitch = 0;
+-
+-    if (FAILED(hr = d2d_device_context_update_vs_cb(render_target, &geometry->transform, 0.0f)))
+-    {
+-        WARN("Failed to update vs constant buffer, hr %#lx.\n", hr);
+-        return;
+-    }
+-
+-    if (FAILED(hr = d2d_device_context_update_ps_cb(render_target, brush, opacity_brush, FALSE, FALSE)))
+-    {
+-        WARN("Failed to update ps constant buffer, hr %#lx.\n", hr);
+-        return;
+-    }
+-
+-    if (geometry->fill.face_count)
+-    {
+-        buffer_desc.ByteWidth = geometry->fill.face_count * sizeof(*geometry->fill.faces);
+-        buffer_desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+-        buffer_data.pSysMem = geometry->fill.faces;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &ib)))
+-        {
+-            WARN("Failed to create index buffer, hr %#lx.\n", hr);
+-            return;
+-        }
+-
+-        buffer_desc.ByteWidth = geometry->fill.vertex_count * sizeof(*geometry->fill.vertices);
+-        buffer_desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+-        buffer_data.pSysMem = geometry->fill.vertices;
+-
+-        if (FAILED(hr = ID3D11Device1_CreateBuffer(render_target->d3d_device, &buffer_desc, &buffer_data, &vb)))
+-        {
+-            ERR("Failed to create vertex buffer, hr %#lx.\n", hr);
+-            ID3D11Buffer_Release(ib);
+-            return;
+-        }
+-
+         d2d_device_context_draw(render_target, D2D_SHAPE_TYPE_TRIANGLE, ib, 3 * geometry->fill.face_count, vb,
+                 sizeof(*geometry->fill.vertices), brush, opacity_brush);
+ 
+@@ -1237,7 +1078,10 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_fill_geometry(context->target.command_list, context, geometry, brush, opacity_brush);
+     else
+-        d2d_device_context_fill_geometry(context, geometry_impl, brush_impl, opacity_brush_impl);
++    {
++        HRESULT hr=aa_draw(context,geometry_impl,brush_impl,opacity_brush_impl,FALSE,0,NULL);
++        if (FAILED(hr)) d2d_device_context_set_error(context,hr);
++    }
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_FillMesh(ID2D1DeviceContext6 *iface,
+@@ -1777,7 +1621,7 @@
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    TRACE("iface %p, antialias_mode %#x stub!\n", iface, antialias_mode);
++    TRACE("iface %p, antialias_mode %#x.\n", iface, antialias_mode);
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_set_antialias_mode(context->target.command_list, antialias_mode);
+@@ -1867,31 +1711,28 @@
+     *tag2 = render_target->drawing_state.tag2;
+ }
+ 
++#include "aa_layer.h"
++
+ static void STDMETHODCALLTYPE d2d_device_context_PushLayer(ID2D1DeviceContext6 *iface,
+         const D2D1_LAYER_PARAMETERS *layer_parameters, ID2D1Layer *layer)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
+-
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-    {
+-        D2D1_LAYER_PARAMETERS1 parameters;
+-
+-        memcpy(&parameters, layer_parameters, sizeof(*layer_parameters));
+-        parameters.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
+-        d2d_command_list_push_layer(context->target.command_list, context, &parameters, layer);
+-    }
++    D2D1_LAYER_PARAMETERS1 parameters;
++    memcpy(&parameters,layer_parameters,sizeof(parameters));
++    parameters.layerOptions=D2D1_LAYER_OPTIONS1_NONE;
++    if (context->target.type==D2D_TARGET_COMMAND_LIST)
++        d2d_command_list_push_layer(context->target.command_list,context,&parameters,layer);
++    else aa_push(context,&parameters);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_PopLayer(ID2D1DeviceContext6 *iface)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p stub!\n", iface);
+-
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
++    if (context->target.type==D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_pop_layer(context->target.command_list);
++    else aa_pop(context,TRUE);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_Flush(ID2D1DeviceContext6 *iface, D2D1_TAG *tag1, D2D1_TAG *tag2)
+@@ -1965,26 +1806,26 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_push_clip(context->target.command_list, clip_rect, antialias_mode);
+ 
+-    if (antialias_mode != D2D1_ANTIALIAS_MODE_ALIASED)
+-        FIXME("Ignoring antialias_mode %#x.\n", antialias_mode);
+-
+-    x_scale = context->desc.dpiX / 96.0f;
+-    y_scale = context->desc.dpiY / 96.0f;
+-    d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->left * x_scale, clip_rect->top * y_scale);
+-    d2d_rect_set(&transformed_rect, point.x, point.y, point.x, point.y);
+-    d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->left * x_scale, clip_rect->bottom * y_scale);
+-    d2d_rect_expand(&transformed_rect, &point);
+-    d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->right * x_scale, clip_rect->top * y_scale);
+-    d2d_rect_expand(&transformed_rect, &point);
+-    d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->right * x_scale, clip_rect->bottom * y_scale);
+-    d2d_rect_expand(&transformed_rect, &point);
++    /* d2daa 转/裁0、裁1：先求设备坐标外框，硬裁剪再取中心。 */
++    x_scale=context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiX/96;
++    y_scale=context->drawing_state.unitMode==D2D1_UNIT_MODE_PIXELS ? 1 : context->desc.dpiY/96;
++    for (unsigned int i=0;i<4;i++)
++    {
++        d2d_point_transform(&point,&context->drawing_state.transform,
++                i&1 ? clip_rect->right : clip_rect->left,i&2 ? clip_rect->bottom : clip_rect->top);
++        point.x=fmaxf(0,fminf(65536,point.x*x_scale));
++        point.y=fmaxf(0,fminf(65536,point.y*y_scale));
++        if (antialias_mode==D2D1_ANTIALIAS_MODE_ALIASED)
++        {
++            point.x=ceilf(point.x-.5f);
++            point.y=ceilf(point.y-.5f);
++        }
++        if (!i) d2d_rect_set(&transformed_rect,point.x,point.y,point.x,point.y);
++        else d2d_rect_expand(&transformed_rect,&point);
++    }
+ 
+     if (!d2d_clip_stack_push(&context->clip_stack, &transformed_rect))
+-        WARN("Failed to push clip rect.\n");
++        d2d_device_context_set_error(context,E_OUTOFMEMORY);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_PopAxisAlignedClip(ID2D1DeviceContext6 *iface)
+@@ -2126,8 +1967,9 @@
+     if (context->target.type == D2D_TARGET_BITMAP)
+         context->target.bitmap->revision = d2d_next_revision();
+ 
+-    if (context->clip_stack.count && SUCCEEDED(context->error.code))
++    if ((context->layer_count || context->clip_stack.count) && SUCCEEDED(context->error.code))
+         d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
++    aa_unwind(context);
+     context->clip_stack.count = 0;
+     hr = d2d_device_context_take_error(context, tag1, tag2);
+     context->drawing = FALSE;
+@@ -2841,6 +2683,11 @@
+ 
+     TRACE("iface %p, target %p.\n", iface, target);
+ 
++    if (context->layer_count)
++    {
++        d2d_device_context_set_error(context,D2DERR_PUSH_POP_UNBALANCED);
++        return;
++    }
+     if (!target)
+     {
+         d2d_device_context_reset_target(context);
+@@ -3026,6 +2873,13 @@
+     }
+ 
+     {
++        HRESULT replay=image && composite_mode==D2D1_COMPOSITE_MODE_SOURCE_OVER
++                ? d2d_replay(context,image,target_offset,image_rect,composite_mode) : E_NOINTERFACE;
++        if (replay!=E_NOINTERFACE)
++        {
++            if (FAILED(replay)) d2d_device_context_set_error(context,replay);
++            return;
++        }
+         HRESULT hr = d2d_draw_graph(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
+         if (FAILED(hr) && image)
+         {
+@@ -3082,10 +2936,9 @@
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
+-
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-        d2d_command_list_push_layer(context->target.command_list, context, layer_parameters, layer);
++    if (context->target.type==D2D_TARGET_COMMAND_LIST)
++        d2d_command_list_push_layer(context->target.command_list,context,layer_parameters,layer);
++    else aa_push(context,layer_parameters);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_InvalidateEffectInputRectangle(ID2D1DeviceContext6 *iface,
+@@ -4245,6 +4098,10 @@
+     {"PREV", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
+     {"NEXT", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
+ };
++static const D3D11_INPUT_ELEMENT_DESC shape_il_desc_coverage[] =
++{
++    {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
++};
+ static const D3D11_INPUT_ELEMENT_DESC shape_il_desc_triangle[] =
+ {
+     {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+@@ -4451,6 +4308,15 @@
+     "            * float2(transform_rtx.w, transform_rty.w);\n"
+     "    o.position = float4(position + float2(-1.0f, 1.0f), 0.0f, 1.0f);\n"
+     "}\n";
++/* d2daa 图：纹理按原画笔坐标采样，四边形定位不再乘一次世界变换。 */
++static const char shape_vs_code_coverage[] =
++    "float3x2 transform_geometry; float4 transform_rtx; float4 transform_rty;\n"
++    "struct output {float2 p : WORLD_POSITION; float4 b : BEZIER;\n"
++    "nointerpolation float2x2 stroke_transform : STROKE_TRANSFORM; float4 position : SV_POSITION;};\n"
++    "void main(float3 v : POSITION, out struct output o) {\n"
++    "o.p=mul(float3(v.xy,1),transform_geometry); o.b=float4(1,0,1,v.z);\n"
++    "o.stroke_transform=float2x2(1,0,0,1);\n"
++    "o.position=float4(v.xy*float2(transform_rtx.w,transform_rty.w)+float2(-1,1),0,1); }\n";
+ static const char shape_vs_code_triangle[] =
+     "float3x2 transform_geometry;\n"
+     "float4 transform_rtx;\n"
+@@ -4505,6 +4371,7 @@
+     "\n"
+     "bool outline;\n"
+     "bool is_arc;\n"
++    "bool byte_mask;\n"
+     "struct brush\n"
+     "{\n"
+     "    uint type;\n"
+@@ -4664,6 +4531,11 @@
+     "    if (opacity_brush.type < BRUSH_TYPE_COUNT)\n"
+     "        colour *= sample_brush(opacity_brush, t1, s1, b1, i.p).a;\n"
+     "\n"
++    "#ifdef D2D_COVERAGE\n"
++    /* d2daa 层：字节目标先把内容乘层透明度舍入，再乘遮罩字节。 */
++    "    if (byte_mask) return floor(colour*255.0+0.5)*floor(i.b.w*255.0+0.5)/65025.0;\n"
++    "    return colour*i.b.w;\n"
++    "#else\n"
+     "    if (outline)\n"
+     "    {\n"
+     "        float2 du, dv, df;\n"
+@@ -4720,6 +4592,7 @@
+     "    }\n"
+     "\n"
+     "    return colour;\n"
++    "#endif\n"
+     "}\n";
+ static const struct shape_info
+ {
+@@ -4742,6 +4615,8 @@
+      "triangle",                    shape_vs_code_triangle,       sizeof(shape_vs_code_triangle) - 1},
+     {D2D_SHAPE_TYPE_CURVE,          shape_il_desc_curve,          ARRAY_SIZE(shape_il_desc_curve),
+      "curve",                       shape_vs_code_curve,          sizeof(shape_vs_code_curve) - 1},
++    {D2D_SHAPE_TYPE_COVERAGE, shape_il_desc_coverage, ARRAY_SIZE(shape_il_desc_coverage),
++     "coverage", shape_vs_code_coverage, sizeof(shape_vs_code_coverage)-1},
+ };
+ 
+ static HRESULT d2d_device_context_init(struct d2d_device_context *render_target,
+@@ -4846,6 +4721,11 @@
+         WARN("Failed to create pixel shader, hr %#lx.\n", hr);
+         goto err;
+     }
++
++    precompiled = device->precompiled_coverage_ps;
++    if (FAILED(hr=ID3D11Device1_CreatePixelShader(render_target->d3d_device,
++            ID3D10Blob_GetBufferPointer(precompiled),ID3D10Blob_GetBufferSize(precompiled),
++            NULL,&render_target->coverage_ps))) goto err;
+ 
+     buffer_desc.ByteWidth = sizeof(struct d2d_ps_cb);
+     buffer_desc.Usage = D3D11_USAGE_DYNAMIC;
+@@ -4945,6 +4825,7 @@
+         ID3D11Buffer_Release(render_target->ib);
+     if (render_target->ps_cb)
+         ID3D11Buffer_Release(render_target->ps_cb);
++    if (render_target->coverage_ps) ID3D11PixelShader_Release(render_target->coverage_ps);
+     if (render_target->ps)
+         ID3D11PixelShader_Release(render_target->ps);
+     if (render_target->vs_cb)
+@@ -5093,6 +4974,7 @@
+             if (device->precompiled_shape_vs[i])
+                 ID3D10Blob_Release(device->precompiled_shape_vs[i]);
+         }
++        if (device->precompiled_coverage_ps) ID3D10Blob_Release(device->precompiled_coverage_ps);
+         if (device->precompiled_shape_ps)
+             ID3D10Blob_Release(device->precompiled_shape_ps);
+         free(device);
+@@ -5373,6 +5255,11 @@
+         return hr;
+     }
+     device->precompiled_shape_ps = compiled;
++    {
++        const D3D_SHADER_MACRO defines[]={{"D2D_COVERAGE","1"},{NULL,NULL}};
++        if (FAILED(hr=D3DCompile(shape_ps_code,sizeof(shape_ps_code)-1,"coverage",defines,NULL,
++                "main","ps_4_0",0,0,&device->precompiled_coverage_ps,NULL))) return hr;
++    }
+ 
+     return S_OK;
+ }

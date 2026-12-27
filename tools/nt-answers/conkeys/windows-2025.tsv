@@ -1,0 +1,118 @@
+plain/退出	0
+plain/00/进程2
+plain/01/GetConsoleTitleW(title, 1024)	27 错0
+plain/02/SetConsoleTitleW(L"cw3")	1 错0
+plain/03/GetConsoleTitleW(got, 1024)	3 错0
+plain/04/同标题1
+plain/05/GetConsoleMode(out, &om)	1 错0
+plain/06/GetConsoleMode(in, &im)	1 错0
+plain/07/输入1f7 输出3
+plain/08/GetConsoleScreenBufferInfo(out, &b)	1 错0
+plain/09/GetConsoleCursorInfo(out, &c)	1 错0
+plain/10/大小120×9001 窗口0,0-119,29 光标0,0 大小25 可见1
+plain/11/SetConsoleCursorInfo(out, &hide)	1 错0
+plain/12/SetConsoleCursorPosition(out, pos)	1 错0
+plain/13/GetConsoleScreenBufferInfo(out, &b)	1 错0
+plain/14/GetConsoleCursorInfo(out, &c)	1 错0
+plain/15/大小120×9001 窗口0,0-119,29 光标4,2 大小75 可见0
+plain/16/SetConsoleMode(out, om & ~4u)	1 错0
+plain/17/WriteConsoleW(out, L"\033[2J", 4, &n, NULL)	1 错0
+plain/18/GetConsoleScreenBufferInfo(out, &b)	1 错0
+plain/19/GetConsoleCursorInfo(out, &c)	1 错0
+plain/20/大小120×9001 窗口0,0-119,29 光标8,2 大小75 可见0
+plain/21/SetConsoleMode(out, om | 5)	1 错0
+plain/22/WriteConsoleW(out, L"\033[2J\033[H", 7, &n, NULL)	1 错0
+plain/23/GetConsoleScreenBufferInfo(out, &b)	1 错0
+plain/24/GetConsoleCursorInfo(out, &c)	1 错0
+plain/25/大小120×9001 窗口0,3-119,32 光标0,3 大小75 可见0
+plain/26/FillConsoleOutputCharacterW(out, L' ', 10, zero, &n)	1 错0
+plain/27/FillConsoleOutputAttribute(out, 7, 10, zero, &n)	1 错0
+plain/28/SetConsoleMode(in, (im & ~6u) | 8)	1 错0
+plain/29/FlushConsoleInputBuffer(in)	1 错0
+plain/30/WriteConsoleInputW(in, &key, 1, &n)	1 错0
+plain/31/GetNumberOfConsoleInputEvents(in, &n)	1 错0
+plain/32/ReadConsoleInputW(in, &e, 1, &n)	1 错0
+plain/33/记录1 类1 按下1 键65 字97
+plain/34/SetConsoleScreenBufferSize(co, more)	1 错0
+plain/35/ReadConsoleInputW(in, &e, 1, &n)	1 错0
+plain/36/记录1 类4 120×9002
+plain/37/SetConsoleScreenBufferSize(co, b.dwSize)	1 错0
+plain/38/_getch()	97 错0
+out/退出	0
+out/00/进程2
+out/01/GetConsoleTitleW(title, 1024)	27 错0
+out/02/SetConsoleTitleW(L"cw3")	1 错0
+out/03/GetConsoleTitleW(got, 1024)	3 错0
+out/04/同标题1
+out/05/GetConsoleMode(out, &om)	0 错6
+out/06/GetConsoleMode(in, &im)	1 错0
+out/07/输入1f7 输出0
+out/08/GetConsoleScreenBufferInfo(out, &b)	0 错6
+out/09/GetConsoleCursorInfo(out, &c)	0 错6
+out/10/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+out/11/SetConsoleCursorInfo(out, &hide)	0 错6
+out/12/SetConsoleCursorPosition(out, pos)	0 错6
+out/13/GetConsoleScreenBufferInfo(out, &b)	0 错6
+out/14/GetConsoleCursorInfo(out, &c)	0 错6
+out/15/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+out/16/SetConsoleMode(out, om & ~4u)	0 错6
+out/17/WriteConsoleW(out, L"\033[2J", 4, &n, NULL)	0 错6
+out/18/GetConsoleScreenBufferInfo(out, &b)	0 错6
+out/19/GetConsoleCursorInfo(out, &c)	0 错6
+out/20/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+out/21/SetConsoleMode(out, om | 5)	0 错6
+out/22/WriteConsoleW(out, L"\033[2J\033[H", 7, &n, NULL)	0 错6
+out/23/GetConsoleScreenBufferInfo(out, &b)	0 错6
+out/24/GetConsoleCursorInfo(out, &c)	0 错6
+out/25/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+out/26/FillConsoleOutputCharacterW(out, L' ', 10, zero, &n)	0 错6
+out/27/FillConsoleOutputAttribute(out, 7, 10, zero, &n)	0 错6
+out/28/SetConsoleMode(in, (im & ~6u) | 8)	1 错0
+out/29/FlushConsoleInputBuffer(in)	1 错0
+out/30/WriteConsoleInputW(in, &key, 1, &n)	1 错0
+out/31/GetNumberOfConsoleInputEvents(in, &n)	1 错0
+out/32/ReadConsoleInputW(in, &e, 1, &n)	1 错0
+out/33/记录1 类1 按下1 键65 字97
+out/34/SetConsoleScreenBufferSize(co, more)	1 错0
+out/35/ReadConsoleInputW(in, &e, 1, &n)	1 错0
+out/36/记录1 类4 120×9002
+out/37/SetConsoleScreenBufferSize(co, b.dwSize)	1 错0
+out/38/_getch()	97 错0
+both/退出	0
+both/00/进程2
+both/01/GetConsoleTitleW(title, 1024)	27 错0
+both/02/SetConsoleTitleW(L"cw3")	1 错0
+both/03/GetConsoleTitleW(got, 1024)	3 错0
+both/04/同标题1
+both/05/GetConsoleMode(out, &om)	0 错6
+both/06/GetConsoleMode(in, &im)	0 错6
+both/07/输入0 输出0
+both/08/GetConsoleScreenBufferInfo(out, &b)	0 错6
+both/09/GetConsoleCursorInfo(out, &c)	0 错6
+both/10/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+both/11/SetConsoleCursorInfo(out, &hide)	0 错6
+both/12/SetConsoleCursorPosition(out, pos)	0 错6
+both/13/GetConsoleScreenBufferInfo(out, &b)	0 错6
+both/14/GetConsoleCursorInfo(out, &c)	0 错6
+both/15/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+both/16/SetConsoleMode(out, om & ~4u)	0 错6
+both/17/WriteConsoleW(out, L"\033[2J", 4, &n, NULL)	0 错6
+both/18/GetConsoleScreenBufferInfo(out, &b)	0 错6
+both/19/GetConsoleCursorInfo(out, &c)	0 错6
+both/20/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+both/21/SetConsoleMode(out, om | 5)	0 错6
+both/22/WriteConsoleW(out, L"\033[2J\033[H", 7, &n, NULL)	0 错6
+both/23/GetConsoleScreenBufferInfo(out, &b)	0 错6
+both/24/GetConsoleCursorInfo(out, &c)	0 错6
+both/25/大小0×0 窗口0,0-0,0 光标0,0 大小0 可见0
+both/26/FillConsoleOutputCharacterW(out, L' ', 10, zero, &n)	0 错6
+both/27/FillConsoleOutputAttribute(out, 7, 10, zero, &n)	0 错6
+both/28/SetConsoleMode(in, (im & ~6u) | 8)	0 错6
+both/29/FlushConsoleInputBuffer(in)	0 错6
+both/30/WriteConsoleInputW(in, &key, 1, &n)	0 错6
+both/31/GetNumberOfConsoleInputEvents(in, &n)	0 错6
+both/32/ReadConsoleInputW(in, &e, 1, &n)	0 错1
+both/33/记录0 类0 按下0 键0 字0
+both/34/SetConsoleScreenBufferSize(co, more)	1 错0
+both/35/SetConsoleScreenBufferSize(co, b.dwSize)	1 错0
+both/36/_getch()	97 错0

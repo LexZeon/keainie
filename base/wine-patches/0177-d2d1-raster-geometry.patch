@@ -1,0 +1,284 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：在设备坐标拉直曲线并按描边模式走虚线
+
+依据：d2daa 椭圆、圆角、方框和斜线，d2ddash 线宽0～2，Learn D2D1_STROKE_TRANSFORM_TYPE。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -533,6 +533,11 @@
+     D2D1_POINT_2F p0, p1, p2;
+     D2D1_POINT_2F prev, next;
+ };
++
++struct d2d_geometry;
++struct aa_mesh;
++HRESULT d2d_raster_geometry(struct aa_mesh *mesh, const struct d2d_geometry *g, const D2D1_MATRIX_3X2_F *world,
++        const D2D1_MATRIX_3X2_F *dpi, BOOL stroke, float width, ID2D1StrokeStyle *style, unsigned int kind);
+ 
+ struct d2d_geometry
+ {
+--- a/dlls/d2d1/geom_stream.h
++++ b/dlls/d2d1/geom_stream.h
+@@ -22,6 +22,7 @@
+     return isfinite(p.x) && isfinite(p.y);
+ }
+ 
++#ifndef D2D_RASTER_TEST
+ /* 真机 limits 0～3：控制点异常仍可 Close。原始命令留给 Stream，
+  * 坐标平方会超出单精度时不交给绘制侧的求交和细分。 */
+ static BOOL geom_drawable(const D2D1_BEZIER_SEGMENT *c)
+@@ -103,3 +104,4 @@
+     }
+     return S_OK;
+ }
++#endif
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -24,8 +24,11 @@
+     BOOL curved;
+ };
+ 
++#include "raster.h"
+ struct geom_path
+ {
++    BOOL raster;
++    const struct aa_box *clip;
+     struct geom_vertex *v;
+     size_t n, cap, visits, start;
+     HRESULT hr;
+@@ -83,7 +86,7 @@
+     if (FAILED(f->hr)) return;
+     if (!gfinite(p)) { f->hr = E_INVALIDARG; return; }
+     if (f->bounds) { geom_include(f->bounds, p); return; }
+-    if (f->n >= GEOM_LIMIT) { f->hr = E_OUTOFMEMORY; return; }
++    if (f->n >= (f->raster ? 524288 : GEOM_LIMIT)) { f->hr = E_OUTOFMEMORY; return; }
+     if (f->sink)
+     {
+         q = gfloat(p);
+@@ -136,6 +139,15 @@
+     geom_pt x = gsub(v,u), y = gsub(w,v);
+     if (FAILED(f->hr)) return;
+     if (f->metric) { x = gvec(f->metric,x); y = gvec(f->metric,y); }
++    /* d2daa 大/椭圆：凸包在目标同一侧的曲线只留弦，保留穿越方向。 */
++    if (f->clip && ((p.x<0 && a.x<0 && b.x<0 && c.x<0)
++            || (p.y<0 && a.y<0 && b.y<0 && c.y<0)
++            || (p.x>ceil(f->clip->r) && a.x>ceil(f->clip->r) && b.x>ceil(f->clip->r) && c.x>ceil(f->clip->r))
++            || (p.y>ceil(f->clip->b) && a.y>ceil(f->clip->b) && b.y>ceil(f->clip->b) && c.y>ceil(f->clip->b))))
++    {
++        geom_line(f,c);
++        return;
++    }
+     if (depth < 10 && (fabs(x.x) > f->tol || fabs(x.y) > f->tol ||
+             fabs(y.x) > f->tol || fabs(y.y) > f->tol))
+     {
+@@ -146,6 +158,7 @@
+         geom_split(f,mid,t,r,c,depth+1);
+         return;
+     }
++    if (f->raster) c=gp(floor(c.x*16+.5)/16,floor(c.y*16+.5)/16);
+     geom_line(f,c);
+     if (!f->sink && SUCCEEDED(f->hr))
+     {
+@@ -190,6 +203,12 @@
+     return gp(round(p.x*64)/64,round(p.y*64)/64);
+ }
+ 
++/* d2daa 椭圆、圆角：先对齐控制点，细分点再就近取到十六分之一。 */
++static geom_pt geom_grid(geom_pt p)
++{
++    return gp(ceil((float)p.x*16.)/16,ceil((float)p.y*16.)/16);
++}
++
+ static void geom_cubic(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c)
+ {
+     geom_pt u = gsub(a,p), v = gsub(gsub(b,a),u), w = gsub(gsub(c,b),gsub(b,a));
+@@ -213,7 +232,9 @@
+     else
+     {
+         size_t start = f->n;
+-        if (f->mesh)
++        if (f->raster)
++            geom_split(f,geom_grid(p),geom_grid(a),geom_grid(b),geom_grid(c),0);
++        else if (f->mesh)
+             geom_split(f,geom_snap(p),geom_snap(a),geom_snap(b),geom_snap(c),0);
+         else
+             geom_split(f,p,a,b,c,0);
+@@ -431,6 +452,7 @@
+     return f->hr;
+ }
+ 
++#ifndef D2D_RASTER_TEST
+ /* 真机 empty/0/bounds、empty/1/wide0。只在输出时换空框，累计仍从反向极值开始。 */
+ static void geom_finish_bounds(D2D1_RECT_F *r)
+ {
+@@ -573,3 +595,4 @@
+     }
+     return hr;
+ }
++#endif
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -278,6 +278,7 @@
+     return pen->shape.hr;
+ }
+ 
++#ifndef D2D_RASTER_TEST
+ /* Learn「StrokeContainsPoint」。默认实线在光滑椭圆上是半径 r 的圆盘沿曲线扫过的区域。
+  * 用 S 引理的等式形式（Xia、Wang、Sheu, S-lemma with equality）判断整个椭圆是否
+  * 严格在测试圆盘外。令长短半轴平方为 A、B，单位圆上的距离平方减 r² 为 Q。
+@@ -351,6 +352,8 @@
+     return S_OK;
+ }
+ 
++#endif
++
+ /* 真机 rect、zero 的 widen0/9/10：矩形用奇偶填充，外框在前，内框同向。
+  * 内框缩没了只输出外框。 */
+ static HRESULT geom_rect_stroke(struct geom_pen *pen, D2D1_RECT_F box)
+@@ -386,6 +389,7 @@
+     return f->hr;
+ }
+ 
++#ifndef D2D_RASTER_TEST
+ static HRESULT geom_stroke(struct d2d_geometry *g, float width, ID2D1StrokeStyle *style,
+         const geom_matrix *m, double tol, D2D1_RECT_F *bounds, geom_sink *sink, BOOL *hit, geom_pt p)
+ {
+@@ -513,3 +517,4 @@
+ {
+     return sink ? geom_stroke(g,width,style,m,tol,NULL,sink,NULL,gp(0,0)) : E_POINTER;
+ }
++#endif
+--- /dev/null
++++ b/dlls/d2d1/geom_raster.h
+@@ -0,0 +1,119 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2daa 星交替、星绕和方框：所有轮廓一起算，开放的填充图也连回起点。
++ * d2ddash 线宽0/1/2 和 Learn D2D1_STROKE_TRANSFORM_TYPE：
++ * NORMAL 先扩再变换，FIXED 在变换后的 DIP 走虚线，HAIRLINE 在像素里走。 */
++#include "raster.h"
++
++static HRESULT geom_emit(struct aa_mesh *mesh, const struct geom_path *path)
++{
++    size_t i,j,k;
++    mesh->winding = path->mode == D2D1_FILL_MODE_WINDING;
++    for (i=0;i<path->n;i=j)
++    {
++        for (j=i+1;j<path->n && !path->v[j].begin;j++) ;
++        if (path->v[i].hollow) continue;
++        for (k=i;k<j;k++)
++        {
++            geom_pt p=path->v[k].p, q=path->v[k+1<j ? k+1 : i].p;
++            if (!aa_edge(mesh,(float)p.x,(float)p.y,(float)q.x,(float)q.y)) return E_OUTOFMEMORY;
++        }
++    }
++    return aa_scan(mesh) ? S_OK : E_OUTOFMEMORY;
++}
++
++/* d2daa 转/方框、转/粗框：外边在内角的投影处也有分点。
++ * 变换前共线，取整后不能删。内圈和外圈用交替填充。 */
++static HRESULT geom_frame(struct geom_pen *pen, D2D1_RECT_F r, struct aa_mesh *mesh)
++{
++    double w=pen->r, l=fmin(r.left,r.right), t=fmin(r.top,r.bottom);
++    double h=fmax(r.left,r.right), b=fmax(r.top,r.bottom);
++    geom_pt v[]={{l-w,t-w},{l+w,t-w},{h-w,t-w},{h+w,t-w},
++            {h+w,t+w},{h+w,b-w},{h+w,b+w},{h-w,b+w},
++            {l+w,b+w},{l-w,b+w},{l-w,b-w},{l-w,t+w}};
++    unsigned int i;
++    if (h-l<=2*w || b-t<=2*w || pen->join!=D2D1_LINE_JOIN_MITER)
++        return geom_rect_stroke(pen,r);
++    /* 不平滑转/方框、粗框：中心采样前保留更细的坐标。
++     * 外边的分点取原角投影。 */
++    if (mesh->aliased)
++    {
++        mesh->fine=true;
++        v[1].x=v[8].x=l; v[2].x=v[7].x=h;
++        v[4].y=v[11].y=t; v[5].y=v[10].y=b;
++    }
++    pen->shape.mode=D2D1_FILL_MODE_ALTERNATE;
++    for (i=0;i<12;i++)
++        geom_put(&pen->shape,gmap(pen->m,v[i]),!i,FALSE,FALSE);
++    geom_end(&pen->shape,TRUE);
++    geom_box(&pen->shape,(D2D1_RECT_F){l+w,t+w,h-w,b-w},0,0,pen->m);
++    /* 转/粗框：内外角的投影恰在格线上时消掉单精度乘加的尾差。 */
++    for (i=0;i<pen->shape.n;i++)
++    {
++        geom_pt *p=&pen->shape.v[i].p;
++        double x=round(p->x*16)/16, y=round(p->y*16)/16;
++        if (fabs(x-p->x)<=fabs(x)*FLT_EPSILON) p->x=x;
++        if (fabs(y-p->y)<=fabs(y)*FLT_EPSILON) p->y=y;
++    }
++    return pen->shape.hr;
++}
++
++HRESULT d2d_raster_geometry(struct aa_mesh *mesh, const struct d2d_geometry *g, const geom_matrix *world,
++        const geom_matrix *dpi, BOOL stroke, float width, ID2D1StrokeStyle *style, unsigned int kind)
++{
++    struct geom_path path={0};
++    struct geom_pen pen={0};
++    geom_matrix pixel=*world;
++    const geom_matrix *before=&identity;
++    HRESULT hr;
++    size_t i,j;
++    d2d_matrix_multiply(&pixel,dpi);
++    if (!g || !geom_matrix_ok(&pixel) || !isfinite(width)) return E_INVALIDARG;
++    if (!stroke)
++    {
++        path.raster=TRUE;
++        path.clip=&mesh->clip;
++        if (GEOM_IS(g,rectangle_geometry) && !pixel._12 && !pixel._21)
++        {
++            D2D1_RECT_F r=g->u.rectangle.rect;
++            geom_pt a=gmap(&pixel,gp(r.left,r.top)), b=gmap(&pixel,gp(r.right,r.bottom));
++            struct aa_box box={fmin(a.x,b.x),fmin(a.y,b.y),fmax(a.x,b.x),fmax(a.y,b.y)};
++            if (!gfinite(a) || !gfinite(b)) return E_INVALIDARG;
++            if (box.l>=box.r || box.t>=box.b) return S_OK;
++            if (fabsf(box.l)<=65536 && fabsf(box.r)<=65536 && fabsf(box.t)<=65536 && fabsf(box.b)<=65536
++                    && box.l==floorf(box.l) && box.r==floorf(box.r) && box.t==floorf(box.t) && box.b==floorf(box.b)
++                    && mesh->clip.l==floorf(mesh->clip.l) && mesh->clip.r==floorf(mesh->clip.r)
++                    && mesh->clip.t==floorf(mesh->clip.t) && mesh->clip.b==floorf(mesh->clip.b))
++                return S_FALSE;
++            return aa_rectangle(mesh,box) ? S_OK : E_OUTOFMEMORY;
++        }
++        if (SUCCEEDED(hr=geom_flat(&path,g,&pixel,.25))) hr=geom_emit(mesh,&path);
++        goto done;
++    }
++    pen.m=&pixel;
++    if (kind==D2D1_STROKE_TRANSFORM_TYPE_FIXED) { before=world; pen.m=dpi; }
++    if (kind==D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE) { before=&pixel; pen.m=&identity; width=1; }
++    if (!width) return S_OK;
++    if (FAILED(hr=geom_pen_init(&pen,style,fabs(width)))) goto done;
++    pen.shape.raster=TRUE;
++    pen.shape.clip=&mesh->clip;
++    pen.shape.tol=pen.tolerance=.25;
++    if (!pen.count && GEOM_IS(g,rectangle_geometry) && before==&identity && pen.limit>=sqrt(2.))
++        hr=geom_frame(&pen,g->u.rectangle.rect,mesh);
++    else
++    {
++        path.metric=pen.m;
++        if (FAILED(hr=geom_flat(&path,g,before,.25))) goto done;
++        for (i=0;i<path.n;i=j)
++        {
++            for (j=i+1;j<path.n && !path.v[j].begin;j++) ;
++            if (FAILED(hr=geom_stroke_figure(&pen,path.v+i,j-i))) goto done;
++        }
++    }
++    if (SUCCEEDED(hr)) hr=geom_emit(mesh,&pen.shape);
++done:
++    free(path.v);
++    free(pen.shape.v);
++    free(pen.pattern);
++    free(pen.pieces);
++    return hr;
++}
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3261,6 +3261,7 @@
+ #include "geom_flat.h"
+ #include "geom_scan.h"
+ #include "geom_stroke.h"
++#include "geom_raster.h"
+ 
+ static HRESULT geom_close_fill(struct d2d_geometry *g)
+ {

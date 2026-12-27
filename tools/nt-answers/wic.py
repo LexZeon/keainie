@@ -2,12 +2,34 @@
 # SPDX-License-Identifier: MIT
 """从真 Windows 对 wic.c 的回答做出 base/crates/nt/src/wic.tsv：图像组件（WIC）的解码器、编码器、转换器、元数据读写器、像素格式各怎么登记。
 
+  python3 wic.py --score 真答案 本地输出
   python3 wic.py <wincodec.h> [底座上跑 wic.exe info 的输出] > ../../base/crates/nt/src/wic.tsv
 
 像素格式的 GUID 从公开头文件 wincodec.h 查；给了第二个参数，就只留在底座上建得出来的（class=0），借来的 windowscodecs.dll 没有的不登记。"""
+from collections import Counter
 import os
 import re
 import sys
+
+
+def answers(path):
+    # wic2 正反序及两种位数的 first 不稳定。Windows 没清零的旧内存不能当初值。
+    # 只去位图行末的这一栏。保留方向、行距、有效长度、错误码和所有像素。
+    result = Counter()
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            line = line.rstrip("\r\n")
+            if not line:
+                continue
+            if re.match(r"^(?:Wic2/(?:forward|reverse)/)?Wic/bitmap_[^\t]+\t", line):
+                line = re.sub(r" first=[0-9]+$", "", line)
+            result[line] += 1
+    return result
+
+
+if sys.argv[1:2] == ["--score"]:
+    print(sum((answers(sys.argv[2]) & answers(sys.argv[3])).values()))
+    sys.exit(0)
 
 here = os.path.dirname(os.path.abspath(__file__))
 rows = [line.rstrip("\n").split("\t", 1) for line in open(os.path.join(here, "wic/windows-2025.tsv"))]

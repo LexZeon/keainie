@@ -5,7 +5,8 @@
 //! 传给接进来的进程，和标准句柄的继承分开。同一会话的子孙都问同一份屏幕和输入队列。
 
 mod service;
-mod window;
+pub(crate) use service::tty;
+pub(crate) mod window;
 use crate::{
     child,
     files::{self, MacFile},
@@ -35,6 +36,7 @@ pub(crate) enum Port {
     Server(UnixStream, Arc<UnixStream>),
     Reference(Arc<UnixStream>),
     Terminal(End),
+    Local(End),
     Buffer(u32, UnixStream),
     Connection,
     Binding(OnceLock<Arc<window::Session>>),
@@ -42,10 +44,10 @@ pub(crate) enum Port {
     Window(std::sync::Weak<window::Session>, End, u32, Option<UnixStream>),
 }
 
-fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Status> {
+pub(crate) fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Status> {
     let mut mac = files::open_nul(how)?.into_storage();
     let stream = match &port {
-        Port::Terminal(end) => Stream::Console(*end),
+        Port::Terminal(end) | Port::Local(end) => Stream::Console(*end),
         Port::Buffer(..) => Stream::Console(End::Output),
         Port::Window(_, end, ..) => Stream::Console(*end),
         Port::Binding(_) | Port::Owner(_) | Port::Connection => Stream::Console(End::Input),
@@ -125,6 +127,20 @@ pub fn connection() -> Result<(File<MacFile>, u32), Status> {
 pub fn standard(end: End) -> Result<(File<MacFile>, u32), Status> {
     let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
     Ok((open(how, end)?, how.access))
+}
+
+/// 父进程照号码交过来的控制台句柄（coninherit.c：`system`、`_spawn` 按号码用）。`id` 不是 0 的是另开的屏幕缓冲，
+/// `fd` 是占着它的那条线，两边都关了才放掉。
+pub(crate) fn arrived(fd: OwnedFd, (end, id): (End, u32)) -> Result<File<MacFile>, Status> {
+    let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
+    let port = match (attached(), id) {
+        (false, _) if tty::paired() => Port::Local(end),
+        // 脱离了的、另开控制台的：还是字符设备，别的都答不出
+        (false, _) => return files::open_nul(how),
+        (true, 0) => Port::Terminal(end),
+        (true, id) => Port::Buffer(id, fd.into()),
+    };
+    device(how, port)
 }
 
 static CLIENT: OnceLock<UnixStream> = OnceLock::new();
@@ -298,7 +314,20 @@ pub fn listen(notify: impl Fn(u64) + Send + 'static) -> io::Result<()> {
 }
 
 impl Port {
+    /// 照号码交给子进程时说什么（[`arrived`]）。接控制台、管它的那几种不按号码用，照旧当空设备交。
+    pub(crate) fn handed(&self, end: End) -> (Option<std::os::fd::BorrowedFd<'_>>, Option<(End, u32)>) {
+        match self {
+            Port::Terminal(_) | Port::Local(_) => (None, Some((end, 0))),
+            Port::Window(_, _, id, None) => (None, Some((end, *id))),
+            Port::Buffer(id, lease) | Port::Window(_, _, id, Some(lease)) => (Some(lease.as_fd()), Some((end, *id))),
+            _ => (None, None),
+        }
+    }
+
     pub fn ask(&self, end: End, code: u32, room: usize, input: &[u8]) -> Result<Vec<u8>, Status> {
+        if let Port::Local(_) = self {
+            return tty::ask(end, code, room, input);
+        }
         if let Port::Binding(slot) = self {
             if code == console::BIND_PID {
                 return window::attach(slot, input);
@@ -339,20 +368,13 @@ impl Port {
         let (answer, _) = peer::receive(&stream).map_err(broken)?.ok_or(Status::PIPE_BROKEN)?;
         let (status, bytes) = answer.split_first_chunk().ok_or(Status::PIPE_BROKEN)?;
         match Status(u32::from_le_bytes(*status)) {
-            Status::SUCCESS => {
-                if code == console::GET_WINDOW {
-                    if let (Some(line), Some(session)) = (&line, window::current().upgrade()) {
-                        session.remember(line, bytes);
-                    }
-                }
-                Ok(bytes.to_vec())
-            }
+            Status::SUCCESS => Ok(bytes.to_vec()),
             status => Err(status),
         }
     }
 
     pub fn read(&self, into: u64, len: u32) -> Result<u32, Status> {
-        if !matches!(self, Self::Terminal(End::Input) | Self::Window(_, End::Input, ..)) {
+        if !matches!(self, Self::Terminal(End::Input) | Self::Local(End::Input) | Self::Window(_, End::Input, ..)) {
             return Err(Status::INVALID_HANDLE);
         }
         let bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
@@ -362,7 +384,13 @@ impl Port {
         Ok(bytes.len() as u32)
     }
     pub fn write(&self, mut data: u64, mut len: u32) -> Result<(), Status> {
-        if !matches!(self, Self::Terminal(End::Output) | Self::Buffer(..) | Self::Window(_, End::Output, ..)) {
+        if !matches!(
+            self,
+            Self::Terminal(End::Output)
+                | Self::Local(End::Output)
+                | Self::Buffer(..)
+                | Self::Window(_, End::Output, ..)
+        ) {
             return Err(Status::INVALID_HANDLE);
         }
         while len > 0 {

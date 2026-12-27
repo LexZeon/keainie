@@ -173,6 +173,8 @@ mod basics;
 mod class_long;
 pub(crate) mod clipboard;
 mod console;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use console::HIDDEN as HIDDEN_CONSOLE;
 mod cursor;
 mod defwnd;
 mod desk;
@@ -3343,8 +3345,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         name.text.as_deref().is_some_and(|s| s.iter().copied().eq("Connection".encode_utf16()));
                     let of = if let Some(crate::conpty::Port::Reference(line)) = port.filter(|_| connection) {
                         Named::Bind(line.clone())
-                    } else if matches!(port, Some(crate::conpty::Port::Connection | crate::conpty::Port::Owner(_)))
-                        && connection
+                    } else if matches!(
+                        port,
+                        Some(
+                            crate::conpty::Port::Connection
+                                | crate::conpty::Port::Owner(_)
+                                | crate::conpty::Port::Local(_)
+                        )
+                    ) && connection
                     {
                         // 同文件的 create_console_connection：子进程对自己的 ConsoleHandle 开连接。
                         Named::Whole(base_nt::dos::Target::Console(base_nt::console::Named::This(
@@ -6268,7 +6276,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Some(Err(()));
         }
         if remove {
-            queue.take_marked(filter, true, &base_nt::queue::Seen(found.hwnd));
+            queue.take_marked(filter, true, &base_nt::queue::Seen(&found));
         }
         // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {

@@ -1,0 +1,403 @@
+warp/device	ok
+warp/pbgra/null/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/pbgra/null/draw	00000000 40404040
+warp/pbgra/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/pbgra/same/draw	00000000 40404040
+warp/pbgra/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/pbgra/ignore/draw	00000000 ff404040
+warp/pbgra/unknown/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/pbgra/unknown/draw	00000000 40404040
+warp/pbgra/straight/create	88982f80
+warp/bgr32/null/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bgr32/null/draw	00000000 ff404040
+warp/bgr32/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bgr32/same/draw	00000000 40404040
+warp/bgr32/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bgr32/ignore/draw	00000000 ff404040
+warp/bgr32/unknown/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bgr32/unknown/draw	00000000 ff404040
+warp/bgr32/straight/create	88982f80
+warp/bgra/null/create	88982f80
+warp/bgra/same/create	88982f80
+warp/bgra/ignore/create	88982f80
+warp/bgra/unknown/create	88982f80
+warp/bgra/straight/create	88982f80
+warp/prgba/null/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/prgba/null/draw	00000000 40404040
+warp/prgba/same/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/prgba/same/draw	00000000 40404040
+warp/prgba/ignore/create	00000000 format=28 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/prgba/ignore/draw	00000000 ff404040
+warp/prgba/unknown/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/prgba/unknown/draw	00000000 40404040
+warp/prgba/straight/create	88982f80
+warp/rgba/null/create	88982f80
+warp/rgba/same/create	88982f80
+warp/rgba/ignore/create	88982f80
+warp/rgba/unknown/create	88982f80
+warp/rgba/straight/create	88982f80
+warp/alpha8/null/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/alpha8/null/draw	88982f80 00000000
+warp/alpha8/same/create	00000000 format=65 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/alpha8/same/draw	88982f80 00000000
+warp/alpha8/ignore/create	88982f80
+warp/alpha8/unknown/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/alpha8/unknown/draw	88982f80 00000000
+warp/alpha8/straight/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/alpha8/straight/draw	88982f80 00000000
+warp/gray8/null/create	88982f80
+warp/gray8/same/create	88982f80
+warp/gray8/ignore/create	88982f80
+warp/gray8/unknown/create	88982f80
+warp/gray8/straight/create	88982f80
+warp/bgr24/null/create	88982f80
+warp/bgr24/same/create	88982f80
+warp/bgr24/ignore/create	88982f80
+warp/bgr24/unknown/create	88982f80
+warp/bgr24/straight/create	88982f80
+warp/half/null/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/half/null/draw	00000000 ffffffff
+warp/half/same/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/half/same/draw	00000000 ffffffff
+warp/half/ignore/create	00000000 format=10 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/half/ignore/draw	00000000 ffffffff
+warp/half/unknown/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/half/unknown/draw	00000000 ffffffff
+warp/half/straight/create	88982f80
+warp/float/null/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/float/null/draw	00000000 ffffffff
+warp/float/same/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/float/same/draw	00000000 ffffffff
+warp/float/ignore/create	00000000 format=2 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/float/ignore/draw	00000000 ffffffff
+warp/float/unknown/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/float/unknown/draw	00000000 ffffffff
+warp/float/straight/create	88982f80
+warp/rgba64/null/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/rgba64/null/draw	00000000 40404040
+warp/rgba64/same/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/rgba64/same/draw	00000000 40404040
+warp/rgba64/ignore/create	00000000 format=11 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/rgba64/ignore/draw	00000000 ff404040
+warp/rgba64/unknown/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/rgba64/unknown/draw	00000000 40404040
+warp/rgba64/straight/create	88982f80
+warp/life/read/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/life/read/refs	3
+warp/life/read/one	00000000 40404040
+warp/life/read/changed	00000000 80808080
+warp/life/read/flushed	00000000 20202020
+warp/life/read/copyfrom	00000000 60
+warp/life/read/copied	00000000 60606060
+warp/life/read/lock-held	88982f0d
+warp/life/read/lock-released	88982f0d
+warp/life/read/released	00000000 60606060
+warp/life/read/lock-gone	00000000
+warp/life/write/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/life/write/refs	3
+warp/life/write/one	00000000 40404040
+warp/life/write/changed	00000000 80808080
+warp/life/write/flushed	00000000 20202020
+warp/life/write/copyfrom	00000000 60
+warp/life/write/copied	00000000 60606060
+warp/life/write/lock-held	88982f0d
+warp/life/write/lock-released	88982f0d
+warp/life/write/released	00000000 60606060
+warp/life/write/lock-gone	00000000
+warp/life/both/create	00000000 format=87 alpha=1 size=4x4 dpi=120,72 options=0 surface=00000000
+warp/life/both/refs	3
+warp/life/both/one	00000000 40404040
+warp/life/both/changed	00000000 80808080
+warp/life/both/flushed	00000000 20202020
+warp/life/both/copyfrom	00000000 60
+warp/life/both/copied	00000000 60606060
+warp/life/both/lock-held	88982f0d
+warp/life/both/lock-released	88982f0d
+warp/life/both/released	00000000 60606060
+warp/life/both/lock-gone	00000000
+warp/part/create	00000000 format=87 alpha=1 size=2x3 dpi=96,96 options=0 surface=00000000
+warp/part/draw	00000000 50505050
+warp/part/iid-bitmap	80070057 null
+warp/part/iid-unknown	80070057 null
+warp/bitmap/create0	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bitmap/draw0	00000000 50505050
+warp/bitmap/create1	00000000 format=87 alpha=3 size=4x4 dpi=48,144 options=0 surface=00000000
+warp/bitmap/draw1	00000000 ff505050
+warp/bitmap/create2	00000000 format=87 alpha=1 size=4x4 dpi=48,144 options=0 surface=00000000
+warp/bitmap/draw2	00000000 50505050
+warp/bitmap/create3	80070057
+warp/bitmap/create4	88982f80
+warp/bitmap/create5	80070057
+warp/bitmap/create6	80070057
+warp/bitmap/create7	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+warp/bitmap/draw7	00000000 50505050
+warp/bitmap/create8	80070057
+hard/device	ok
+hard/pbgra/null/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/pbgra/null/draw	00000000 40404040
+hard/pbgra/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/pbgra/same/draw	00000000 40404040
+hard/pbgra/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/pbgra/ignore/draw	00000000 ff404040
+hard/pbgra/unknown/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/pbgra/unknown/draw	00000000 40404040
+hard/pbgra/straight/create	88982f80
+hard/bgr32/null/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bgr32/null/draw	00000000 ff404040
+hard/bgr32/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bgr32/same/draw	00000000 40404040
+hard/bgr32/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bgr32/ignore/draw	00000000 ff404040
+hard/bgr32/unknown/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bgr32/unknown/draw	00000000 ff404040
+hard/bgr32/straight/create	88982f80
+hard/bgra/null/create	88982f80
+hard/bgra/same/create	88982f80
+hard/bgra/ignore/create	88982f80
+hard/bgra/unknown/create	88982f80
+hard/bgra/straight/create	88982f80
+hard/prgba/null/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/prgba/null/draw	00000000 40404040
+hard/prgba/same/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/prgba/same/draw	00000000 40404040
+hard/prgba/ignore/create	00000000 format=28 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/prgba/ignore/draw	00000000 ff404040
+hard/prgba/unknown/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/prgba/unknown/draw	00000000 40404040
+hard/prgba/straight/create	88982f80
+hard/rgba/null/create	88982f80
+hard/rgba/same/create	88982f80
+hard/rgba/ignore/create	88982f80
+hard/rgba/unknown/create	88982f80
+hard/rgba/straight/create	88982f80
+hard/alpha8/null/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/alpha8/null/draw	88982f80 00000000
+hard/alpha8/same/create	00000000 format=65 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/alpha8/same/draw	88982f80 00000000
+hard/alpha8/ignore/create	88982f80
+hard/alpha8/unknown/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/alpha8/unknown/draw	88982f80 00000000
+hard/alpha8/straight/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/alpha8/straight/draw	88982f80 00000000
+hard/gray8/null/create	88982f80
+hard/gray8/same/create	88982f80
+hard/gray8/ignore/create	88982f80
+hard/gray8/unknown/create	88982f80
+hard/gray8/straight/create	88982f80
+hard/bgr24/null/create	88982f80
+hard/bgr24/same/create	88982f80
+hard/bgr24/ignore/create	88982f80
+hard/bgr24/unknown/create	88982f80
+hard/bgr24/straight/create	88982f80
+hard/half/null/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/half/null/draw	00000000 ffffffff
+hard/half/same/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/half/same/draw	00000000 ffffffff
+hard/half/ignore/create	00000000 format=10 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/half/ignore/draw	00000000 ffffffff
+hard/half/unknown/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/half/unknown/draw	00000000 ffffffff
+hard/half/straight/create	88982f80
+hard/float/null/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/float/null/draw	00000000 ffffffff
+hard/float/same/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/float/same/draw	00000000 ffffffff
+hard/float/ignore/create	00000000 format=2 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/float/ignore/draw	00000000 ffffffff
+hard/float/unknown/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/float/unknown/draw	00000000 ffffffff
+hard/float/straight/create	88982f80
+hard/rgba64/null/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/rgba64/null/draw	00000000 40404040
+hard/rgba64/same/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/rgba64/same/draw	00000000 40404040
+hard/rgba64/ignore/create	00000000 format=11 alpha=3 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/rgba64/ignore/draw	00000000 ff404040
+hard/rgba64/unknown/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/rgba64/unknown/draw	00000000 40404040
+hard/rgba64/straight/create	88982f80
+hard/life/read/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/life/read/refs	3
+hard/life/read/one	00000000 40404040
+hard/life/read/changed	00000000 80808080
+hard/life/read/flushed	00000000 20202020
+hard/life/read/copyfrom	00000000 60
+hard/life/read/copied	00000000 60606060
+hard/life/read/lock-held	88982f0d
+hard/life/read/lock-released	88982f0d
+hard/life/read/released	00000000 60606060
+hard/life/read/lock-gone	00000000
+hard/life/write/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/life/write/refs	3
+hard/life/write/one	00000000 40404040
+hard/life/write/changed	00000000 80808080
+hard/life/write/flushed	00000000 20202020
+hard/life/write/copyfrom	00000000 60
+hard/life/write/copied	00000000 60606060
+hard/life/write/lock-held	88982f0d
+hard/life/write/lock-released	88982f0d
+hard/life/write/released	00000000 60606060
+hard/life/write/lock-gone	00000000
+hard/life/both/create	00000000 format=87 alpha=1 size=4x4 dpi=120,72 options=0 surface=00000000
+hard/life/both/refs	3
+hard/life/both/one	00000000 40404040
+hard/life/both/changed	00000000 80808080
+hard/life/both/flushed	00000000 20202020
+hard/life/both/copyfrom	00000000 60
+hard/life/both/copied	00000000 60606060
+hard/life/both/lock-held	88982f0d
+hard/life/both/lock-released	88982f0d
+hard/life/both/released	00000000 60606060
+hard/life/both/lock-gone	00000000
+hard/part/create	00000000 format=87 alpha=1 size=2x3 dpi=96,96 options=0 surface=00000000
+hard/part/draw	00000000 50505050
+hard/part/iid-bitmap	80070057 null
+hard/part/iid-unknown	80070057 null
+hard/bitmap/create0	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bitmap/draw0	00000000 50505050
+hard/bitmap/create1	00000000 format=87 alpha=3 size=4x4 dpi=48,144 options=0 surface=00000000
+hard/bitmap/draw1	00000000 ff505050
+hard/bitmap/create2	00000000 format=87 alpha=1 size=4x4 dpi=48,144 options=0 surface=00000000
+hard/bitmap/draw2	00000000 50505050
+hard/bitmap/create3	80070057
+hard/bitmap/create4	88982f80
+hard/bitmap/create5	80070057
+hard/bitmap/create6	80070057
+hard/bitmap/create7	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=00000000
+hard/bitmap/draw7	00000000 50505050
+hard/bitmap/create8	80070057
+wic/device	00000000
+wic/pbgra/null/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/pbgra/null/draw	00000000 40404040
+wic/pbgra/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/pbgra/same/draw	00000000 40404040
+wic/pbgra/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/pbgra/ignore/draw	00000000 ff404040
+wic/pbgra/unknown/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/pbgra/unknown/draw	00000000 40404040
+wic/pbgra/straight/create	88982f80
+wic/bgr32/null/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bgr32/null/draw	00000000 ff404040
+wic/bgr32/same/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bgr32/same/draw	00000000 40404040
+wic/bgr32/ignore/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bgr32/ignore/draw	00000000 ff404040
+wic/bgr32/unknown/create	00000000 format=87 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bgr32/unknown/draw	00000000 ff404040
+wic/bgr32/straight/create	88982f80
+wic/bgra/null/create	88982f80
+wic/bgra/same/create	88982f80
+wic/bgra/ignore/create	88982f80
+wic/bgra/unknown/create	88982f80
+wic/bgra/straight/create	88982f80
+wic/prgba/null/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/prgba/null/draw	00000000 40404040
+wic/prgba/same/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/prgba/same/draw	00000000 40404040
+wic/prgba/ignore/create	00000000 format=28 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/prgba/ignore/draw	00000000 ff404040
+wic/prgba/unknown/create	00000000 format=28 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/prgba/unknown/draw	00000000 40404040
+wic/prgba/straight/create	88982f80
+wic/rgba/null/create	88982f80
+wic/rgba/same/create	88982f80
+wic/rgba/ignore/create	88982f80
+wic/rgba/unknown/create	88982f80
+wic/rgba/straight/create	88982f80
+wic/alpha8/null/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/alpha8/null/draw	88982f80 00000000
+wic/alpha8/same/create	00000000 format=65 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/alpha8/same/draw	88982f80 00000000
+wic/alpha8/ignore/create	88982f80
+wic/alpha8/unknown/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/alpha8/unknown/draw	88982f80 00000000
+wic/alpha8/straight/create	00000000 format=65 alpha=2 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/alpha8/straight/draw	88982f80 00000000
+wic/gray8/null/create	88982f80
+wic/gray8/same/create	88982f80
+wic/gray8/ignore/create	88982f80
+wic/gray8/unknown/create	88982f80
+wic/gray8/straight/create	88982f80
+wic/bgr24/null/create	88982f80
+wic/bgr24/same/create	88982f80
+wic/bgr24/ignore/create	88982f80
+wic/bgr24/unknown/create	88982f80
+wic/bgr24/straight/create	88982f80
+wic/half/null/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/half/null/draw	00000000 ffffffff
+wic/half/same/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/half/same/draw	00000000 ffffffff
+wic/half/ignore/create	00000000 format=10 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/half/ignore/draw	00000000 ffffffff
+wic/half/unknown/create	00000000 format=10 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/half/unknown/draw	00000000 ffffffff
+wic/half/straight/create	88982f80
+wic/float/null/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/float/null/draw	00000000 ffffffff
+wic/float/same/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/float/same/draw	00000000 ffffffff
+wic/float/ignore/create	00000000 format=2 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/float/ignore/draw	00000000 ffffffff
+wic/float/unknown/create	00000000 format=2 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/float/unknown/draw	00000000 ffffffff
+wic/float/straight/create	88982f80
+wic/rgba64/null/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/rgba64/null/draw	00000000 40404040
+wic/rgba64/same/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/rgba64/same/draw	00000000 40404040
+wic/rgba64/ignore/create	00000000 format=11 alpha=3 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/rgba64/ignore/draw	00000000 ff404040
+wic/rgba64/unknown/create	00000000 format=11 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/rgba64/unknown/draw	00000000 40404040
+wic/rgba64/straight/create	88982f80
+wic/life/read/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/life/read/refs	3
+wic/life/read/one	00000000 40404040
+wic/life/read/changed	00000000 80808080
+wic/life/read/flushed	00000000 20202020
+wic/life/read/copyfrom	00000000 60
+wic/life/read/copied	00000000 60606060
+wic/life/read/lock-held	88982f0d
+wic/life/read/lock-released	88982f0d
+wic/life/read/released	00000000 60606060
+wic/life/read/lock-gone	00000000
+wic/life/write/create	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/life/write/refs	3
+wic/life/write/one	00000000 40404040
+wic/life/write/changed	00000000 80808080
+wic/life/write/flushed	00000000 20202020
+wic/life/write/copyfrom	00000000 60
+wic/life/write/copied	00000000 60606060
+wic/life/write/lock-held	88982f0d
+wic/life/write/lock-released	88982f0d
+wic/life/write/released	00000000 60606060
+wic/life/write/lock-gone	00000000
+wic/life/both/create	00000000 format=87 alpha=1 size=4x4 dpi=120,72 options=0 surface=8899000a
+wic/life/both/refs	3
+wic/life/both/one	00000000 40404040
+wic/life/both/changed	00000000 80808080
+wic/life/both/flushed	00000000 20202020
+wic/life/both/copyfrom	00000000 60
+wic/life/both/copied	00000000 60606060
+wic/life/both/lock-held	88982f0d
+wic/life/both/lock-released	88982f0d
+wic/life/both/released	00000000 60606060
+wic/life/both/lock-gone	00000000
+wic/part/create	00000000 format=87 alpha=1 size=2x3 dpi=96,96 options=0 surface=8899000a
+wic/part/draw	00000000 50505050
+wic/part/iid-bitmap	80070057 null
+wic/part/iid-unknown	80070057 null
+wic/bitmap/create0	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bitmap/draw0	00000000 50505050
+wic/bitmap/create1	00000000 format=87 alpha=3 size=4x4 dpi=48,144 options=0 surface=8899000a
+wic/bitmap/draw1	00000000 ff505050
+wic/bitmap/create2	00000000 format=87 alpha=1 size=4x4 dpi=48,144 options=0 surface=8899000a
+wic/bitmap/draw2	00000000 50505050
+wic/bitmap/create3	80070057
+wic/bitmap/create4	88982f80
+wic/bitmap/create5	80070057
+wic/bitmap/create6	80070057
+wic/bitmap/create7	00000000 format=87 alpha=1 size=4x4 dpi=96,96 options=0 surface=8899000a
+wic/bitmap/draw7	00000000 50505050
+wic/bitmap/create8	80070057
+END

@@ -1,0 +1,85 @@
+From: Keainie contributors
+Subject: [PATCH] xmllite: 遇到被截断的 XMP 元素或无效引用时结束读取
+
+依据 tools/nt-answers/wic.c、wic2.c 和 wicfuzz.c，见 docs/research/wic.md（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/xmllite/reader.c
++++ b/dlls/xmllite/reader.c
+@@ -1429,8 +1429,6 @@
+         reader_set_strvalue(reader, StringValue_Value, NULL);
+     }
+ 
+-    /* will exit when there's no more data, it won't attempt to
+-       read more from stream */
+     while (*ptr)
+     {
+         if (ptr[0] == '-')
+@@ -1458,10 +1456,11 @@
+         }
+ 
+         reader_skipn(reader, 1);
+-        ptr++;
+-    }
+-
+-    return S_OK;
++        ptr = reader_get_ptr(reader);
++    }
++
++    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
++    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
+ }
+ 
+ /* [13] PubidChar ::= #x20 | #xD | #xA | [a-zA-Z0-9] | [-'()+,./:=?;!*#@$_%] */
+@@ -1672,7 +1671,8 @@
+         ptr = reader_get_ptr(reader);
+     }
+ 
+-    return S_OK;
++    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
++    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
+ }
+ 
+ /* This one is used to parse significant whitespace nodes, like in Misc production */
+@@ -2414,7 +2414,8 @@
+         }
+     }
+ 
+-    return S_OK;
++    /* XML 1.0：闭合标记前的同步流尾是语法错误。 */
++    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
+ }
+ 
+ /* [14] CharData ::= [^<&]* - ([^<&]* ']]>' [^<&]*) */
+@@ -2435,7 +2436,10 @@
+         ptr = reader_get_ptr(reader);
+         start = reader_get_cur(reader);
+         /* There's no text */
+-        if (!*ptr || *ptr == '<') return S_OK;
++        /* XML 1.0 [39]、[43]，元素内容还没闭合就到了流尾。
++         * wicfuzz 的 JPEG 第 279 份：不能反复交回同一个节点。 */
++        if (!*ptr) return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
++        if (*ptr == '<') return S_OK;
+         reader->nodetype = is_wchar_space(*ptr) ? XmlNodeType_Whitespace : XmlNodeType_Text;
+         reader->resume[XmlReadResume_Body] = start;
+         reader->resumestate = XmlReadResumeState_CharData;
+@@ -2466,14 +2470,17 @@
+         if (!is_wchar_space(*ptr)) reader->nodetype = XmlNodeType_Text;
+ 
+         if (!reader_cmp(reader, L"&"))
+-            reader_parse_reference(reader);
++        {
++            HRESULT hr = reader_parse_reference(reader);
++            if (FAILED(hr)) return hr;
++        }
+         else
+             reader_skipn(reader, 1);
+ 
+         ptr = reader_get_ptr(reader);
+     }
+ 
+-    return S_OK;
++    return is_reader_pending(reader) ? E_PENDING : WC_E_SYNTAX;
+ }
+ 
+ /* [43] content ::= CharData? ((element | Reference | CDSect | PI | Comment) CharData?)* */

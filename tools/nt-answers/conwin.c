@@ -80,6 +80,16 @@ static DWORD first_pid, first_tid;
 static HWND shared;
 static void whose(const char *when) {
     DWORD pid = 0, tid = GetWindowThreadProcessId(shared, &pid);
+    /* --owner 的原卷没有列表。--list 另问接回前后，按返回的次序写。 */
+    WCHAR flag[2];
+    if (GetEnvironmentVariableW(L"CONWIN_QUERY_LIST", flag, 2) == 1) {
+        DWORD ids[8] = {0};
+        SetLastError(0);
+        DWORD n = GetConsoleProcessList(ids, 8), err = GetLastError();
+        say("%s列表\t%lu 错%lu 第一%s 第二%s", when, n, err,
+            !ids[0] ? "无" : ids[0] == first_pid ? "首" : "伴",
+            !ids[1] ? "无" : ids[1] == first_pid ? "首" : "伴");
+    }
     say("%s\t同窗%d 进程%s 线程%s 空指针同答%d", when, shared && GetConsoleWindow() == shared,
         !pid ? "无" : pid == first_pid ? "首" : (pid == peer_pid || pid == GetCurrentProcessId()) ? "伴" : "别",
         !tid ? "无" : tid == first_tid ? "首" : tid == GetCurrentThreadId() ? "当前" : tid == peer_tid ? "伴" : "别",
@@ -319,7 +329,9 @@ int wmain(int argc, WCHAR **argv) {
         } else probe((HANDLE)(uintptr_t)_wcstoui64(argv[4], NULL, 10));
         return 0;
     }
-    BOOL extra = argc == 2 && !wcscmp(argv[1], L"--owner");
+    BOOL list = argc == 2 && !wcscmp(argv[1], L"--list");
+    if (list && !SetEnvironmentVariableW(L"CONWIN_QUERY_LIST", L"1")) return 1;
+    BOOL extra = list || (argc == 2 && !wcscmp(argv[1], L"--owner"));
     BOOL more = argc == 2 && !wcscmp(argv[1], L"--details");
     if ((!extra && !more && argc != 1) || !GetTempFileNameW(L".", L"cnw", 0, path)) return 1;
     if (!make_gui()) { DeleteFileW(path); return 1; }

@@ -1,0 +1,112 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：让折线和大圆分开复用顶点缓冲
+
+依据：Learn ID2D1Geometry 和 ID2D1StrokeStyle 不可变，d2dspeed 在两次绘制之间切换几何。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/aa_draw.h
++++ b/dlls/d2d1/aa_draw.h
+@@ -1,6 +1,6 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * d2daa 方、图、半透明：位置用设备像素，反变换回画笔空间取色。
+- * ID2D1Geometry、ID2D1StrokeStyle 不可变，按上下文留最后一份顶点。
++ * ID2D1Geometry、ID2D1StrokeStyle 不可变，按上下文分别留描边、椭圆和其余填充的顶点。
+  * 不缓存画笔、透明度和目标纹理。 */
+ #include "raster.h"
+ struct aa_key
+@@ -34,7 +34,8 @@
+ {
+     struct d2d_stroke_style *pen=unsafe_impl_from_ID2D1StrokeStyle(style);
+     struct aa_key key;
+-    struct aa_cache *cache=ctx->aa_cache;
++    unsigned int slot=stroke ? 0 : d2d_raster_ellipse(g) ? 1 : 2;
++    struct aa_cache *cache=ctx->aa_cache[slot];
+     struct aa_mesh mesh={0};
+     D2D1_MATRIX_3X2_F pixel, inv;
+     D3D11_BUFFER_DESC desc={0,D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
+@@ -60,6 +61,9 @@
+                 fminf(key.clip.r,r.right),fminf(key.clip.b,r.bottom)};
+     }
+     if (key.clip.l>=key.clip.r || key.clip.t>=key.clip.b) return S_OK;
++    /* d2dspeed 折线与大圆交替出现。只有椭圆槽里的几何才按值比较。 */
++    if (slot==1 && cache && !memcmp(&g->u.ellipse,&cache->key.geometry->u.ellipse,sizeof(g->u.ellipse)))
++        key.geometry=cache->key.geometry;
+     if (cache && !memcmp(&key,&cache->key,sizeof(key)))
+     {
+         vb=cache->buffer;
+@@ -68,6 +72,7 @@
+     }
+     else
+     {
++        key.geometry=g;
+         mesh.clip=key.clip;
+         mesh.aliased=key.aliased;
+         hr=d2d_raster_geometry(&mesh,g,&key.world,&key.dpi,stroke,width,style,pen ? pen->desc.transformType : 0);
+@@ -85,14 +90,17 @@
+         if (FAILED(hr)) return hr;
+         if (desc.ByteWidth<=4194304 && (cache=malloc(sizeof(*cache))))
+         {
+-            cache->key=key;
++            memcpy(&cache->key,&key,sizeof(key));
+             cache->buffer=vb;
+             cache->count=count;
+             ID3D11Buffer_AddRef(vb);
+             ID2D1Geometry_AddRef((ID2D1Geometry *)g);
+             if (style) ID2D1StrokeStyle_AddRef(style);
+-            aa_drop(ctx->aa_cache);
+-            ctx->aa_cache=cache;
++            {
++                struct aa_cache *old=ctx->aa_cache[slot];
++                ctx->aa_cache[slot]=cache;
++                aa_drop(old);
++            }
+         }
+     }
+     pixel=key.world;
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -223,7 +223,7 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
+-    struct aa_cache *aa_cache;
++    struct aa_cache *aa_cache[3];
+     struct aa_layer *aa_layer;
+     struct d2d_brush *mask_brush;
+     UINT layer_count;
+@@ -549,6 +549,7 @@
+ 
+ struct d2d_geometry;
+ struct aa_mesh;
++BOOL d2d_raster_ellipse(const struct d2d_geometry *geometry);
+ HRESULT d2d_raster_geometry(struct aa_mesh *mesh, const struct d2d_geometry *g, const D2D1_MATRIX_3X2_F *world,
+         const D2D1_MATRIX_3X2_F *dpi, BOOL stroke, float width, ID2D1StrokeStyle *style, unsigned int kind);
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -312,7 +312,8 @@
+         unsigned int i, j, k;
+ 
+         aa_unwind(context);
+-        aa_drop(context->aa_cache);
++        for (unsigned int slot=0;slot<ARRAY_SIZE(context->aa_cache);slot++)
++            aa_drop(context->aa_cache[slot]);
+         ID3D11PixelShader_Release(context->coverage_ps);
+         d2d_clip_stack_cleanup(&context->clip_stack);
+         IDWriteRenderingParams_Release(context->default_text_rendering_params);
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3263,6 +3263,12 @@
+ #include "geom_stroke.h"
+ #include "geom_raster.h"
+ 
++/* d2dspeed 大圆：FillEllipse 每次新建对象，只能按椭圆的值复用。 */
++BOOL d2d_raster_ellipse(const struct d2d_geometry *geometry)
++{
++    return GEOM_IS(geometry,ellipse_geometry);
++}
++
+ static HRESULT geom_close_fill(struct d2d_geometry *g)
+ {
+     struct geom_scan s = {0};

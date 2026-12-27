@@ -223,12 +223,6 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
-    let closing = CLOSE_THREAD.load(std::sync::atomic::Ordering::Acquire);
-    let code = if closing == 0 {
-        code
-    } else {
-        close_code(code, closing, base_nt::thread::Thread::current().map_or(0, |t| t.id()))
-    };
     finish(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
@@ -242,6 +236,7 @@ pub(crate) fn finish(code: u32) {
     crate::front::leave();
     // 等着它结束的人看到以前：关掉时要删的文件先删了；从这里起别的线程动不了名字
     let _still = crate::files::finish();
+    crate::conpty::window::leave();
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
     crate::runtime_registry::finish(code);
@@ -1085,18 +1080,8 @@ pub(crate) struct Control {
     ctrl: u64,
 }
 
-// 真 Windows 的 endcode.c 和 conwin：窗口默认关闭和超时都答 STATUS_CONTROL_C_EXIT。
-// Wine 的默认处理函数给 0。只在窗口的关闭线程上换掉这个 0，保留别的线程和非零码。
-static CLOSE_THREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn close_code(code: u32, closing: u64, caller: u64) -> u32 {
-    if code == 0 && closing != 0 && closing == caller {
-        crate::child::STOPPED_EXIT
-    } else {
-        code
-    }
-}
-
+// conwin/windows-2025-more 的 --details：默认处理也返回（补丁 0213）。
+// 只有处理线程返回或超时才代它退出。显式 ExitProcess 的码原样交给 finish。
 impl Control {
     pub(crate) fn notify(&self, argument: u64, window: bool) {
         let Self { process, init, thread_start, ctrl } = *self;
@@ -1112,14 +1097,11 @@ impl Control {
             teb_flags: 0,
         };
         if crate::thread::spawn(process, init, thread_start, new).is_ok() {
-            if argument == 2 && window {
-                CLOSE_THREAD.store(object.id(), std::sync::atomic::Ordering::Release);
-            }
             object.started();
             object.resume();
             if argument == 2 {
                 // 文档「HandlerRoutine」：CTRL_CLOSE_EVENT 的处理函数返回或超过
-                // 默认的 5 秒期限后结束本进程。平常 Wine 自己在处理函数里退出。
+                // 默认的 5 秒期限后结束本进程。
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
                 while object.about().over.is_none() && std::time::Instant::now() < until {
                     std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1134,14 +1116,6 @@ impl Control {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn only_window_close_changes_the_default_exit_code() {
-        assert_eq!(super::close_code(0, 0, 0), 0);
-        assert_eq!(super::close_code(0, 7, 8), 0);
-        assert_eq!(super::close_code(42, 7, 7), 42);
-        assert_eq!(super::close_code(0, 7, 7), 0xc000013a);
-    }
-
     #[test]
     fn powershell_at_start_and_after_an_installer_edits_path() {
         use base_nt::registrar::{Data, Root, Step, Tree};

@@ -25,6 +25,7 @@ mod grid;
 mod keys;
 mod mouse;
 mod rows;
+pub(crate) mod tty;
 mod vt;
 pub(super) mod window;
 use grid::Grid;
@@ -77,6 +78,8 @@ struct Pending {
 
 pub(super) struct Screen {
     hwnd: Option<u32>,
+    local: bool,
+    interrupted: bool,
     dirty: bool,
     dir: PathBuf,
     input_cp: Page,
@@ -101,7 +104,7 @@ pub(super) struct Screen {
     partial: Vec<u8>,
     lines: VecDeque<VecDeque<u16>>,
     readers: VecDeque<Pending>,
-    listeners: Vec<(u32, UnixStream)>,
+    listeners: Vec<((u32, u32), UnixStream)>,
 }
 
 fn number(bytes: &[u8], at: usize) -> Result<u32, Status> {
@@ -135,6 +138,8 @@ impl Screen {
         let _ = console.set_mode(End::Output, 7);
         Self {
             hwnd: None,
+            local: false,
+            interrupted: false,
             dirty: false,
             dir: PathBuf::new(),
             input_cp: Page { id: 65001, map: Ansi::Utf8 },
@@ -252,7 +257,13 @@ impl Screen {
             }
             (PROCESS_LIST, End::Input) if self.hwnd.is_some() => {
                 self.listeners.retain(|(_, s)| connected(s));
-                return Ok(self.listeners.iter().map(|(id, _)| *id).rev().flat_map(u32::to_le_bytes).collect());
+                return Ok(self.listeners.iter().map(|((id, _), _)| *id).rev().flat_map(u32::to_le_bytes).collect());
+            }
+            // 从 Mac 的终端跑：终端里的壳也占着这个控制台，和从 cmd 里跑一样是两个。
+            // 只答自己一个的话，按「是不是双击开的」来决定要不要停下等按键的程序会停住
+            (PROCESS_LIST, End::Input) if self.local => {
+                let both = [base_nt::process::this_id(), base_nt::process::parent_id()];
+                return Ok(both.iter().flat_map(|id| id.to_le_bytes()).collect());
             }
             (GET_MODE, End::Output) => return Ok(self.grid.mode.to_le_bytes().to_vec()),
             (GET_MODE, _) => return Ok(self.console.mode(end).to_le_bytes().to_vec()),
@@ -262,7 +273,7 @@ impl Screen {
                 if end == End::Output {
                     self.grid.mode = mode;
                     self.grid.escape.clear();
-                } else {
+                } else if !self.local {
                     self.sync_mouse();
                 }
             }
@@ -379,48 +390,9 @@ impl Screen {
             }
             let wake = r.wake;
             self.cook(wake);
-            let Some(line) = self.lines.front_mut() else { break };
+            let Some((code, room)) = self.readers.front().map(|r| (r.code, r.room)) else { break };
+            let Some(out) = self.take_line(code, room) else { break };
             let Some(r) = self.readers.pop_front() else { break };
-            let mut out = if r.code == console::READ_CONTROL { vec![0; 4] } else { Vec::new() };
-            if r.code == console::READ_FILE {
-                // 文档「ReadConsole」：A、W 共用输入。只转这次拿得走的字，末尾至多留下半个字的字节。
-                out.extend(self.remainder.drain(..r.room.min(self.remainder.len())));
-                while out.len() < r.room && !line.is_empty() {
-                    let mut n = (r.room - out.len()).min(line.len());
-                    if n < line.len()
-                        && (0xd800..=0xdbff).contains(&line[n - 1])
-                        && (0xdc00..=0xdfff).contains(&line[n])
-                    {
-                        n += 1
-                    }
-                    let bytes = self.input_cp.map.encode(&line.make_contiguous()[..n], usize::MAX);
-                    // 多字节编码只消耗本次缓冲区装得下的前缀。
-                    if bytes.len() <= r.room - out.len() {
-                        out.extend(bytes);
-                        line.drain(..n);
-                    } else {
-                        let mut count = 0;
-                        for c in char::decode_utf16(line.iter().copied().take(n)) {
-                            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-                            let unit = self.input_cp.map.encode(c.encode_utf16(&mut [0; 2]), usize::MAX);
-                            let fit = unit.len().min(r.room - out.len());
-                            out.extend_from_slice(&unit[..fit]);
-                            self.remainder.extend(&unit[fit..]);
-                            count += c.len_utf16();
-                            if out.len() == r.room {
-                                break;
-                            }
-                        }
-                        line.drain(..count);
-                    }
-                }
-            } else {
-                let n = line.len().min(r.room.saturating_sub(out.len()) / 2);
-                out.extend(line.drain(..n).flat_map(u16::to_le_bytes));
-            }
-            if line.is_empty() && self.remainder.is_empty() {
-                self.lines.pop_front();
-            }
             answer(r.reply, Ok(out));
         }
         let ready = !self.events.is_empty() || !self.lines.is_empty();
@@ -428,6 +400,48 @@ impl Screen {
             self.signaled = ready;
             self.notify(if ready { 4 } else { 3 });
         }
+    }
+    // 文档「ReadConsole」：终端和伪控制台从同一份行缓冲按调用者容量取字。
+    fn take_line(&mut self, code: u32, room: usize) -> Option<Vec<u8>> {
+        let line = self.lines.front_mut()?;
+        let mut out = if code == console::READ_CONTROL { vec![0; 4] } else { Vec::new() };
+        if code == console::READ_FILE {
+            // 文档「ReadConsole」：A、W 共用输入。只转这次拿得走的字，末尾至多留下半个字的字节。
+            out.extend(self.remainder.drain(..room.min(self.remainder.len())));
+            while out.len() < room && !line.is_empty() {
+                let mut n = (room - out.len()).min(line.len());
+                if n < line.len() && (0xd800..=0xdbff).contains(&line[n - 1]) && (0xdc00..=0xdfff).contains(&line[n]) {
+                    n += 1
+                }
+                let bytes = self.input_cp.map.encode(&line.make_contiguous()[..n], usize::MAX);
+                // 多字节编码只消耗本次缓冲区装得下的前缀。
+                if bytes.len() <= room - out.len() {
+                    out.extend(bytes);
+                    line.drain(..n);
+                } else {
+                    let mut count = 0;
+                    for c in char::decode_utf16(line.iter().copied().take(n)) {
+                        let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+                        let unit = self.input_cp.map.encode(c.encode_utf16(&mut [0; 2]), usize::MAX);
+                        let fit = unit.len().min(room - out.len());
+                        out.extend_from_slice(&unit[..fit]);
+                        self.remainder.extend(&unit[fit..]);
+                        count += c.len_utf16();
+                        if out.len() == room {
+                            break;
+                        }
+                    }
+                    line.drain(..count);
+                }
+            }
+        } else {
+            let n = line.len().min(room.saturating_sub(out.len()) / 2);
+            out.extend(line.drain(..n).flat_map(u16::to_le_bytes));
+        }
+        if line.is_empty() && self.remainder.is_empty() {
+            self.lines.pop_front();
+        }
+        Some(out)
     }
     fn accept(&mut self, mut reply: UnixStream) -> io::Result<()> {
         // 和 handoff 配对。还没收到请求，只有这一个字节，不会填满发送缓冲区。
@@ -440,15 +454,27 @@ impl Screen {
         reply.set_read_timeout(limit)?;
         reply.set_write_timeout(limit)?;
         let Some((data, _)) = peer::receive(&reply)? else { return Ok(()) };
-        if data.is_empty() || self.hwnd.is_some() && data.len() == 4 {
+        // conwin --owner：最早仍在的连接答 PID、TID，关闭通知和进程列表仍从末尾数。
+        if data == [3] && self.hwnd.is_some() {
+            self.listeners.retain(|(_, s)| connected(s));
+            if let Some(((pid, tid), _)) = self.listeners.first() {
+                (&reply).write_all([*pid, *tid].map(u32::to_le_bytes).as_flattened())?;
+            }
+            return Ok(());
+        }
+        if data.is_empty() || self.hwnd.is_some() && data.len() == 8 {
             // 一个命令行会话可能先后开几千个子进程，下次接入时收掉退出的通知通道。
             self.listeners.retain(|(_, s)| connected(s));
             reply.set_nonblocking(true)?;
+            if let Some(hwnd) = self.hwnd {
+                (&reply).write_all(&hwnd.to_le_bytes())?;
+            }
             if self.signaled {
                 (&reply).write_all(&[4])?;
             }
             if self.listeners.len() < 256 {
-                self.listeners.push((number(&data, 0).unwrap_or_default(), reply));
+                let client = (number(&data, 0).unwrap_or_default(), number(&data, 4).unwrap_or_default());
+                self.listeners.push((client, reply));
             }
 
             return Ok(());
@@ -1043,3 +1069,6 @@ mod tests {
         assert!(std::str::from_utf8(s.output.make_contiguous()).is_ok());
     }
 }
+
+#[cfg(test)]
+mod vtwin;

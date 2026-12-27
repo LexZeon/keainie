@@ -49,6 +49,10 @@ pub extern "C" fn keainie_base_main() -> i32 {
 /// 答退出码；不是这几个的 None
 fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::Error>> {
     if let [what] = arguments {
+        if what == "--tty-guard" {
+            crate::conpty::tty::guard()?;
+            return Ok(Some(0));
+        }
         if what == "--adopt" {
             crate::shells::adopt(&crate::run::base_folder()?)?;
             return Ok(Some(0));
