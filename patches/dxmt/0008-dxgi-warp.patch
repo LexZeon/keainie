@@ -1,0 +1,216 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi、d3d11：给 WARP 单独的适配器，用 Metal 绘制
+
+依据 Windows Advanced Rasterization Platform (WARP) Guide、DXGI_ADAPTER_DESC1、
+IDXGIFactory4::EnumWarpAdapter 和 D3D11CreateDevice。题在 tools/nt-answers/warp.c。
+软件适配器和硬件适配器有不同的 LUID，不改变硬件的描述。没有 Metal 时只能枚举。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/dxgi/dxgi_adapter.cpp
++++ b/src/dxgi/dxgi_adapter.cpp
+@@ -26,8 +26,10 @@
+ 
+ class MTLDXGIAdapter : public MTLDXGIObject<IMTLDXGIAdapter> {
+ public:
+-  MTLDXGIAdapter(WMT::Device device, IDXGIFactory *factory, Config &config)
+-      : device_(device), factory_(factory), options_(config) {
++  MTLDXGIAdapter(WMT::Device device, IDXGIFactory *factory, Config &config, LUID warp)
++      : device_(device), factory_(factory), options_(config), warp_(warp) {
++    if (!device_)
++      return;
+     D3DKMT_OPENADAPTERFROMLUID open = {};
+     open.AdapterLuid = GetAdapterLuid(device_);
+     if (D3DKMTOpenAdapterFromLuid(&open))
+@@ -52,6 +54,10 @@
+ 
+     *ppvObject = nullptr;
+ 
++    // IMTLDXGIAdapter 只给能交出 Metal 设备的适配器，旧版 D3D11 也不会拿空设备绘制。
++    if (!device_ && riid == __uuidof(IMTLDXGIAdapter))
++      return E_NOINTERFACE;
++
+     if (riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) ||
+         riid == __uuidof(IDXGIAdapter) || riid == __uuidof(IDXGIAdapter1) ||
+         riid == __uuidof(IDXGIAdapter2) || riid == __uuidof(IDXGIAdapter3) ||
+@@ -146,6 +152,22 @@
+     if (pDesc == nullptr)
+       return E_INVALIDARG;
+ 
++    // WARP Guide、DXGI_ADAPTER_DESC1：只绘制，没有专用显存。四版描述共用这里。
++    // 真 Windows 2025（tools/nt-answers/warp.c）：共享的是内存的一半，其余几格是 0。
++    if (warp_.LowPart) {
++      *pDesc = {};
++      constexpr WCHAR name[] = L"Microsoft Basic Render Driver";
++      std::memcpy(pDesc->Description, name, sizeof(name));
++      pDesc->VendorId = 0x1414;
++      pDesc->DeviceId = 0x008c;
++      MEMORYSTATUSEX memory = {sizeof(memory)};
++      if (GlobalMemoryStatusEx(&memory))
++        pDesc->SharedSystemMemory = SIZE_T(std::min<uint64_t>(memory.ullTotalPhys / 2, SIZE_MAX));
++      pDesc->AdapterLuid = warp_;
++      pDesc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
++      return S_OK;
++    }
++
+     std::memset(pDesc->Description, 0, sizeof(pDesc->Description));
+ 
+     if (!options_.customDeviceDesc.empty()) {
+@@ -195,6 +217,10 @@
+     if (ppOutput == nullptr)
+       return E_INVALIDARG;
+ 
++    // WARP Guide：纯绘制适配器没有显示输出。
++    if (warp_.LowPart)
++      return DXGI_ERROR_NOT_FOUND;
++
+     HMONITOR monitor = wsi::enumMonitors(Output);
+     if (monitor == nullptr)
+       return DXGI_ERROR_NOT_FOUND;
+@@ -244,6 +270,9 @@
+         MemorySegmentGroup != DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
+       return E_INVALIDARG;
+ 
++    if (!device_)
++      return DXGI_ERROR_UNSUPPORTED;
++
+     // we don't actually care about MemorySegmentGroup
+     pVideoMemoryInfo->Budget = device_.recommendedMaxWorkingSetSize();
+     pVideoMemoryInfo->CurrentUsage = device_.currentAllocatedSize();
+@@ -287,13 +316,14 @@
+   D3DKMT_HANDLE local_kmt_ = 0;
+   Com<IDXGIFactory> factory_;
+   DxgiOptions options_;
++  LUID warp_;
+   uint64_t mem_reserved_[2] = {0, 0};
+ };
+ 
+ Com<IMTLDXGIAdapter> CreateAdapter(WMT::Device Device,
+-                                   IDXGIFactory2 *pFactory, Config &config) {
++                                   IDXGIFactory2 *pFactory, Config &config, LUID warp) {
+   return Com<IMTLDXGIAdapter>::transfer(
+-      new MTLDXGIAdapter(Device, pFactory, config));
++      new MTLDXGIAdapter(Device, pFactory, config, warp));
+ }
+ 
+ } // namespace dxmt
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -13,8 +13,23 @@
+ namespace dxmt {
+ 
+ Com<IMTLDXGIAdapter> CreateAdapter(WMT::Device Device,
+-                                   IDXGIFactory2 *pFactory, Config &config);
++                                   IDXGIFactory2 *pFactory, Config &config, LUID warp = {});
++LUID GetAdapterLuid(WMT::Device device);
+ 
++// 文档「DXGI_ADAPTER_DESC1」：同一块适配器的 LUID 要能认回来。
++// 在固定的设备表里取不与任何 Metal 设备重号的非零值，跨工厂也一样。
++static LUID WarpLuid(const WMT::Array<WMT::Device> &devices) {
++  LUID id = {1, 0};
++  for (UINT i = 0; i < devices.count();) {
++    auto other = GetAdapterLuid(devices.object(i++));
++    if (other.HighPart == id.HighPart && other.LowPart == id.LowPart) {
++      ++id.LowPart;
++      i = 0;
++    }
++  }
++  return id;
++}
++
+ class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {
+ 
+ public:
+@@ -184,10 +199,15 @@
+                                           IDXGIAdapter1 **ppAdapter) final {
+     InitReturnPtr(ppAdapter);
+ 
++    if (!ppAdapter)
++      return DXGI_ERROR_INVALID_CALL;
+     auto devices = WMT::CopyAllDevices();
+     UINT adapter_count = devices.count();
+ 
+-    if (Adapter >= adapter_count)
++    // WARP Guide、IDXGIFactory1::EnumAdapters1：无输出的绘制适配器排在带输出的后面。
++    if (Adapter == adapter_count)
++      return EnumWarpAdapter(IID_PPV_ARGS(ppAdapter));
++    if (Adapter > adapter_count)
+       return DXGI_ERROR_NOT_FOUND;
+ 
+     UINT adjusted_adapter = Adapter;
+@@ -274,24 +294,30 @@
+                                               void **ppAdapter) override {
+     InitReturnPtr(ppAdapter);
+ 
+-    // luid ignored, since Apple Silicon has only 1 GPU anyway
+-    Com<IDXGIAdapter1> adapter;
+-    HRESULT hr = this->EnumAdapters1(0, &adapter);
+-    if (FAILED(hr))
+-      return hr;
+-
+-    DXGI_ADAPTER_DESC desc;
+-    adapter->GetDesc(&desc);
+-    if (desc.AdapterLuid.HighPart != luid.HighPart || desc.AdapterLuid.LowPart != luid.LowPart)
+-      WARN("EnumAdapterByLuid: returning an adapter with mismatched luid");
+-
+-    return adapter->QueryInterface(riid, ppAdapter);
++    // 文档「IDXGIFactory4::EnumAdapterByLuid」：按同一张表查，没有就答找不到。
++    // 不能把不相干的号也认成第零块，尤其是只有软件适配器时。
++    for (UINT i = 0;; ++i) {
++      Com<IDXGIAdapter1> adapter;
++      HRESULT hr = EnumAdapters1(i, &adapter);
++      if (FAILED(hr))
++        return hr;
++      DXGI_ADAPTER_DESC1 desc;
++      hr = adapter->GetDesc1(&desc);
++      if (FAILED(hr))
++        return hr;
++      if (desc.AdapterLuid.HighPart == luid.HighPart && desc.AdapterLuid.LowPart == luid.LowPart)
++        return adapter->QueryInterface(riid, ppAdapter);
++    }
+   }
+ 
+   HRESULT STDMETHODCALLTYPE EnumWarpAdapter(REFIID iid,
+                                             void **adapter) override {
+-    ERR("DXGIFactory::EnumWrapAdapter: not implemented");
+-    return DXGI_ERROR_NOT_FOUND;
++    // 文档「IDXGIFactory4::EnumWarpAdapter」：按所要的接口交回软件适配器。
++    // 和硬件共用 Metal 后端。没有 Metal 时仍可查描述，创建设备时再报不支持。
++    auto devices = WMT::CopyAllDevices();
++    auto device = devices.count() ? devices.object(0) : WMT::Device{};
++    auto warp = CreateAdapter(device, this, Config::getInstance(), WarpLuid(devices));
++    return warp->QueryInterface(iid, adapter);
+   };
+ 
+   HRESULT STDMETHODCALLTYPE
+--- a/src/d3d11/d3d11.cpp
++++ b/src/d3d11/d3d11.cpp
+@@ -138,9 +138,8 @@
+     if (DriverType == D3D_DRIVER_TYPE_UNKNOWN || (DriverType == D3D_DRIVER_TYPE_SOFTWARE && !Software)) {
+       return E_INVALIDARG;
+     }
+-    if (DriverType != D3D_DRIVER_TYPE_HARDWARE)
++    if (DriverType != D3D_DRIVER_TYPE_HARDWARE && DriverType != D3D_DRIVER_TYPE_WARP)
+       WARN("D3D11CreateDevice: Unsupported driver type ", DriverType);
+-    // We'll use the first adapter returned by a DXGI factory
+     hr = CreateDXGIFactory1(IID_PPV_ARGS(&dxgiFactory));
+ 
+     if (FAILED(hr)) {
+@@ -148,7 +147,16 @@
+       return hr;
+     }
+ 
+-    hr = dxgiFactory->EnumAdapters(0, &dxgiAdapter);
++    // 文档「D3D11CreateDevice」「IDXGIFactory4::EnumWarpAdapter」：显式要求 WARP
++    // 和先取适配器再指定 UNKNOWN 用同一块，GetAdapter 也应认得出来。
++    if (DriverType == D3D_DRIVER_TYPE_WARP) {
++      Com<IDXGIFactory4> factory4;
++      hr = dxgiFactory->QueryInterface(IID_PPV_ARGS(&factory4));
++      if (SUCCEEDED(hr))
++        hr = factory4->EnumWarpAdapter(IID_PPV_ARGS(&dxgiAdapter));
++    } else {
++      hr = dxgiFactory->EnumAdapters(0, &dxgiAdapter);
++    }
+ 
+     if (FAILED(hr)) {
+       Logger::err("D3D11CreateDevice: No default adapter available");

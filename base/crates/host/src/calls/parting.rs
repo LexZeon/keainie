@@ -27,14 +27,25 @@ pub(super) struct Parting {
     how: Leaving,
     /// 用户自己点了「退出」：答应了就走，不等别的程序，叫停的走了也接着办
     quit: bool,
-    /// 用户自己点的「退出」、Mac 的注销，还没完的有几趟：在问、在收尾、答应了在等它自己退（[`super::END_SESSION_GRACE`]）
+    /// 用户自己点的「退出」、Mac 的注销，还没完的有几趟。停环境的线程等它办完。
     pub quitting: usize,
+    /// 其中有 Cmd-Q、程序坞的「退出」，从投关闭命令到等程序自己退（ADR 0324）
+    closing: bool,
 }
 
 impl Default for Parting {
     fn default() -> Self {
         let callers = BTreeMap::new();
-        Parting { round: 0, busy: false, callers, next: 0, how: Leaving::NotAsked, quit: false, quitting: 0 }
+        Parting {
+            round: 0,
+            busy: false,
+            callers,
+            next: 0,
+            how: Leaving::NotAsked,
+            quit: false,
+            quitting: 0,
+            closing: false,
+        }
     }
 }
 
@@ -64,6 +75,27 @@ impl Parting {
             self.round += 1;
             (self.busy, self.how) = (false, Leaving::NotAsked);
         }
+    }
+
+    /// ADR 0324：两个 Mac 请求不能各关一遍。停环境已经在办的，退出跟它一起走，不另投 SC_CLOSE。
+    pub fn begin_mac(&mut self, quit: bool) -> bool {
+        if self.closing || quit && self.quitting > 0 {
+            return false;
+        }
+        if quit && self.busy {
+            self.quits();
+            return false;
+        }
+        self.closing = quit;
+        self.quitting += 1;
+        true
+    }
+
+    pub fn mac_done(&mut self, quit: bool) {
+        if quit {
+            self.closing = false;
+        }
+        self.quitting -= 1;
     }
 
     /// 正问着的时候，用户自己点了「退出」
@@ -181,6 +213,20 @@ mod tests {
         parting.go(last);
         parting.over(round, Leaving::Refused);
         assert_eq!((parting.how(), parting.goes()), (Leaving::Refused, false), "下一回还没有人说走");
+    }
+
+    /// ADR 0324：先来的只办一趟。自己点了两次不替后来叫停的人说走；停环境先来的，答应了就走。
+    #[test]
+    fn quit_and_stop_share_one_round() {
+        let mut p = Parting::default();
+        assert!(p.begin_mac(true));
+        let (_, round) = p.join(false, false);
+        assert!(!p.begin_mac(true) && !p.begin_mac(false));
+        assert!(p.quitting == 1 && !p.goes());
+        p.mac_done(true);
+        assert!(p.is(round.unwrap()));
+        assert!(!p.begin_mac(true));
+        assert!(p.goes() && p.quitting == 0);
     }
 
     /// 用户自己点的「退出」不因为叫停的走了就不算；没在问的时候点的不留着

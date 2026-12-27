@@ -3302,8 +3302,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let target = self.below_the_pipes(&file, name.text.as_deref(), false)?;
                 Ok(FileName { of: Named::Whole(target), flags })
             }
-            // 控制台、NUL 这些设备：没问过
-            Object::File(file) if !file.storage().is_on_a_disk() => Err(Status::NOT_IMPLEMENTED),
+            Object::File(file) if !file.storage().is_on_a_disk() => {
+                #[cfg(target_arch = "x86_64")]
+                if file.storage().pty().is_some() {
+                    // Wine kernelbase/console.c 的 create_console_reference：相对于 Server 打开。
+                    let of = if matches!(file.storage().pty(), Some(crate::conpty::Port::Connection))
+                        && name.text.as_deref().is_some_and(|s| s.iter().copied().eq("Connection".encode_utf16()))
+                    {
+                        // 同文件的 create_console_connection：子进程对自己的 ConsoleHandle 开连接。
+                        Named::Whole(base_nt::dos::Target::Console(base_nt::console::Named::This(
+                            base_nt::console::End::Input,
+                        )))
+                    } else {
+                        Named::Reference(crate::conpty::below(file.storage(), name.text.as_deref())?)
+                    };
+                    return Ok(FileName { of, flags });
+                }
+
+                Err(Status::NOT_IMPLEMENTED)
+            }
             Object::File(root) => {
                 let (parts, must_be_folder) = base_nt::dos::split_below(name.text.as_deref())?;
                 Ok(FileName { of: Named::Below(crate::files::Below { root, parts, must_be_folder }), flags })
@@ -3353,6 +3370,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Result<(base_nt::file::File<crate::files::MacFile>, u64), Status> {
         use crate::files::PipeRoot;
         use base_nt::dos::Target;
+        #[cfg(target_arch = "x86_64")]
+        if let Named::Reference(client) = &name.of {
+            return Ok((crate::conpty::reference(how, client.clone())?, file::FILE_OPENED));
+        }
         let Named::Whole(target) = &name.of else { return Err(Status::NOT_IMPLEMENTED) };
         Ok(match target {
             // NUL 设备只当它总在：除了打开的几种都没问过
@@ -3360,6 +3381,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Nul => (crate::files::open_nul(how)?, 0),
             // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
+            #[cfg(target_arch = "x86_64")]
+            Target::ConsoleServer => (crate::conpty::server(how)?, file::FILE_OPENED),
+            #[cfg(not(target_arch = "x86_64"))]
+            Target::ConsoleServer => return Err(Status::NOT_IMPLEMENTED),
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
@@ -3501,6 +3526,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul
                 | base_nt::dos::Target::Console(_)
+                | base_nt::dos::Target::ConsoleServer
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
                 | base_nt::dos::Target::Parked
@@ -4380,7 +4406,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）。
         // 给的是桌面（GetDesktopWindow）：不是子窗口的没有主人，子窗口是桌面的孩子、位置从屏幕左上角算
         // （真 Windows 的 tools/nt-answers/chromium/deskparent.c 的 popup、overlapped、child）
-        let (parent, owner, origin) = if given_parent as u32 == DESKTOP {
+        // 文档「CreateWindowExW」：HWND_MESSAGE 指只收消息的窗口，带 WS_CHILD 也能先这样建，再 SetParent。
+        // 和桌面一样是特殊的父窗口，不在普通窗口表里（tools/nt-answers/viewbounds.c）。
+        let message = given_parent as u32 == HWND_MESSAGE as u32;
+        let (parent, owner, origin) = if given_parent as u32 == DESKTOP || message {
             (0, 0, (0, 0))
         } else if child {
             match self.windows.with(given_parent, |p| (p.client.left, p.client.top)) {
@@ -4394,7 +4423,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status(0);
                 }
             }
-        } else if given_parent == 0 || given_parent == HWND_MESSAGE {
+        } else if given_parent == 0 {
             (0, 0, (0, 0))
         } else {
             // 别的进程的窗口也能当主人（two/fore.c 的 `owned`）；两边的输入跟着连在一起还没做
@@ -4479,7 +4508,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             parked: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
-            message: !child && given_parent == HWND_MESSAGE,
+            message,
             dialog: 0,
             mdi_client: 0,
             last_popup: 0,
@@ -4633,6 +4662,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 投递一条消息给窗口 `hwnd` 所在的线程（0 是这条线程、窗口是 0）；窗口不在答 false
     pub(crate) fn post(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64) -> bool {
+        self.post_to_window(hwnd, message, wparam, lparam, false)
+    }
+
+    /// 退出时投的关闭命令（ADR 0324）另记一下，投递、唤醒和点关闭按钮一样。
+    fn post_to_window(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64, quitting: bool) -> bool {
         let (full, thread) = if hwnd == 0 {
             (0, Self::thread_id())
         } else {
@@ -4657,7 +4691,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // 没有队列的是线程已经没了（窗口正在收）
         if let Some(queue) = queues.get_mut(&thread) {
-            queue.post(message);
+            if quitting {
+                queue.post_for_quit(message);
+            } else {
+                queue.post(message);
+            }
         }
         drop(queues);
         self.notify_queues();
@@ -5251,41 +5289,60 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let calls = Arc::clone(self);
                 let _ = std::thread::Builder::new().name("keainie-endsession".into()).spawn(move || {
                     use base_nt::session::Reason;
-                    calls.parting().quitting += 1;
-                    match calls.end_session(reason) {
-                        Some(true) => {
-                            // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
-                            if reason == Reason::Quit {
-                                std::thread::sleep(END_SESSION_GRACE);
-                            }
-                            // 等完了才动它的剪贴板：它收尾时销毁主人窗口，还要收 WM_RENDERALLFORMATS 把欠着的补上
-                            calls.clipboard_leave();
-                            calls.this.exit(if reason == Reason::Quit { END_SESSION_EXIT } else { ENDED_WITH_SESSION })
+                    let result = calls.handle_end(reason, || {
+                        // 程序自己退了，这条线程也就没了。等完才动剪贴板：主人窗口还要收 WM_RENDERALLFORMATS。
+                        if reason == Reason::Quit {
+                            std::thread::sleep(END_SESSION_GRACE);
                         }
-                        // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
-                        Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
-                        // 停环境正问着它（[`Calls::leave`]）：答应了就走，不等别的程序
-                        None => calls.parting().quits(),
-                        Some(false) => {}
+                        calls.clipboard_leave();
+                        calls.this.exit(if reason == Reason::Quit { END_SESSION_EXIT } else { ENDED_WITH_SESSION })
+                    });
+                    // 注销、关机时 Mac 在等回话（NSTerminateLater）
+                    if result != Some(true) && reason != Reason::Quit {
+                        crate::cocoa::reply_terminate(false);
                     }
-                    calls.parting().quitting -= 1;
-                    calls.parting_changed.notify_all();
                 });
             }
         }
     }
 
     /// 结束会话（ADR 0279，[`base_nt::session`]）：Mac 上点了「退出」、注销、关机时在一条自己的线程上叫（要等 Windows 的线程答，
-    /// 不能是它们中的一条）。照文档「WM_QUERYENDSESSION」「WM_ENDSESSION」：有顶层窗口的线程照 Z 序一条条问
+    /// 不能是它们中的一条）。只退出这个程序先试关窗口（ADR 0324）。
+    /// 要结束会话时照文档「WM_QUERYENDSESSION」「WM_ENDSESSION」：有顶层窗口的线程照 Z 序一条条问
     /// （问在那条线程上做，[`Calls::end_session_here`]），有一条不答应就不往下问；接着问过的、还有响应的线程发 WM_ENDSESSION(结束不结束)，
     /// 等它们处理完。没响应的不等，当它答应。只关这个程序的、程序刚拒绝过（[`FORCE_AFTER_REFUSAL`] 以内）就强制：
     /// 照样问完，不管答什么都结束。答结束不结束；已经在结束的答 None
     pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
+        self.handle_end(reason, || {})
+    }
+
+    /// ADR 0320、0324：从投关闭命令到等程序自己走，算同一趟。停环境先来的，跟着它走；
+    /// 以后来的在 part 里等。这里只占位置，等消息、收尾都不拿锁。
+    fn handle_end(&self, reason: base_nt::session::Reason, agreed: impl FnOnce()) -> Option<bool> {
+        let quit = reason == base_nt::session::Reason::Quit;
+        if !self.parting().begin_mac(quit) {
+            self.parting_changed.notify_all();
+            return None;
+        }
+        let result = self.try_end(reason);
+        if result == Some(true) {
+            agreed();
+        }
+        self.parting().mac_done(quit);
+        self.parting_changed.notify_all();
+        result
+    }
+
+    fn try_end(&self, reason: base_nt::session::Reason) -> Option<bool> {
         use base_nt::session::{Leaving, Reason, HUNG_AFTER, SAVING_WITHIN};
         use std::collections::HashSet;
         let refused = || self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let quit = reason == Reason::Quit;
         let force = quit && refused().is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
+        if quit && !force && self.keeps_window() {
+            *refused() = Some(counter());
+            return Some(false);
+        }
         // 停环境说过「结束」、还在存盘的：现在不行，等它存完。卡住了的不等
         let stuck = if quit { HashSet::new() } else { self.stuck() };
         if !quit && self.in_end_but(&stuck) {
@@ -5453,14 +5510,70 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 点了窗口的关闭按钮（ADR 0276）：投一条 WM_SYSCOMMAND(SC_CLOSE) 给窗口的线程，由程序的 DefWindowProc 变成 WM_CLOSE，
     /// 程序可以不让关。投递不等程序，程序卡住时 Mac 这边照样能点
     pub(crate) fn close_clicked(&self, hwnd: u32) {
-        use base_nt::window::{SC_CLOSE, WM_SYSCOMMAND};
         if self.takes_mouse(hwnd) {
-            self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
+            self.post_close(hwnd, false);
         } else {
             // 禁用的窗口收不到用户的输入（文档「Window Features」的 Disabled Windows，ADR 0290）：出错框开着时点主窗口的关闭按钮
             // 不关，把它开着的那个能用的窗口（出错框）摆到最前，用户一眼看到要先答哪个
             self.bring_enabled_popup(hwnd);
         }
+    }
+
+    fn post_close(&self, hwnd: u32, quitting: bool) {
+        use base_nt::window::{SC_CLOSE, WM_SYSCOMMAND};
+        self.post_to_window(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0, quitting);
+    }
+
+    /// ADR 0324：先照「WM_SYSCOMMAND」投 SC_CLOSE。再等输入时窗口还在（包括正在问用户的），
+    /// 这一回到此为止。都关了、藏了，或照「IsHungAppWindow」一直没响应，才接着照 ADR 0279 问。
+    fn keeps_window(&self) -> bool {
+        use base_nt::session::HUNG_AFTER;
+        use std::collections::HashSet;
+        use std::time::Duration;
+
+        let targets = self.windows.quit_windows();
+        if targets.is_empty() {
+            // 还有禁用的主人、找不到本进程能关的弹窗时，不替它答应。
+            return self.windows.has_quit_window(&[]);
+        }
+        let mut threads = HashSet::new();
+        for &hwnd in &targets {
+            if let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) {
+                threads.insert(thread);
+                self.post_close(hwnd, true);
+            }
+        }
+        let start = counter();
+        let keep = loop {
+            std::thread::sleep(Duration::from_millis(10));
+            let now = counter();
+            let (mut hung, mut waiting) = (false, false);
+            {
+                let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                for q in threads.iter().filter_map(|t| queues.get(t)) {
+                    if q.quiet(now).min(now.saturating_sub(start)) >= HUNG_AFTER {
+                        hung = true;
+                    } else if !q.after_close(now.saturating_sub(start)) {
+                        waiting = true;
+                    }
+                }
+            }
+            // 先看队列再看窗口，免得刚关掉的看成还在。还在取消息却一直挑掉这条的，
+            // 给满 HUNG_AFTER 仍不关也作罢，不能把它当成没响应，更不能挡住停环境。
+            if hung || !self.windows.has_quit_window(&targets) {
+                break false;
+            }
+            if !waiting {
+                break true;
+            }
+        };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for thread in threads {
+            if let Some(q) = queues.get_mut(&thread) {
+                q.cancel_close();
+            }
+        }
+        keep
     }
 
     /// 在这条线程上做结束会话的一步（[`Calls::end_session`]）：`ending` 是 None 时照 Z 序问这条线程的顶层窗口（看不见的也问）
@@ -10059,6 +10172,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         use base_nt::console::{Given, Standards, ITS_CONSOLE};
         let told = launch.startup.told_standard_handles();
+        // 文档「Creating a Pseudoconsole session」：指定了会话，未指定标准句柄的客户
+        // 用会话的三端。不能把开终端时转去记日志的文件交给它。子孙照原来的继承规则。
+        #[cfg(target_arch = "x86_64")]
+        if !told
+            && matches!(self.handles.get(launch.console as Handle), Ok(Opened {object:Object::File(f),..})
+            if matches!(f.storage().pty(),Some(crate::conpty::Port::Reference(_))))
+        {
+            launch.standard = [ITS_CONSOLE; 3];
+            return;
+        }
         let rule = Standards { told, inherit, subsystem, console: launch.console };
         for place in &mut launch.standard {
             let (number, handle) = (*place, *place as Handle);
@@ -10188,6 +10311,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             startup,
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             console: u64_at(CONSOLE),
+            pseudo: 0,
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),
@@ -10852,7 +10976,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Named::Below(below) => &below.parts,
             Named::Whole(base_nt::dos::Target::File(path)) => &path.parts,
-            Named::Whole(_) => return Err(Status::ACCESS_DENIED),
+            _ => return Err(Status::ACCESS_DENIED),
         };
         let asked = name.asked().ok_or(Status::ACCESS_DENIED)?;
         Ok((crate::files::locate_target(&self.drives, asked)?, parts.last().cloned().unwrap_or_default()))
@@ -10898,6 +11022,8 @@ enum Named {
     Whole(base_nt::dos::Target),
     /// 照开着的写的
     Below(crate::files::Below),
+    #[cfg(target_arch = "x86_64")]
+    Reference(Arc<std::os::unix::net::UnixStream>),
 }
 
 impl FileName {
@@ -10905,6 +11031,8 @@ impl FileName {
     fn asked(&self) -> Option<crate::files::Asked<'_>> {
         let from = match &self.of {
             Named::Whole(base_nt::dos::Target::File(path)) => crate::files::From::Drive(path),
+            #[cfg(target_arch = "x86_64")]
+            Named::Reference(_) => return None,
             Named::Whole(_) => return None,
             Named::Below(below) => crate::files::From::Open(below),
         };

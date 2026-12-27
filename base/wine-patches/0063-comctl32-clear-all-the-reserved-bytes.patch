@@ -1,0 +1,22 @@
+From: Keainie contributors
+Subject: [PATCH] comctl32: Clear all the reserved bytes in TB_GETBUTTON.
+
+TBBUTTON has two reserved bytes in 32-bit programs and six in 64-bit ones. Only two were cleared, so a program that compares
+two buttons byte by byte saw a difference where there is none. MFC programs lost six of the seven titles of their menu bar.
+
+What Windows Server 2025 answers: tools/nt-answers/toolbartext.c.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/comctl32/toolbar.c
++++ b/dlls/comctl32/toolbar.c
+@@ -3414,8 +3414,7 @@
+     lpTbb->idCommand = btnPtr->idCommand;
+     lpTbb->fsState   = btnPtr->fsState;
+     lpTbb->fsStyle   = btnPtr->fsStyle;
+-    lpTbb->bReserved[0] = 0;
+-    lpTbb->bReserved[1] = 0;
++    memset(lpTbb->bReserved, 0, sizeof(lpTbb->bReserved));  /* two bytes, six in 64-bit programs */
+     lpTbb->dwData    = btnPtr->dwData;
+     lpTbb->iString   = btnPtr->iString;
+ 

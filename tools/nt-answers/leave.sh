@@ -186,10 +186,11 @@ check "用键盘答的，两个都只问一遍" "0||1 1" "$(cat "$work/stopped" 
 # 又弹出来的替它答了，后面的题才接得上
 [ -e "$work/stopped" ] || echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 
+# ADR 0324：专考 Cmd-Q 里结束会话的几处用工具窗口（tool），这样一定会问。普通窗口见 macinput.sh。
 # 用户自己按 Cmd-Q 的、Mac 注销的，存盘存得久也等
 for how in quit logout; do
     rm -f "$one/slow.out" "$one/drive_c/leave/late.txt" "$stage/in"
-    KEAINIE_BASE_STAGE=$stage open "$one" slow 'C:\leave\late.txt'
+    KEAINIE_BASE_STAGE=$stage open "$one" slow 'C:\leave\late.txt' tool
     sleep 0.5; echo $how >> "$stage/in"
     of "$one" --wait 20; check "$how 的，存 8 秒也等它存完" "0|DONE" "$?|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
 done
@@ -204,7 +205,9 @@ of "$one" --wait 20; check "注销，藏着窗口存 8 秒也等它存完" "0|DO
 for how in end close main; do
     for given in '' 30; do
         rm -f "$one/drive_c/leave/late.txt" "$stage/in"
-        KEAINIE_BASE_STAGE=$stage open "$one" hide 'C:\leave\late.txt' $how 4
+        extra=()
+        if [ "$how" = end ]; then extra=(tool); fi
+        KEAINIE_BASE_STAGE=$stage open "$one" hide 'C:\leave\late.txt' "$how" 4 ${extra[@]+"${extra[@]}"}
         sleep 0.5; echo quit >> "$stage/in"; sleep 1
         # shellcheck disable=SC2086
         left=$(of "$one" --stop $given); check "按了 Cmd-Q，藏了窗口在存盘（${how}）：--stop ${given} 等它存完" "0||DONE" "$?|$left|$(tail -1 "$one/drive_c/leave/late.txt" | tr -d '\r')"
@@ -223,7 +226,7 @@ fresh() {
 }
 # Cmd-Q 弹着框在问的：跟着等，不弹第二个框；再按一回 Cmd-Q、注销，也不再弹
 for how in stop hard both quit logout; do
-    fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'
+    fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt' tool
     echo quit >> "$stage/in"; sleep 1
     case $how in
     stop) later ;;
@@ -235,7 +238,7 @@ for how in stop hard both quit logout; do
     of "$one" --wait 10; check "Cmd-Q 问着的时候，${how}：等用户答完，只问一遍" " 1 $exe|0|words|1" "$before|$?|$(last words.txt)|$(grep -c asked "$one/ask.out")"
 done
 # 用户在 Cmd-Q 的框里点了取消：Cmd-Q 作罢；停环境的接着问自己的那一遍，再点取消就不走
-fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'; asker=$pid
+fresh; KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt' tool; asker=$pid
 echo quit >> "$stage/in"; sleep 1; patient & waiter=$!
 sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer"; sleep 1; echo 2 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
 check "Cmd-Q 点了取消：停环境的再问一遍，也点了取消就不走" "2|refused $asker leave.exe| 1 $exe|2" "$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(here_now "$one")|$(grep -c asked "$one/ask.out")"

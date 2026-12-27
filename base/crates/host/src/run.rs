@@ -339,7 +339,13 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, first: Optio
             *handle = 0;
             continue;
         }
-        let file = files::standard(fd).map_err(Error::Memory)?;
+        let file = if crate::conpty::attached() {
+            use base_nt::console::End;
+            let end = if std::os::fd::AsRawFd::as_raw_fd(&fd) == 0 { End::Input } else { End::Output };
+            Some(crate::conpty::standard(end).map_err(Error::Status)?)
+        } else {
+            files::standard(fd).map_err(Error::Memory)?
+        };
         // 能继承：真 Windows 上哪种开法开出来的都是（tools/nt-answers/stdinherit.c）。不能的话，再开的子进程里号码会换，
         // 把号码记在自己内存里、fork 出去照旧用的（MSYS2 的 shell）就写到别处去了
         let flags = HandleFlags { inherit: true, protect: false };
@@ -475,8 +481,8 @@ fn patch_narrow_peb(calls: &Calls<Mac, Current>, peb: u64, at: usize, value: u64
 }
 
 /// 32 位程序：把 32 位的 ntdll.dll 也放好，告诉两边 32 位那边从哪进（两份 ntdll.dll 里各有一块 `LdrSystemDllInitBlock`，
-/// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart`
-fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<u64, Error> {
+/// `block` 是 64 位那块在哪）。答 32 位 ntdll.dll 的 `RtlUserThreadStart` 和控制事件的入口
+fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) -> Result<(u64, u64), Error> {
     let path = crate::runtime_registry::narrow_folder(system).join("ntdll.dll");
     let ntdll = load::map(calls, &path, false)?;
     if crate::verbose() {
@@ -497,7 +503,8 @@ fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) ->
     }
     let handle = crate::unix::NARROW_HANDLE.to_le_bytes();
     calls.patch(export("__wine_unixlib_handle")?, &handle).map_err(Error::Status)?;
-    export("RtlUserThreadStart")
+    let ctrl = if crate::conpty::attached() { export("__wine_ctrl_routine")? } else { 0 };
+    Ok((export("RtlUserThreadStart")?, ctrl))
 }
 
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
@@ -831,7 +838,13 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let unix = crate::entry::unix_call_dispatcher().to_le_bytes();
     calls.patch(export("__wine_unix_call_dispatcher")?, &unix).map_err(Error::Status)?;
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
-    let narrow_start = if narrow { place_narrow_ntdll(&calls, &system, export("LdrSystemDllInitBlock")?)? } else { 0 };
+    let (narrow_start, ctrl) = if narrow {
+        place_narrow_ntdll(&calls, &system, export("LdrSystemDllInitBlock")?)?
+    } else if crate::conpty::attached() {
+        (0, export("__wine_ctrl_routine")?)
+    } else {
+        (0, 0)
+    };
 
     standard_handles(&calls, &mut start, (!crate::child::is_child()).then_some(image.subsystem))?;
     let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
@@ -890,7 +903,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     base_nt::thread::ids_from(crate::shared::thread_ids);
     base_nt::thread::tell_elsewhere(crate::peer::threads::tell);
     // 子进程用同一个 ntdll.dll（ADR 0211）
-    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable, into| {
+    let owner = Arc::downgrade(&calls);
+    calls.set_process_spawn(Box::new(move |exe, mut launch, mut inheritable, into| {
+        let calls = owner.upgrade().ok_or(Status::UNSUCCESSFUL)?;
+        let extra = crate::conpty::prepare(&calls.handles, &mut launch, &mut inheritable)?;
         // `inheritable` 拿着这些对象和它们的名字，一直到子进程装好、自己也接过去了
         let (mut fds, shelf) = (Vec::new(), crate::shared::named().map(|shelf| shelf as _));
         for (handle, Lent { opened, flags, .. }) in &inheritable {
@@ -908,7 +924,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             launch.handles.push(Inherited { handle, access, protect, what });
             fds.extend(fd);
         }
-        let fds: Vec<BorrowedFd> = fds.iter().map(|fd| fd.as_fd()).collect();
+        let fds: Vec<BorrowedFd> = fds.iter().map(|fd| fd.as_fd()).chain(extra.iter().map(AsFd::as_fd)).collect();
         let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
         let process = Arc::new(MacProcess::Child(created.process));
         // 主线程还挂着，程序的代码一句都没跑：进不了作业的，当没开过
@@ -949,6 +965,35 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         if let Some(token) = crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64)
         {
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
+        }
+        if ctrl != 0 {
+            crate::conpty::listen(move |argument| {
+                // 文档「HandlerRoutine」：系统为通知另开线程。Wine ntdll/loader.c 的入口会自己退出。
+                let object = Arc::new(base_nt::thread::Thread::suspended(ctrl, 1));
+                object.register();
+                let new = crate::calls::NewThread {
+                    object: object.clone(),
+                    entry: ctrl,
+                    argument,
+                    reserve: 0,
+                    commit: 0,
+                    teb_flags: 0,
+                };
+                if crate::thread::spawn(process, init, thread_start, new).is_ok() {
+                    object.started();
+                    object.resume();
+                    if argument == 2 {
+                        // 文档「HandlerRoutine」：CTRL_CLOSE_EVENT 的处理函数返回或超过
+                        // 默认的 5 秒期限后结束本进程。平常 Wine 自己在处理函数里退出。
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                        while object.about().over.is_none() && std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        exit_now(0);
+                    }
+                }
+            })
+            .map_err(Error::Memory)?;
         }
         thread.start_in_ntdll(init, &first)
     })

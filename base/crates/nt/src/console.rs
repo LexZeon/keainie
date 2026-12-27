@@ -149,6 +149,13 @@ const WRITE: u32 = 2;
 pub const GET_MODE: u32 = code(0, READ);
 pub const SET_MODE: u32 = code(1, WRITE);
 pub const READ_CONSOLE: u32 = code(10, READ);
+pub const READ_FILE: u32 = code(11, READ);
+pub const GET_INPUT_INFO: u32 = code(15, READ);
+pub const GET_TITLE: u32 = code(17, READ);
+pub const SET_TITLE: u32 = code(18, WRITE);
+pub const FLUSH: u32 = code(21, 0);
+pub const READ_CONTROL: u32 = code(24, READ);
+pub const FILL_OUTPUT: u32 = code(37, WRITE);
 pub const GET_INPUT_COUNT: u32 = code(25, READ);
 pub const WRITE_CONSOLE: u32 = code(30, WRITE);
 /// WriteConsoleA 用的：给的已经是控制台那一套字节，和 WriteFile 一样原样写

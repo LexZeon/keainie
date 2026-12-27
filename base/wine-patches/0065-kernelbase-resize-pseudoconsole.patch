@@ -1,0 +1,68 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 把伪控制台的新尺寸交给底座。
+
+依据微软文档「ResizePseudoConsole」。Wine 这份入口还没有实现，沿用创建时的信号管道。
+建服务进程失败时保留 CreateProcessW 的错误码，免得普通 AllocConsole 的报错也变了。
+只配套底座的服务端，见 base/crates/host/src/conpty/service.rs。
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -411,6 +411,7 @@
+     WCHAR buffer[1024], cmd[256], conhost_path[MAX_PATH];
+     PROCESS_INFORMATION pi;
+     SIZE_T size;
++    DWORD create_error;
+     void *redir;
+     BOOL ret;
+ 
+@@ -475,7 +476,10 @@
+     Wow64DisableWow64FsRedirection( &redir );
+     ret = CreateProcessW( conhost_path, cmd, NULL, NULL, TRUE, DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT,
+                           NULL, NULL, &console_si.StartupInfo, &pi );
++    /* 文档「GetLastError」：恢复文件系统重定向可能改掉创建失败的原因。 */
++    create_error = GetLastError();
+     Wow64RevertWow64FsRedirection( redir );
++    if (!ret) SetLastError( create_error );
+ 
+     if (!ret || !create_console_connection( console)) goto error;
+     if (!init_console_std_handles( !(app_si.dwFlags & STARTF_USESTDHANDLES) )) goto error;
+@@ -2206,6 +2210,7 @@
+     HANDLE inherit[2];
+     STARTUPINFOEXW si;
+     SIZE_T attr_size;
++    DWORD create_error;
+     void *redir;
+     BOOL res;
+ 
+@@ -2255,8 +2260,11 @@
+     Wow64DisableWow64FsRedirection( &redir );
+     res = CreateProcessW( conhost_path, cmd, NULL, NULL, TRUE, DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT,
+                           NULL, NULL, &si.StartupInfo, &pi );
++    /* 文档「GetLastError」：恢复文件系统重定向可能改掉创建失败的原因。 */
++    create_error = GetLastError();
+     HeapFree( GetProcessHeap(), 0, si.lpAttributeList );
+     Wow64RevertWow64FsRedirection( redir );
++    if (!res) SetLastError( create_error );
+     NtClose( server );
+     if (!res)
+     {
+@@ -2340,8 +2348,15 @@
+  */
+ HRESULT WINAPI ResizePseudoConsole( HPCON handle, COORD size )
+ {
+-    FIXME( "%p (%u,%u)\n", handle, size.X, size.Y );
+-    return E_NOTIMPL;
++    struct pseudo_console *console = handle;
++    DWORD written;
++
++    /* 文档「ResizePseudoConsole」：按字符数改窗口。底座的服务端在信号管道上
++     * 收两个小端 SHORT，关闭写端仍表示 ClosePseudoConsole。 */
++    if (!console || size.X <= 0 || size.Y <= 0) return E_INVALIDARG;
++    if (!WriteFile( console->signal, &size, sizeof(size), &written, NULL ))
++        return HRESULT_FROM_WIN32( GetLastError() );
++    return written == sizeof(size) ? S_OK : E_FAIL;
+ }
+ 
+ static BOOL is_tty_handle( HANDLE handle )
