@@ -283,6 +283,9 @@ unsafe fn mac_rect(runtime: &Runtime, left: f64, top: f64, width: f64, height: f
     bounded(Rect { x: x + left, y: main_screen_height(runtime) - (y + top) - height, width, height })
 }
 
+/// 视图跟着父视图改大小：AppKit 文档「NSView」的 NSViewWidthSizable、NSViewHeightSizable
+const FOLLOW_SIZE: u64 = 2 | 16;
+
 /// 交给 AppKit 的窗口框最远到哪（点）：比任何屏幕都大得多，加上标题栏也远在 AppKit 要的 int 范围里
 const MOST: f64 = (1u32 << 24) as f64;
 
@@ -621,6 +624,12 @@ pub struct Window {
     next: std::sync::Mutex<Option<Picture>>,
     /// 已经叫主线程来摆、它还没来拿
     posted: std::sync::atomic::AtomicBool,
+    /// 放子窗口那几块的一层（[`panel`]），头一回要时才建；没有的是 0。只在主线程上改
+    panels: std::sync::atomic::AtomicUsize,
+    /// 挂在那一层上的几块，从下往上：套了几层、外面那个视图
+    order: std::sync::Mutex<Vec<(usize, usize)>>,
+    /// 客户区的 Metal 视图只露哪几块（[`Window::show_only`]）；没有就是整块
+    only: std::sync::Mutex<Option<panel::Only>>,
 }
 
 /// 建着的窗口的画面视图（先建的在前）：脚本的 `picture` 读头一个（[`play_fake_input`]）。只在主线程上改、读
@@ -819,8 +828,6 @@ impl Window {
             return None;
         }
         const BACKING_BUFFERED: u64 = 2;
-        // NSViewWidthSizable | NSViewHeightSizable：跟着窗口改大小
-        const FOLLOW_SIZE: u64 = 2 | 16;
         let title = title.to_vec();
         let (window, client, picture) = on_main(move |runtime| {
             // 安全：在主线程上，类和方法照 AppKit 文档，参数类型照方法的声明
@@ -896,6 +903,9 @@ impl Window {
                 passes: std::sync::atomic::AtomicBool::new(false),
                 next: std::sync::Mutex::new(None),
                 posted: std::sync::atomic::AtomicBool::new(false),
+                panels: std::sync::atomic::AtomicUsize::new(0),
+                order: std::sync::Mutex::default(),
+                only: std::sync::Mutex::default(),
             })
         })
     }
@@ -1121,6 +1131,7 @@ impl Window {
     /// 照内容区算出整个 Mac 窗口（`frameRectForContentRect:`）再摆（`setFrame:display:`），客户区视图再摆到它那块
     pub fn place(&self, left: i32, top: i32, width: i32, height: i32, client: ClientIn) {
         let (window, client_view, picture) = (self.window, self.client, self.picture);
+        let panels = self.panels.load(std::sync::atomic::Ordering::Relaxed);
         on_main(move |runtime| {
             // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
             unsafe {
@@ -1136,6 +1147,10 @@ impl Window {
                     true,
                 );
                 put_client(runtime, client_view as Id, picture, client, height);
+                if panels != 0 {
+                    let frame = answer_rect(runtime, client_view as Id, c"frame");
+                    send::<extern "C" fn(Id, Id, Rect)>(runtime)(panels as Id, sel(runtime, c"setFrame:"), frame);
+                }
             }
         });
     }
@@ -1229,6 +1244,7 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         let (window, client, picture) = (self.window, self.client, self.picture);
+        let panels = *self.panels.get_mut();
         if let Some(waiting) = self.next.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             waiting.give_back();
         }
@@ -1237,8 +1253,10 @@ impl Drop for Window {
         on_main(move |runtime| {
             PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&p| p != picture);
             CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != picture);
-            // 安全：在主线程上；三个都是我们持有的
+            // 安全：在主线程上；几个都是我们持有的（没建过的那一层是空的，给空对象发消息什么也不做）
             unsafe {
+                object(runtime, panels as Id, c"removeFromSuperview");
+                object(runtime, panels as Id, c"release");
                 object(runtime, picture as Id, c"removeFromSuperview");
                 object(runtime, picture as Id, c"release");
                 object(runtime, client as Id, c"removeFromSuperview");
@@ -1260,7 +1278,6 @@ pub fn create_metal_view(parent: Id, device: Id) -> Id {
     if parent.is_null() {
         return std::ptr::null_mut();
     }
-    const FOLLOW_SIZE: u64 = 2 | 16;
     let (parent, device) = (parent as usize, device as usize);
     on_main(move |runtime| {
         // 安全：在主线程上；parent 是借出去的客户区视图，还活着；CAMetalLayer 的属性照 QuartzCore 文档
@@ -1344,15 +1361,38 @@ pub fn superview(view: Id) -> Id {
     on_main(move |runtime| unsafe { object(runtime, view as Id, c"superview") as usize }).unwrap_or(0) as Id
 }
 
-/// 子视图有几个
-pub fn subview_count(view: Id) -> u64 {
+/// 子视图，从下往上
+pub fn subviews(view: Id) -> Vec<Id> {
     let view = view as usize;
-    // 安全：同上；subviews 答 NSArray，count 答 NSUInteger
-    on_main(move |runtime| unsafe {
+    // 安全：同上；subviews 答 NSArray，count 答 NSUInteger，objectAtIndex: 答里头的一个
+    let all = on_main(move |runtime| unsafe {
         let subviews = object(runtime, view as Id, c"subviews");
-        send::<extern "C" fn(Id, Id) -> u64>(runtime)(subviews, sel(runtime, c"count"))
+        let count = send::<extern "C" fn(Id, Id) -> u64>(runtime)(subviews, sel(runtime, c"count"));
+        let one = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime);
+        (0..count).map(|i| one(subviews, sel(runtime, c"objectAtIndex:"), i) as usize).collect::<Vec<_>>()
+    });
+    all.unwrap_or_default().into_iter().map(|view| view as Id).collect()
+}
+
+/// 视图在父视图里的哪一块：左、下、宽、高
+pub fn frame(view: Id) -> [f64; 4] {
+    let view = view as usize;
+    // 安全：同上
+    let frame = on_main(move |runtime| unsafe { answer_rect(runtime, view as Id, c"frame") }).unwrap_or_default();
+    [frame.x, frame.y, frame.width, frame.height]
+}
+
+/// 视图藏着没有；它的图层上的遮罩露几块，没有遮罩的答 None
+pub fn covered(view: Id) -> (bool, Option<u64>) {
+    let view = view as usize;
+    // 安全：同上；sublayers 答 NSArray
+    on_main(move |runtime| unsafe {
+        let mask = object(runtime, object(runtime, view as Id, c"layer"), c"mask");
+        let pieces = object(runtime, mask, c"sublayers");
+        let count = send::<extern "C" fn(Id, Id) -> u64>(runtime)(pieces, sel(runtime, c"count"));
+        (answer_bool(runtime, view as Id, c"isHidden"), (!mask.is_null()).then_some(count))
     })
-    .unwrap_or(0)
+    .unwrap_or_default()
 }
 
 /// 对象是不是这个类（或者它的子类）的
@@ -1388,6 +1428,7 @@ const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
 pub mod offscreen;
+pub mod panel;
 pub mod pasteboard;
 pub mod surfaces;
 

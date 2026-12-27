@@ -10,7 +10,7 @@
 #   开真窗口，没人用电脑时才开始，有人来就停、收干净（idle.sh）。hold 不开窗口、停在那里不走，试半路被停掉时收不收得干净。
 #   big 要 M11_BIG 给几个绿色版软件的 exe（一行一个，比如 VS Code 的 Code.exe、vlc.exe、firefox.exe），不给就跳过，
 #   要先装别的东西的后面写 |文件夹（放进 Program Files，比如解开的 dotnet）；M11_SETTLE 是过几秒再看一眼（平常 12）；
-#   setup 要 M11_SETUP 给安装程序，一行一个：安装程序|装好后图标叫什么|它的 exe|按几下回车到装完那一页（许可页要人点头，有许可页的别给），
+#   setup 要 M11_SETUP 给安装程序，一行一个：安装程序|装好后图标叫什么|它的 exe|按几下回车到装完那一页|窗口里要认得出的字（可以不写；许可页要人点头，有许可页的别给），
 #   双击装好、点图标开、截最大的那扇窗口；头一回开自己要更新的（Steam）另给 M11_FIRST 秒等它（平常 60）。不给就跳过；
 #   speed 要 M11_WINE 给默认运行时的文件夹（旁边的 components 也用），照抄一份来并排量，不给就只量底座的。
 #
@@ -415,9 +415,14 @@ if wants setup; then
         pid=$("$work/dock" window "$disk" "$app" 2 | cut -f1) && [ -n "$pid" ] || return 1
         read -r id _ _ title < <("$work/window-of" "$pid" title)
         [ "${id:-0}" -gt 0 ] && /usr/sbin/screencapture -x -o -l "$id" "$shots/$1.png" && sips -s format bmp "$shots/$1.png" --out "$work/one.bmp" &&
-            python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read()[138:]; sys.exit(len({b[i:i + 4] for i in range(0, len(b) - 4, 4)}) < 200)' "$work/one.bmp"
+            python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read()[138:]; sys.exit(len({b[i:i + 4] for i in range(0, len(b) - 4, 4)}) < 200)' "$work/one.bmp" || return 1
+        # 有颜色、会动的不一定画对了：Steam 的登录表单在子窗口里，画不出来的时候开头的转圈照样转。说得出该有什么字的就认字
+        [ -z "${2:-}" ] || "$work/screen" text "$work/one.bmp" 0 0 "$(sips -g pixelWidth "$work/one.bmp" | awk 'END {print $2}')" \
+            "$(sips -g pixelHeight "$work/one.bmp" | awk 'END {print $2}')" | grep -qiE "$2"
     }
-    while IFS='|' read -r setup icon exe enters; do
+    clang -O2 -fobjc-arc -o "$work/screen" "$here/screen.m" -framework Foundation -framework Vision -framework CoreGraphics \
+        -framework ImageIO || exit 2
+    while IFS='|' read -r setup icon exe enters words; do
         [ -f "$setup" ] || continue
         cp "$setup" "$disk/包/"
         printf 'until 装好了\nshot %s/8-%s-installed.png\npress 好\n' "$shots" "$icon" >"$work/app8.txt"
@@ -428,7 +433,7 @@ if wants setup; then
         check "${icon}：图标出来了" wait_for 90 test -d "$icons/$icon.app"
         # 装完自己接着开的，等它更新完、窗口画出来
         sleep "${M11_FIRST:-60}"
-        check "${icon}：装完接着开，窗口画出来了" wait_for 60 biggest "8-$icon-first"
+        check "${icon}：装完接着开，窗口画出来了" wait_for 60 biggest "8-$icon-first" "$words"
         say "  那扇窗口叫：${title:-}"
         prefix=$disk/keainie/envs/$(plutil -extract KeainieEnv raw "$icons/$icon.app/Contents/Info.plist" 2>/dev/null)/prefix
         stop_all
@@ -441,7 +446,7 @@ if wants setup; then
         check "${icon}：点图标，窗口出来了" test -n "$found"
         say "  点图标到有窗口 $(python3 -I -c 'import sys; print(round((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$start" "${found#*	}" 2>/dev/null) 毫秒"
         sleep "${M11_SETTLE:-12}"
-        check "${icon}：窗口画出来了" wait_for 60 biggest "8-$icon-again"
+        check "${icon}：窗口画出来了" wait_for 60 biggest "8-$icon-again" "$words"
         "$work/dock" "$("$work/dock" window "$disk" "$app" 2 | cut -f1)" "$shots/8-$icon-dock.png" >"$work/dock.txt"
         say "  程序坞里叫：$(cat "$work/dock.txt")"
         check "${icon}：它的 $exe 开着" test -n "$(running "$prefix" "$exe")"

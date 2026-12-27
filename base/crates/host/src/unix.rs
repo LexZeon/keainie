@@ -200,7 +200,7 @@ where
         }));
         // DXMT 借窗口记录时找窗口在 Mac 上的那一半（ADR 0238）
         let calls = std::sync::Arc::downgrade(self);
-        crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.cocoa_window(hwnd)));
+        crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.mac_half(hwnd)));
         crate::opengl::serve(Box::new(OpenGl(std::sync::Arc::downgrade(self))));
     }
 }

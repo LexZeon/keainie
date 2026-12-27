@@ -33,6 +33,7 @@ mod layered;
 mod locked;
 mod map;
 mod palette;
+pub(super) mod panels;
 mod redraw;
 mod scrolling;
 mod state;

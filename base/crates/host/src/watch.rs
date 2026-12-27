@@ -1158,18 +1158,13 @@ mod tests {
             let more = until(&watch, &["4"]);
             let all = ["in", "two"].map(|sub| (1..=TIMES).map(move |i| format!("5:{sub}\\a{i}")));
             let missing = || all.clone().into_iter().flatten().filter(|line| !got.contains(line)).collect::<Vec<_>>();
-            // 少了的那几个名字别的地方说成了什么
+            // 少了的头一个名字前后说了什么
             let near = || {
-                let names: Vec<String> = missing().iter().map(|line| line[2..].to_string()).collect();
-                got.iter().enumerate().filter(|(_, l)| names.iter().any(|n| l.ends_with(n))).collect::<Vec<_>>()
+                let name = missing()[0][2..].to_string();
+                let at = got.iter().position(|line| line.ends_with(&name)).unwrap_or(0);
+                got[at.saturating_sub(10)..(at + 10).min(got.len())].to_vec()
             };
-            assert!(
-                !more.is_empty(),
-                "少了 {:?}（说到它的：{:?}），尾上 {:?}",
-                missing(),
-                near(),
-                &got[got.len() - 12..]
-            );
+            assert!(!more.is_empty(), "少了 {:?}，那前后：{:?}", missing(), near());
             got.extend(more);
         }
         got.retain(|line| !line.contains("log"));

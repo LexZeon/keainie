@@ -1,0 +1,210 @@
+建	0	rrrrrrrrrr
+建	1	rgggggrrrr
+建	2	rgggggrrrr
+建	3	rgggggrrrr
+建	4	rrrrrrrrrr
+建	5	rrrrrrrrrr
+建	6	rrrrrrrrrr
+盖住一角	0	rrrrrrrrrr
+盖住一角	1	rgggggrrrr
+盖住一角	2	rgggbbbrrr
+盖住一角	3	rgggbbbrrr
+盖住一角	4	rrrrbbbrrr
+盖住一角	5	rrrrrrrrrr
+盖住一角	6	rrrrrrrrrr
+提到上面	0	rrrrrrrrrr
+提到上面	1	rgggggrrrr
+提到上面	2	rgggggbrrr
+提到上面	3	rgggggbrrr
+提到上面	4	rrrrbbbrrr
+提到上面	5	rrrrrrrrrr
+提到上面	6	rrrrrrrrrr
+盖的没了	0	rrrrrrrrrr
+盖的没了	1	rgggggrrrr
+盖的没了	2	rgggggrrrr
+盖的没了	3	rgggggrrrr
+盖的没了	4	rrrrrrrrrr
+盖的没了	5	rrrrrrrrrr
+盖的没了	6	rrrrrrrrrr
+挪	0	rrrrrrrrrr
+挪	1	rrrrrrrrrr
+挪	2	rrrrrrrrrr
+挪	3	rrrrgggggr
+挪	4	rrrrgggggr
+挪	5	rrrrgggggr
+挪	6	rrrrrrrrrr
+改大出了边	0	rrrrrrrrrr
+改大出了边	1	rrrrrrrrrr
+改大出了边	2	rrrrrrrrrr
+改大出了边	3	rrrrgggggg
+改大出了边	4	rrrrgggggg
+改大出了边	5	rrrrgggggg
+改大出了边	6	rrrrgggggg
+左上出了边	0	gggggggrrr
+左上出了边	1	gggggggrrr
+左上出了边	2	gggggggrrr
+左上出了边	3	rrrrrrrrrr
+左上出了边	4	rrrrrrrrrr
+左上出了边	5	rrrrrrrrrr
+左上出了边	6	rrrrrrrrrr
+挪顶层的	0	gggggggrrr
+挪顶层的	1	gggggggrrr
+挪顶层的	2	gggggggrrr
+挪顶层的	3	rrrrrrrrrr
+挪顶层的	4	rrrrrrrrrr
+挪顶层的	5	rrrrrrrrrr
+挪顶层的	6	rrrrrrrrrr
+藏	0	rrrrrrrrrr
+藏	1	rrrrrrrrrr
+藏	2	rrrrrrrrrr
+藏	3	rrrrrrrrrr
+藏	4	rrrrrrrrrr
+藏	5	rrrrrrrrrr
+藏	6	rrrrrrrrrr
+露	0	gggggggrrr
+露	1	gggggggrrr
+露	2	gggggggrrr
+露	3	rrrrrrrrrr
+露	4	rrrrrrrrrr
+露	5	rrrrrrrrrr
+露	6	rrrrrrrrrr
+里头再套一个	0	gggggggrrr
+里头再套一个	1	ggyygggrrr
+里头再套一个	2	ggyygggrrr
+里头再套一个	3	rrrrrrrrrr
+里头再套一个	4	rrrrrrrrrr
+里头再套一个	5	rrrrrrrrrr
+里头再套一个	6	rrrrrrrrrr
+一起挪	0	rrrrrrrrrr
+一起挪	1	rggggggggr
+一起挪	2	rggggggggr
+一起挪	3	rgggyygggr
+一起挪	4	rgggyygggr
+一起挪	5	rrrrrrrrrr
+一起挪	6	rrrrrrrrrr
+里头的没了	0	rrrrrrrrrr
+里头的没了	1	rggggggggr
+里头的没了	2	rggggggggr
+里头的没了	3	rggggggggr
+里头的没了	4	rggggggggr
+里头的没了	5	rrrrrrrrrr
+里头的没了	6	rrrrrrrrrr
+只剩左边一截	0	rrrrrrrrrr
+只剩左边一截	1	rgggrrrrrr
+只剩左边一截	2	rgggrrrrrr
+只剩左边一截	3	rgggrrrrrr
+只剩左边一截	4	rgggrrrrrr
+只剩左边一截	5	rrrrrrrrrr
+只剩左边一截	6	rrrrrrrrrr
+又是整块	0	rrrrrrrrrr
+又是整块	1	rggggggggr
+又是整块	2	rggggggggr
+又是整块	3	rggggggggr
+又是整块	4	rggggggggr
+又是整块	5	rrrrrrrrrr
+又是整块	6	rrrrrrrrrr
+换到别的窗口	0	rrrrrrrrrr
+换到别的窗口	1	rrrrrrrrrr
+换到别的窗口	2	rrrrrrrrrr
+换到别的窗口	3	rrrrrrrrrr
+换到别的窗口	4	rrrrrrrrrr
+换到别的窗口	5	rrrrrrrrrr
+换到别的窗口	6	rrrrrrrrrr
+换到别的窗口 另一扇	0	wwwwwwwwww
+换到别的窗口 另一扇	1	wggggggggw
+换到别的窗口 另一扇	2	wggggggggw
+换到别的窗口 另一扇	3	wggggggggw
+换到别的窗口 另一扇	4	wggggggggw
+换到别的窗口 另一扇	5	wwwwwwwwww
+换到别的窗口 另一扇	6	wwwwwwwwww
+换回来	0	rrrrrrrrrr
+换回来	1	rggggggggr
+换回来	2	rggggggggr
+换回来	3	rggggggggr
+换回来	4	rggggggggr
+换回来	5	rrrrrrrrrr
+换回来	6	rrrrrrrrrr
+换回来 另一扇	0	wwwwwwwwww
+换回来 另一扇	1	wwwwwwwwww
+换回来 另一扇	2	wwwwwwwwww
+换回来 另一扇	3	wwwwwwwwww
+换回来 另一扇	4	wwwwwwwwww
+换回来 另一扇	5	wwwwwwwwww
+换回来 另一扇	6	wwwwwwwwww
+没了	0	rrrrrrrrrr
+没了	1	rrrrrrrrrr
+没了	2	rrrrrrrrrr
+没了	3	rrrrrrrrrr
+没了	4	rrrrrrrrrr
+没了	5	rrrrrrrrrr
+没了	6	rrrrrrrrrr
+没了 另一扇	0	wwwwwwwwww
+没了 另一扇	1	wwwwwwwwww
+没了 另一扇	2	wwwwwwwwww
+没了 另一扇	3	wwwwwwwwww
+没了 另一扇	4	wwwwwwwwww
+没了 另一扇	5	wwwwwwwwww
+没了 另一扇	6	wwwwwwwwww
+自己画 裁	0	gggggggggg
+自己画 裁	1	gggggggggg
+自己画 裁	2	ggbbbggggg
+自己画 裁	3	ggbbbggggg
+自己画 裁	4	gggggggggg
+自己画 裁	5	gggggggggg
+自己画 裁	6	gggggggggg
+自己画 裁 子窗口又画	0	gggggggggg
+自己画 裁 子窗口又画	1	gggggggggg
+自己画 裁 子窗口又画	2	ggbbbggggg
+自己画 裁 子窗口又画	3	ggbbbggggg
+自己画 裁 子窗口又画	4	gggggggggg
+自己画 裁 子窗口又画	5	gggggggggg
+自己画 裁 子窗口又画	6	gggggggggg
+自己画 不裁	0	gggggggggg
+自己画 不裁	1	gggggggggg
+自己画 不裁	2	gggggggggg
+自己画 不裁	3	gggggggggg
+自己画 不裁	4	gggggggggg
+自己画 不裁	5	gggggggggg
+自己画 不裁	6	gggggggggg
+自己画 不裁 子窗口又画	0	gggggggggg
+自己画 不裁 子窗口又画	1	gggggggggg
+自己画 不裁 子窗口又画	2	ggbbbggggg
+自己画 不裁 子窗口又画	3	ggbbbggggg
+自己画 不裁 子窗口又画	4	gggggggggg
+自己画 不裁 子窗口又画	5	gggggggggg
+自己画 不裁 子窗口又画	6	gggggggggg
+自己画 翻 裁	0	gggggggggg
+自己画 翻 裁	1	gggggggggg
+自己画 翻 裁	2	ggbbbggggg
+自己画 翻 裁	3	ggbbbggggg
+自己画 翻 裁	4	gggggggggg
+自己画 翻 裁	5	gggggggggg
+自己画 翻 裁	6	gggggggggg
+自己画 翻 裁 子窗口又画	0	gggggggggg
+自己画 翻 裁 子窗口又画	1	gggggggggg
+自己画 翻 裁 子窗口又画	2	ggbbbggggg
+自己画 翻 裁 子窗口又画	3	ggbbbggggg
+自己画 翻 裁 子窗口又画	4	gggggggggg
+自己画 翻 裁 子窗口又画	5	gggggggggg
+自己画 翻 裁 子窗口又画	6	gggggggggg
+自己画 翻 不裁	0	gggggggggg
+自己画 翻 不裁	1	gggggggggg
+自己画 翻 不裁	2	gggggggggg
+自己画 翻 不裁	3	gggggggggg
+自己画 翻 不裁	4	gggggggggg
+自己画 翻 不裁	5	gggggggggg
+自己画 翻 不裁	6	gggggggggg
+自己画 翻 不裁 子窗口又画	0	gggggggggg
+自己画 翻 不裁 子窗口又画	1	gggggggggg
+自己画 翻 不裁 子窗口又画	2	gggggggggg
+自己画 翻 不裁 子窗口又画	3	gggggggggg
+自己画 翻 不裁 子窗口又画	4	gggggggggg
+自己画 翻 不裁 子窗口又画	5	gggggggggg
+自己画 翻 不裁 子窗口又画	6	gggggggggg
+翻的 盖住一角	0	rrrrrrrrrr
+翻的 盖住一角	1	rgggggrrrr
+翻的 盖住一角	2	rgggbbbrrr
+翻的 盖住一角	3	rgggbbbrrr
+翻的 盖住一角	4	rrrrbbbrrr
+翻的 盖住一角	5	rrrrrrrrrr
+翻的 盖住一角	6	rrrrrrrrrr

@@ -430,15 +430,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
         }
         if crate::cocoa::headless() {
-            // D3D 画的在客户区最上面，撑满（图层平常也是这样摆的）；子窗口的盖住父窗口的
+            // D3D 画的撑满客户区，在 GDI 画的上面，露出来的只有 [`Calls::drawn_part`] 那几块；子窗口的盖住父窗口的
             for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
-                let client = self.windows.with(u64::from(hwnd), |w| w.client).filter(|_| self.visible(hwnd.into()));
-                let (Some(client), Some((wide, high, pixels))) = (client, crate::cocoa::offscreen::picture(hwnd))
-                else {
-                    continue;
-                };
+                let Some((wide, high, pixels)) = crate::cocoa::offscreen::picture(hwnd) else { continue };
+                let Some((client, seen)) = self.drawn_part(hwnd) else { continue };
                 let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
-                put(client, &|x, y| pixels.get(y as usize * high / h * wide + x as usize * wide / w).copied());
+                for piece in seen.rects() {
+                    let (left, up) = (piece.left - client.left, piece.top - client.top);
+                    put(*piece, &|x, y| {
+                        let (x, y) = ((x + left) as usize, (y + up) as usize);
+                        pixels.get(y * high / h * wide + x * wide / w).copied()
+                    });
+                }
             }
         }
     }

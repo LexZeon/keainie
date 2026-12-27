@@ -402,6 +402,10 @@ pub struct Calls<H: Host, P> {
     windows: base_nt::window::Windows,
     /// 顶层窗口在 Mac 上的那一半（ADR 0238）：顶层窗口显示时建（ADR 0275），DXMT 借窗口记录时没有也建
     cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
+    /// 画着 D3D 的窗口（`paint/panels.rs`）
+    drawn: std::sync::Mutex<paint::panels::Drawn>,
+    /// 有没有那样的窗口：多数程序没有，挪窗口时看一眼这个就够
+    has_drawn: AtomicBool,
     /// 正在收 WM_NCDESTROY 的窗口（[`Calls::destroy`]）：这时候又销毁它的，不再报一回 EVENT_OBJECT_DESTROY
     nc_destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
@@ -716,6 +720,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
+            drawn: std::sync::Mutex::default(),
+            has_drawn: AtomicBool::new(false),
             nc_destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
             input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
@@ -7348,6 +7354,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn remove_window(&self, hwnd: u32) {
         let Some(gone) = self.windows.remove(u64::from(hwnd)) else { return };
         crate::opengl::window_gone(hwnd);
+        self.settle_drawn(Some(hwnd));
         if gone.joined != 0 {
             self.input.unlink(gone.thread, gone.joined, &self.window_thread());
         }
@@ -7570,8 +7577,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
     /// 已经看得见的摆到屏幕上（是前台窗口的同时成为 key 窗口）。顶层窗口刚显示时 [`Calls::place`] 叫它（ADR 0275：普通窗口也有），
-    /// D3D 要画的窗口 DXMT 经 Mac 驱动的表叫它。子窗口、不认得的、不开 Mac 窗口时（[`crate::cocoa::headless`]）答 None
-    /// （子窗口在 Wine 里是父窗口里的子视图，以后做）
+    /// D3D 要画的窗口 DXMT 经 Mac 驱动的表叫它（[`Calls::mac_half`]）。子窗口、不认得的、不开 Mac 窗口时
+    /// （[`crate::cocoa::headless`]）答 None
     pub fn cocoa_window(&self, hwnd: u32) -> Option<std::sync::Arc<crate::cocoa::Window>> {
         use base_nt::window::*;
         let mut cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -7599,6 +7606,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         cocoa.insert(hwnd, window.clone());
         drop(cocoa);
+        self.settle_drawn(None);
         self.present_all(hwnd);
         self.check_covering();
         Some(window)
@@ -7980,6 +7988,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.present_picture(p.hwnd);
             }
         }
+        // 顶层窗口的 Mac 那一半都摆好了，画着 D3D 的再跟着摆
+        self.settle_drawn(None);
         if let Some(hwnd) = active.filter(|_| !first) {
             send::before_more(true, || self.activate(hwnd, asker));
         }
@@ -8483,6 +8493,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 顶层窗口的画面盖住哪一块照样式算（边框、标题栏归 Mac 画的不在里头）：样式换了，画好的留在屏幕上原来的地方，不跟着错位
         // （`Restyle/*`，tools/nt-answers/repaint.c）
         self.move_canvas(hwnd, was, now);
+        self.settle_drawn(None);
         if ex {
             self.layer_restyled(hwnd, old, new);
         } else if seen_other {

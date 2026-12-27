@@ -77,8 +77,15 @@ pub fn offer() {
     }
 }
 
-/// 按窗口句柄找它在 Mac 上的那一半（没有就建）：[`serve`] 装上的。子窗口、不认得的答 None
-type Provider = Box<dyn Fn(u32) -> Option<Arc<cocoa::Window>> + Send + Sync>;
+/// 窗口在 Mac 上的那一半，借着的时候不会没了：顶层窗口是一个 NSWindow，子窗口是顶层窗口里的一块（[`cocoa::panel`]）
+#[derive(Clone)]
+pub enum Half {
+    Top(Arc<cocoa::Window>),
+    Child(Arc<cocoa::panel::Panel>),
+}
+
+/// 按窗口句柄找它在 Mac 上的那一半（没有就建）：[`serve`] 装上的。不认得的（别的进程的也是）答 None
+type Provider = Box<dyn Fn(u32) -> Option<Half> + Send + Sync>;
 static PROVIDER: RwLock<Option<Provider>> = RwLock::new(None);
 
 /// 一个进程一份：DXMT 从它自己的线程上调进来，找不到 `Calls`，经这里找
@@ -95,7 +102,7 @@ struct Record {
     /// 兼容记录里留空的旧视图位置
     view: cocoa::Id,
     client: cocoa::Id,
-    keep: Option<Arc<cocoa::Window>>,
+    keep: Option<Half>,
 }
 
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
@@ -107,8 +114,12 @@ extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
         return Box::into_raw(Box::new(Record { hwnd, window: none, view: none, client, keep: None }));
     }
     let keep = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|find| find(hwnd as u32));
-    let (window, client) =
-        keep.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |w| (w.window(), w.client()));
+    let (window, client) = match &keep {
+        Some(Half::Top(window)) => (window.window(), window.client()),
+        // 第 2 项没人读（T-265）
+        Some(Half::Child(panel)) => (std::ptr::null_mut(), panel.client()),
+        None => (std::ptr::null_mut(), std::ptr::null_mut()),
+    };
     Box::into_raw(Box::new(Record { hwnd, window, view: std::ptr::null_mut(), client, keep }))
 }
 
@@ -146,9 +157,14 @@ extern "C" fn release_metal_view(view: cocoa::Id) {
 }
 
 /// 给底座自己的 OpenGL（[`crate::opengl`]）在窗口的客户区上建图层，和给 DXMT 的是同一条路。答（视图，图层），视图用
-/// [`remove_layer`] 拆。窗口在 Mac 上没有那一半的（子窗口）答 None
+/// [`remove_layer`] 拆。只在顶层窗口上建，子窗口的答 None：OpenGL 画在子窗口里的照旧贴进顶层窗口的画面（[`crate::opengl`]）
 pub fn layer_on(hwnd: u32, device: cocoa::Id) -> Option<(cocoa::Id, cocoa::Id)> {
     let record = get_win_data(hwnd.into());
+    // 安全：刚借的记录
+    if matches!(unsafe { &(*record).keep }, Some(Half::Child(_))) {
+        release_win_data(record);
+        return None;
+    }
     // 安全：刚借的记录，下面才还
     let view = create_metal_view(unsafe { (*record).client }, device);
     release_win_data(record);
