@@ -31,46 +31,61 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
             Half::Child(made.map_or_else(Panel::create, Some)?)
         };
         let panel = if let Half::Child(panel) = &half { Some(panel.clone()) } else { None };
-        self.drawn().insert(hwnd, panel.clone());
+        self.keep_drawn(|drawn| drawn.insert(hwnd, panel.clone()));
         if self.windows.with(u64::from(hwnd), |_| ()).is_none() {
             // 建的时候窗口正好没了
-            let gone = self.drawn().remove(&hwnd);
-            drop(gone);
+            self.keep_drawn(|drawn| drawn.remove(&hwnd));
             return None;
         }
-        self.has_drawn.store(true, Ordering::Relaxed);
-        self.settle_one(hwnd, panel.as_ref());
+        self.settle_one(self.turn(), hwnd, panel.as_ref());
         Some(half)
     }
 
     /// 窗口挪了、藏了、换了父窗口、没了以后：画着 D3D 的照现在的重摆。`gone` 的那扇窗口没了，它那块也不要了
     pub(crate) fn settle_drawn(&self, gone: Option<u32>) {
-        if !self.has_drawn.load(Ordering::Relaxed) {
+        if let Some(hwnd) = gone {
+            self.keep_drawn(|drawn| drawn.remove(&hwnd));
+        }
+        if !self.has_drawn.load(Ordering::Acquire) {
             return;
         }
-        let dropped = gone.and_then(|hwnd| self.drawn().remove(&hwnd));
-        drop(dropped);
+        let turn = self.turn();
         let all: Vec<_> = self.drawn().iter().map(|(&hwnd, panel)| (hwnd, panel.clone())).collect();
-        self.has_drawn.store(!all.is_empty(), Ordering::Relaxed);
         for (hwnd, panel) in all {
-            self.settle_one(hwnd, panel.as_ref());
+            self.settle_one(turn, hwnd, panel.as_ref());
         }
+    }
+
+    /// 添一个、去一个，连着把「有没有」记对：分两步记的话，正好有别的线程添了一个，会被旧的「没有」盖掉。
+    /// 拿掉的放了锁再丢：丢的时候要等主线程
+    fn keep_drawn(&self, change: impl FnOnce(&mut Drawn) -> Option<Option<std::sync::Arc<Panel>>>) {
+        let mut drawn = self.drawn();
+        let old = change(&mut drawn);
+        self.has_drawn.store(!drawn.is_empty(), Ordering::Release);
+        drop(drawn);
+        drop(old);
+    }
+
+    /// 这是第几回算画面摆在哪：看窗口在哪以前拿（[`Panel::put`]）。改了窗口的线程改完才拿，所以号最大的那一回看见的一定是最新的
+    fn turn(&self) -> u64 {
+        static TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        TURNS.fetch_add(1, Ordering::AcqRel)
     }
 
     fn drawn(&self) -> std::sync::MutexGuard<'_, Drawn> {
         self.drawn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn settle_one(&self, hwnd: u32, panel: Option<&std::sync::Arc<Panel>>) {
+    fn settle_one(&self, turn: u64, hwnd: u32, panel: Option<&std::sync::Arc<Panel>>) {
         if let Some(panel) = panel {
             // 顶层窗口还没有 Mac 那一半的先不挂，等它有了再摆（[`Calls::cocoa_window`]）
-            panel.put(self.panel_spot(hwnd).unwrap_or_default());
+            panel.put(turn, self.panel_spot(hwnd).unwrap_or_default());
             return;
         }
         let window = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&hwnd).cloned();
         if let (Some(window), Some((client, seen))) = (window, self.drawn_part(hwnd)) {
             let seen = seen.offset(-client.left, -client.top);
-            window.show_only((client.width(), client.height()), seen.rects());
+            window.show_only(turn, (client.width(), client.height()), seen.rects());
         }
     }
 
@@ -84,12 +99,13 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
         let top = self.windows.root(hwnd.into())?;
         let window = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned()?;
         let (left, up) = self.windows.with(top.into(), |w| (w.client.left, w.client.top))?;
-        let (client, seen) = self.drawn_part(hwnd).unwrap_or_default();
+        let part = self.drawn_part(hwnd);
         let above = |at: &u32| self.windows.with(u64::from(*at), |w| w.parent).filter(|&parent| parent != 0);
         Some(Spot {
             window: std::sync::Arc::downgrade(&window),
-            area: offset(&client, -left, -up),
-            seen: seen.offset(-left, -up).rects().to_vec(),
+            // 看不见的都算在一处：搬顶层窗口时不为它们惊动主线程
+            area: part.as_ref().map_or_else(Rect::default, |(client, _)| offset(client, -left, -up)),
+            seen: part.map_or_else(Vec::new, |(_, seen)| seen.offset(-left, -up).rects().to_vec()),
             depth: std::iter::successors(Some(hwnd), above).skip(1).count(),
         })
     }

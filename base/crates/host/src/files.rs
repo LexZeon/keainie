@@ -189,10 +189,8 @@ fn still_there<'a>(
     fenced: bool,
     before: u64,
 ) -> Result<Metadata, Status> {
-    use std::sync::atomic::Ordering;
     let at = at.into();
-    // 先看 DOOMED 再看 GONE：删的一边先加 GONE 再减 DOOMED，看到减过的就一定看到加过的
-    if DOOMED.load(Ordering::Acquire) == 0 && GONE.load(Ordering::Acquire) == before && !doomed_far(&metadata) {
+    if undisturbed(&metadata, before) {
         return Ok(metadata);
     }
     if !itself && link_doomed(at.path) {
@@ -211,6 +209,12 @@ fn still_there<'a>(
         return Err(Status::DELETE_PENDING);
     }
     Ok(now)
+}
+
+/// 先看 DOOMED 再看 GONE：删的一边先加 GONE 再减 DOOMED，看到减过的就一定看到加过的。
+fn undisturbed(metadata: &Metadata, before: u64) -> bool {
+    use std::sync::atomic::Ordering;
+    DOOMED.load(Ordering::Acquire) == 0 && GONE.load(Ordering::Acquire) == before && !doomed_far(metadata)
 }
 
 /// 别的进程可能给这个文件的哪个名字设了删除（[`crate::shared::Shared::going_near`]）：不拿锁，要问清楚的还要看账
@@ -391,7 +395,17 @@ impl Drop for Booked {
 fn enter(fd: &OwnedFd, through: &Through, deletes: bool) -> io::Result<Option<Entry>> {
     // 先看钟，再看有几个名字：这一刻只有一个的，以后加的都比它晚
     let then = names::now();
-    let stat = stat_of(fd)?;
+    enter_seen(fd, through, deletes, then, stat_of(fd)?)
+}
+
+/// 同上，已经在 then 之后问过这个 fd 的，不再问一次。
+fn enter_seen(
+    fd: &OwnedFd,
+    through: &Through,
+    deletes: bool,
+    then: u64,
+    stat: libc::stat,
+) -> io::Result<Option<Entry>> {
     let raw = fd.as_raw_fd();
     if !matches!(stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK | libc::S_IFDIR) {
         let apart = match through {
@@ -577,17 +591,24 @@ fn wrap_with(
             return Err(io::Error::from_raw_os_error(libc::ENOMEM));
         }
     }
-    // 安全：fd 是打开的
-    let (flags, mode) = unsafe {
-        // 这里刚打开的，标准库开的时候就带了（O_CLOEXEC）
-        if access.is_none() && libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
-            return Err(io::Error::last_os_error());
+    // man 2 open、fcntl：open_existing 和 make 自己开的带 O_CLOEXEC、不带 O_APPEND，
+    // 方向只有管道才要看。现成的 fd（包括继承来的）两样都得问清楚。
+    let mode = stat.st_mode;
+    let flags = if access.is_some() && mode & libc::S_IFMT == libc::S_IFREG {
+        0
+    } else {
+        // 安全：fd 是打开的
+        unsafe {
+            if access.is_none() && libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+            if flags == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            flags
         }
-        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), stat.st_mode)
     };
-    if flags == -1 {
-        return Err(io::Error::last_os_error());
-    }
     // 普通文件是磁盘文件，终端是控制台，管道、套接字是管道（ADR 0156）。
     // 别的（比如 /dev/null）先当管道：只能往后写，写什么都收；Windows 的 NUL 报什么还没量
     // 安全：fd 是打开的
@@ -1754,6 +1775,76 @@ pub fn find_to_open<'a>(
     }
 }
 
+/// 文档「NtOpenFile」「NtCreateFile」：FILE_OPEN 都只开已有的。答 None 时由调用者从头再找。
+pub fn open_once(
+    drives: &Drives,
+    asked: Asked,
+    how: base_nt::file::Open,
+    itself: bool,
+    remove: bool,
+) -> Result<Option<File<MacFile>>, Status> {
+    if !remove && how.access != 0 && how.access & CHANGES == 0 && how.want != base_nt::file::Want::Folder {
+        if let Some((found, opened)) = read_direct(drives, asked) {
+            return finish_open(&found, how, false, false, opened);
+        }
+    }
+    let found = find_to_open(drives, asked, how, itself)?;
+    open_existing(&found, how, false, remove)
+}
+
+/// man 2 open、fstat：只读已有的，先带 O_NOFOLLOW_ANY 开，一路没有链接才成。
+/// 同一个 fd 的一眼既答种类，也给 names 记账。走不通的（包括大小写不同、链接、目录）照旧找，错误码也由它答。
+fn read_direct(drives: &Drives, asked: Asked) -> Option<(Found, Opened)> {
+    let Asked { from: From::Drive(path), dont_reparse: false } = asked else { return None };
+    if path.must_be_folder || any_doomed() {
+        return None;
+    }
+    let before = GONE.load(std::sync::atomic::Ordering::Acquire);
+    let Start { mut folder, skip, guard, .. } = drives.start(path)?;
+    let parts = path.parts.get(skip..)?;
+    if parts.is_empty() || guard == Guard::Links && parts.len() != 1 {
+        return None;
+    }
+    for part in parts {
+        folder.push(plain_part(part)?);
+    }
+    // ADR 0320：Fonts 正下方的链接要先认来源。readlink 一回就知道是不是、指到哪。
+    // 只开认过的那条绝对路径，原处换了链接也走不过去。账上仍按原来的路核对改名。
+    let moves = names::moves();
+    let placed = if guard == Guard::Links { crate::fonts::placed_target(&folder) } else { None };
+    let at = placed.as_ref().unwrap_or(&folder);
+    if !at.is_absolute() {
+        return None;
+    }
+    // man 2 open：管道也按原来的方式开一次，不能先开成非阻塞、关掉再开（写的一头会看到读的一头没了）。
+    let opened = Opened::at(at.into(), libc::O_RDONLY | libc::O_NOFOLLOW_ANY, moves).ok()?;
+    let metadata = Metadata(opened.stat);
+    // 和 still_there 一样：可能正有删除的，放下 fd，从头查名字，不把另一个文件的资料拼到这个 fd 上。
+    if metadata.is_dir() || metadata.is_symlink() || !undisturbed(&metadata, before) {
+        return None;
+    }
+    let read_only = guard == Guard::Everything || placed.is_some();
+    let found = Found { read_only, hides_links: read_only, ..Found::plain(folder, metadata, placed.is_none()) };
+    Some((found, opened))
+}
+
+/// names 的规矩 4、5：动名字的次数要在 openat 以前看，时间要在数名字以前看。
+struct Opened {
+    fd: OwnedFd,
+    moves: u64,
+    then: u64,
+    stat: libc::stat,
+}
+
+impl Opened {
+    fn at(at: nolinks::Spot, flags: i32, moves: u64) -> io::Result<Self> {
+        let fd = nolinks::open_with(at, flags)?;
+        let then = names::now();
+        let stat = stat_of(&fd)?;
+        Ok(Self { fd, moves, then, stat })
+    }
+}
+
 /// 按查过的参数打开找到的文件或文件夹（ADR 0158）。
 /// 一点权限都不要是 C0000022（NtOpenFile/no_access），要文件夹给的是文件是 C0000103（/file_as_folder），
 /// 要文件给的是文件夹是 C00000BA（/folder_as_file）；这三样谁先没问过。
@@ -1811,19 +1902,31 @@ pub fn open_existing(
             (_, _, true) => libc::O_RDWR,
             _ => libc::O_RDONLY,
         };
-    let moves = names::moves();
-    let mut fd = match nolinks::open_with(found.spot(), flags) {
-        Ok(fd) => fd,
+    let opened = match Opened::at(found.spot(), flags, names::moves()) {
+        Ok(opened) => opened,
         // 路上刚给人换成了链接的也从头找：那头还在程序的盘上才开得到
         Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ELOOP)) => return Ok(None),
         Err(error) => return Err(mac_error(error)),
     };
-    if found.same && Metadata(stat_of(&fd).map_err(mac_error)?).file() != found.metadata.file() {
+    finish_open(found, how, empty, remove, opened)
+}
+
+/// 两条路从这里起一样：记名字、查共享、等正在动的名字，最后才交出句柄。
+fn finish_open(
+    found: &Found,
+    how: base_nt::file::Open,
+    empty: bool,
+    remove: bool,
+    opened: Opened,
+) -> Result<Option<File<MacFile>>, Status> {
+    let Opened { mut fd, moves, then, stat } = opened;
+    if found.same && Metadata(stat).file() != found.metadata.file() {
         return Ok(None);
     }
+    let folder = found.folder;
     let deletes = remove || how.access & DELETE != 0;
     let through = found.through();
-    let entry = enter(&fd, &through, deletes).map_err(mac_error)?;
+    let entry = enter_seen(&fd, &through, deletes, then, stat).map_err(mac_error)?;
     let Some(mut entry) = entry else { return Ok(None) };
     // 跟着占住新名字的链接走到了原文件（[`moves::is_holding`]，不会一步改名的盘上才有）：改完了、收掉了再重新找。
     // 就这么用下去，改的那个要是断在了半路上，照新名字清空的就是原文件
@@ -3489,6 +3592,11 @@ mod tests {
         let made = make((&root, false), "a", false, how, false, 0).unwrap();
         let found = Found::at(root.join("a"), false, false).unwrap();
         let opened = open_existing(&found, how, false, false).unwrap().unwrap();
+        assert!(!opened.storage().always_appends);
+        assert!(!made.storage().always_appends);
+        // man 2 open：接过来的 fd 可能只许往后写
+        let append = std::fs::OpenOptions::new().append(true).open(root.join("a")).unwrap();
+        assert!(wrap(append.into(), true).unwrap().storage().always_appends);
         // 现成的 fd 没带的，包的时候设
         let bare = std::fs::File::open(root.join("a")).unwrap();
         // 安全：fd 是打开的
@@ -4280,7 +4388,8 @@ mod tests {
         let (a, new) = (root.join("a"), root.join("new"));
         std::fs::write(&a, "old").unwrap();
         std::fs::write(&new, "new").unwrap();
-        let found = Found::at(a.clone(), true, false).unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', root.clone());
         let moving = there.moving(Some([name_of(&a).id, name_of(&new).id]));
         let how = base_nt::file::open_options(0x0012_0089, 7, 0x20).unwrap();
         let got = std::thread::scope(|scope| {
@@ -4289,7 +4398,7 @@ mod tests {
                 std::fs::rename(&new, &a).unwrap();
                 drop(moving);
             });
-            open_existing(&found, how, false, false).unwrap().is_none()
+            open_once(&drives, (&dos(r"C:\a")).into(), how, false, false).unwrap().is_none()
         });
         assert!(got, "开到的是换掉了的那个");
         // 刚建好，还没记上账就给它删了：当没建成，从头再找
@@ -5516,6 +5625,73 @@ mod tests {
         base_nt::dos::FilePath { drive: path.as_bytes()[0], parts: parts.collect(), must_be_folder: false }
     }
 
+    /// 共享按文件算（ADR 0245），正在删的名字打不开（ADR 0249），带末尾反斜杠的要文件夹。
+    #[test]
+    fn reading_an_existing_file_checks_the_name_and_the_other_opens() {
+        let (root, drives) = given("read-existing");
+        let at = root.join("game/in/a.txt");
+        let read = |path: &base_nt::dos::FilePath, share| {
+            let how = base_nt::file::open_options(0x0012_0089, share, 0x20)?;
+            until_settled(|| open_once(&drives, path.into(), how, false, false))
+        };
+        let fonts = root.join("drive_c/windows/Fonts");
+        drives.guard_links(b'C', r"windows\Fonts", fonts.clone());
+        let font = dos(r"C:\windows\Fonts\own.ttf");
+        let own = fonts.join("own.ttf");
+        std::fs::write(&own, b"own").unwrap();
+        assert!(!read(&font, 7).unwrap().unwrap().storage().guarded);
+        std::fs::rename(&own, fonts.join("before")).unwrap();
+        std::os::unix::fs::symlink(root.join("secret/a.txt"), &own).unwrap();
+        assert_eq!(read(&font, 7).err(), Some(Status::OBJECT_PATH_NOT_FOUND));
+        let mut path = dos(r"D:\in\a.txt");
+        let held = read(&path, 0).unwrap().unwrap();
+        assert_eq!(read(&path, 7).err(), Some(Status::SHARING_VIOLATION));
+        drop(held);
+        path.must_be_folder = true;
+        assert_eq!(read(&path, 7).err(), Some(Status::NOT_A_DIRECTORY));
+        path.must_be_folder = false;
+        let held = opened(&at);
+        held.storage().dispose(DELETE).unwrap();
+        assert_eq!(read(&path, 7).err(), Some(Status::DELETE_PENDING));
+        drop(held);
+        assert_eq!(read(&path, 7).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 只量 NtOpenFile 的找、开、关。单独跑，KEAINIE_BASE_HOME 要指到专用的空文件夹。
+    #[test]
+    #[ignore = "手量打开已有文件的时间"]
+    fn time_read_opens() -> std::io::Result<()> {
+        let Some(home) = std::env::var_os("KEAINIE_BASE_HOME") else { return Ok(()) };
+        let (root, drives) = given("time-read");
+        let fonts = root.join("drive_c/windows/Fonts");
+        drives.guard_links(b'C', r"windows\Fonts", fonts.clone());
+        std::fs::write(fonts.join("own.ttf"), b"test")?;
+        std::fs::write(root.join("drive_c/plain.txt"), b"test")?;
+        let icons = std::path::PathBuf::from(home).join("KeainieIcons.ttf");
+        std::fs::File::create_new(&icons)?;
+        std::os::unix::fs::symlink(&icons, fonts.join("placed.ttf"))?;
+        let how = base_nt::file::open_options(0x0012_0089, 7, 0x20).unwrap();
+        for name in [r"C:\plain.txt", r"C:\windows\Fonts\own.ttf", r"C:\windows\Fonts\placed.ttf"] {
+            let path = dos(name);
+            let once = || open_once(&drives, (&path).into(), how, false, false);
+            assert_eq!(until_settled(once).unwrap().unwrap().storage().guarded, name.ends_with("placed.ttf"));
+            let run = || drop(until_settled(once).unwrap().unwrap());
+            for _ in 0..1000 {
+                run();
+            }
+            for _ in 0..3 {
+                let start = std::time::Instant::now();
+                for _ in 0..20_000 {
+                    run();
+                }
+                eprintln!("{name}  {:.3} 微秒/次", start.elapsed().as_secs_f64() * 1e6 / 20_000.0);
+            }
+        }
+        std::fs::remove_file(icons)?;
+        std::fs::remove_dir_all(root)
+    }
+
     /// 查过以后、开以前，路上的文件夹被换成指到盘外的链接：读到的、问到的都不是外面的，外面也不会多出东西
     #[test]
     fn nobody_slips_out_between_looking_and_opening() {
@@ -5551,7 +5727,12 @@ mod tests {
                 let at = [r"D:\near\a.txt", r"D:\in\a.txt"][i as usize % 2];
                 let Ok(found) = find(&drives, &dos(at)) else { continue };
                 outside += u32::from(found.metadata.0.st_size == 7);
-                let Ok(Some(file)) = open_existing(&found, how(FILE_READ_DATA), false, false) else { continue };
+                let opened = if i % 4 < 2 {
+                    open_existing(&found, how(FILE_READ_DATA), false, false)
+                } else {
+                    open_once(&drives, (&dos(at)).into(), how(FILE_READ_DATA), false, false)
+                };
+                let Ok(Some(file)) = opened else { continue };
                 match file.storage().stat().unwrap().st_size {
                     7 => outside += 1,
                     _ => inside += 1,

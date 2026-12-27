@@ -228,14 +228,20 @@ fn check_panels(title: &[u16], style: u64) -> Result<(), String> {
     let same = |what: &str, got: [f64; 4], want: [f64; 4]| {
         (got == want).then_some(()).ok_or_else(|| format!("{what}：在 {got:?}，应该在 {want:?}"))
     };
+    // 每回摆都带着第几回
+    let mut turn = 10;
+    let mut next = || {
+        turn += 1;
+        turn
+    };
     let (low, high) = (Panel::create().ok_or("建不了")?, Panel::create().ok_or("建不了")?);
     if !cocoa::superview(low.frame()).is_null() {
         return Err("还没摆就挂上了".into());
     }
     // 深的先挂，浅的后挂：浅的还在下面
-    high.put(at(&window, area(60, 40, 100, 80), &[area(60, 40, 100, 80)], 2));
+    high.put(next(), at(&window, area(60, 40, 100, 80), &[area(60, 40, 100, 80)], 2));
     let whole = area(40, 30, 240, 150);
-    low.put(at(&window, whole, &[whole], 1));
+    low.put(next(), at(&window, whole, &[whole], 1));
     let layer = cocoa::superview(low.frame());
     if layer.is_null()
         || layer != cocoa::superview(high.frame())
@@ -250,34 +256,52 @@ fn check_panels(title: &[u16], style: u64) -> Result<(), String> {
         return Err(format!("整块露着的：{:?}", cocoa::covered(low.frame())));
     }
     // 左上角出了边；右下角给盖住，露出来的是两块
-    low.put(at(&window, area(-40, -20, 100, 100), &[area(0, 0, 100, 60), area(0, 60, 50, 100)], 1));
+    low.put(next(), at(&window, area(-40, -20, 100, 100), &[area(0, 0, 100, 60), area(0, 60, 50, 100)], 1));
     same("出了边的", cocoa::frame(low.frame()), [0.0, 140.0, 100.0, 100.0])?;
     same("它里面那层", cocoa::frame(low.client()), [-40.0, 0.0, 140.0, 120.0])?;
     if cocoa::covered(low.frame()) != (false, Some(2)) {
         return Err(format!("露两块的：{:?}", cocoa::covered(low.frame())));
     }
     // 又整块露着：遮罩拿掉。换到更深：到上面去
-    low.put(at(&window, whole, &[whole], 3));
+    low.put(next(), at(&window, whole, &[whole], 3));
     if cocoa::covered(low.frame()) != (false, None) || cocoa::subviews(layer) != [high.frame(), low.frame()] {
         return Err("遮罩没拿掉，或者没到上面去".into());
     }
     // 看不见的藏着，露出来又有
-    low.put(at(&window, whole, &[], 3));
+    low.put(next(), at(&window, whole, &[], 3));
     let hidden = cocoa::covered(low.frame()).0;
-    low.put(at(&window, whole, &[whole], 3));
+    low.put(next(), at(&window, whole, &[whole], 3));
     if !hidden || cocoa::covered(low.frame()).0 {
         return Err("藏、露不对".into());
     }
+    // 早先算好、晚到的一回不要：窗口早就挪走了
+    let old = area(0, 0, 10, 10);
+    low.put(1, at(&window, old, &[old], 3));
+    same("晚到的旧的一回以后", cocoa::frame(low.frame()), [40.0, 90.0, 200.0, 120.0])?;
     // 窗口改了大小：离左上角还是那么远
     window.place(100, 120, 400, 320, (0, 20, 400, 300));
     same("改了大小以后那一层", cocoa::frame(layer), cocoa::frame(window.client()))?;
     same("改了大小以后", cocoa::frame(low.frame()), [40.0, 150.0, 200.0, 120.0])?;
     // 顶层窗口自己画的：给子窗口让出一块，再收回来
-    window.show_only((400, 300), &[area(0, 0, 400, 100), area(0, 100, 200, 300)]);
+    window.show_only(next(), (400, 300), &[area(0, 0, 400, 100), area(0, 100, 200, 300)]);
     let some = cocoa::covered(window.client());
-    window.show_only((400, 300), &[area(0, 0, 400, 300)]);
+    window.show_only(next(), (400, 300), &[area(0, 0, 400, 300)]);
+    // 早先算好、晚到的不要
+    window.show_only(1, (320, 240), &[old]);
     if some != (false, Some(2)) || cocoa::covered(window.client()) != (false, None) {
         return Err(format!("顶层窗口露的不对：{some:?}、{:?}", cocoa::covered(window.client())));
+    }
+    // 换到还在的另一个窗口上：原来那个不再记着它，不然它没了以后，后来的会拿一个没了的视图比上下
+    let there = new()?;
+    let moved = Panel::create().ok_or("建不了")?;
+    moved.put(next(), at(&window, whole, &[whole], 4));
+    moved.put(next(), at(&there, whole, &[whole], 4));
+    if window.panel_order() != [high.frame(), low.frame()] || there.panel_order() != [moved.frame()] {
+        return Err("换了窗口，原来那个还记着".into());
+    }
+    drop(moved);
+    if !there.panel_order().is_empty() {
+        return Err("没了的还记着".into());
     }
     // 一块没了，另一块还在；窗口没了，块还能换到别的窗口上
     drop(high);
@@ -286,12 +310,12 @@ fn check_panels(title: &[u16], style: u64) -> Result<(), String> {
     }
     drop(window);
     let other = new()?;
-    low.put(at(&other, whole, &[whole], 1));
+    low.put(next(), at(&other, whole, &[whole], 1));
     same("换了窗口以后", cocoa::frame(low.frame()), [40.0, 90.0, 200.0, 120.0])?;
     if cocoa::subviews(cocoa::superview(low.frame())) != [low.frame()] {
         return Err("没换过去".into());
     }
-    low.put(Spot::default());
+    low.put(next(), Spot::default());
     if !cocoa::superview(low.frame()).is_null() {
         return Err("没有窗口了还挂着".into());
     }

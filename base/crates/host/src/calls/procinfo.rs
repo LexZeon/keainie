@@ -522,6 +522,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.zero_narrow_tls_cell(index);
                 return Ok(());
             }
+            // 程序直接读的那一份在 gs 里
+            #[cfg(target_arch = "x86_64")]
+            crate::thread::clear_tls_slot(index as usize);
             for thread in Thread::all() {
                 let teb = thread.teb();
                 if teb == 0 {

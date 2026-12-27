@@ -629,7 +629,7 @@ pub struct Window {
     /// 挂在那一层上的几块，从下往上：套了几层、外面那个视图
     order: std::sync::Mutex<Vec<(usize, usize)>>,
     /// 客户区的 Metal 视图只露哪几块（[`Window::show_only`]）；没有就是整块
-    only: std::sync::Mutex<Option<panel::Only>>,
+    only: std::sync::Mutex<panel::Only>,
 }
 
 /// 建着的窗口的画面视图（先建的在前）：脚本的 `picture` 读头一个（[`play_fake_input`]）。只在主线程上改、读

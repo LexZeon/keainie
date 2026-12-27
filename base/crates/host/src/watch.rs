@@ -218,8 +218,10 @@ impl State {
             one.around = one.leaves() && self.is_around(file);
         }
         self.watcher.saw(&batch);
-        if self.watcher.has_doubts() {
-            streams::tidy_later();
+        match self.watcher.has_doubts() {
+            true => streams::tidy_later(),
+            // 都有下文了，不用等记号了：留着它，等不到的时候会当成漏了
+            false => self.asked = None,
         }
     }
 
@@ -400,7 +402,8 @@ impl Shared {
         if state.asked.take_if(|asked| asked.since.elapsed() >= streams::LATE).is_some() {
             state.watcher.lose();
         }
-        if state.asked.is_none() {
+        // 刚搬了家的，说不准的那些多半是旧的那条流说的，新的那条的记号管不着：旧的听完了再说
+        if state.asked.is_none() && state.before.is_empty() {
             let State { watcher, root, place, .. } = &mut *state;
             watcher.tidy(|name| there(root, place, name));
             if state.watcher.has_doubts() {
@@ -1229,6 +1232,48 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1700));
         drop(slow);
         assert_eq!(up_to(&watch, "5:in\\c"), ["4:in\\a", "5:in\\b", "4:in\\b", "5:in\\c"]);
+    }
+
+    /// 刚说了一头，盯着的文件夹就搬家了：新的那条流听得见记号，不等于旧的那条说完了
+    #[test]
+    fn a_rename_told_in_halves_around_a_move_is_still_one() {
+        let folder = Folder::new("halves-move");
+        std::fs::create_dir(folder.at("in/sub")).unwrap();
+        folder.write("in/sub/a");
+        let watch = folder.watch("in");
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        let slow = streams::slow::begin_now();
+        folder.rename("in/sub/a", "in/sub/b");
+        assert!(wait_for(|| ["a", "b"]
+            .iter()
+            .all(|name| streams::slow::has(&folder.at("in/sub").join(name), RENAMED))));
+        streams::slow::let_go(&folder.at("in/sub/a"));
+        assert!(wait_for(|| watch.shared.lock().watcher.has_doubts()));
+        folder.rename("in", "out");
+        assert!(wait_for(|| watch.shared.lock().root == folder.at("out")));
+        std::thread::sleep(Duration::from_millis(1700));
+        drop(slow);
+        let mut got = until(&watch, &["4", "5"]);
+        got.retain(|line| line != "3:sub");
+        assert_eq!(got, ["4:sub\\a", "5:sub\\b"]);
+    }
+
+    /// 等着记号的时候下文自己来了：不再等它。留着的话，记号真丢了就会把后来好好的通知当成漏了
+    #[test]
+    fn a_mark_no_longer_needed_is_forgotten() {
+        let folder = Folder::new("halves-mark");
+        folder.write("in/a");
+        let watch = folder.watch("");
+        assert_eq!(rest(&watch), Vec::<String>::new());
+        let slow = streams::slow::begin();
+        folder.rename("in/a", "in/b");
+        assert!(wait_for(|| ["in/a", "in/b"].iter().all(|name| streams::slow::has(&folder.at(name), RENAMED))));
+        streams::slow::let_go(&folder.at("in/a"));
+        assert!(wait_for(|| watch.shared.lock().asked.is_some()));
+        streams::slow::let_go(&folder.at("in/b"));
+        assert_eq!(up_to(&watch, "5:in\\b"), ["4:in\\a", "5:in\\b"]);
+        assert!(watch.shared.lock().asked.is_none());
+        drop(slow);
     }
 
     /// 盖掉别人的底座先对换再删旧的；FAT32、exFAT 上改成新名字先拿链接占着（[`crate::files::is_holding`]）：都只是一次改名

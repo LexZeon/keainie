@@ -1535,10 +1535,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let text = if kind.is_some_and(|kind| NAMED.contains(&kind)) {
             Name::read(&self.memory, a.get(2)).ok().and_then(|name| name.text)
         } else if matches!(call, "NtQueryValueKey" | "NtSetValueKey") {
-            // UNICODE_STRING：长度两个字节，指针在 8
-            let at = a.get(1);
-            let head = self.memory.read_i64(at).zip(self.memory.read_i64(at + 8));
-            head.and_then(|(size, text)| self.read_utf16(text as u64, size as u64 & 0xffff))
+            self.unicode_string(a.get(1)).ok()
         } else {
             None
         };
@@ -3253,10 +3250,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match name.asked() {
                 Some(asked) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-                    let once = || {
-                        let found = crate::files::find_to_open(&self.drives, asked, how, itself)?;
-                        crate::files::open_existing(&found, how, false, delete_on_close)
-                    };
+                    let once = || crate::files::open_once(&self.drives, asked, how, itself, delete_on_close);
                     let file = crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
                     (file, file::FILE_OPENED)
                 }
@@ -3418,6 +3412,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = self.name_of_a_file(a.get(2))?;
             let (file, information) = match name.asked() {
                 None => self.open_device(&name, how.open)?,
+                Some(asked) if how.disposition == file::Disposition::Open => {
+                    let once = || crate::files::open_once(&self.drives, asked, how.open, itself, how.delete_on_close);
+                    let file = crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+                    (file, file::FILE_OPENED)
+                }
                 Some(asked) => {
                     // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
                     // （两条线程同时「没有就建」，后到的那条要开到先到的建的）

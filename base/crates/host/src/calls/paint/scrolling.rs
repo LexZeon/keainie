@@ -170,6 +170,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 moved.push(child);
             }
         }
+        if !moved.is_empty() {
+            self.settle_drawn(None);
+        }
         if part.is_none() {
             for child in moved {
                 self.send_move(child);

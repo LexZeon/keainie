@@ -388,6 +388,7 @@ progman.c	progman/windows-2025.txt	64	-m32 -luser32 -ldwmapi
 duplicate.c	duplicate/windows-2025.txt	35	-ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
 duplicate.c	duplicate/windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
 ownstack.c	ownstack/windows-2025.txt	57	-
+gstls.c	gstls/windows-2025.tsv	24	-
 piperoot.c	piperoot/windows-2025.txt	104	-lntdll
 devtype.c	devtype/windows-2025.txt	108	-lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-
@@ -423,3 +424,7 @@ notdll.c	notdll/windows-2025.tsv	28	-
 notdll.c	notdll/windows-2025.tsv	28	-m32
 fullname.c	fullname/windows-2025.tsv	145	-ldwrite -lgdi32 -luser32
 fullname.c	fullname/windows-2025.tsv	145	-m32 -ldwrite -lgdi32 -luser32
+childview.c	childview/windows-2025.tsv	208	-ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
+childview.c	childview/windows-2025.tsv	208	-m32 -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
+widecase.c	widecase/windows-2025.tsv	152	-
+widecase.c	widecase/windows-2025.tsv	152	-m32

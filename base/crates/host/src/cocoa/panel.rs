@@ -14,8 +14,8 @@ use base_nt::metrics::Rect as Area;
 
 use super::*;
 
-/// 客户区多大，Metal 视图只露哪几块
-pub(super) type Only = ((i32, i32), Vec<Area>);
+/// 客户区多大，Metal 视图只露哪几块；没有的整块都露。前面是第几回算的（[`Panel::put`]）
+pub(super) type Only = (u64, Option<((i32, i32), Vec<Area>)>);
 
 /// 摆在哪
 #[derive(Clone, Default)]
@@ -42,7 +42,10 @@ impl PartialEq for Spot {
 pub struct Panel {
     frame: usize,
     client: usize,
-    spot: Mutex<Spot>,
+    /// 第几回算的、摆在哪
+    spot: Mutex<(u64, Spot)>,
+    /// 真挂在哪个窗口上，只在主线程上改：换了窗口、没了的时候，要从那个窗口记着的次序里拿掉
+    on: Mutex<Weak<Window>>,
 }
 
 impl Panel {
@@ -63,7 +66,8 @@ impl Panel {
                 (frame as usize, client as usize)
             }
         })?;
-        (frame != 0 && client != 0).then(|| Arc::new(Self { frame, client, spot: Mutex::default() }))
+        (frame != 0 && client != 0)
+            .then(|| Arc::new(Self { frame, client, spot: Mutex::default(), on: Mutex::default() }))
     }
 
     /// Metal 视图挂在它下面
@@ -76,17 +80,22 @@ impl Panel {
         self.frame as Id
     }
 
-    /// 摆到 `spot`；和现在一样的不惊动主线程。几条线程同时来摆的，主线程上照最后记下的摆
-    pub fn put(self: &Arc<Self>, spot: Spot) {
+    /// 摆到 `spot`；和现在一样的不惊动主线程。几条线程同时来摆的，主线程上照最后记下的摆。
+    /// `turn` 是第几回算的，看窗口在哪以前拿的号：别的线程后来又算过一回的，这一回看见的已经旧了，不要
+    pub fn put(self: &Arc<Self>, turn: u64, spot: Spot) {
         let mut now = self.spot.lock().unwrap_or_else(PoisonError::into_inner);
-        if *now == spot {
+        if now.0 > turn {
             return;
         }
-        *now = spot;
+        now.0 = turn;
+        if now.1 == spot {
+            return;
+        }
+        now.1 = spot;
         drop(now);
         let panel = self.clone();
         on_main(move |runtime| {
-            let spot = panel.spot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let spot = panel.spot.lock().unwrap_or_else(PoisonError::into_inner).1.clone();
             // 安全：在主线程上；两个视图我们持有，顶层窗口借着
             unsafe { panel.settle(runtime, &spot) }
         });
@@ -95,6 +104,10 @@ impl Panel {
     /// 安全：在主线程上
     unsafe fn settle(&self, runtime: &Runtime, spot: &Spot) {
         let (frame, client) = (self.frame as Id, self.client as Id);
+        let was = std::mem::replace(&mut *self.on.lock().unwrap_or_else(PoisonError::into_inner), spot.window.clone());
+        if !was.ptr_eq(&spot.window) {
+            leave(&was, self.frame);
+        }
         let Some(window) = spot.window.upgrade() else {
             object(runtime, frame, c"removeFromSuperview");
             return;
@@ -138,6 +151,13 @@ impl Panel {
     }
 }
 
+/// `frame` 不挂在 `window` 上了
+fn leave(window: &Weak<Window>, frame: usize) {
+    if let Some(window) = window.upgrade() {
+        window.order.lock().unwrap_or_else(PoisonError::into_inner).retain(|&(_, view)| view != frame);
+    }
+}
+
 /// 只露 `pieces` 这几块的遮罩，铺在 `whole` 上。遮罩照不透明的地方露（QuartzCore 文档「CALayer」的 mask）：每块一个涂满的图层
 ///
 /// 安全：在主线程上
@@ -175,19 +195,23 @@ unsafe fn plain_view(runtime: &Runtime, frame: Rect) -> Id {
 
 impl Window {
     /// 客户区（宽 `size.0`、高 `size.1`）上的 Metal 视图只露 `seen` 这几块（从客户区左上角量），底下是 GDI 画的；
-    /// 正好是整个客户区就不要遮罩。和现在一样的不惊动主线程
-    pub fn show_only(self: &Arc<Self>, size: (i32, i32), seen: &[Area]) {
+    /// 正好是整个客户区就不要遮罩。和现在一样的不惊动主线程；`turn` 同 [`Panel::put`]
+    pub fn show_only(self: &Arc<Self>, turn: u64, size: (i32, i32), seen: &[Area]) {
         let whole = Area { left: 0, top: 0, right: size.0, bottom: size.1 };
         let new = (seen != [whole]).then(|| (size, seen.to_vec()));
         let mut now = self.only.lock().unwrap_or_else(PoisonError::into_inner);
-        if *now == new {
+        if now.0 > turn {
             return;
         }
-        *now = new;
+        now.0 = turn;
+        if now.1 == new {
+            return;
+        }
+        now.1 = new;
         drop(now);
         let window = self.clone();
         on_main(move |runtime| {
-            let only = window.only.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let only = window.only.lock().unwrap_or_else(PoisonError::into_inner).1.clone();
             let client = window.client as Id;
             // 安全：在主线程上；视图归窗口，窗口我们持有着
             unsafe {
@@ -207,6 +231,11 @@ impl Window {
                 with_object(runtime, object(runtime, client, c"layer"), c"setMask:", mask);
             }
         });
+    }
+
+    /// 记着的次序，浅的在前（查东西用）
+    pub fn panel_order(&self) -> Vec<Id> {
+        self.order.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|&(_, view)| view as Id).collect()
     }
 
     /// 放子窗口那几块的一层：和客户区视图一样大，在它上面；头一回要时才建
@@ -230,11 +259,9 @@ impl Window {
 impl Drop for Panel {
     fn drop(&mut self) {
         let (frame, client) = (self.frame, self.client);
-        let window = std::mem::take(&mut self.spot.get_mut().unwrap_or_else(PoisonError::into_inner).window);
+        let window = std::mem::take(self.on.get_mut().unwrap_or_else(PoisonError::into_inner));
         on_main(move |runtime| {
-            if let Some(window) = window.upgrade() {
-                window.order.lock().unwrap_or_else(PoisonError::into_inner).retain(|&(_, view)| view != frame);
-            }
+            leave(&window, frame);
             // 安全：在主线程上；两个都是我们持有的
             unsafe {
                 object(runtime, frame as Id, c"removeFromSuperview");

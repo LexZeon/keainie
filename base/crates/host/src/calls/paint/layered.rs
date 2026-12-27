@@ -139,6 +139,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if place != window || layer.is_updated() != old.is_updated() {
             self.dress(hwnd);
             self.check_covering();
+            self.settle_drawn(None);
         }
         self.present(hwnd);
         Status(1)

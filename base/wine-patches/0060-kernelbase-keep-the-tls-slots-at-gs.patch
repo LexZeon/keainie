@@ -1,0 +1,110 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Keep the TLS slots at gs as well.
+
+Windows programs may read and write the TLS slots straight through gs, where the TEB is. The code that Mono generates
+does (mono/mini/mini-amd64.c, mono_amd64_emit_tls_get), so every Unity game that uses Mono depends on it: it loaded a
+null pointer, the handler for that did the same, and so on until the stack was gone. The Go runtime writes its own slot
+there (runtime/sys_windows_amd64.s, wintls).
+
+macOS keeps its own thread data at gs. Offsets 0x1480 to 0x1680 and 0x1780 are pthread keys 656 to 719 and 752, which
+pthread_key_create() would only hand out after some 400 others. Keep the slots there, with a copy in the TEB. The host
+side clears them when a thread starts and in ThreadZeroTlsCell.
+
+What Windows Server 2025 answers: tools/nt-answers/gstls.c.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -715,6 +715,44 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH TerminateThread( HANDLE handle, DWORD exit_code )
+ {
+     return set_ntstatus( NtTerminateThread( handle, exit_code ));
++}
++
++
++/* Programs also read and write the TLS slots straight through gs: the code that Mono generates loads gs:0x1480 + 8 * index,
++ * or goes through the pointer at gs:0x1780, and the Go runtime stores there. On macOS gs points at the system's own thread
++ * data, not at the TEB. What is at gs counts, the TEB gets a copy. The threads start with these slots cleared, and
++ * ThreadZeroTlsCell clears both. */
++static inline void *get_tls_slot( DWORD index )
++{
++#if defined(__x86_64__) && !defined(__arm64ec__)
++    void *value;
++
++    __asm__ volatile( "movq %%gs:0x1480(,%1,8),%0" : "=r" (value) : "r" ((ULONG_PTR)index) );
++    return value;
++#else
++    return NtCurrentTeb()->TlsSlots[index];
++#endif
++}
++
++static inline void set_tls_slot( DWORD index, void *value )
++{
++    NtCurrentTeb()->TlsSlots[index] = value;
++#if defined(__x86_64__) && !defined(__arm64ec__)
++    __asm__ volatile( "movq %0,%%gs:0x1480(,%1,8)" : : "r" (value), "r" ((ULONG_PTR)index) );
++#endif
++}
++
++static BOOL alloc_tls_expansion_slots(void)
++{
++    void **slots = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY,
++                              8 * sizeof(NtCurrentTeb()->Peb->TlsExpansionBitmapBits) * sizeof(void*) );
++
++    if (!slots) return FALSE;
++    NtCurrentTeb()->TlsExpansionSlots = slots;
++#if defined(__x86_64__) && !defined(__arm64ec__)
++    __asm__ volatile( "movq %0,%%gs:0x1780" : : "r" (slots) );
++#endif
++    return TRUE;
+ }
+ 
+ 
+@@ -728,15 +766,13 @@
+ 
+     RtlAcquirePebLock();
+     index = RtlFindClearBitsAndSet( peb->TlsBitmap, 1, 1 );
+-    if (index != ~0U) NtCurrentTeb()->TlsSlots[index] = 0; /* clear the value */
++    if (index != ~0U) set_tls_slot( index, NULL ); /* clear the value */
+     else
+     {
+         index = RtlFindClearBitsAndSet( peb->TlsExpansionBitmap, 1, 0 );
+         if (index != ~0U)
+         {
+-            if (!NtCurrentTeb()->TlsExpansionSlots &&
+-                !(NtCurrentTeb()->TlsExpansionSlots = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY,
+-                                         8 * sizeof(peb->TlsExpansionBitmapBits) * sizeof(void*) )))
++            if (!NtCurrentTeb()->TlsExpansionSlots && !alloc_tls_expansion_slots())
+             {
+                 RtlClearBits( peb->TlsExpansionBitmap, index, 1 );
+                 index = ~0U;
+@@ -786,7 +822,7 @@
+ LPVOID WINAPI DECLSPEC_HOTPATCH TlsGetValue( DWORD index )
+ {
+     SetLastError( ERROR_SUCCESS );
+-    if (index < TLS_MINIMUM_AVAILABLE) return NtCurrentTeb()->TlsSlots[index];
++    if (index < TLS_MINIMUM_AVAILABLE) return get_tls_slot( index );
+ 
+     index -= TLS_MINIMUM_AVAILABLE;
+     if (index >= 8 * sizeof(NtCurrentTeb()->Peb->TlsExpansionBitmapBits))
+@@ -806,7 +842,7 @@
+ {
+     if (index < TLS_MINIMUM_AVAILABLE)
+     {
+-        NtCurrentTeb()->TlsSlots[index] = value;
++        set_tls_slot( index, value );
+     }
+     else
+     {
+@@ -816,9 +852,7 @@
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return FALSE;
+         }
+-        if (!NtCurrentTeb()->TlsExpansionSlots &&
+-            !(NtCurrentTeb()->TlsExpansionSlots = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY,
+-                         8 * sizeof(NtCurrentTeb()->Peb->TlsExpansionBitmapBits) * sizeof(void*) )))
++        if (!NtCurrentTeb()->TlsExpansionSlots && !alloc_tls_expansion_slots())
+         {
+             SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+             return FALSE;

@@ -1546,16 +1546,26 @@ fn is_ours(link: &Path) -> bool {
 /// 链接 `link` 是不是照现在的摆法摆的：指着的就是那几处的字体（`icons` 是图标字体在哪）。程序从别处挪进来的不是，
 /// 哪怕那头也叫这些名字
 fn is_placed_from(link: &Path, icons: &Path) -> bool {
+    std::fs::read_link(link).is_ok_and(|to| placed_from(&to, icons))
+}
+
+fn placed_from(to: &Path, icons: &Path) -> bool {
     let known = |folder: &Path| {
         FOLDERS.iter().any(|f| folder == Path::new(f)) || BROUGHT_FROM.get().is_some_and(|f| folder == f)
     };
-    std::fs::read_link(link).is_ok_and(|to| to == icons || to.parent().is_some_and(known))
+    to == icons || to.parent().is_some_and(known)
 }
 
 /// [`is_placed_from`]，这个环境的 `C:\windows\Fonts` 里的
 pub(crate) fn is_placed(link: &Path) -> bool {
+    placed_target(link).is_some()
+}
+
+/// ADR 0320：认过的那一份，开的时候不用再走一回可能已被换掉的链接。
+pub(crate) fn placed_target(link: &Path) -> Option<PathBuf> {
+    let to = std::fs::read_link(link).ok()?;
     let home = crate::base_folder_from(|name| std::env::var_os(name)).unwrap_or_default();
-    is_placed_from(link, &home.join(ICONS_FILE))
+    placed_from(&to, &home.join(ICONS_FILE)).then_some(to)
 }
 
 fn link_all(into: &Path, icons: &Path) -> std::io::Result<()> {
