@@ -1,0 +1,188 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 颜色配置对象支持 ID2D1ColorContext1，DXGI 颜色空间和简单配置建得出来
+
+依据 Learn「ID2D1ColorContext1」「ID2D1DeviceContext5」。哪些颜色空间收、每种读回什么，
+照真 Windows 2025 的 31 行答案（tools/nt-answers/d2dcolor1.c）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2136,34 +2136,39 @@
+ }
+ 
+ /* Learn「ID2D1ColorContext」「CreateColorContext」：内建 sRGB、scRGB
+- * 由枚举指定。d2dget 的 sRGB 带数据也忽略数据，自定义配置保留原字节。 */
++ * 由枚举指定。d2dget 的 sRGB 带数据也忽略数据，自定义配置保留原字节。
++ * 「ID2D1ColorContext1」：从哪一种来的由 GetColorContextType 说；只有简单配置的
++ * GetSimpleColorProfile 有得答（d2dcolor1）。 */
+ struct d2d_standard_color
+ {
+-    ID2D1ColorContext iface;
++    ID2D1ColorContext1 iface;
+     LONG refs;
+     ID2D1Factory *factory;
+     D2D1_COLOR_SPACE space;
++    D2D1_COLOR_CONTEXT_TYPE type;
++    DXGI_COLOR_SPACE_TYPE dxgi;
++    D2D1_SIMPLE_COLOR_PROFILE simple;
+     UINT32 size;
+     BYTE profile[];
+ };
+ 
+-static HRESULT WINAPI standard_color_query(ID2D1ColorContext *iface, REFIID iid, void **out)
++static HRESULT WINAPI standard_color_query(ID2D1ColorContext1 *iface, REFIID iid, void **out)
+ {
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID2D1Resource)
+-            && !IsEqualGUID(iid,&IID_ID2D1ColorContext)) return E_NOINTERFACE;
+-    ID2D1ColorContext_AddRef(iface);
++            && !IsEqualGUID(iid,&IID_ID2D1ColorContext) && !IsEqualGUID(iid,&IID_ID2D1ColorContext1)) return E_NOINTERFACE;
++    ID2D1ColorContext1_AddRef(iface);
+     *out = iface;
+     return S_OK;
+ }
+ 
+-static ULONG WINAPI standard_color_add(ID2D1ColorContext *iface)
++static ULONG WINAPI standard_color_add(ID2D1ColorContext1 *iface)
+ {
+     return InterlockedIncrement(&((struct d2d_standard_color *)iface)->refs);
+ }
+ 
+-static ULONG WINAPI standard_color_drop(ID2D1ColorContext *iface)
++static ULONG WINAPI standard_color_drop(ID2D1ColorContext1 *iface)
+ {
+     struct d2d_standard_color *color = (struct d2d_standard_color *)iface;
+     ULONG count = InterlockedDecrement(&color->refs);
+@@ -2175,23 +2180,23 @@
+     return count;
+ }
+ 
+-static void WINAPI standard_color_factory(ID2D1ColorContext *iface, ID2D1Factory **out)
++static void WINAPI standard_color_factory(ID2D1ColorContext1 *iface, ID2D1Factory **out)
+ {
+     *out = ((struct d2d_standard_color *)iface)->factory;
+     ID2D1Factory_AddRef(*out);
+ }
+ 
+-static D2D1_COLOR_SPACE WINAPI standard_color_space(ID2D1ColorContext *iface)
++static D2D1_COLOR_SPACE WINAPI standard_color_space(ID2D1ColorContext1 *iface)
+ {
+     return ((struct d2d_standard_color *)iface)->space;
+ }
+ 
+-static UINT32 WINAPI standard_color_size(ID2D1ColorContext *iface)
++static UINT32 WINAPI standard_color_size(ID2D1ColorContext1 *iface)
+ {
+     return ((struct d2d_standard_color *)iface)->size;
+ }
+ 
+-static HRESULT WINAPI standard_color_profile(ID2D1ColorContext *iface, BYTE *profile, UINT32 size)
++static HRESULT WINAPI standard_color_profile(ID2D1ColorContext1 *iface, BYTE *profile, UINT32 size)
+ {
+     struct d2d_standard_color *color = (struct d2d_standard_color *)iface;
+     if (size < color->size) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+@@ -2200,12 +2205,48 @@
+     return S_OK;
+ }
+ 
+-static const ID2D1ColorContextVtbl standard_color_vtbl =
++static D2D1_COLOR_CONTEXT_TYPE WINAPI standard_color_type(ID2D1ColorContext1 *iface)
+ {
++    return ((struct d2d_standard_color *)iface)->type;
++}
++
++static DXGI_COLOR_SPACE_TYPE WINAPI standard_color_dxgi(ID2D1ColorContext1 *iface)
++{
++    return ((struct d2d_standard_color *)iface)->dxgi;
++}
++
++static HRESULT WINAPI standard_color_simple(ID2D1ColorContext1 *iface, D2D1_SIMPLE_COLOR_PROFILE *simple)
++{
++    struct d2d_standard_color *color = (struct d2d_standard_color *)iface;
++    if (!simple || color->type != D2D1_COLOR_CONTEXT_TYPE_SIMPLE) return E_INVALIDARG;
++    *simple = color->simple;
++    return S_OK;
++}
++
++static const ID2D1ColorContext1Vtbl standard_color_vtbl =
++{
+     standard_color_query, standard_color_add, standard_color_drop, standard_color_factory,
+-    standard_color_space, standard_color_size, standard_color_profile
++    standard_color_space, standard_color_size, standard_color_profile,
++    standard_color_type, standard_color_dxgi, standard_color_simple
+ };
+ 
++/* 没有 ICC 的两种 */
++static HRESULT standard_color_create(ID2D1Factory *factory, D2D1_COLOR_CONTEXT_TYPE type, D2D1_COLOR_SPACE space,
++        DXGI_COLOR_SPACE_TYPE dxgi, const D2D1_SIMPLE_COLOR_PROFILE *simple, ID2D1ColorContext1 **out)
++{
++    struct d2d_standard_color *color = calloc(1,sizeof(*color));
++    if (!color) return E_OUTOFMEMORY;
++    color->iface.lpVtbl = &standard_color_vtbl;
++    color->refs = 1;
++    ID2D1Factory_AddRef(color->factory = factory);
++    color->type = type;
++    color->space = space;
++    color->dxgi = dxgi;
++    if (simple) color->simple = *simple;
++    *out = &color->iface;
++    return S_OK;
++}
++
+ /* ICC.1 的头和目录。这里只保存有效范围内的数据，不执行外部配置中的转换。 */
+ static UINT32 icc_read(const BYTE *p)
+ {
+@@ -2253,7 +2294,10 @@
+     color->factory = impl_from_ID2D1DeviceContext(iface)->factory;
+     ID2D1Factory_AddRef(color->factory);
+     color->space = space;
+-    *color_context = &color->iface;
++    color->type = D2D1_COLOR_CONTEXT_TYPE_ICC;
++    color->dxgi = space == D2D1_COLOR_SPACE_SRGB ? DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
++            : space == D2D1_COLOR_SPACE_SCRGB ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_CUSTOM;
++    *color_context = (ID2D1ColorContext *)&color->iface;
+     return S_OK;
+ }
+ 
+@@ -3204,17 +3248,34 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromDxgiColorSpace(
+         ID2D1DeviceContext6 *iface, DXGI_COLOR_SPACE_TYPE color_space, ID2D1ColorContext1 **color_context)
+ {
+-    FIXME("iface %p, color_space %u, color_context %p stub!\n", iface, color_space, color_context);
++    D2D1_COLOR_SPACE space = D2D1_COLOR_SPACE_CUSTOM;
+ 
+-    return E_NOTIMPL;
++    if (!color_context) return E_POINTER;
++    *color_context = NULL;
++    /* d2dcolor1 问过 0～24：能画的 RGB 几种收，YCbCr 和另外几种 RGB 不收 */
++    switch (color_space)
++    {
++        case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709: space = D2D1_COLOR_SPACE_SRGB; break;
++        case DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709: space = D2D1_COLOR_SPACE_SCRGB; break;
++        case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P709:
++        case DXGI_COLOR_SPACE_RGB_STUDIO_G22_NONE_P2020:
++        case DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020:
++        case DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020:
++        case DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P2020: break;
++        default: return E_INVALIDARG;
++    }
++    return standard_color_create(impl_from_ID2D1DeviceContext(iface)->factory,D2D1_COLOR_CONTEXT_TYPE_DXGI,
++            space,color_space,NULL,color_context);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromSimpleColorProfile(
+         ID2D1DeviceContext6 *iface, const D2D1_SIMPLE_COLOR_PROFILE *simple_profile, ID2D1ColorContext1 **color_context)
+ {
+-    FIXME("iface %p, simple_profile %p, color_context %p stub!\n", iface, simple_profile, color_context);
+-
+-    return E_NOTIMPL;
++    if (!color_context) return E_POINTER;
++    *color_context = NULL;
++    if (!simple_profile) return E_INVALIDARG;
++    return standard_color_create(impl_from_ID2D1DeviceContext(iface)->factory,D2D1_COLOR_CONTEXT_TYPE_SIMPLE,
++            D2D1_COLOR_SPACE_CUSTOM,DXGI_COLOR_SPACE_CUSTOM,simple_profile,color_context);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_BlendImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
