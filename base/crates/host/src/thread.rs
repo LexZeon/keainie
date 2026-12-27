@@ -1629,7 +1629,27 @@ impl<'p> Thread<'p> {
         if dispatcher == 0 || !self.room_on_stack(place, context::rsp_of(&back.0)) {
             return None;
         }
-        let bytes = user_frame(apc, &back.0, place, data, special);
+        // Wine 的 wow64_private.h 把 32 位函数和首参合在第一格。保留它，只把第二格换成
+        // 32 位 APC_CALLBACK_DATA 的地址；等到出队才取目标线程的 Esp（specialapc.c）。
+        let bytes = if data && self.narrow.is_some() {
+            use base_nt::{wow, Memory};
+            let memory = crate::memory::ProgramMemory::new();
+            let area = memory.read_i64(self.teb() as u64 + wow::teb64::CPU_AREA as u64)? as u64;
+            let mut esp = [0; 4];
+            if !memory.read(area.checked_add(wow::CPU_ESP)?, &mut esp) {
+                return None;
+            }
+            let esp = u32::from_le_bytes(esp);
+            let mut narrow = *apc;
+            let (frame, at, record) = wow::apc_data(esp, apc.arguments[1] as u32)?;
+            if !self.room_on_narrow_stack(frame.into(), esp.into()) || !memory.write(at.into(), &record) {
+                return None;
+            }
+            narrow.arguments[1] = at.into();
+            user_frame(&narrow, &back.0, place, false, special)
+        } else {
+            user_frame(apc, &back.0, place, data, special)
+        };
         // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在回去时的栈顶下面，没有人用
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), place as *mut u8, FRAME_SIZE) };
         Some(Context(start(&back.0, dispatcher, place)))

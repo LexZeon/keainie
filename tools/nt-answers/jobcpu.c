@@ -8,12 +8,12 @@ static void ask(const char *name, HANDLE job, DWORD size) {
     DWORD info[3] = {0xaaaa, 0xbbbb, 0xcccc}, used = 0xdddd;
     BOOL ok = QueryInformationJobObject(job, JobObjectCpuRateControlInformation, info, size, &used);
     DWORD err = ok ? 0 : GetLastError();
-    printf("答 JobCPU/%s\t%d %lu %lx %lx %lx\n", name, !!ok, err, used, info[0], info[1]);
+    printf("JobCPU/%s\t%d %lu %lx %lx %lx\n", name, !!ok, err, used, info[0], info[1]);
 }
 int main(void) {
     BOOL in = FALSE;
     IsProcessInJob(GetCurrentProcess(), NULL, &in);
-    printf("答 JobCPU/原来就在\t%d\n", !!in);
+    printf("JobCPU/原来就在\t%d\n", !!in);
     ask("自己", NULL, 8);
     HANDLE job = CreateJobObjectW(NULL, NULL);
     if (job) {

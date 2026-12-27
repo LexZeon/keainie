@@ -54,7 +54,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if flags & !(SPECIAL | DATA) != 0 {
             return Status::INVALID_PARAMETER;
         }
-        if flags != 0 && base_nt::wow::is_on() {
+        // specialapc/windows-2025-32.tsv：只要现场（0x10000）成功，带特殊位的两种都答 50。
+        if flags & SPECIAL != 0 && base_nt::wow::is_on() {
             return Status::NOT_SUPPORTED;
         }
         let thread = match base_nt::thread::target(&self.handles, thread, THREAD_SET_CONTEXT) {

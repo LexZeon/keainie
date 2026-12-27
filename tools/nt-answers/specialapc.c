@@ -31,22 +31,22 @@ static DWORD WINAPI worker(void *how) {
 }
 int main(void) {
     Queue2 queue = (Queue2)GetProcAddress(GetModuleHandleW(L"kernel32"), "QueueUserAPC2");
-    printf("答 APC2/有\t%d\n", !!queue);
+    printf("APC2/有\t%d\n", !!queue);
     if (!queue) { puts("END"); return 0; }
     QueueUserAPC(plain, GetCurrentThread(), 9);
     SetLastError(0);
     int ok = queue(check, GetCurrentThread(), 42, 0x10001);
     DWORD error = ok ? 0 : GetLastError();
-    printf("答 APC2/自己\t%d %lu %ld %ld %ld\n", !!ok, error, hit, seen, normal);
+    printf("APC2/自己\t%d %lu %ld %ld %ld\n", !!ok, error, hit, seen, normal);
     DWORD result = SleepEx(0, TRUE);
-    printf("答 APC2/普通\t%lu %ld\n", result, normal);
+    printf("APC2/普通\t%lu %ld\n", result, normal);
     // 文档只说 WoW 不支持特殊调用。单独要现场、仍等到能叫醒时才跑的，也问一次。
     hit = seen = 0;
     ok = queue(check, GetCurrentThread(), 42, 0x10000);
     error = ok ? 0 : GetLastError();
     LONG early = hit;
     result = SleepEx(0, TRUE);
-    printf("答 APC2/只要现场\t%d %lu %ld %lu %ld %ld\n", !!ok, error, early, result, hit, seen);
+    printf("APC2/只要现场\t%d %lu %ld %lu %ld %ld\n", !!ok, error, early, result, hit, seen);
     for (ULONG_PTR mode = 0; mode < 3; ++mode) {
         DWORD tid = 0, code = 0;
         ready = stop = hit = seen = who = wait_result = 0;
@@ -64,7 +64,7 @@ int main(void) {
         SetEvent(gate);
         DWORD done = WaitForSingleObject(t, 4000);
         GetExitCodeThread(t, &code);
-        printf("答 APC2/线程%u\t%d %lu %ld %ld %ld %d %lu %lu %lu\n", (unsigned)mode,
+        printf("APC2/线程%u\t%d %lu %ld %ld %ld %d %lu %lu %lu\n", (unsigned)mode,
                !!ok, error, before, hit, seen, who == tid, wait_result, done, code);
         if (done != WAIT_OBJECT_0) break;
         CloseHandle(t);
@@ -81,7 +81,7 @@ int main(void) {
         int b = queue(check, t, 2, 1);
         SetEvent(gate);
         DWORD done = WaitForSingleObject(t, 4000);
-        printf("答 APC2/两次\t%d %d %lu %ld %ld\n", !!a, !!b, done, hit, order);
+        printf("APC2/两次\t%d %d %lu %ld %ld\n", !!a, !!b, done, hit, order);
         CloseHandle(t);
         CloseHandle(gate);
     }

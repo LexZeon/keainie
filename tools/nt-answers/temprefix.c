@@ -52,37 +52,37 @@ int main(void)
         free_fn release = (free_fn)(void *)GetProcAddress(m, "free");
         if (!temp || !putenv_ || !pid || !release) return 1;
         swprintf(pre, 32, L"_MEI%08x", (unsigned)pid());
-        printf("答 %s/pid\t%d\n", who, (DWORD)pid() == GetCurrentProcessId());
+        printf("%s/pid\t%d\n", who, (DWORD)pid() == GetCurrentProcessId());
         swprintf(put, MAX_PATH + 8, L"TMP=%ls", tmp);
         putenv_(put);
         wchar_t *a = temp(other, pre), *b = temp(other, pre);
         int full = a && !wcsncmp(leaf(a), pre, 12);
-        printf("答 %s/full\t%d %s\n", who, full, place(a));
-        printf("答 %s/number\t%d\n", who, full && digits(leaf(a) + 12));
-        printf("答 %s/step\t%ld\n", who, full && b ? wcstol(leaf(b) + 12, NULL, 10) - wcstol(leaf(a) + 12, NULL, 10) : -1L);
-        printf("答 %s/absent\t%d\n", who, a && GetFileAttributesW(a) == INVALID_FILE_ATTRIBUTES);
+        printf("%s/full\t%d %s\n", who, full, place(a));
+        printf("%s/number\t%d\n", who, full && digits(leaf(a) + 12));
+        printf("%s/step\t%ld\n", who, full && b ? wcstol(leaf(b) + 12, NULL, 10) - wcstol(leaf(a) + 12, NULL, 10) : -1L);
+        printf("%s/absent\t%d\n", who, a && GetFileAttributesW(a) == INVALID_FILE_ATTRIBUTES);
         /* 下一个名字已经有人占着：跳过去 */
         if (full && b) {
             wchar_t taken[MAX_PATH];
             swprintf(taken, MAX_PATH, L"%ls\\%ls%ld", tmp, pre, wcstol(leaf(b) + 12, NULL, 10) + 1);
             CreateDirectoryW(taken, NULL);
             wchar_t *d = temp(other, pre);
-            printf("答 %s/taken\t%ld\n", who, d ? wcstol(leaf(d) + 12, NULL, 10) - wcstol(leaf(b) + 12, NULL, 10) : -1L);
+            printf("%s/taken\t%ld\n", who, d ? wcstol(leaf(d) + 12, NULL, 10) - wcstol(leaf(b) + 12, NULL, 10) : -1L);
             release(d);
             RemoveDirectoryW(taken);
         }
         release(a);
         release(b);
         a = temp(other, NULL);
-        printf("答 %s/noprefix\t%s %d\n", who, place(a), a && digits(leaf(a)));
+        printf("%s/noprefix\t%s %d\n", who, place(a), a && digits(leaf(a)));
         release(a);
         wmemset(big, L'p', 399);
         big[399] = 0;
         a = temp(other, big);
-        printf("答 %s/longprefix\t%s %d\n", who, place(a), a ? (int)wcslen(leaf(a)) >= 399 : -1);
+        printf("%s/longprefix\t%s %d\n", who, place(a), a ? (int)wcslen(leaf(a)) >= 399 : -1);
         release(a);
         a = temp(other, L"x\\y");
-        printf("答 %s/slashprefix\t%d\n", who, a != NULL);
+        printf("%s/slashprefix\t%d\n", who, a != NULL);
         release(a);
         for (int t = 0; t < 3; ++t) {
             /* TMP：没有、指着不存在的、是空的 */
@@ -93,12 +93,12 @@ int main(void)
             const wchar_t *dirs[] = {other, bad, NULL, L""};
             for (int d = 0; d < 4; ++d) {
                 a = temp(dirs[d], L"q");
-                printf("答 %s/%s/%d\t%s\n", who, name[t], d, place(a));
+                printf("%s/%s/%d\t%s\n", who, name[t], d, place(a));
                 release(a);
             }
         }
     }
-    printf("答 GetTempFileName/three\t%d\n", GetTempFileNameW(tmp, L"abcdef", 1, file) && !wcscmp(leaf(file), L"abc1.tmp"));
+    printf("GetTempFileName/three\t%d\n", GetTempFileNameW(tmp, L"abcdef", 1, file) && !wcscmp(leaf(file), L"abc1.tmp"));
     RemoveDirectoryW(tmp);
     RemoveDirectoryW(other);
     puts("END");

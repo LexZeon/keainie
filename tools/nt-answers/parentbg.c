@@ -54,7 +54,7 @@ static int ask(int v)
     }
     WNDCLASSW cls = {.lpfnWndProc = parent, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"ParentBG"};
     draw_fn draw = (draw_fn)(void *)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), "DrawThemeParentBackgroundEx");
-    printf("答 Parent/export\t%d\n", draw != NULL);
+    printf("Parent/export\t%d\n", draw != NULL);
     if (!draw) return 0;
     RegisterClassW(&cls);
     HWND w = CreateWindowW(cls.lpszClassName, L"", WS_POPUP, 0, 0, 200, 200, NULL, NULL, cls.hInstance, NULL);
@@ -75,7 +75,7 @@ static int ask(int v)
             HRESULT hr = draw(child, dc, flags, &r);
             order[count] = 0;
             GetViewportOrgEx(dc, &after);
-            printf("答 Parent%s/%d/%lu\t%lx %s origin=%d restore=%d inside=%lx outside=%lx\n",
+            printf("Parent%s/%d/%lu\t%lx %s origin=%d restore=%d inside=%lx outside=%lx\n",
                    v ? "6" : "", mode, flags, (long)hr, order, origin.x == -offset.x && origin.y == -offset.y,
                    !after.x && !after.y && PtVisible(dc, 2, 2), GetPixel(dc, 6, 6), GetPixel(dc, 2, 2));
         }
@@ -93,7 +93,7 @@ static int ask(int v)
         HRESULT hr = how == 0 ? plain(child, dc, &r) : how == 1 ? plain(child, dc, NULL) : how == 2 ? draw(child, dc, 0, NULL)
                    : how == 3 ? draw(child, dc, DTPB_WINDOWDC, NULL) : how == 4 ? plain(w, dc, &r) : draw(w, dc, 0, &r);
         order[count] = 0;
-        printf("答 Parent%s/more/%d\t%lx %s %ld,%ld inside=%lx outside=%lx far=%lx\n", v ? "6" : "", how, (long)hr, order,
+        printf("Parent%s/more/%d\t%lx %s %ld,%ld inside=%lx outside=%lx far=%lx\n", v ? "6" : "", how, (long)hr, order,
                count ? origin.x + offset.x : 0, count ? origin.y + offset.y : 0, GetPixel(dc, 6, 6), GetPixel(dc, 2, 2), GetPixel(dc, 60, 60));
     }
     SelectObject(dc, before);

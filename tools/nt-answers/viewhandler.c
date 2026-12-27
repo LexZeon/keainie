@@ -34,21 +34,21 @@ int main(void) {
     HRESULT hr = CoCreateInstance(&CLSID_DirectManipulationManager, NULL, CLSCTX_INPROC_SERVER,
                                   &IID_IDirectManipulationManager, (void **)&m);
     if (m) hr = IDirectManipulationManager_CreateViewport(m, NULL, w, &IID_IDirectManipulationViewport, (void **)&v);
-    printf("答 View/视口\t%08lx\n", hr);
+    printf("View/视口\t%08lx\n", hr);
     if (v) {
         DWORD a = 0, b = 0;
         hr = IDirectManipulationViewport_AddEventHandler(v, w, &handler, &a);
-        printf("答 View/登记\t%08lx %d\n", hr, refs > 1);
+        printf("View/登记\t%08lx %d\n", hr, refs > 1);
         if (SUCCEEDED(hr)) {
             hr = IDirectManipulationViewport_AddEventHandler(v, w, &handler, &b);
-            printf("答 View/再登记\t%08lx %d\n", hr, a != b);
-            printf("答 View/撤销\t%08lx\n", IDirectManipulationViewport_RemoveEventHandler(v, a));
-            printf("答 View/再撤销\t%08lx\n", IDirectManipulationViewport_RemoveEventHandler(v, a));
+            printf("View/再登记\t%08lx %d\n", hr, a != b);
+            printf("View/撤销\t%08lx\n", IDirectManipulationViewport_RemoveEventHandler(v, a));
+            printf("View/再撤销\t%08lx\n", IDirectManipulationViewport_RemoveEventHandler(v, a));
         }
         IDirectManipulationViewport_Release(v);
     }
     if (m) IDirectManipulationManager_Release(m);
     DestroyWindow(w);
     CoUninitialize();
-    printf("答 View/放掉\t%ld\nEND\n", refs);
+    printf("View/放掉\t%ld\nEND\n", refs);
 }

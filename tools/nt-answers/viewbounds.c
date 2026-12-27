@@ -8,14 +8,14 @@
 int main(void) {
     HWND w = CreateWindowW(L"STATIC", L"", WS_POPUP, 10, 10, 500, 600, 0, 0, 0, 0);
     HWND v = CreateWindowW(L"STATIC", L"", WS_CHILD, 0, 0, 20, 20, HWND_MESSAGE, 0, 0, 0);
-    printf("答 View/建成\t%d\n", w && v);
+    printf("View/建成\t%d\n", w && v);
     SetParent(v, w);
     HWND root = GetAncestor(v, GA_ROOT);
-    printf("答 View/根\t%d\n", root && root == w);
+    printf("View/根\t%d\n", root && root == w);
     RECT r = {0};
     int ok = GetWindowRect(root, &r);
-    printf("答 View/位置\t%d %ld %ld %ld %ld\n", ok, r.left, r.top, r.right, r.bottom);
-    printf("答 View/DPI\t%d\n", GetDpiForWindow(root) != 0);
+    printf("View/位置\t%d %ld %ld %ld %ld\n", ok, r.left, r.top, r.right, r.bottom);
+    printf("View/DPI\t%d\n", GetDpiForWindow(root) != 0);
     DestroyWindow(w);
     if (IsWindow(v)) DestroyWindow(v);
     puts("END");

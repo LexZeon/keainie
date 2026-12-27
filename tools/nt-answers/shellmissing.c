@@ -13,7 +13,7 @@ static void ask(const char *name, const WCHAR *file) {
     SetLastError(0x5555);
     BOOL ok = ShellExecuteExW(&s);
     DWORD error = GetLastError();
-    printf("答 Shell/%s\t%d %lu %lu\n", name, !!ok, (DWORD)(ULONG_PTR)s.hInstApp, error);
+    printf("Shell/%s\t%d %lu %lu\n", name, !!ok, (DWORD)(ULONG_PTR)s.hInstApp, error);
     if (s.hProcess) CloseHandle(s.hProcess);
 }
 int main(void) {

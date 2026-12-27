@@ -43,19 +43,19 @@ int main(void)
     memset(&a, 0, sizeof(a));
     memset(&b, 0x55, sizeof(b));
     if (!SendMessageW(bar, TB_GETBUTTON, 0, (LPARAM)&a) || !SendMessageW(bar, TB_GETBUTTON, 0, (LPARAM)&b)) return 1;
-    printf("答 Toolbar/index\t%d\n", IS_INTRESOURCE(a.iString));
-    printf("答 Toolbar/same\t%d\n", !memcmp(&a, &b, sizeof(a)));
-    printf("答 Toolbar/reserved\t%d\n", !memcmp(a.bReserved, b.bReserved, sizeof(a.bReserved)));
+    printf("Toolbar/index\t%d\n", IS_INTRESOURCE(a.iString));
+    printf("Toolbar/same\t%d\n", !memcmp(&a, &b, sizeof(a)));
+    printf("Toolbar/reserved\t%d\n", !memcmp(a.bReserved, b.bReserved, sizeof(a.bReserved)));
     BYTE zero[sizeof(b.bReserved)] = {0};
-    printf("答 Toolbar/zero\t%d\n", !memcmp(b.bReserved, zero, sizeof(zero)));
+    printf("Toolbar/zero\t%d\n", !memcmp(b.bReserved, zero, sizeof(zero)));
     memcpy(b.bReserved, a.bReserved, sizeof(b.bReserved));
-    printf("答 Toolbar/exceptReserved\t%d\n", !memcmp(&a, &b, sizeof(a)));
+    printf("Toolbar/exceptReserved\t%d\n", !memcmp(&a, &b, sizeof(a)));
     if (!IS_INTRESOURCE(a.iString)) a.iString = (INT_PTR)label;
     for (int wide = 0; wide < 2; ++wide) {
         SendMessageW(bar, TB_DELETEBUTTON, 0, 0);
         SendMessageW(bar, wide ? TB_INSERTBUTTONW : TB_INSERTBUTTONA, 0, (LPARAM)&a);
         LRESULT len = SendMessageW(bar, TB_GETBUTTONTEXTW, 42, (LPARAM)out);
-        printf("答 Toolbar/insert%c\t%ld\n", wide ? 'W' : 'A', (long)len);
+        printf("Toolbar/insert%c\t%ld\n", wide ? 'W' : 'A', (long)len);
     }
     DestroyWindow(parent);
     puts("END");
