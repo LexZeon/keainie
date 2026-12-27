@@ -9,7 +9,8 @@
 #include <string.h>
 static inline char *keainie_gl_option(const char *key)
 {
-    static char gl[] = "4.5COMPAT", glsl[] = "450";
+    // 不带 COMPAT：带了的话，要核心的也给兼容（get_gl_override）
+    static char gl[] = "4.5", glsl[] = "450";
     if (!strcmp(key, "MESA_GL_VERSION_OVERRIDE")) return gl;
     if (!strcmp(key, "MESA_GLSL_VERSION_OVERRIDE")) return glsl;
     return getenv(key);
