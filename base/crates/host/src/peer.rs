@@ -87,7 +87,7 @@ const READ_LAYER: u8 = 18;
 /// afunix.c：客户即将从 connect 返回，请监听者记住刚排队的连接。只传占位文件的设备号、inode。
 const LOCAL_CONNECTED: u8 = 19;
 #[cfg(target_arch = "x86_64")]
-const CONSOLE_LINE: u8 = 20;
+const CONSOLE_LINE: u8 = 36;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -1898,6 +1898,22 @@ impl Elsewhere<Mac> for Peers {
 mod tests {
     use super::*;
     use base_nt::session::Leaving;
+
+    /// 问话的编号不许撞：撞了的，后面那一种再也问不到（2026-12-27「问控制台」和「列进程」都用了 20，小题 two/fore.c 掉了 6 行）。
+    /// `OVER` 是答的那边的数
+    #[test]
+    fn every_question_has_its_own_number() {
+        let mut seen = std::collections::BTreeMap::new();
+        for line in include_str!("peer.rs").lines() {
+            let Some((name, number)) = line.strip_prefix("const ").and_then(|rest| rest.split_once(": u8 = ")) else {
+                continue;
+            };
+            if name != "OVER" {
+                assert_eq!(seen.insert(number, name), None, "{name} 和别的问话撞了号 {number}");
+            }
+        }
+        assert!(seen.len() > 20);
+    }
 
     /// 有自己的底座文件夹、自己一个 Mac 进程的题：再跑一遍这个测试程序，只跑 `name` 这一道，那边照 `KEAINIE_PEER_TEST` 知道该做事。
     /// 答的是不是那边（那边做完就回，过没过看它的退出码）
