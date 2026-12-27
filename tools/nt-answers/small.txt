@@ -30,7 +30,7 @@ chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-ladvapi32 -lshell32
 deleting.c	deleting.windows-2025.txt	16	-
 chromium/objtype.c	chromium/objtype.windows-2025.txt	52	-lntdll -ladvapi32 -lws2_32
 chromium/packet.c	chromium/packet.windows-2025.txt	37	-luser32
-chromium/pgone.c	chromium/pgone.windows-2025.txt	61	-lntdll -lpsapi
+chromium/pgone.c	chromium/pgone.windows-2025.txt	62	-lntdll -lpsapi
 chromium/ph.c	chromium/ph.windows-2025.txt	134	-
 chromium/pipeinfo.c	chromium/pipeinfo.windows-2025.txt	18	-lntdll
 chromium/pipemode.c	chromium/pipemode.windows-2025.txt	32	-lntdll
@@ -90,7 +90,7 @@ chromium/lineage.c	chromium/lineage.windows-2025.txt	16	-m32 -ladvapi32 -lshell3
 deleting.c	deleting.windows-2025.txt	16	-m32
 chromium/objtype.c	small32/objtype.windows-2025.txt	52	-m32 -lntdll -ladvapi32 -lws2_32
 chromium/packet.c	small32/packet.windows-2025.txt	37	-m32 -luser32
-chromium/pgone.c	small32/pgone.windows-2025.txt	66	-m32 -lntdll -lpsapi
+chromium/pgone.c	small32/pgone.windows-2025.txt	67	-m32 -lntdll -lpsapi
 chromium/ph.c	small32/ph.windows-2025.txt	134	-m32
 chromium/pipeinfo.c	small32/pipeinfo.windows-2025.txt	18	-m32 -lntdll
 chromium/pipemode.c	small32/pipemode.windows-2025.txt	32	-m32 -lntdll
@@ -130,8 +130,8 @@ bits.c	bits/windows-2025.tsv	73	-lgdi32 -luser32
 bits.c	bits32/windows-2025.tsv	72	-m32 -lgdi32 -luser32
 homes32/homes32.c	homes32/homes32.windows-2025.txt	16	-m32
 homes32/look32.c	homes32/look32.windows-2025.txt	7	-lpsapi
-hkcr.c	hkcr/windows-2025.tsv	432	-municode -ladvapi32 -lole32 -lshlwapi -luuid
-hkcr.c	hkcr32/windows-2025.tsv	432	-m32 -municode -ladvapi32 -lole32 -lshlwapi -luuid
+hkcr.c	hkcr/windows-2025.tsv	434	-municode -ladvapi32 -lole32 -lshlwapi -luuid
+hkcr.c	hkcr32/windows-2025.tsv	434	-m32 -municode -ladvapi32 -lole32 -lshlwapi -luuid
 classes.c	classes.windows-2025.txt	182	-lntdll -ladvapi32
 classes.c	small32/classes.windows-2025.txt	461	-m32 -lntdll -ladvapi32
 fclasses.c	fclasses.windows-2025.txt	235	-lntdll -ladvapi32
@@ -286,7 +286,7 @@ ansilayer.c	ansilayer/windows-2025.tsv	288	-m32 -lgdi32
 # procways：程序套子类的走法全表，哪一版问、装、叫，一格一行；对的格子一格也不许少，不一样的是哪几类写在 procways/known
 # 32 位那份有几格（装和叫不是同一版的）读过了字的结尾，对几格看那块内存里剩下什么：题放在长短不同的十二个路径下是 4824 到 4833（编辑框改过以后），底取最低的
 procways.c	procways/windows-2025.tsv	5570	-lgdi32
-procways.c	small32/procways.windows-2025.txt	4830	-m32 -lgdi32
+procways.c	small32/procways.windows-2025.txt	4834	-m32 -lgdi32
 # procinner：控件和对话框自己在里头建的窗口算哪一版的，不一样的是哪几类写在 procinner/known
 procinner.c	procinner/windows-2025.tsv	376	-lgdi32 -lcomdlg32
 procinner.c	small32/procinner.windows-2025.txt	368	-m32 -lgdi32 -lcomdlg32
@@ -339,7 +339,7 @@ edit/limit.c	edit/limit.windows-2025.txt	504	-lgdi32
 edit/limit.c	edit/limit.windows-2025.txt	504	-m32 -lgdi32
 edit/lines.c	edit/lines.windows-2025.txt	943	-lgdi32
 edit/listcreate.c	edit/listcreate.windows-2025.txt	18	-lgdi32
-edit/margin.c	edit/margin.windows-2025.txt	282	-lgdi32
+edit/margin.c	edit/margin.windows-2025.txt	300	-lgdi32
 edit/marginfont.c	edit/marginfont.windows-2025.txt	28	-lgdi32
 edit/marks.c	edit/marks.windows-2025.txt	97	-lgdi32 -lusp10
 edit/nested.c	edit/nested.windows-2025.txt	2302	-DPART=1 -lgdi32
@@ -374,7 +374,7 @@ edit/top.c	edit/top.windows-2025.txt	1022	-lgdi32
 edit/top.c	edit/top.windows-2025.txt	1022	-m32 -lgdi32
 edit/undo.c	edit/undo.windows-2025.txt	64	-lgdi32
 edit/undo.c	edit/undo.windows-2025-32.txt	60	-m32 -lgdi32
-edit/unit.c	edit/unit.windows-2025.txt	12	-lgdi32
+edit/unit.c	edit/unit.windows-2025.txt	14	-lgdi32
 edit/wrap.c	edit/wrap.windows-2025.txt	129	-lgdi32
 edit/wrap.c	edit/wrap.windows-2025.txt	129	-m32 -lgdi32
 subthread.c	subthread/windows-2025.txt	54	-lgdi32
