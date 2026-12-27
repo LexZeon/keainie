@@ -86,6 +86,10 @@
 "welcome.runtime_default" = "The default runtime";
 /* %@ 为 id */
 "welcome.runtime_base" = "Keainie’s own (experimental): %@";
+/* %@ 依次为 id、多少 MB */
+"welcome.runtime_get" = "Download Keainie’s own to try: %@ (%@ MB)";
+/* 无参数 */
+"welcome.runtime_getting" = "Downloading, it switches when ready…";
 /* 无参数 */
 "welcome.runtime_failed" = "The runtime wasn’t changed";
 "welcome.runtime_preparing" = "Getting ready, a few seconds…";
@@ -1231,6 +1235,7 @@
 "wine.note.keainie-wine-cx26.3.0-k7" = "Keainie Wine: built from the LGPL source of CrossOver 26.3.0 (based on Wine 11.0); on top of k6: the word CrossOver no longer shows anywhere visible; drivers that ask for the list of kernel modules get the real list, and can get the token objects of processes and threads";
 "wine.note.keainie-wine-cx26.3.0-k8" = "Keainie Wine: built from the LGPL source of CrossOver 26.3.0 (based on Wine 11.0); on top of k7: a window stays hidden until its first frame is really on screen, so Steam’s top menus no longer flash black; programs start even when their Mac folder is outside every drive";
 "wine.note.keainie-wine-cx26.3.0-k9" = "Keainie Wine: built from the LGPL source of CrossOver 26.3.0 (based on Wine 11.0); on top of k8: deleting or renaming folders that contain Mac symbolic links touches only the links, as on Windows; Firefox opens the first time in a fresh environment and accepts typing; using fonts from several threads and looking up modules no longer crash";
+"wine.note.keainie-base-0.1.0" = "Keainie’s own runtime (experimental): no Wine server process, starts faster and takes less space; of twenty-five common programs, 22 get through their everyday task. The parts for .NET programs and web page controls are downloaded separately when needed";
 "wine.note.keainie-dxmt-v0.81-k3" = "DXMT: translates D3D10/11 straight to Metal (LGPL-2.1), Keainie build (official source plus patches)";
 "wine.note.keainie-dxmt-v0.81-k1" = "DXMT: translates D3D10/11 straight to Metal (LGPL-2.1), previous Keainie build (without the rotation and 32-bit speed-up patches)";
 "wine.note.dxmt-v0.81" = "DXMT: translates D3D10/11 straight to Metal (LGPL-2.1), official build (has the frame latency bug in windows, see patches/dxmt/)";

@@ -44,6 +44,14 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的 Gcenx 构建复制到用户本机，
   我们不重新分发它们（[ADR 0012](adr/0012-release-wine-without-third-party-libs.md)）。
 
+## 底座运行时的发布包（`keainie-base-*`）
+
+- 和上面的 Wine 运行时不同，这个包一包齐全：借来的 Wine 从 CrossOver 的 LGPL 源码编，gnutls、gmp、nettle、libtasn1（LGPL）、freetype、libpng、SDL2 从官方源码编（`base/deps.sh`，没有改过），
+  DXMT 是我们打过补丁的那份。许可证在包里的 `share/doc/keainie-base/`，每样从哪来写在 `SOURCE.txt`。
+- 对应源码全放在同一个发布页上：CrossOver 源码包、七个依赖库的源码包、DXMT 的源码；补丁和构建脚本在 `SOURCE.txt` 写的那个提交里，发布页的标签就指着它。
+- 附件（发布页 `wine-addons-1`）是 WineHQ 官方的 Wine Mono（MIT、LGPL、少量带例外的 GPL）和 Wine Gecko（MPL），一个字节不改，源码包放在同一页。
+- 都由 `.github/workflows/base-release.yml` 从官方地址取来、核对摘要、建成草稿，再由维护者公开。
+
 ## 自己写的 H.264 解码器（`base/media`，[ADR 0316](adr/0316-own-h264-decoder.md)）
 
 - 里面没有解码算法：码流怎么切、哪一幅先放是我们照公开的 H.264 规范写的，解画面调用 macOS 自带的 VideoToolbox（公开接口），用的是系统里的解码器。

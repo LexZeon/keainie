@@ -168,11 +168,19 @@ fn real_main() -> Result<ExitCode> {
         ["runtime", "list"] => {
             let host = keainie_core::HostInfo::probe(home.root());
             let (rts, problems) = keainie_wine::discover_with(&home, host.rosetta, &texts::wine_words());
+            // 没装、可以下来试的：Keainie 自己写的最新那一版。文件夹在（哪怕是坏的）就不提，免得盖掉
+            let available: Vec<_> = keainie_wine::pins::newest_base()
+                .filter(|pin| !home.runtimes().join(pin.id).exists())
+                .map(|pin| serde_json::json!({ "id": pin.id, "kind": "base", "size_bytes": pin.size_bytes }))
+                .into_iter()
+                .collect();
             if json {
                 let infos: Vec<_> = rts.iter().map(|r| r.info()).collect();
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({ "runtimes": infos, "problems": problems }))?
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({ "runtimes": infos, "problems": problems, "available": available })
+                    )?
                 );
             } else {
                 if rts.is_empty() {
@@ -575,7 +583,12 @@ fn real_main() -> Result<ExitCode> {
             // 写的是 Mac 路径：那个文件夹是用户现在给的，点图标的时候不再配
             let mac = std::path::Path::new(&program);
             if let Some(folder) = mac.parent().filter(|_| mac.is_file()) {
-                keainie_core::winpath::map_folder(&EnvConfig::prefix_dir(&home.env_dir(env)?), folder)?;
+                let prefix = EnvConfig::prefix_dir(&home.env_dir(env)?);
+                if keainie_core::winpath::to_windows(&prefix, folder).is_none() {
+                    let mac_home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+                    let whole = keainie_core::share::software_folder(&home, &mac_home, folder);
+                    keainie_core::winpath::map_folder(&prefix, &whole)?;
+                }
             }
             let l =
                 launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, &program), name, &keainie)?;

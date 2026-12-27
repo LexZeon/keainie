@@ -1063,7 +1063,14 @@ impl WineRuntime {
         // 自己敲的程序写成 Mac 路径才算给了一个 Mac 文件夹：写成 `C:\…` 的，那里可能是指到外面的链接。
         let program = Path::new(&req.program);
         let own = program.parent().filter(|_| req.typed && program.is_absolute());
+        let mac_home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
         for f in req.share.iter().map(PathBuf::as_path).chain(own) {
+            // 程序自己的那个文件夹：在 `bin` 里的给到软件那一层
+            let whole = mac_home
+                .as_deref()
+                .filter(|_| Some(f) == program.parent() && keainie_core::winpath::to_windows(prefix, f).is_none())
+                .map(|mac_home| keainie_core::share::software_folder(home, mac_home, f));
+            let f = whole.as_deref().unwrap_or(f);
             if let Some(mapped) = keainie_core::winpath::map_folder(prefix, f)? {
                 let letter = mapped.letter;
                 let letter = letter.to_string();
@@ -1082,7 +1089,6 @@ impl WineRuntime {
         }
         // 参数里的 Mac 路径换成环境里看得到的 Windows 路径，所在的文件夹没有盘符就配一个（v5-4）。配不上盘符（都占满了、
         // 收不回来）不拦着启动，照原样给程序。日志的开头照换过的写
-        let mac_home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
         let may_map = |folder: &Path| {
             mac_home.as_deref().is_some_and(|mac_home| keainie_core::share::shareable(home, mac_home, folder).is_ok())
         };
@@ -1890,6 +1896,18 @@ mod tests {
         std::fs::remove_file(prefix.join("dosdevices/y:")).unwrap();
         std::fs::create_dir(root.join("Movies")).unwrap();
         std::fs::write(root.join("Movies/m.txt"), b"").unwrap();
+        // 在 bin 里的，软件自己的整个文件夹都看得见
+        std::fs::create_dir_all(root.join("Soft/bin")).unwrap();
+        std::fs::write(root.join("Soft/bin/a.exe"), b"").unwrap();
+        let deep = root.join("Soft/bin");
+        let opened = LaunchRequest {
+            program: deep.join("a.exe").display().to_string(),
+            share: vec![deep],
+            ..Default::default()
+        };
+        assert_eq!(run(opened).1, "c: y:");
+        assert_eq!(std::fs::read_link(prefix.join("dosdevices/y:")).unwrap(), root.join("Soft"));
+        std::fs::remove_file(prefix.join("dosdevices/y:")).unwrap();
         // 主目录这样的不给；它下面的给
         let typed = |arg: &str| LaunchRequest {
             args: vec![root.join(arg).display().to_string()],

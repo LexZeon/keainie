@@ -25,6 +25,10 @@ import Foundation
         precondition(RuntimeOptions(list: list, chosen: #"{"runtime":"own2"}"#).selected == 2)
         precondition(RuntimeOptions(list: list, chosen: #"{"runtime":"gone"}"#).selected == 0)
         precondition(RuntimeOptions(list: "", chosen: "").options.count == 1)
+        // 没装的排在最后，选了才下；没说多大的不列
+        let more = #"{"runtimes":[{"id":"own","kind":"base"}],"available":[{"id":"new","kind":"base","size_bytes":73465004},{"id":"odd"}]}"#
+        let get = RuntimeOptions(list: more, chosen: #"{"runtime":"own"}"#)
+        precondition(get.options.map(\.id) == ["default", "own", "new"] && get.options.map(\.missing) == [false, false, true] && get.selected == 1)
         print("ok")
     }
 }

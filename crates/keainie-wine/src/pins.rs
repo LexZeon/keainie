@@ -24,6 +24,8 @@ pub struct Pin {
 pub const GCENX_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/";
 /// Keainie 自建 Wine 的下载地址前缀（CI 推送 `wine-cx*` 标签时发布，见 .github/workflows/wine.yml）。
 pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/wine-cx";
+/// 底座（Keainie 自己写的运行时，见 base/）的下载地址前缀。一包齐全，不从别处取依赖库；附件见 [`crate::addons`]。
+pub const BASE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/keainie-base-";
 
 /// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023；
 /// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035；
@@ -144,7 +146,22 @@ pub const PINS: &[Pin] = &[
                多线程用字体、查模块不再崩",
         deps_from: Some("wine-stable-11.0_1"),
     },
+    Pin {
+        id: "keainie-base-0.1.0",
+        version: "0.1.0",
+        url: "https://github.com/LexZeon/keainie/releases/download/keainie-base-0.1.0/keainie-base-0.1.0.tar.xz",
+        sha256: "b2915d876f33bd2a5be7209335e6c4d0ae67b71c16b5bf8b00fe03776c2c60e9",
+        size_bytes: 73_465_004,
+        note: "Keainie 自己写的运行时（试验）：不经 Wine 的服务进程，开得快、占得少；常用软件二十五款里做得完平常事的 22 款。\
+               .NET 和网页控件的附件用到时另外下",
+        deps_from: None,
+    },
 ];
+
+/// 底座最新的那一版，App 里可以下来试的就是它
+pub fn newest_base() -> Option<&'static Pin> {
+    PINS.iter().rfind(|p| p.url.starts_with(BASE_PREFIX))
+}
 
 pub fn find(id: &str) -> Option<&'static Pin> {
     PINS.iter().find(|p| p.id == id)
@@ -178,6 +195,10 @@ mod tests {
                     .unwrap_or_else(|| panic!("{}: {version}", p.id));
                 assert!(dotted(base, 3) && digits(build), "{}: {version}", p.id);
                 assert_eq!(p.id, format!("keainie-wine-{version}"));
+            } else if p.url.starts_with(BASE_PREFIX) {
+                assert!(dotted(version, 3), "{}: {version}", p.id);
+                assert_eq!(p.id, format!("keainie-base-{version}"));
+                assert_eq!(p.url, format!("{BASE_PREFIX}{version}/{}.tar.xz", p.id));
             } else {
                 let (base, revision) = version.split_once('_').unwrap_or((version, "0"));
                 assert!(dotted(base, 2) && digits(revision), "{}: {version}", p.id);
@@ -190,13 +211,15 @@ mod tests {
     #[test]
     fn pins_are_well_formed() {
         assert_eq!(PINS.iter().filter(|p| p.id == DEFAULT).count(), 1);
+        // 底座能选，不是默认的
+        assert!(newest_base().is_some_and(|p| p.id != DEFAULT));
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
         assert_eq!(download_bytes(find(DEFAULT).unwrap()), 79_058_016 + 185_303_032);
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
-                None => assert!(p.url.starts_with(GCENX_PREFIX), "{}", p.id),
+                None => assert!([GCENX_PREFIX, BASE_PREFIX].iter().any(|from| p.url.starts_with(from)), "{}", p.id),
                 Some(dep) => {
                     assert!(p.url.starts_with(KEAINIE_PREFIX), "{}", p.id);
                     // 依赖库只能来自 Gcenx 构建，不能再套一层。

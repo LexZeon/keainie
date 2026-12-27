@@ -119,6 +119,35 @@ pub fn shareable_with(home: &Home, mac_home: &Path, folder: &Path, words: &Words
     Ok(folder)
 }
 
+/// 只说「这里放的是可执行文件」「给哪种处理器的」的文件夹名：软件自己的那个文件夹在它上面
+const INNER: &[&str] = &[
+    "bin", "bin32", "bin64", "program", "binaries", "x86", "x64", "x86_64", "amd64", "win32", "win64", "32bit", "64bit",
+];
+/// 主目录里放什么都有的那几个
+const PLACES: &[&str] =
+    &["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"];
+
+/// 程序在 `folder` 里，要让它看见的是哪个文件夹：平常就是 `folder`；叫 `bin`、`x64` 这类的，软件的资料在旁边的
+/// `share`、`data` 里（GIMP、Inkscape、OBS），往上到软件自己的那个文件夹，只看得见 `bin` 就开不起来。
+/// 往上的那个要能交给 Windows 程序（[`shareable`]），也不能是「下载」这样什么都放的，否则停在下面
+pub fn software_folder(home: &Home, mac_home: &Path, folder: &Path) -> PathBuf {
+    let Ok(mut own) = folder.canonicalize() else { return folder.to_path_buf() };
+    let user = mac_home.canonicalize().ok();
+    while own.file_name().is_some_and(|name| INNER.iter().any(|inner| name.eq_ignore_ascii_case(inner))) {
+        let Some(above) = own.parent().filter(|above| {
+            // `/Applications`、`/Users/Shared`、`/private/tmp`、`/Volumes/名字`
+            let shallow = above.components().count() <= 3;
+            let place = above.parent() == user.as_deref()
+                && above.file_name().is_some_and(|name| PLACES.iter().any(|place| name == *place));
+            !shallow && !place && shareable(home, mac_home, above).is_ok()
+        }) else {
+            break;
+        };
+        own = above.to_path_buf();
+    }
+    own
+}
+
 struct Drives {
     dosdevices: PathBuf,
     records: PathBuf,
@@ -275,6 +304,43 @@ mod tests {
             Ok(_) => panic!("应该出错"),
             Err(e) => e.to_string(),
         }
+    }
+
+    #[test]
+    fn programs_see_their_whole_software_folder() {
+        let root = std::env::temp_dir().join(format!("keainie-software-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let mac = root.join("mac");
+        let home = Home::at(mac.join(".keainie"));
+        std::fs::create_dir_all(home.root()).unwrap();
+        let sees = |folder: &str| {
+            std::fs::create_dir_all(mac.join(folder)).unwrap();
+            let seen = software_folder(&home, &mac, &mac.join(folder));
+            seen.strip_prefix(&mac).unwrap_or(&seen).to_str().unwrap().to_string()
+        };
+        // 软件自己的文件夹：一层、两层、大小写不论
+        assert_eq!(sees("Downloads/inkscape/bin"), "Downloads/inkscape");
+        assert_eq!(sees("Downloads/obs/bin/64bit"), "Downloads/obs");
+        assert_eq!(sees("Games/Tool/Binaries/Win64"), "Games/Tool");
+        // 平常的只给它自己那个：旁边的不是它的
+        assert_eq!(sees("Downloads/7-Zip"), "Downloads/7-Zip");
+        assert_eq!(sees("Downloads"), "Downloads");
+        assert_eq!(sees("Downloads/binary"), "Downloads/binary");
+        // 往上就是什么都放的地方、主目录：不往上
+        assert_eq!(sees("Downloads/bin"), "Downloads/bin");
+        assert_eq!(sees("Documents/x64/bin"), "Documents/x64");
+        assert_eq!(sees("bin"), "bin");
+        assert_eq!(sees("tools/bin"), "tools");
+        // Keainie 的数据目录在里面的不给
+        std::fs::create_dir_all(mac.join("data/bin")).unwrap();
+        let inside = Home::at(mac.join("data/keainie"));
+        std::fs::create_dir_all(inside.root()).unwrap();
+        assert_eq!(software_folder(&inside, &mac, &mac.join("data/bin")), mac.join("data/bin"));
+        // 不在主目录里的：最外面那两层不给
+        assert_eq!(software_folder(&home, &mac, Path::new("/usr/bin")), Path::new("/usr/bin"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
