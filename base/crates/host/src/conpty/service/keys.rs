@@ -108,16 +108,75 @@ impl Screen {
     fn raw(&self) -> bool {
         self.console.mode(End::Input) & 0x200 != 0
     }
-    pub(super) fn input(&mut self, bytes: &[u8]) {
-        let text = decode(&Ansi::Utf8, &mut self.partial, bytes);
-        // 文档「ENABLE_VIRTUAL_TERMINAL_INPUT」：程序要原样的字节，带转义的一个字一条记录，不认成键。
-        if self.raw() && self.seq.is_empty() && text.len() > 1 && text.contains('\x1b') {
+    pub(super) fn input(&mut self, mut bytes: &[u8]) {
+        // XTerm Control Sequences 的 Normal tracking：CSI M 后面三个是字节，
+        // 大坐标可能不是 UTF-8，先取完再解后面的文字。三字节也可能分三包来。
+        while !bytes.is_empty() {
+            if self.seq == "\x1b[M" {
+                let n = (3 - self.mouse_bytes.len()).min(bytes.len());
+                self.mouse_bytes.extend_from_slice(&bytes[..n]);
+                bytes = &bytes[n..];
+                if let &[button, x, y] = self.mouse_bytes.as_slice() {
+                    self.seq.clear();
+                    self.mouse_bytes.clear();
+                    if button >= 32 && x > 32 && y > 32 {
+                        self.mouse_event((button - 32).into(), (x - 32).into(), (y - 32).into(), false);
+                    }
+                }
+                continue;
+            }
+            let n = if self.mouse.legacy() && !self.raw() {
+                bytes.iter().position(|&b| b == b'M').map_or(bytes.len(), |i| i + 1)
+            } else {
+                bytes.len()
+            };
+            let text = decode(&Ansi::Utf8, &mut self.partial, &bytes[..n]);
+            self.input_text(&text);
+            bytes = &bytes[n..];
+        }
+    }
+
+    // XTerm 的 Bracketed Paste Mode：只认结束串。正文里的 ESC、Ctrl-C 等都只是字，
+    // 不能触发按键或控制事件。只缓存可能属于结束串的前缀。
+    fn pasted(&mut self, c: char) {
+        const END: &str = "\x1b[201~";
+        if self.seq.is_empty() && c != '\x1b' {
+            for &mut word in c.encode_utf16(&mut [0; 2]) {
+                self.key(0, 0, word, 0, true, 1);
+            }
+            return;
+        }
+        self.seq.push(c);
+        if self.seq == END {
+            self.seq.clear();
+            self.pasting = false;
+        } else if !END.starts_with(&self.seq) {
+            let mut text = std::mem::take(&mut self.seq);
+            if c == '\x1b' {
+                text.pop();
+                self.seq.push(c);
+            }
+            for word in text.encode_utf16() {
+                self.key(0, 0, word, 0, true, 1);
+            }
+        }
+    }
+    fn input_text(&mut self, text: &str) {
+        // 文档「ENABLE_VIRTUAL_TERMINAL_INPUT」：原样收鼠标和粘贴，包括跨包的括号。
+        if self.raw()
+            && self.seq.is_empty()
+            && (self.mouse.active() || self.bracketed || text.len() > 1 && text.contains('\x1b'))
+        {
             for word in text.encode_utf16() {
                 self.key(0, 0, word, 0, true, 1);
             }
             return;
         }
         for c in text.chars() {
+            if self.pasting {
+                self.pasted(c);
+                continue;
+            }
             if self.seq.is_empty() {
                 if c == '\x1b' {
                     self.seq.push(c)
@@ -144,7 +203,19 @@ impl Screen {
                 }
                 continue;
             }
+            if self.seq == "\x1b[" && c == 'M' && self.mouse.legacy() && !self.raw() {
+                self.seq.push(c);
+                continue;
+            }
             let seq = std::mem::take(&mut self.seq);
+            if self.bracketed && seq == "\x1b[200" && c == '~' {
+                self.pasting = true;
+                continue;
+            }
+            if let Some(body) = seq.strip_prefix("\x1b[<").filter(|_| matches!(c, 'M' | 'm')) {
+                self.sgr_mouse(body, c == 'm');
+                continue;
+            }
             if seq[2..].starts_with(['<', '=', '>', '?']) {
                 continue;
             }
@@ -196,6 +267,11 @@ impl Screen {
         }
     }
     pub(super) fn flush_escape(&mut self) {
+        if self.seq == "\x1b[M" {
+            self.seq.clear();
+            self.mouse_bytes.clear();
+            return;
+        }
         for c in std::mem::take(&mut self.seq).chars() {
             self.character(c, false)
         }

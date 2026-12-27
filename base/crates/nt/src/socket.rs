@@ -273,12 +273,24 @@ pub const SOCK_DGRAM: i32 = 2;
 /// 地址的长短：sockaddr_in、sockaddr_in6
 const SIZE4: usize = 16;
 const SIZE6: usize = 28;
+const SIZE_UNIX: usize = 110;
 
-/// 一个 IPv4、IPv6 地址，两边的写法都从它来。端口、流标签照网络的次序原样留着
+/// 一个 IP 地址或未绑定路径的本地对端，两边的写法都从它来。端口、流标签照网络的次序原样留着
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Address {
-    V4 { port: [u8; 2], ip: [u8; 4] },
-    V6 { port: [u8; 2], flow: [u8; 4], ip: [u8; 16], scope: u32 },
+    /// 没有绑过路径的客户：地址族是 AF_UNIX，路径全零（afunix.c）。
+    /// 只用在接到的对端，不能把 Mac 私有目录里的短名交给程序。
+    UnixUnnamed,
+    V4 {
+        port: [u8; 2],
+        ip: [u8; 4],
+    },
+    V6 {
+        port: [u8; 2],
+        flow: [u8; 4],
+        ip: [u8; 16],
+        scope: u32,
+    },
 }
 
 fn part<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
@@ -309,6 +321,9 @@ impl Address {
     /// Mac 的 sockaddr：开头是长度、地址族各一个字节（`<netinet/in.h>`、`<netinet6/in6.h>`），后面的位置和 Windows 一样
     pub fn from_mac(bytes: &[u8]) -> Option<Address> {
         match *bytes.get(1)? {
+            // man 4 unix：accept 拿到的无名地址没有路径。非空的是底座自己的
+            // 短地址，不当作 Windows 的 sun_path。
+            MAC_AF_UNIX if bytes.get(2).is_none_or(|&b| b == 0) => Some(Address::UnixUnnamed),
             MAC_AF_INET => Address::fields(false, bytes),
             MAC_AF_INET6 => Address::fields(true, bytes),
             _ => None,
@@ -324,6 +339,7 @@ impl Address {
     fn put(&self, first: [u8; 2]) -> Vec<u8> {
         let mut out = first.to_vec();
         match self {
+            Address::UnixUnnamed => {}
             Address::V4 { port, ip } => {
                 out.extend_from_slice(port);
                 out.extend_from_slice(ip);
@@ -338,17 +354,24 @@ impl Address {
         }
         out
     }
+    /// 没有名字的本地对端也给整个 `sockaddr_un`，路径那 108 个字节全零（afunix.c：真 Windows 答长度 110）
     pub fn to_windows(&self) -> Vec<u8> {
-        self.put((self.family() as u16).to_le_bytes())
+        let mut out = self.put((self.family() as u16).to_le_bytes());
+        if *self == Address::UnixUnnamed {
+            out.resize(SIZE_UNIX, 0);
+        }
+        out
     }
     pub fn to_mac(&self) -> Vec<u8> {
         self.put(match self {
+            Address::UnixUnnamed => [2, MAC_AF_UNIX],
             Address::V4 { .. } => [SIZE4 as u8, MAC_AF_INET],
             Address::V6 { .. } => [SIZE6 as u8, MAC_AF_INET6],
         })
     }
     pub fn family(&self) -> i32 {
         match self {
+            Address::UnixUnnamed => AF_UNIX,
             Address::V4 { .. } => AF_INET,
             Address::V6 { .. } => AF_INET6,
         }
@@ -360,19 +383,22 @@ impl Address {
     /// 全 0 的地址（INADDR_ANY、in6addr_any）
     pub fn is_any(&self) -> bool {
         match self {
+            Address::UnixUnnamed => false,
             Address::V4 { ip, .. } => *ip == [0; 4],
             Address::V6 { ip, .. } => *ip == [0; 16],
         }
     }
     pub fn same_port(&self, other: &Address) -> bool {
         let port = |a: &Address| match a {
-            Address::V4 { port, .. } | Address::V6 { port, .. } => *port,
+            Address::UnixUnnamed => None,
+            Address::V4 { port, .. } | Address::V6 { port, .. } => Some(*port),
         };
-        port(self) == port(other)
+        port(self).is_some_and(|p| Some(p) == port(other))
     }
     /// 本机的（127.x.x.x、::1）
     pub fn is_loopback(&self) -> bool {
         match self {
+            Address::UnixUnnamed => false,
             Address::V4 { ip, .. } => ip[0] == 127,
             Address::V6 { ip, .. } => std::net::Ipv6Addr::from(*ip).is_loopback(),
         }
@@ -386,6 +412,7 @@ impl Address {
     }
 }
 /// `<sys/socket.h>`
+const MAC_AF_UNIX: u8 = 1;
 const MAC_AF_INET: u8 = 2;
 const MAC_AF_INET6: u8 = 30;
 
@@ -794,6 +821,16 @@ pub fn accepted_address(address: &Address, room: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unnamed_local_peer_has_no_host_path() {
+        assert_eq!(Address::from_mac(&[2, 1]), Some(Address::UnixUnnamed));
+        assert_eq!(Address::from_mac(&[3, 1, 0]), Some(Address::UnixUnnamed));
+        assert_eq!(Address::from_mac(&[4, 1, 47, 0]), None);
+        let whole = Address::UnixUnnamed.to_windows();
+        assert_eq!((whole.len(), whole[0]), (110, 1));
+        assert!(whole[1..].iter().all(|&b| b == 0));
+    }
 
     /// 码的数值：poll 是开源库里写着的 0x12024，Wine 的照 afd.h 用 CTL_CODE 算
     #[test]

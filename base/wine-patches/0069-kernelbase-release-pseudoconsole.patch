@@ -1,0 +1,41 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 让伪控制台在最后一个客户离开时退出。
+
+依据微软文档「ReleasePseudoConsole」。底座的 Reference 和每个客户各持有一份
+连接，交出创建者的那份就够了。信号管道和进程句柄留给 Resize、Close。
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1319,3 +1319,4 @@
+ @ stdcall -import ResetEvent(long)
+ @ stdcall -import ResetWriteWatch(ptr long)
++@ stdcall -import ReleasePseudoConsole(ptr)
+ @ stdcall -import ResizePseudoConsole(ptr long)
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -1389,3 +1389,4 @@
+ # @ stub ResetState
+ @ stdcall ResetWriteWatch(ptr long)
++@ stdcall ReleasePseudoConsole(ptr)
+ @ stdcall ResizePseudoConsole(ptr long)
+--- a/dlls/kernelbase/console.c
++++ b/dlls/kernelbase/console.c
+@@ -2342,3 +2342,16 @@
+     }
+     if (pseudo_console->reference) CloseHandle( pseudo_console->reference );
++}
++
++/******************************************************************************
++ *	ReleasePseudoConsole   (kernelbase.@)
++ */
++HRESULT WINAPI ReleasePseudoConsole( HPCON handle )
++{
++    struct pseudo_console *console = handle;
++    HANDLE ref;
++
++    if (!console) return E_INVALIDARG;
++    if ((ref = InterlockedExchangePointer( &console->reference, NULL ))) CloseHandle( ref );
++    return S_OK;
+ }

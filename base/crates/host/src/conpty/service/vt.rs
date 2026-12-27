@@ -3,6 +3,7 @@
 //! 认不得的也读到它自己的结尾，不把剩下的字当字画出来。数据包可以停在指令中间。
 //! 只转发认得的序列，查询在这里回答，避免外面再答一次。每一种的样子以 ptyvt.c 的真答案为准。
 use super::*;
+use grid::{Cell, Colour, Extra};
 
 /// 转义读到哪了：还没完；完了、一串文字（OSC 之类）；完了、一条指令。
 enum Read {
@@ -39,7 +40,7 @@ fn rgb(n: u16) -> u16 {
     (n & 1) << 2 | n & 2 | (n & 4) >> 2
 }
 
-/// 文档「Extended Colors」：格子里只有十六色，挑最近的一个；外面收到的还是原来的颜色。
+/// 文档「Extended Colors」：CHAR_INFO 里只有十六色，挑最近的一个；外面收到的还是原来的颜色。
 fn nearest([r, g, b]: [i32; 3]) -> u16 {
     let level = |on: u16, n: u16| match (on, n) {
         (0, _) => 0,
@@ -68,8 +69,8 @@ fn indexed(n: u16) -> u16 {
 }
 
 impl Grid {
-    fn blank(&self) -> (u16, u16) {
-        (32, self.attr)
+    pub(super) fn blank(&self) -> Cell {
+        Cell { scalar: 32, attr: self.attr, extra: self.extra }
     }
     /// 从 `from` 行到底边界，整段往下（或往上）挪 `n` 行，空出来的填现在的颜色。
     fn shift(&mut self, from: u16, n: u16, down: bool) {
@@ -118,10 +119,11 @@ impl Grid {
                 for at in i..i + n as usize {
                     self.clear_pair(at);
                 }
-                let u = u16::try_from(c as u32).unwrap_or(0xfffd);
-                self.cells[i] = (u, self.attr | if n == 2 { 256 } else { 0 });
+                let cell = Cell { scalar: c.into(), attr: self.attr, extra: self.extra };
+                self.cells[i] = cell;
                 if n == 2 {
-                    self.cells[i + 1] = (u, self.attr | 512)
+                    self.cells[i].attr |= 256;
+                    self.cells[i + 1] = Cell { attr: self.attr | 512, ..cell };
                 }
                 self.x += n;
                 self.last = c;
@@ -145,14 +147,23 @@ impl Grid {
                         own.push(next());
                     }
                 }
-                let colour = match own[..] {
-                    [5, n, ..] => indexed(n),
-                    [2, .., r, g, b] => nearest([r, g, b].map(|v| i32::from(v.min(255)))),
+                let (colour, original) = match own[..] {
+                    [5, n, ..] => (indexed(n), Colour::Index(n.min(255) as u8)),
+                    [2, .., r, g, b] => {
+                        let rgb = [r, g, b].map(|v| v.min(255) as u8);
+                        (nearest(rgb.map(i32::from)), Colour::Rgb(rgb))
+                    }
                     _ => continue,
                 };
                 match n {
-                    38 => self.attr = a & !15 | colour,
-                    48 => self.attr = a & !240 | colour << 4,
+                    38 => {
+                        self.attr = a & !15 | colour;
+                        self.extra.front = original;
+                    }
+                    48 => {
+                        self.attr = a & !240 | colour << 4;
+                        self.extra.back = original;
+                    }
                     _ => {}
                 }
                 continue;
@@ -160,6 +171,14 @@ impl Grid {
             // 「4:3」这样分花样的下划线，格子里不记（ptyvt.c 的「冒号色」）。
             if parts.next().is_some() {
                 continue;
+            }
+            match n {
+                0 => self.extra = Extra::default(),
+                30..=37 | 39 | 90..=97 => self.extra.front = Colour::Basic,
+                40..=47 | 49 | 100..=107 => self.extra.back = Colour::Basic,
+                // ECMA-48 SGR 8、28：隐藏和恢复显示，不改程序能读回的字。
+                8 | 28 => self.extra.hidden = n == 8,
+                _ => {}
             }
             self.attr = match n {
                 0 => 7,
@@ -180,10 +199,11 @@ impl Grid {
         }
     }
     fn save(&mut self) {
-        self.saved = (self.x.min(self.w - 1), self.y, self.attr)
+        self.saved = (self.x.min(self.w - 1), self.y, self.attr, self.extra)
     }
     fn restore(&mut self) {
-        let (x, y, attr) = self.saved;
+        let (x, y, attr, extra) = self.saved;
+        self.extra = extra;
         (self.x, self.y, self.attr) = (x.min(self.w - 1), y.min(self.h - 1), attr)
     }
     /// 行号从 1 数；说了照滚动区算的（原点模式）就从区顶算起。
@@ -197,7 +217,8 @@ impl Grid {
     }
     fn soft_reset(&mut self) {
         (self.top, self.bottom, self.origin, self.wrap, self.drawing) = (0, self.h - 1, false, true, false);
-        (self.attr, self.saved) = (7, (0, 0, 7));
+        self.extra = Extra::default();
+        (self.attr, self.saved) = (7, (0, 0, 7, self.extra));
         self.cursor |= 1 << 16;
     }
 }
@@ -281,9 +302,12 @@ impl Screen {
             "M" if g.y == g.top => g.shift(g.top, 1, true),
             "M" => g.y = g.y.saturating_sub(1),
             "c" => {
+                self.mouse = mouse::Mouse::default();
+                self.bracketed = false;
+                self.pasting = false;
                 g.soft_reset();
                 (g.x, g.y) = (0, 0);
-                g.cells.fill((32, 7));
+                g.cells.fill(Cell::plain(32, 7));
                 self.redraw();
                 return false;
             }
@@ -314,7 +338,8 @@ impl Screen {
                         let mut new = Grid::new(g.w, g.h);
                         (new.x, new.y, new.attr, new.mode, new.cursor) =
                             (g.x.min(g.w - 1), g.y, g.attr, g.mode, g.cursor);
-                        new.cells.fill((32, g.attr));
+                        new.extra = g.extra;
+                        new.cells.fill(g.blank());
                         self.alt = Some(std::mem::replace(g, new));
                         self.size_event();
                     } else if let Some(mut old) = self.alt.take_if(|_| !on) {
@@ -323,7 +348,15 @@ impl Screen {
                         self.size_event();
                     }
                 }
-                "1" | "12" | "2004" | "2026" | "9001" => {}
+                // XTerm Control Sequences 的 Mouse Tracking 和 Bracketed Paste Mode。
+                "1000" | "1002" | "1003" | "1006" => self.mouse.mode(mode.parse().unwrap_or_default(), on),
+                "2004" => {
+                    self.bracketed = on;
+                    if !on {
+                        self.pasting = false;
+                    }
+                }
+                "1" | "12" | "2026" | "9001" => {}
                 _ => known = false,
             }
         }

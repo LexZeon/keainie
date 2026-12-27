@@ -73,6 +73,8 @@ pub struct Now {
 /// 取消息时先做（PeekMessage、GetMessage），不交给程序（ADR 0273）
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// 文档「RegisterDragDrop」：在登记窗口的线程取消息时问拖放目标。只排编号，过时的不用做。
+    Drag(u64),
     /// 激活这条线程的顶层窗口 `hwnd`；原来的前台窗口是 `from` 那条线程的（WM_ACTIVATEAPP 的 lParam，不知道是 0）
     Activate { hwnd: u32, from: u64 },
     /// 前台换到 `to` 那条线程去了：这条线程失去激活
@@ -102,7 +104,7 @@ impl Event {
     /// QS_SENDMESSAGE。换前台、不等的挪窗口和显示不是：投递的取完了才做，GetQueueStatus 看不见，但 MsgWaitForMultipleObjects
     /// 等 QS_SENDMESSAGE 的一样叫醒（真 Windows 2025，tools/ask-windows 问的；`Window/xsend_late`）
     fn sent(&self) -> bool {
-        matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
+        matches!(self, Event::Drag(_) | Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
     }
     /// 是窗口事件：和别的线程发来的一样，GetQueueStatus、MsgWaitForMultipleObjects 看得见 QS_SENDMESSAGE，可是投递的取完了才做，
     /// 只看几种消息的 PeekMessage 也不做（真 Windows 2025 的 `Events/when`）

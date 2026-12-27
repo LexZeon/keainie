@@ -251,7 +251,7 @@ fn dos_path(path: impl IntoIterator<Item = u16>) -> Option<base_nt::dos::FilePat
 }
 
 /// Mac 上的文件名里有 `?`、`:` 这些的（访达里写 `/`，存的是 `:`），Windows 的程序怎么也打不开
-fn windows_can_open(path: &str) -> bool {
+pub(super) fn windows_can_open(path: &str) -> bool {
     path.get(2..).is_some_and(|rest| !rest.contains(':')) && dos_path(path.encode_utf16()).is_some()
 }
 

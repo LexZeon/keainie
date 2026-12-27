@@ -64,6 +64,7 @@ fn goes(line: &str) -> Goes {
     let mouse = |x: &str, y: &str, button| point(x, y).map_or(Goes::All, |at| Goes::Mouse(Some(at), button));
     match words.as_slice() {
         ["key" | "text" | "say", ..] => Goes::Keys,
+        ["drag" | "drop", x, y, ..] => mouse(x, y, None),
         ["move" | "click" | "double" | "rclick", x, y] => mouse(x, y, None),
         ["left", how @ ("down" | "up"), x, y] => mouse(x, y, Some((1, *how == "down"))),
         ["right", how @ ("down" | "up"), x, y] => mouse(x, y, Some((2, *how == "down"))),
@@ -429,6 +430,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => self.stage_line(line),
             },
             Part::Sees => {
+                if matches!(line.split_whitespace().next(), Some("drag" | "drop")) {
+                    file_drop::ask(None);
+                    return 1;
+                }
                 // Mac 上光标到了别的程序的窗口上：这边盯着鼠标的算离开（[`MacInput::Gone`]）
                 if let Some((x, y)) = at.filter(|_| speaks) {
                     deliver(MacInput::Gone { x, y });

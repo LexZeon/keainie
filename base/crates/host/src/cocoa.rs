@@ -899,11 +899,11 @@ impl Window {
                 let text = init(text, sel(runtime, c"initWithCharacters:length:"), title.as_ptr(), title.len() as u64);
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
-                let content = object(runtime, window, c"contentView");
+                let bounds = Rect { width, height, ..Rect::default() };
+                let content = file_drop::install(runtime, window, bounds);
                 watch_leaving(runtime, content);
                 let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
-                let bounds = Rect { width, height, ..Rect::default() };
                 let client_view = init(client_view, sel(runtime, c"initWithFrame:"), bounds);
                 with_integer(runtime, client_view, c"setAutoresizingMask:", FOLLOW_SIZE);
                 // 画面的视图：先给图层再要图层，视图托管这个图层，AppKit 不往里画（AppKit 文档「wantsLayer」）；
@@ -1450,6 +1450,7 @@ struct Point {
 const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
+mod file_drop;
 pub mod offscreen;
 pub mod panel;
 pub mod pasteboard;

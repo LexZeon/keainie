@@ -739,6 +739,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_image(start.image);
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
+    crate::calls::file_drop::start(&calls);
     crate::calls::stage::start(&calls);
     place_inherited(&calls, parent.inherited, parent.fds)?;
     if crate::conpty::attached() {

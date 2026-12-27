@@ -3,7 +3,58 @@
 //! 方块按原行距取数，单种字、色和填充到行尾继续。Wine 的接口布局见 ptyscreen.c 在 rtq15 的请求。
 use super::*;
 
-type Cell = (u16, u16);
+// 文档「Console Virtual Terminal Sequences」的 Extended Colors 和 ptyvt.c：
+// CHAR_INFO 只能答十六色、一个 WCHAR。重画另留原色和完整码点，随格子一起移动。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Colour {
+    #[default]
+    Basic,
+    Index(u8),
+    Rgb([u8; 3]),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Extra {
+    pub front: Colour,
+    pub back: Colour,
+    pub hidden: bool,
+}
+impl Extra {
+    fn paint(self, attr: u16) -> String {
+        let mut out = console::paint(attr);
+        if self == Self::default() {
+            return out;
+        }
+        out.pop();
+        for (code, colour) in [(38, self.front), (48, self.back)] {
+            match colour {
+                Colour::Basic => {}
+                Colour::Index(n) => out += &format!(";{code};5;{n}"),
+                Colour::Rgb([r, g, b]) => out += &format!(";{code};2;{r};{g};{b}"),
+            }
+        }
+        if self.hidden {
+            out += ";8";
+        }
+        out + "m"
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Cell {
+    // 方块写进来的孤立代理项也要能原样读走，只有重画时才换成有效字符。
+    pub scalar: u32,
+    pub attr: u16,
+    pub extra: Extra,
+}
+impl Cell {
+    pub fn plain(word: u16, attr: u16) -> Self {
+        Self { scalar: word.into(), attr, extra: Extra::default() }
+    }
+    fn word(self) -> u16 {
+        u16::try_from(self.scalar).unwrap_or(0xfffd)
+    }
+}
 const BAD: Status = Status::INVALID_PARAMETER;
 pub(super) struct Grid {
     pub w: u16,
@@ -13,11 +64,12 @@ pub(super) struct Grid {
     pub win: [u16; 4],
     pub cursor: u32,
     pub attr: u16,
+    pub extra: Extra,
     pub mode: u32,
     pub cells: Vec<Cell>,
     pub top: u16,
     pub bottom: u16,
-    pub saved: (u16, u16, u16),
+    pub saved: (u16, u16, u16, Extra),
     pub origin: bool,
     pub wrap: bool,
     pub drawing: bool,
@@ -39,11 +91,12 @@ impl Grid {
             win: [0, 0, w - 1, h - 1],
             cursor: 0x10019,
             attr: 7,
+            extra: Extra::default(),
             mode: 7,
-            cells: vec![(32, 7); usize::from(w) * usize::from(h)],
+            cells: vec![Cell::plain(32, 7); usize::from(w) * usize::from(h)],
             top: 0,
             bottom: h - 1,
-            saved: (0, 0, 7),
+            saved: (0, 0, 7, Extra::default()),
             origin: false,
             wrap: true,
             drawing: false,
@@ -56,12 +109,12 @@ impl Grid {
         if !Self::valid(w, h) || !external && (w <= self.win[2] || h <= self.win[3]) {
             return Err(BAD);
         }
-        let mut cells = vec![(32, self.attr); usize::from(w) * usize::from(h)];
+        let mut cells = vec![self.blank(); usize::from(w) * usize::from(h)];
         let n = usize::from(w.min(self.w));
         for (to, from) in cells.chunks_mut(w.into()).zip(self.cells.chunks(self.w.into())) {
             to[..n].copy_from_slice(&from[..n]);
-            if to[n - 1].1 & 256 != 0 {
-                to[n - 1] = (32, self.attr);
+            if to[n - 1].attr & 256 != 0 {
+                to[n - 1] = self.blank();
             }
         }
         self.cells = cells;
@@ -91,14 +144,14 @@ impl Grid {
     }
     // 文档「Console Screen Buffers」：覆盖了双格字的一半，把另一半的占位也去掉。
     pub fn clear_pair(&mut self, i: usize) {
-        let a = self.cells[i].1;
+        let a = self.cells[i].attr;
         if a & 256 != 0 && i + 1 < self.cells.len() {
-            self.cells[i + 1] = (32, self.attr)
+            self.cells[i + 1] = self.blank()
         }
         if a & 512 != 0 && i > 0 {
-            self.cells[i - 1] = (32, self.attr)
+            self.cells[i - 1] = self.blank()
         }
-        self.cells[i].1 &= !768;
+        self.cells[i].attr &= !768;
     }
     pub fn transfer(&mut self, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
         let (x, y, mode) = (number(b, 0)?, number(b, 4)?, number(b, 8)?);
@@ -119,10 +172,11 @@ impl Grid {
             }
             for cell in &mut self.cells[start..start + n] {
                 if mode != 1 {
-                    cell.0 = value as u16
+                    cell.scalar = value & 65535
                 }
                 if mode != 0 {
-                    cell.1 = (value >> 16) as u16
+                    cell.attr = (value >> 16) as u16;
+                    cell.extra = Extra::default()
                 }
             }
             return Ok((n as u32).to_le_bytes().to_vec());
@@ -154,10 +208,10 @@ impl Grid {
                     let c = &mut self.cells[start + row * self.w as usize + col];
                     if write {
                         let val = number(src, 4 * (row * n + col))?;
-                        *c = (val as u16, (val >> 16) as u16);
+                        *c = Cell::plain(val as u16, (val >> 16) as u16);
                     } else {
-                        out.extend(c.0.to_le_bytes());
-                        out.extend(c.1.to_le_bytes())
+                        out.extend(c.word().to_le_bytes());
+                        out.extend(c.attr.to_le_bytes())
                     }
                 }
             }
@@ -169,11 +223,17 @@ impl Grid {
                 }
             }
             for (i, c) in self.cells[start..start + len].iter_mut().enumerate() {
-                let v = if mode == 0 { &mut c.0 } else { &mut c.1 };
                 if write {
-                    *v = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]])
+                    let word = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]);
+                    if mode == 0 {
+                        c.scalar = word.into();
+                    } else {
+                        c.attr = word;
+                        c.extra = Extra::default();
+                    }
                 } else {
-                    out.extend(v.to_le_bytes())
+                    let word = if mode == 0 { c.word() } else { c.attr };
+                    out.extend(word.to_le_bytes());
                 }
             }
             if write {
@@ -200,7 +260,7 @@ impl Grid {
                 if inside(u, v) && (0..self.w.into()).contains(&u) && (0..self.h.into()).contains(&v) {
                     self.cells[at] = old[self.at(u as u16, v as u16)];
                 } else if inside(i, j) {
-                    self.cells[at] = (*ch, *a)
+                    self.cells[at] = Cell::plain(*ch, *a)
                 }
             }
         }
@@ -250,6 +310,7 @@ impl Screen {
             8 => {
                 let paint = self.console.set_output_info(b)?;
                 g.attr = self.console.colour();
+                g.extra = Extra::default();
                 self.emit(&paint);
             }
             16 => {
@@ -278,24 +339,26 @@ impl Screen {
         let g = &self.grid;
         let [l, t, r, d] = g.win;
         let mut out = String::from("\x1b[0m\x1b[2J");
-        let mut last = 7;
+        let mut last = (7, Extra::default());
         for y in t..=d {
             let row = &g.cells[g.at(l, y)..=g.at(r, y)];
-            let Some(end) = row.iter().rposition(|&c| c != (32, 7)) else { continue };
+            let Some(end) = row.iter().rposition(|&c| c != Cell::plain(32, 7)) else { continue };
             out += &format!("\x1b[{};1H", y - t + 1);
-            for &(word, attr) in &row[..=end] {
+            for &Cell { scalar, attr, extra } in &row[..=end] {
                 if attr & 512 != 0 {
                     continue;
                 }
-                if attr != last {
-                    out += &console::paint(attr);
-                    last = attr
+                // 宽字的左右标记不是颜色，别在表情和后面的组合字符之间插入转义。
+                let style = (attr & !768, extra);
+                if style != last {
+                    out += &extra.paint(attr);
+                    last = style
                 }
-                let c = char::from_u32(word.into()).unwrap_or(char::REPLACEMENT_CHARACTER);
+                let c = char::from_u32(scalar).unwrap_or(char::REPLACEMENT_CHARACTER);
                 out.push(if c.is_control() { ' ' } else { c });
             }
         }
-        out += &console::paint(g.attr);
+        out += &g.extra.paint(g.attr);
         out += &format!("\x1b[{};{}H", g.y.clamp(t, d) - t + 1, g.x.clamp(l, r) - l + 1);
         out += if g.cursor >> 16 == 0 { "\x1b[?25l" } else { "\x1b[?25h" };
         self.emit(&out);

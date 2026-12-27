@@ -59,7 +59,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「GetAsyncKeyState」：此刻按没按着，在哪个程序里按的都算
     pub(super) fn async_key_state(&self, a: &Arguments) -> Status {
-        Status(u32::from(self.desk().async_state(a.get(0) as u8)))
+        let vk = a.get(0) as u8;
+        Status(u32::from(file_drop::modifier(vk).unwrap_or_else(|| self.desk().async_state(vk))))
     }
 
     /// 文档「GetKeyboardState」：这条线程看到的 256 个键写进给的地方；写不进去答 0

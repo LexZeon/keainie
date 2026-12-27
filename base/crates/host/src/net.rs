@@ -736,13 +736,16 @@ impl Socket {
     /// 接到一个：照要的样子交出去
     fn accepted(self: &Arc<Self>, state: &mut State, (fd, peer): Incoming, one: Accepting) -> Status {
         let Some(create) = state.create else { return Status::INVALID_PARAMETER };
-        let peer_pid = if create.family == socket::AF_UNIX {
+        let (peer, peer_pid) = if create.family == socket::AF_UNIX {
             let Some(pid) = local::identity(fd.as_raw_fd()) else {
                 return one.request.finish(Status::ACCESS_DENIED, 0);
             };
-            Some(pid)
+            // 文档「accept」「getpeername」：接到时记住对端。ws2_32 在给了地址时
+            // 还要问一次名字；没有 IP 地址也能是已连接的本地客户（afunix.c）。
+            // 没绑过的给整个空的 sockaddr_un（长度 110）。绑定过的 Windows 路径还不能还原。
+            (peer.or(Some(Address::UnixUnnamed)), Some(pid))
         } else {
-            None
+            (peer, None)
         };
         match one.into {
             Target::New(out) => {
