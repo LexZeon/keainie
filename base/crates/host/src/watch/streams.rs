@@ -755,6 +755,20 @@ pub(super) mod slow {
         }
     }
 
+    /// 扣着的里说 `path` 的先放开，别的接着扣：Mac 分两批说，中间隔得久
+    pub fn let_go(path: &Path) {
+        unsafe extern "C" fn say(path: *mut c_void) {
+            // 安全：下面装进去的，只在这里拿出来一次
+            let path = unsafe { Box::from_raw(path.cast::<PathBuf>()) };
+            let mut now = Vec::new();
+            for (number, batch) in kept().iter_mut().flat_map(|kept| &mut kept.all) {
+                now.push((*number, batch.extract_if(.., |one| one.path == *path).collect::<Vec<_>>()));
+            }
+            now.into_iter().for_each(|(number, batch)| tell(number, &plain(batch)));
+        }
+        on_queue(say, Box::into_raw(Box::new(path.to_path_buf())) as usize);
+    }
+
     /// 扣着的里有没有说 `path` 出过 `flags` 这样的事
     pub fn has(path: &Path, flags: u32) -> bool {
         any(|one| one.path == path && one.flags & flags != 0)
