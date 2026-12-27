@@ -2,7 +2,7 @@
 // ADR 0329。只在自己的 x86_64 进程里采指令地址。Mesa 的活在它自己的工作线程里，getitimer(2) 的信号
 // 几乎都落在主线程上（只看得到它在等），所以由一条线程每毫秒数各线程的 CPU 时间，停住花了时间的那几条、读 RIP 再放开
 // （Mesa 的工作线程屏蔽了所有信号，发信号没用）。
-// Rosetta 外头看不到翻译前的地址。停表后才用 dladdr(3)。--init 只到初始化，--frame 另量逐帧读回。
+// Rosetta 外头看不到翻译前的地址。停表后才用 dladdr(3)。--init 只到初始化，--init-profile 给初始化分账，--frame 另量逐帧读回。
 // 和 glspeed.c 一样画到 640×480 的颜色缓冲。没有 PE 跳板，不上屏。
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -217,10 +217,15 @@ static int packing(GLuint rb)
     return 0;
 }
 
+static EGLDisplay display;
+static __typeof__(&eglInitialize) initialize;
+static bool initialized;
+static void start_egl(void) { initialized=initialize(display,NULL,NULL); }
+
 int main(int argc, char **argv)
 {
     setbuf(stdout,NULL);
-    if (argc!=2 && (argc!=3 || (strcmp(argv[2],"--frame") && strcmp(argv[2],"--init")))) return 2;
+    if (argc!=2 && (argc!=3 || (strcmp(argv[2],"--frame") && strcmp(argv[2],"--init") && strcmp(argv[2],"--init-profile")))) return 2;
     if (!strcmp(argv[1],"--self-test")) return measure(warm,"自测");
     double t=now();
     void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL|RTLD_FIRST);
@@ -230,6 +235,10 @@ int main(int argc, char **argv)
     LOAD(eglGetPlatformDisplay); LOAD(eglInitialize); LOAD(eglBindAPI);
     LOAD(eglCreateContext); LOAD(eglMakeCurrent); LOAD(eglGetProcAddress); LOAD(eglDestroyContext);
     EGLDisplay d=p_eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,NULL,NULL);
+    if (argc==3 && !strcmp(argv[2],"--init-profile")) {
+        display=d; initialize=p_eglInitialize;
+        return !d || measure(start_egl,"初始化") || !initialized;
+    }
     t=now();
     if (!d || !p_eglInitialize(d,NULL,NULL)) return 3;
     printf("初始化 %.3f 毫秒\n",now()-t);
