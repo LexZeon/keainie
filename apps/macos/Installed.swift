@@ -246,9 +246,10 @@ final class RuntimeChoice: NSObject {
 
     private func show(_ choice: RuntimeOptions) {
         guard choice.options.count > 1 else { return }
+        popup.removeAllItems()
         for option in choice.options {
             popup.addItem(withTitle: option.title)
-            popup.lastItem?.representedObject = option.id
+            popup.lastItem?.representedObject = option
         }
         popup.selectItem(at: choice.selected)
         popup.isHidden = false
@@ -256,29 +257,38 @@ final class RuntimeChoice: NSObject {
     }
 
     @objc func changed() {
-        guard let id = popup.selectedItem?.representedObject as? String else { return }
+        guard let option = popup.selectedItem?.representedObject as? RuntimeOptions.Option else { return }
         popup.isEnabled = false
-        // 换到底座的要先备一遍（几秒）：说一声，灰着的不像是坏了
-        label.stringValue = tr("welcome.runtime_preparing")
+        // 换到底座的要先备一遍（几秒），没装的先下：说一声，灰着的不像是坏了。下着的时候关了窗口，App 等它下完再退
+        label.stringValue = tr(option.missing ? "welcome.runtime_getting" : "welcome.runtime_preparing")
+        owner?.pending += 1
         DispatchQueue.global().async {
-            let r = runCLI(["runtime", "use", id])
+            var r = option.missing ? runCLI(["runtime", "install", option.id]) : (0, "", "")
+            if r.0 == 0 { r = runCLI(["runtime", "use", option.id]) }
+            // 装好了的下回不用再下；没成的，菜单退回真选着的那一个
+            let now = RuntimeOptions(list: runCLI(["runtime", "list", "--json"]).1, chosen: runCLI(["runtime", "use", "--json"]).1)
             DispatchQueue.main.async {
+                self.owner?.pending -= 1
                 self.popup.isEnabled = true
                 self.label.stringValue = tr("welcome.runtime")
+                self.show(now)
                 if r.0 != 0 {
                     self.owner?.alert(tr("welcome.runtime_failed"), cleanError(r.2.isEmpty ? r.1 : r.2))
                 }
+                self.owner?.checkQuit()
             }
         }
     }
 }
 #endif
 
-/// 能选的运行时：头一个是默认的，后面是装着的、Keainie 自己写的（`kind` 是 `base`）
+/// 能选的运行时：头一个是默认的，后面是装着的、Keainie 自己写的（`kind` 是 `base`），再后面是还没装、可以下来试的
 struct RuntimeOptions {
     struct Option: Equatable {
         let id: String
         let title: String
+        /// 还没装，选了才下
+        var missing = false
     }
     let options: [Option]
     let selected: Int
@@ -290,6 +300,10 @@ struct RuntimeOptions {
         let ours = (object(list)["runtimes"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "base" }
         let options = [Option(id: "default", title: tr("welcome.runtime_default"))]
             + ours.compactMap { $0["id"] as? String }.map { Option(id: $0, title: tr("welcome.runtime_base", $0)) }
+            + (object(list)["available"] as? [[String: Any]] ?? []).compactMap { pin in
+                guard let id = pin["id"] as? String, let bytes = pin["size_bytes"] as? Int else { return nil }
+                return Option(id: id, title: tr("welcome.runtime_get", id, String(bytes >> 20)), missing: true)
+            }
         self.options = options
         let id = object(chosen)["runtime"] as? String
         selected = options.firstIndex { $0.id == id } ?? 0

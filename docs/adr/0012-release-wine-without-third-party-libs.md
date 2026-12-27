@@ -25,3 +25,4 @@ gnutls、gmp、nettle、libiconv、libunistring、libidn2、ICU、freetype、SDL
 ## 后果
 - 装 Keainie Wine 一定要有对应的官方运行时（第一次装会多下载约 180 MB）。单独下载发布包不能直接运行，发布说明里写明了。
 - 以后要摆脱借来的库，就是 BACKLOG B6（依赖库从源码构建），那时再分别处理各库的许可证。
+- 后来（2026-12-26）：底座运行时的包自己从源码编依赖库、一包齐全，见 [ADR 0322](0322-publish-the-base-runtime.md)；默认运行时照旧。

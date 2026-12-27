@@ -1,6 +1,6 @@
 # 底座
 
-自己从零写的 Windows 底座，还不能用，也不进 Keainie 的默认安装。
+自己从零写的 Windows 底座。试验版已经发布，在 Keainie 里可以选，不是默认（`keainie runtime install keainie-base-0.1.0`）。
 
 - 许可证：LGPL-2.1-or-later（[COPYING.LIB](COPYING.LIB)），和仓库其余部分（MIT）分开。原因见 [ADR 0119](../docs/adr/0119-own-base.md)。
   `d3d12/`（自己写的 D3D12 → Metal）的文件头标着 MIT，已经随 Keainie.app 发，图形后端叫 `keainie-d3d12`（[ADR 0315](../docs/adr/0315-own-d3d12-in-the-launcher.md)）。

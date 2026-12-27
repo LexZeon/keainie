@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// 打出进程 <pid> 在屏幕上最大的那个窗口的窗口号、宽、高（给 `screencapture -x -o -l <窗口号>` 截 Metal 画的画面用，
+// 打出进程 <pid> 在屏幕上最大的那个窗口的窗口号、宽、高，多给一个参数 title 时再打标题（给 `screencapture -x -o -l <窗口号>` 截 Metal 画的画面用，
 // 假输入的 shot 只读得到 GDI 那层）。没有录屏权限时打 noaccess：只用 CGPreflightScreenCaptureAccess 查，不问、不弹框。
 // 编：clang -O2 -o window-of window-of.c -framework CoreGraphics -framework CoreFoundation
 #include <CoreGraphics/CoreGraphics.h>
@@ -17,7 +17,7 @@ static long number_of(CFDictionaryRef w, CFStringRef key)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "用法：window-of <pid>\n");
+        fprintf(stderr, "用法：window-of <pid> [title]\n");
         return 2;
     }
     if (!CGPreflightScreenCaptureAccess()) {
@@ -25,6 +25,7 @@ int main(int argc, char **argv)
         return 3;
     }
     long pid = strtol(argv[1], NULL, 10), best = 0, best_w = 0, best_h = 0;
+    char title[512] = "";
     CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
     for (CFIndex i = 0; all && i < CFArrayGetCount(all); i++) {
         CFDictionaryRef w = CFArrayGetValueAtIndex(all, i);
@@ -35,6 +36,8 @@ int main(int argc, char **argv)
             best = number_of(w, kCGWindowNumber);
             best_w = (long)r.size.width;
             best_h = (long)r.size.height;
+            CFStringRef name = CFDictionaryGetValue(w, kCGWindowName);
+            if (!name || !CFStringGetCString(name, title, sizeof(title), kCFStringEncodingUTF8)) title[0] = 0;
         }
     }
     if (all) CFRelease(all);
@@ -42,6 +45,7 @@ int main(int argc, char **argv)
         printf("none\n");
         return 1;
     }
-    printf("%ld %ld %ld\n", best, best_w, best_h);
+    if (argc > 2) printf("%ld %ld %ld %s\n", best, best_w, best_h, title);
+    else printf("%ld %ld %ld\n", best, best_w, best_h);
     return 0;
 }

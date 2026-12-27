@@ -8,7 +8,8 @@
 #
 # 只跑几样：M11_ONLY="exe icon"（exe、icon、again、uninstall、msi、big、broken、stop、others、speed），平常全跑；后面的要前面装好的，会先装。
 #   开真窗口，没人用电脑时才开始，有人来就停、收干净（idle.sh）。hold 不开窗口、停在那里不走，试半路被停掉时收不收得干净。
-#   big 要 M11_BIG 给几个绿色版软件的 exe（一行一个，比如 VS Code 的 Code.exe、vlc.exe、firefox.exe），不给就跳过；
+#   big 要 M11_BIG 给几个绿色版软件的 exe（一行一个，比如 VS Code 的 Code.exe、vlc.exe、firefox.exe），不给就跳过，
+#   要先装别的东西的后面写 |文件夹（放进 Program Files，比如解开的 dotnet）；M11_SETTLE 是过几秒再看一眼（平常 12）；
 #   speed 要 M11_WINE 给默认运行时的文件夹（旁边的 components 也用），照抄一份来并排量，不给就只量底座的。
 #
 # 材料夹里要 7-Zip 26.06 的两个安装包、PuTTY 0.85 的 msi，没有的从官方网站下（一共 8 MB，核对 sha256），留着下回用，不进仓库。
@@ -360,9 +361,16 @@ fi
 
 if wants big; then
     say "⑥ 大软件从 App 里开"
-    while IFS= read -r exe; do
+    while IFS='|' read -r exe needs; do
         [ -f "$exe" ] || continue
         name=$(basename "$exe" .exe)
+        # 要先装别的东西的（HandBrake 要 .NET 桌面运行时）：先把那个文件夹放进 Program Files，软件也放进这个环境里再双击
+        if [ -n "$needs" ]; then
+            "$keainie" env create "$name" >/dev/null || exit 2
+            c=$disk/keainie/envs/$name/prefix/drive_c
+            cp -Rc "$needs" "$c/Program Files/" && cp -Rc "${exe%/*}" "$c/app" || exit 2
+            exe=$c/app/${exe##*/}
+        fi
         start=$(now)
         open_with "$app" "" "" "" "$exe"
         found=$("$work/dock" window "$disk" "$app" 60)
@@ -379,6 +387,17 @@ if wants big; then
                 python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read()[138:]; sys.exit(len({b[i:i + 4] for i in range(0, len(b) - 4, 4)}) < 200)' "$work/one.bmp"
         }
         check "$name 画出来了" wait_for 30 painted
+        # 头一扇可能是开头的图、也可能是报错的框（Inkscape 找不到自己的资料时也有窗口、也画得出来）：
+        # 过一会儿照最大的那扇再截一张，名字像报错的、已经没了的都不算
+        settled() {
+            local pid=${found%%	*} title
+            sleep "${M11_SETTLE:-12}"
+            kill -0 "$pid" 2>/dev/null || pid=$("$work/dock" window "$disk" "$app" 5 | cut -f1)
+            read -r id _ _ title < <("$work/window-of" "$pid" title) && say "  最后那扇窗口叫：$title" >&3
+            [ "$id" -gt 0 ] && ! printf '%s' "$title" | grep -qiE '^(fatal )?(error|错误|warning|警告)|crash|出错|已停止' && [ "$title" != "$name.exe" ] &&
+                /usr/sbin/screencapture -x -o -l "$id" "$shots/6-$name-later.png"
+        }
+        check "$name 开好了，不是报错的框" settled 3>&1
         stop_all
         # 有的头一回开就往开始菜单里放自己的快捷方式（火狐的隐私窗口），Keainie 照建图标，说一声装好了，等着人点「好」
         # shellcheck disable=SC2046 # 一个个进程号
