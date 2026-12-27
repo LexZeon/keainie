@@ -708,6 +708,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         base_nt::wow::turn_on(image.large_address_aware());
     }
     let mut calls = Calls::<Mac, Current>::new(Current, MacPages::new()?);
+    if let Some(shared) = crate::shared::already_open() {
+        calls.watch_event_mask(shared.event_mask());
+    }
     crate::progman::keep_token(&calls.token);
     if let Some(token) = parent.token {
         calls.token = Arc::new(token);
@@ -923,6 +926,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.set_window_ranges(Box::new(crate::shared::claim_windows));
     calls.on_first_window(Box::new(|| _ = crate::shared::shared().inspect(|shared| shared.windowed())));
     if let Some(shared) = crate::shared::shared() {
+        calls.share_events(shared);
         calls.share_desk(shared.desk(), Box::new(crate::shared::Neighbours(shared)));
     }
     base_nt::thread::ids_from(crate::shared::thread_ids);

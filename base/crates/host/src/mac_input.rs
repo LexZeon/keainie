@@ -25,30 +25,73 @@ pub enum TrayButton {
 /// 换好的一次输入
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MacInput {
+    /// Carbon 的登记号。台子也按本次登记送，撤了以后排着的作废。
+    Hotkey {
+        token: u32,
+        held: bool,
+    },
+    Balloon {
+        token: u64,
+        event: u32,
+    },
     /// ADR 0325：图标本次登记的号，和菜单栏下沿的屏幕坐标
-    Tray { token: u64, button: TrayButton, x: i32, y: i32 },
+    Tray {
+        token: u64,
+        button: TrayButton,
+        x: i32,
+        y: i32,
+    },
     /// 一个键按下、松开：Mac 的键码
-    Key { code: u16, up: bool },
+    Key {
+        code: u16,
+        up: bool,
+    },
     /// 直接送一个字（UTF-16 的一格），和 SendInput 的 KEYEVENTF_UNICODE 一样。和按键排同一条队：先按的回车先到
-    Unit { unit: u16, up: bool },
+    Unit {
+        unit: u16,
+        up: bool,
+    },
     /// 光标挪到了 Windows 的屏幕坐标
-    Move { x: i32, y: i32 },
+    Move {
+        x: i32,
+        y: i32,
+    },
     /// 光标离开了这个程序的窗口，到了别的程序上面
-    Gone { x: i32, y: i32 },
+    Gone {
+        x: i32,
+        y: i32,
+    },
     /// 光标关住时（ClipCursor，ADR 0287）鼠标挪了多少
-    Delta { dx: i32, dy: i32 },
+    Delta {
+        dx: i32,
+        dy: i32,
+    },
     /// 这个程序到前面来了（Cmd-Tab、点程序坞），这时按着的键
-    Active { held: Held },
+    Active {
+        held: Held,
+    },
     /// 这个程序离开前台（Cmd-Tab 这些）：关住的光标放开
     Inactive,
     /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标
-    Button { button: Button, up: bool, x: i32, y: i32 },
+    Button {
+        button: Button,
+        up: bool,
+        x: i32,
+        y: i32,
+    },
     /// 滚轮：往前正，一格 120（文档「WM_MOUSEWHEEL」的 WHEEL_DELTA）
-    Wheel { delta: i32, across: bool },
+    Wheel {
+        delta: i32,
+        across: bool,
+    },
     /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
-    Close { window: usize },
+    Close {
+        window: usize,
+    },
     /// Cmd-Q、Dock 的「退出」先试关窗口（ADR 0324），注销、重启、关机照结束会话的规矩问（ADR 0279）
-    Quit { reason: base_nt::session::Reason },
+    Quit {
+        reason: base_nt::session::Reason,
+    },
 }
 
 impl MacInput {
@@ -59,7 +102,7 @@ impl MacInput {
         const VK_CAPITAL: u8 = 0x14;
         let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || vk == VK_CAPITAL;
         match *self {
-            MacInput::Tray { .. } => true,
+            MacInput::Tray { .. } | MacInput::Hotkey { held: false, .. } => true,
             MacInput::Key { code, up: false } => key(code).is_some_and(|(vk, ..)| !modifier(vk) && !keys.down(vk)),
             MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
             _ => false,

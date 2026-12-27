@@ -389,7 +389,7 @@ pub struct Calls<H: Host, P> {
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
     /// 登记了的快捷键
-    hotkeys: std::sync::Mutex<base_nt::hotkey::Hotkeys>,
+    hotkeys: std::sync::Mutex<hotkey::Registry>,
     /// 光标走过的点（GetMouseMovePointsEx）
     trail: std::sync::Mutex<raw::Trail>,
     /// SetProcessDefaultLayout 设的
@@ -477,8 +477,10 @@ pub struct Calls<H: Host, P> {
     hooks: std::sync::Mutex<base_nt::hook::Hooks>,
     has_hooks: AtomicBool,
     /// 窗口事件的钩子（[`events`]）和有没有
-    event_hooks: std::sync::Mutex<base_nt::win_event::Hooks>,
+    event_hooks: std::sync::Mutex<events::Local>,
+    event_feed: std::sync::OnceLock<events::Feed>,
     has_event_hooks: AtomicBool,
+    event_mask: &'static AtomicU64,
     /// 攒起来一起摆的窗口位置（DeferWindowPos）
     deferred: std::sync::Mutex<base_nt::window::Deferred>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -749,7 +751,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             hooks: std::sync::Mutex::new(base_nt::hook::Hooks::default()),
             has_hooks: AtomicBool::new(false),
             event_hooks: Default::default(),
+            event_feed: Default::default(),
             has_event_hooks: AtomicBool::new(false),
+            event_mask: {
+                static NONE: AtomicU64 = AtomicU64::new(0);
+                &NONE
+            },
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
@@ -5274,6 +5281,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         match input {
+            MacInput::Hotkey { token, held } => self.system_hotkey(token, held),
+            MacInput::Balloon { token, event } => self.balloon_event(token, event),
             MacInput::Tray { token, button, x, y } => self.tray_click(token, button, x, y),
             MacInput::Active { held } => {
                 self.keyboard_here(held);
@@ -7501,7 +7510,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.notify_queues();
         }
         let front = self.input.forget(hwnd);
-        self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
+        self.release_hotkeys(|keys| keys.forget_window(hwnd));
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
         self.clipboard_window_gone(hwnd);

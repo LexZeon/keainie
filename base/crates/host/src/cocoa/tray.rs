@@ -137,3 +137,97 @@ pub(super) extern "C" fn clicked(_: Id, _: Id, sender: Id) {
         deliver(MacInput::Tray { token, button, x: x.floor() as i32, y: y.ceil() as i32 });
     }
 }
+
+// NOTIFYICONDATAW：正文、标题和图标标志分别给，每次改正文算新的一条。
+#[derive(Clone)]
+pub(crate) struct Balloon {
+    pub token: u64,
+    pub title: Vec<u16>,
+    pub text: Vec<u16>,
+    pub flags: u32,
+    pub realtime: bool,
+    pub pixels: Option<Arc<Vec<u32>>>,
+}
+
+unsafe extern "C" {
+    fn keainie_balloon(
+        token: u64,
+        title: *const u16,
+        titles: usize,
+        text: *const u16,
+        chars: usize,
+        realtime: bool,
+        png: Id,
+        callback: extern "C" fn(u64, u32),
+    );
+}
+
+extern "C" fn notice(token: u64, event: u32) {
+    crate::mac_input::deliver(crate::mac_input::MacInput::Balloon { token, event });
+}
+
+pub(crate) fn balloons(revision: u64, items: Vec<Balloon>) {
+    thread_local! {
+        static LIVE:RefCell<Vec<u64>>=const {RefCell::new(Vec::new())};
+        static LAST:Cell<u64>=const {Cell::new(0)};
+    }
+    // 安全：主线程调用。NSString 在返回前拷走内容，回调只带本轮的号。
+    on_main(move |runtime| unsafe {
+        if revision <= LAST.get() {
+            return;
+        }
+        LAST.set(revision);
+        let old = LIVE.take();
+        if old.is_empty() && items.is_empty() {
+            return;
+        }
+        launch(runtime, false);
+        for &token in &old {
+            if !items.iter().any(|b| b.token == token) {
+                keainie_balloon(token, std::ptr::null(), 0, std::ptr::null(), 0, false, std::ptr::null_mut(), notice);
+            }
+        }
+        for b in items.iter().filter(|b| !old.contains(&b.token)) {
+            // UNMutableNotificationContent 没有换应用图标的属性。标准 NIIF 图标放在标题前，
+            // NIIF_USER 另附图片。所有通知都静音，含 NIIF_NOSOUND。
+            let mark = match b.flags & 15 {
+                1 => "ℹ️ ",
+                2 => "⚠️ ",
+                3 => "❌ ",
+                _ => "",
+            };
+            let title: Vec<_> = mark.encode_utf16().chain(b.title.iter().copied()).collect();
+            // NSBitmapImageRep「representationUsingType:properties:」的 PNG 格式为 4。
+            let png = b
+                .pixels
+                .as_ref()
+                .and_then(|pixels| {
+                    let p = cursor::Picture { width: 36, height: 36, hot: (0, 0), pixels: (**pixels).clone() };
+                    let image = cursor::image(runtime, &p, Point { x: 36., y: 36. })?;
+                    let tiff = object(runtime, image, c"TIFFRepresentation");
+                    let bitmap = with_object(runtime, class(runtime, c"NSBitmapImageRep"), c"imageRepWithData:", tiff);
+                    let props = object(runtime, class(runtime, c"NSDictionary"), c"dictionary");
+                    let png = send::<extern "C" fn(Id, Id, u64, Id) -> Id>(runtime)(
+                        bitmap,
+                        sel(runtime, c"representationUsingType:properties:"),
+                        4,
+                        props,
+                    );
+                    object(runtime, image, c"release");
+                    Some(png)
+                })
+                .unwrap_or(std::ptr::null_mut());
+            keainie_balloon(
+                b.token,
+                title.as_ptr(),
+                title.len(),
+                b.text.as_ptr(),
+                b.text.len(),
+                b.realtime,
+                png,
+                notice,
+            );
+        }
+        LIVE.set(items.iter().map(|b| b.token).collect());
+    });
+}

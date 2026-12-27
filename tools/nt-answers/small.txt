@@ -149,8 +149,8 @@ two/order.c	two/order.windows-2025.txt	42	-luser32
 two/third.c	two/third.windows-2025.txt	3	-luser32
 shape.c	shape/windows-2025.tsv	25	-lgdi32 -luser32
 shape.c	shape32/windows-2025.tsv	23	-m32 -lgdi32 -luser32
-events.c	events/windows-2025.tsv	15	-lgdi32 -luser32
-events.c	events32/windows-2025.tsv	15	-m32 -lgdi32 -luser32
+events.c	events/windows-2025.tsv	16	-lgdi32 -luser32
+events.c	events32/windows-2025.tsv	16	-m32 -lgdi32 -luser32
 focusgone.c	focusgone/windows-2025.tsv	11	-luser32
 focusgone.c	focusgone32/windows-2025.tsv	11	-m32 -luser32
 palette.c	palette/windows-2025.tsv	123	-lgdi32 -luser32
@@ -452,13 +452,19 @@ droptarget.c	droptarget/windows-2025.tsv	6	-lole32 -luuid
 droptarget.c	droptarget/windows-2025.tsv	6	-m32 -lole32 -luuid
 conpty.c	conpty/windows-2025.tsv	19	-municode
 conptystd.c	conptystd/windows-2025.tsv	23	-municode
-afunix.c	afunix/windows-2025.tsv	17	-lws2_32
+afunix.c	afunix/windows-2025.tsv	21	-lws2_32
 afunixchild.c	afunixchild/windows-2025.tsv	1	-lws2_32
 afunixchild.c	afunixchild/windows-2025.tsv	1	-m32 -lws2_32
 tray.c	tray/windows-2025.tsv	8	-lshell32 -luser32 -lgdi32 -lole32
 tray.c	tray/windows-2025.tsv	8	-m32 -lshell32 -luser32 -lgdi32 -lole32
 drop.c	drop/windows-2025.tsv	33	-lshell32 -lole32 -luuid
 drop.c	drop/windows-2025.tsv	33	-m32 -lshell32 -lole32 -luuid
+resident-hotkey.c	resident-hotkey/windows-2025.tsv	6	-lshell32 -luser32 -lgdi32 -lole32
+resident-hotkey.c	resident-hotkey/windows-2025.tsv	6	-m32 -lshell32 -luser32 -lgdi32 -lole32
+resident-balloon.c	resident-balloon/windows-2025.tsv	6	-lshell32 -luser32 -lgdi32 -lole32
+resident-balloon.c	resident-balloon/windows-2025.tsv	6	-m32 -lshell32 -luser32 -lgdi32 -lole32
+resident-events.c	resident-events/windows-2025.tsv	3	-lshell32 -luser32 -lgdi32 -lole32
+resident-events.c	resident-events/windows-2025.tsv	3	-m32 -lshell32 -luser32 -lgdi32 -lole32
 ptyscreen.c	ptyscreen/windows-2025.tsv	58	-municode
 ptyscreen.c	ptyscreen/windows-2025.tsv	58	-m32 -municode
 ptyvt.c	ptyvt/windows-2025.tsv	107	-municode

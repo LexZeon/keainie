@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 mod desk;
+pub(crate) mod events;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use desk::{Everyone, Neighbours};
 mod named;
@@ -76,9 +77,10 @@ const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
 const RANGES_AT: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
 /// 开着的文件、等着删的名字（[`opens`]）
 const OPENS_AT: usize = RANGES_AT + ranges::ROOM;
-/// 合用的桌面（[`desk`]）：在最后
+/// 合用的桌面（[`desk`]），后面是跨进程窗口事件（ADR 0328）
 const DESK_AT: usize = OPENS_AT + opens::ROOM;
-pub(crate) const SIZE: usize = DESK_AT + desk::ROOM;
+const EVENTS_AT: usize = DESK_AT + desk::ROOM;
+pub(crate) const SIZE: usize = EVENTS_AT + events::ROOM;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 7;
 // 头 8 页，桶和文件记录是整页（32768 + 4096 × 64 + 16384 × (8 + 80) = 1736704 个字节，424 页），每个槽的页图放得下 424 页、放得进头里；
@@ -191,10 +193,10 @@ impl Drop for Shared {
 
 /// 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288；第 3 版槽从 128 个加到 512 个；
 /// 第 4 版多了目录、链接两种，旧的底座不认得；第 7 版加了开着的文件、等着删的名字、底座进程各锁一个字节，第 5、6 版只在开发时用过；
-/// 第 8 版加了合用的桌面，窗口句柄的段只记是谁的）。名字里带上有几页：改了样子忘了换版本号、
+/// 第 8 版加了合用的桌面，窗口句柄的段只记是谁的；第 9 版加了窗口事件）。名字里带上有几页：改了样子忘了换版本号、
 /// 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
 pub(crate) fn table_in(folder: &std::path::Path) -> std::path::PathBuf {
-    folder.join(format!("shared-table-8-{}", SIZE / 4096))
+    folder.join(format!("shared-table-9-{}", SIZE / 4096))
 }
 
 static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
@@ -494,6 +496,13 @@ impl Shared {
         if let Some(&Some(slot)) = self.slot.get() {
             let _ = ofd(self.raw(), SLOT_BYTE + slot as i64, libc::F_UNLCK, false);
         }
+    }
+
+    /// 文档「RegisterHotKey」、Window/hk_twice：同一桌面一组键只许一家登记。
+    /// man fcntl：共享表上每组键占一个字节，进程结束由内核放开。和进程号的两段分开。
+    pub(crate) fn hotkey(&self, vk: u32, modifiers: u32, take: bool) -> bool {
+        let byte = (1i64 << 42) + (i64::from(vk) << 4) + i64::from(modifiers & 15);
+        ofd(self.raw(), byte, if take { libc::F_WRLCK } else { libc::F_UNLCK }, false).is_ok()
     }
 
     fn word(&self, at: usize) -> &AtomicU64 {

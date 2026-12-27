@@ -57,6 +57,10 @@ struct Shell {
     resources: PathBuf,
 }
 
+pub(crate) fn bundled() -> bool {
+    mine().is_some()
+}
+
 fn mine() -> Option<&'static Shell> {
     static MINE: OnceLock<Option<Shell>> = OnceLock::new();
     MINE.get_or_init(|| shell_of(&std::env::current_exe().ok()?)).as_ref()

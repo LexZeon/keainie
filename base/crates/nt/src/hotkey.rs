@@ -42,6 +42,14 @@ impl Hotkey {
         self.modifiers & (MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN)
     }
 
+    /// 程序在后台时也要不要（ADR 0328）。真 Windows 上都要；可是这里的「后台」是整台 Mac：Win 对着 Command，Win+C 登成全局的，
+    /// 别的 App 就复制不了；不带 Ctrl、Alt 的字键、回车、Esc、方向键登成全局的，整台 Mac 都打不了那个字。这两类只在前台给
+    pub fn wanted_everywhere(&self) -> bool {
+        // Pause、PrintScreen、F1 到 F24、NumLock、ScrollLock、浏览器和媒体那几个：不是拿来打字的
+        let spare = matches!(self.vk, 0x13 | 0x2C | 0x70..=0x87 | 0x90 | 0x91 | 0xA6..=0xB7);
+        self.modifiers & MOD_WIN == 0 && (spare || self.modifiers & (MOD_CONTROL | MOD_ALT) != 0)
+    }
+
     fn owned_by(&self, window: u32, thread: u64, id: u32) -> bool {
         self.id == id && self.window == window && (window != 0 || self.thread == thread)
     }
@@ -59,10 +67,14 @@ pub enum Hit {
 }
 
 /// 登记着的
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Hotkeys(Vec<Hotkey>);
 
 impl Hotkeys {
+    pub fn entries(&self) -> &[Hotkey] {
+        &self.0
+    }
+
     pub fn register(&mut self, new: Hotkey) -> Result<(), u32> {
         if new.modifiers & !(MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN | MOD_NOREPEAT) != 0 {
             return Err(ERROR_INVALID_FLAGS);
@@ -125,6 +137,27 @@ mod tests {
     }
 
     /// `Window/hk_twice`、`mo_hotkey`、`hk_thread`
+    #[test]
+    fn a_background_program_does_not_take_the_macs_own_keys() {
+        let wanted = |modifiers, vk| Hotkey { window: 1, thread: 1, id: 1, modifiers, vk }.wanted_everywhere();
+        for (modifiers, vk) in [(MOD_CONTROL | MOD_ALT, 0x41), (MOD_ALT, 0x20), (0, 0x70), (MOD_SHIFT, 0x2C), (0, 0xB3)]
+        {
+            assert!(wanted(modifiers, vk) && wanted(modifiers | MOD_NOREPEAT, vk), "{modifiers:x}+{vk:x}");
+        }
+        // Win+C、Win+Shift+S、Ctrl+Win+方向键；字母、回车、Esc、Shift+字母
+        for (modifiers, vk) in [
+            (MOD_WIN, 0x43),
+            (MOD_WIN | MOD_SHIFT, 0x53),
+            (MOD_WIN | MOD_CONTROL, 0x25),
+            (0, 0x41),
+            (0, 0x0D),
+            (0, 0x1B),
+            (MOD_SHIFT, 0x41),
+        ] {
+            assert!(!wanted(modifiers, vk), "{modifiers:x}+{vk:x}");
+        }
+    }
+
     #[test]
     fn the_same_id_replaces_and_the_same_keys_are_refused() {
         let mut t = Hotkeys::default();

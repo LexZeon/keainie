@@ -1451,6 +1451,7 @@ const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
 mod file_drop;
+pub(crate) mod hotkey;
 pub mod offscreen;
 pub mod panel;
 pub mod pasteboard;
@@ -1559,6 +1560,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     match kind {
         KEY_DOWN | KEY_UP => {
             let flags = unsigned(c"modifierFlags");
+            // 已交给 Carbon 的组合只收它的一份；登记失败仍走原来的前台路径。
+            if kind == KEY_DOWN && hotkey::registered(key_code(), flags, answer_bool(runtime, event, c"isARepeat")) {
+                return false;
+            }
             // Cmd-Q 退出（ADR 0279）：没有菜单，自己叫 `terminate:`，和 Dock 的「退出」一样问应用委托
             if kind == KEY_DOWN && Modifiers::only_command(flags) && key_code() == QUIT_KEY {
                 let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
