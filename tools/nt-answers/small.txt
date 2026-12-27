@@ -428,3 +428,9 @@ childview.c	childview/windows-2025.tsv	208	-ld3d11 -ldxgi -ldwmapi -lgdi32 -luse
 childview.c	childview/windows-2025.tsv	208	-m32 -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
 widecase.c	widecase/windows-2025.tsv	152	-
 widecase.c	widecase/windows-2025.tsv	152	-m32
+temprefix.c	temprefix/windows-2025.tsv	43	-
+temprefix.c	temprefix/windows-2025.tsv	43	-m32
+toolbartext.c	toolbartext/windows-2025.tsv	7	-luser32
+toolbartext.c	toolbartext/windows-2025.tsv	7	-m32 -luser32
+parentbg.c	parentbg/windows-2025.tsv	94	-lgdi32 -luser32
+parentbg.c	parentbg/windows-2025.tsv	94	-m32 -lgdi32 -luser32

@@ -1,0 +1,43 @@
+msvcrt/pid	1
+msvcrt/full	1 T
+msvcrt/number	1
+msvcrt/step	1
+msvcrt/absent	1
+msvcrt/taken	2
+msvcrt/noprefix	T 1
+msvcrt/longprefix	T 1
+msvcrt/slashprefix	1
+msvcrt/unset/0	D
+msvcrt/unset/1	\
+msvcrt/unset/2	\
+msvcrt/unset/3	\
+msvcrt/missing/0	D
+msvcrt/missing/1	\
+msvcrt/missing/2	\
+msvcrt/missing/3	\
+msvcrt/slash/0	T
+msvcrt/slash/1	T
+msvcrt/slash/2	T
+msvcrt/slash/3	T
+ucrtbase/pid	1
+ucrtbase/full	1 T
+ucrtbase/number	1
+ucrtbase/step	1
+ucrtbase/absent	1
+ucrtbase/taken	2
+ucrtbase/noprefix	T 1
+ucrtbase/longprefix	T 1
+ucrtbase/slashprefix	1
+ucrtbase/unset/0	D
+ucrtbase/unset/1	\
+ucrtbase/unset/2	\
+ucrtbase/unset/3	\
+ucrtbase/missing/0	D
+ucrtbase/missing/1	\
+ucrtbase/missing/2	\
+ucrtbase/missing/3	\
+ucrtbase/slash/0	T
+ucrtbase/slash/1	T
+ucrtbase/slash/2	T
+ucrtbase/slash/3	T
+GetTempFileName/three	1
