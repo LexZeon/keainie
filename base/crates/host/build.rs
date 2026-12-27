@@ -129,7 +129,5 @@ fn notifications() {
     }
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=notifications");
-    println!("cargo:rustc-link-lib=framework=Foundation");
-    println!("cargo:rustc-link-lib=framework=UserNotifications");
     println!("cargo:rustc-link-lib=objc");
 }

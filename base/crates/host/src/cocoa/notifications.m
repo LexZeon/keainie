@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Apple「UNUserNotificationCenter」「UNUserNotificationCenterDelegate」「UNNotificationRequest」。
 // 主队列串行处理授权、投递、撤回和点击。异步答复都要再核对这一轮的标识。
+//
+// 框架头一回弹气泡才装：这里不许有 @"…"、@[…]、@(…)，也不许直接写类名发消息，
+// 哪一样都会让每个程序开起来就把 Foundation 装上（tests/main_thread.rs 看着）。
 #import <UserNotifications/UserNotifications.h>
+#import <dlfcn.h>
+#import <objc/runtime.h>
+
+#define K(name) ((Class)objc_getClass(#name))
 
 typedef void (*Report)(uint64_t, uint32_t);
 enum { Show = 0x402, Timeout = 0x404, Click = 0x405 };
@@ -13,11 +20,15 @@ enum { Show = 0x402, Timeout = 0x404, Click = 0x405 };
 
 static KeainieBalloons *listener;
 static UNUserNotificationCenter *center;
+static NSString *opened;  // UNNotificationDefaultActionIdentifier
+
+static NSString *string(const char *text) { return [K(NSString) stringWithUTF8String:text]; }
+static NSArray *only(id one) { return [K(NSArray) arrayWithObject:one]; }
 
 static void withdraw(NSString *key) {
     [listener.live removeObjectForKey:key];
-    [center removePendingNotificationRequestsWithIdentifiers:@[key]];
-    [center removeDeliveredNotificationsWithIdentifiers:@[key]];
+    [center removePendingNotificationRequestsWithIdentifiers:only(key)];
+    [center removeDeliveredNotificationsWithIdentifiers:only(key)];
 }
 
 static void report(NSString *key, uint32_t event) {
@@ -41,7 +52,7 @@ static void report(NSString *key, uint32_t event) {
 didReceiveNotificationResponse:(UNNotificationResponse *)response
          withCompletionHandler:(void (^)(void))done {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([response.actionIdentifier isEqual:UNNotificationDefaultActionIdentifier])
+        if ([response.actionIdentifier isEqual:opened])
             report(response.notification.request.identifier, Click);
         done();
     });
@@ -89,19 +100,19 @@ static void submit(NSString *key, UNMutableNotificationContent *content, NSData 
     // UNNotificationAttachment 只接文件。授权后才写，名字由系统生成，提交完收走。
     NSURL *file = nil;
     if (png) {
-        NSURL *url = [[NSFileManager.defaultManager.temporaryDirectory
-            URLByAppendingPathComponent:NSUUID.UUID.UUIDString] URLByAppendingPathExtension:@"png"];
+        NSURL *url = [[[[K(NSFileManager) defaultManager] temporaryDirectory]
+            URLByAppendingPathComponent:[[K(NSUUID) UUID] UUIDString]] URLByAppendingPathExtension:string("png")];
         if ([png writeToURL:url options:NSDataWritingWithoutOverwriting error:NULL]) {
             file = url;
-            UNNotificationAttachment *attachment = [UNNotificationAttachment
-                attachmentWithIdentifier:@"icon" URL:url options:nil error:NULL];
-            if (attachment) content.attachments = @[attachment];
+            UNNotificationAttachment *attachment = [K(UNNotificationAttachment)
+                attachmentWithIdentifier:string("icon") URL:url options:nil error:NULL];
+            if (attachment) content.attachments = only(attachment);
         }
     }
-    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:key content:content trigger:nil];
+    UNNotificationRequest *request = [K(UNNotificationRequest) requestWithIdentifier:key content:content trigger:nil];
     [center addNotificationRequest:request withCompletionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (file) [NSFileManager.defaultManager removeItemAtURL:file error:NULL];
+            if (file) [[K(NSFileManager) defaultManager] removeItemAtURL:file error:NULL];
             if (!listener.live[key]) withdraw(key);
             else if (error) skip(key);
             else observe(key, realtime ? 1 : 16, NO);
@@ -117,19 +128,25 @@ void keainie_balloon(uint64_t token, const uint16_t *title, size_t titles,
     static BOOL asked;
     if (!listener) {
         if (!text) return;
-        prefix = NSUUID.UUID.UUIDString;
-        center = UNUserNotificationCenter.currentNotificationCenter;
+        void *framework = dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_NOW);
+        NSString *__unsafe_unretained *action = framework ? (NSString *__unsafe_unretained *)dlsym(framework, "UNNotificationDefaultActionIdentifier") : NULL;
+        if (!action) return;
+        opened = *action;
+        prefix = [[K(NSUUID) UUID] UUIDString];
+        center = [K(UNUserNotificationCenter) currentNotificationCenter];
         listener = [KeainieBalloons new];
-        listener.live = [NSMutableDictionary dictionary];
+        listener.live = [K(NSMutableDictionary) dictionary];
         listener.report = callback;
         center.delegate = listener;
     }
-    NSString *key = [NSString stringWithFormat:@"%@-%llu", prefix, token];
+    char number[24];
+    snprintf(number, sizeof number, "-%llu", token);
+    NSString *key = [prefix stringByAppendingString:string(number)];
     if (!text) { withdraw(key); return; }
-    listener.live[key] = @(token);
-    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-    if (titles) content.title = [NSString stringWithCharacters:title length:titles];
-    content.body = [NSString stringWithCharacters:text length:chars];
+    listener.live[key] = [K(NSNumber) numberWithUnsignedLongLong:token];
+    UNMutableNotificationContent *content = [K(UNMutableNotificationContent) new];
+    if (titles) content.title = [K(NSString) stringWithCharacters:title length:titles];
+    content.body = [K(NSString) stringWithCharacters:text length:chars];
     [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!listener.live[key]) return;

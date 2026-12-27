@@ -3,6 +3,8 @@
 // KosmicKrisp 没有变换反馈，自动探测只到 2.1。ADR 0329 记录了这个上限的代价。
 // 不导出 getenv，不调用 setenv，其他库、客户程序和子进程看不到这两个值。
 #pragma once
+// Meson 把 -include 也交给 .S，汇编文件读不了下面的 C
+#ifndef __ASSEMBLER__
 #include <stdlib.h>
 #include <string.h>
 static inline char *keainie_gl_option(const char *key)
@@ -13,3 +15,4 @@ static inline char *keainie_gl_option(const char *key)
     return getenv(key);
 }
 #define getenv(key) keainie_gl_option(key)
+#endif
