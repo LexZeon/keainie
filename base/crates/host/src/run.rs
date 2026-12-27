@@ -265,7 +265,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
-    standard_handles(&calls, &mut start, None)?;
+    standard_handles(&calls, &mut start, Some(base_nt::console::SUBSYSTEM_CONSOLE))?;
     let (numbers, checked) = system_calls(ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
@@ -303,13 +303,13 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
     });
 }
 
-/// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码，接不了的没有。
+/// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。
 fn place_inherited(
     calls: &Calls<Mac, Current>,
     inherited: Vec<Inherited>,
     fds: Vec<OwnedFd>,
-) -> Result<Vec<Handle>, Error> {
-    let (mut placed, mut fds) = (Vec::new(), fds.into_iter());
+) -> Result<(), Error> {
+    let mut fds = fds.into_iter();
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {
         let fd = if what.has_fd() { fds.next() } else { None };
@@ -324,9 +324,8 @@ fn place_inherited(
         let flags = HandleFlags { inherit: true, protect };
         let lent = Lent { opened: Opened { object, access }, flags, name };
         calls.handles.insert_at(handle as Handle, lent).map_err(Error::Status)?;
-        placed.push(handle as Handle);
     }
-    Ok(placed)
+    Ok(())
 }
 
 /// `start` 里的三个句柄。子进程的（`first` 是 None）父进程定好了，只有说「它的控制台」的用这个 Mac 进程自己的标准输入、输出、错误。
@@ -722,7 +721,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
     crate::calls::stage::start(&calls);
-    let inherited = place_inherited(&calls, parent.inherited, parent.fds)?;
+    place_inherited(&calls, parent.inherited, parent.fds)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
@@ -866,6 +865,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         true => base_nt::wow::environment(environment),
         false => base_nt::wow::native_environment(environment),
     };
+    let environment = base_nt::start::with_user(environment);
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
     calls.start_console(base_nt::console::at_start(image.subsystem, parent.console)).map_err(Error::Status)?;

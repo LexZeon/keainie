@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Steam 的 Windows 客户端那一份的验收：在底座上从安装程序装起，自己更新，开到登录页，答「Steam n / n」，全过答 0。
 #
-#   tools/milestones/Mxx-steam.sh <keainie-base> <ntdll.dll> <SteamSetup.exe> [截图放哪]
+#   tools/milestones/M13-steam.sh <keainie-base> <ntdll.dll> <SteamSetup.exe> [截图放哪]
 #
 # SteamSetup.exe：官方的安装程序，从 https://store.steampowered.com/about/ 上的「安装 Steam」下，不进仓库。写这份脚本时是
 #   sha256 7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb（2380800 字节，Valve Corp. 签的名）。
@@ -11,11 +11,12 @@
 # 到登录页为止：不填账号密码，不点「Sign in」，不点注册。安装时出现要点同意的许可条款就停下来答 3，那一页要人自己看过再点
 # （2026-12-25 的安装程序没有这一页）。登录页的截图上有一个登录用的二维码，几分钟就作废，要给人看的话先遮掉。
 #
-# 运行时要带 base/wine-patches 的两份（编号待定）：rpcrt4 的（缺了弹「Steam Service Error」）、kernelbase 的
-# （缺了、运行时里又没有 DXMT，登录页一直出不来）。
+# 运行时要带 base/wine-patches 的两份：0057（rpcrt4，缺了弹「Steam Service Error」）、0056（kernelbase，
+# 缺了、运行时里又没有 DXMT，登录页一直出不来）。
 #
 # 不开 Mac 窗口、不碰真的鼠标键盘（KEAINIE_BASE_HEADLESS，键鼠和截图走 KEAINIE_BASE_STAGE）。C: 盘在临时文件夹里，跑完就删，
 # 用户自己的 Steam 不受影响：只停这一份底座、KEAINIE_HOME 在临时文件夹里的进程。盘上要空 3 GB，三分钟左右，看网快不快。
+# STEAM_KEEP=<还没有的文件夹>：不删，整个挪到那里（里面的 home 是 KEAINIE_HOME，run*.txt、err*.txt 是底座说的话），用来查毛病。
 # 裁判是截图：字由 Mac 自己认（screen.m），勾没勾上看点。
 set -u
 [ $# -ge 3 ] || { sed -n 3,21p "$0"; exit 2; }
@@ -41,7 +42,7 @@ clean() {
     local left
     left=$(alive)
     [ -n "$left" ] && kill -9 $left 2>/dev/null
-    rm -rf "${work:?}"
+    if [ -n "${STEAM_KEEP:-}" ]; then mv "$work" "$STEAM_KEEP"; else rm -rf "${work:?}"; fi
 }
 trap clean EXIT
 clang -O2 -fobjc-arc -o "$work/screen" "$here/screen.m" -framework Foundation -framework Vision -framework CoreGraphics \
@@ -101,13 +102,13 @@ leaves() { # 最多等 $1 秒，都退干净没有；left 是剩下的
 }
 in_windows() { "$base" --ntdll-start "$ntdll" "$(dirname "$ntdll")/$1" "${@:2}" 2>/dev/null </dev/null; }
 
-say "Mxx Steam（$(date '+%F %T')）"
+say "M13 Steam（$(date '+%F %T')）"
 SECONDS=0
 
 # 一、安装程序：欢迎、挑语言、装在哪、装完
 start 1 "$work/setup" ./setup.exe
 if wait_window 'Steam Setup$' 60; then ok "安装程序开出来了（$SECONDS 秒）"; else bad "安装程序没开出来"; tail -5 "$work/err1.txt"; say "Steam $good / $all"; exit 1; fi
-for page in 1 2 3 4 5 6; do
+for _ in 1 2 3 4 5 6; do
     words=$(stage tree)
     case $words in *"&Finish"*) break ;; esac
     if printf '%s' "$words" | grep -qiE 'licen[sc]e agreement|terms of|I (agree|accept)'; then
@@ -163,20 +164,24 @@ serving() { local all; all=$(ps -axww -o command= | grep -F "$work/home"); case 
 check "它的服务在跑" serving
 
 # 四、点叉，连服务一起退干净
-close_it() { set -- $window; stage "click $(($1 + $3 - 17)) $(($2 + 16))" >/dev/null; }
+close_it() { [ -n "$window" ] && set -- $window || return 0; stage "click $(($1 + $3 - 17)) $(($2 + 16))" >/dev/null; }
 close_it
 if leaves 20; then ok "点叉，都退干净了"; else bad "点叉以后还剩 $left"; kill -9 $left; fi
 
 # 五、再开一次，不用更新，也不弹服务的错
 folder=$(ls -d "$KEAINIE_HOME"/base/drive_c/Program*x86*/Steam 2>/dev/null)
+log=$folder/logs/service_log.txt
+lines=$(wc -l 2>/dev/null <"$log" || echo 0)
 began=$SECONDS
 start 2 "$folder" ./steam.exe
 if login 120 again; then ok "再开一次，到登录页 $((SECONDS - began)) 秒"; else bad "再开一次没到登录页：$missed"; fi
 close_it
 if leaves 20; then ok "又退干净了"; else bad "还剩 $left"; fi
-log=$folder/logs/service_log.txt
-check "它自己的日志里没有服务的错" [ ! -s "$log" ]
-[ -s "$log" ] && head -5 "$log"
+# 每回开都有两行「Failed to load Steam Service (GLE 126)」：64 位的客户端先在自己的文件夹里找 steamservice.dll，它的包里只有 bin 下面
+# 32 位的那份，本来就找不到，接着才走服务。更新完头一回开，服务刚换上，也会有几行连不上的。都不算，看的是再开的这一回
+errors=$(tail -n +$((lines + 1)) "$log" | grep -v 'Failed to load Steam Service (GLE 126)')
+check "再开的这一回，它自己的日志里没有服务的错" [ -z "$errors" ]
+[ -z "$errors" ] || printf '%s\n' "$errors" | head -5
 
 say "Steam $good / $all（$SECONDS 秒）"
 [ "$good" = "$all" ]
