@@ -1470,6 +1470,10 @@ impl Runtime for WineRuntime {
         let start = |cmd: &mut Command| -> Result<Child> {
             if let Some(log) = &output {
                 cmd.stdout(log.try_clone()?).stderr(log.try_clone()?);
+                if self.base().is_some() {
+                    // 接去记日志的不是用户转走的：窗口程序照双击开的，没有标准输入输出
+                    cmd.env(base::LOGGED, "1");
+                }
             }
             let from = Path::new(cmd.get_program()).display().to_string();
             cmd.spawn().with_context(|| fill(&self.words.start_failed, &[&from]))

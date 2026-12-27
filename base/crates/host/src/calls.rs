@@ -9923,15 +9923,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(parent) => parent,
             Err(status) => return status,
         };
-        let exe = match self.find_image(list) {
-            Ok(exe) => exe,
+        let (exe, subsystem) = match self.find_image(list) {
+            Ok(found) => found,
             Err(status) => return status,
         };
         if crate::verbose() {
             // 几个进程一起跑时，看得出哪个是干什么的
             eprintln!("底座：{} 号进程开子进程：{}", process::this_id(), launch.command_line);
         }
-        let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
+        let inherit = process_flags & INHERIT_HANDLES != 0;
+        let mut inherited = if inherit { self.to_inherit(list) } else { Vec::new() };
+        self.give_standards(&mut launch, &mut inherited, inherit, subsystem);
         if crate::verbose() {
             let (me, handles) = (std::process::id(), inherited.len());
             eprintln!("底座[{me}]：开子进程 {}（继承 {handles} 个句柄）", launch.command_line);
@@ -9992,6 +9994,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
+    /// 三个标准句柄各给什么（[`base_nt::console::Standards`]），写回 `launch`；没标继承也要交过去的添进 `inherited`
+    fn give_standards(
+        &self,
+        launch: &mut crate::child::Launch,
+        inherited: &mut Vec<(Handle, base_nt::handles::Lent<Object<H>>)>,
+        inherit: bool,
+        subsystem: u16,
+    ) {
+        use base_nt::console::{Given, ITS_CONSOLE, Standards};
+        let told = launch.startup.told_standard_handles();
+        let rule = Standards { told, inherit, subsystem, console: launch.console };
+        for place in &mut launch.standard {
+            let (number, handle) = (*place, *place as Handle);
+            let lent = self.handles.lend(handle);
+            let is_console = lent.as_ref().is_ok_and(
+                |lent| matches!(&lent.opened.object, Object::File(file) if crate::files::is_console(file)),
+            );
+            *place = match (rule.give(number, is_console), lent) {
+                (Given::Nothing, _) | (Given::Copy, Err(_)) => 0,
+                (Given::Console, _) => ITS_CONSOLE,
+                (Given::Number, _) => number,
+                (Given::Copy, Ok(lent)) => {
+                    if inherited.iter().all(|(other, _)| *other != handle) {
+                        inherited.push((handle, lent));
+                    }
+                    number
+                }
+            };
+        }
+    }
+
     /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
     /// （单子里没标继承的不交，没问过真 Windows 会不会答错）。
     fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Lent<Object<H>>)> {
@@ -10010,7 +10043,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 属性表里 IMAGE_NAME 给的程序（NT 路径，`\??\Z:\…`）在 Mac 上的哪里。先照 NtCreateSection 的规矩看它是不是 exe
     /// （文件不是 PE 的说 C000012F 这些，`base_nt::image::status_of`），不成就不开进程。
-    fn find_image(&self, list: u64) -> Result<std::path::PathBuf, Status> {
+    /// 连同它文件头里的 Subsystem 一起答。
+    fn find_image(&self, list: u64) -> Result<(std::path::PathBuf, u16), Status> {
         let item = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_IMAGE_NAME);
         // 没给程序：没问过（Wine 的 kernelbase 总是给）
         let [_, size, at, _] = item.ok_or(Status::INVALID_PARAMETER)?;
@@ -10031,7 +10065,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !base_nt::topology::runs(image.machine) {
             return Err(Status::EXE_MACHINE_TYPE_MISMATCH);
         }
-        Ok(found.path)
+        Ok((found.path, image.subsystem))
     }
 
     /// 从程序的内存读 `size` 个字节的 UTF-16（`size` 是单数时丢掉最后一个字节）。

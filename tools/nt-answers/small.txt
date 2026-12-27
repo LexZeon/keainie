@@ -394,6 +394,9 @@ stdinherit.c	stdinherit/windows-2025.txt	7	-
 piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
 devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-m32
+# stdgui：没有终端时控制台由 Mac 的标准输入输出顶替，说「控制台」的行对不上；窗口程序那一半在 KEAINIE_BASE_LOGGED=1 时全对
+stdgui.c	stdgui/windows-2025.txt	115	-lshell32 -luser32
+stdgui.c	stdgui/windows-2025.txt	115	-lshell32 -luser32 -m32
 pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
 pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
 gsid.c	gsid/windows-2025.txt	1	-luser32

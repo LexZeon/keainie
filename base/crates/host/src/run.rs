@@ -265,7 +265,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
-    standard_handles(&calls, &mut start, &[])?;
+    standard_handles(&calls, &mut start, None)?;
     let (numbers, checked) = system_calls(ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
@@ -329,17 +329,22 @@ fn place_inherited(
     Ok(placed)
 }
 
-/// `start` 里的三个句柄。父进程交过来的（`inherited` 里有的号码）照用，说了 STARTF_USESTDHANDLES 又给 0 的就是没有
-/// （真 Windows 的 `Startup/std`：子进程看到的也是 0）；
-/// 别的用这个 Mac 进程自己的标准输入、输出、错误（以前都这样，没问过真 Windows 给了不能继承的句柄会怎样）。
-fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &[Handle]) -> Result<(), Error> {
-    let told = start.startup.told_standard_handles();
+/// `start` 里的三个句柄。子进程的（`first` 是 None）父进程定好了，只有说「它的控制台」的用这个 Mac 进程自己的标准输入、输出、错误。
+/// 从 Mac 这边开的第一个（`first` 是它的 Subsystem）用 Mac 的；窗口程序没有控制台，终端、Keainie 接去记日志的不给它
+/// （[`files::is_console_of_mac`]），终端里 `>` 转走的照给：真 Windows 上双击、在 cmd 里敲都是这样（stdgui.c）
+fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, first: Option<u16>) -> Result<(), Error> {
+    use base_nt::console::{ITS_CONSOLE, SUBSYSTEM_CONSOLE};
     for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
-        if inherited.contains(handle) || (told && *handle == 0) {
+        if first.is_none() && *handle as u64 != ITS_CONSOLE {
             continue;
         }
         // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
-        let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
+        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+        if first.is_some_and(|subsystem| subsystem != SUBSYSTEM_CONSOLE) && files::is_console_of_mac(fd) {
+            *handle = 0;
+            continue;
+        }
+        let file = files::standard(fd).map_err(Error::Memory)?;
         // 能继承：真 Windows 上哪种开法开出来的都是（tools/nt-answers/stdinherit.c）。不能的话，再开的子进程里号码会换，
         // 把号码记在自己内存里、fork 出去照旧用的（MSYS2 的 shell）就写到别处去了
         let flags = HandleFlags { inherit: true, protect: false };
@@ -826,7 +831,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
     let narrow_start = if narrow { place_narrow_ntdll(&calls, &system, export("LdrSystemDllInitBlock")?)? } else { 0 };
 
-    standard_handles(&calls, &mut start, &inherited)?;
+    standard_handles(&calls, &mut start, (!crate::child::is_child()).then_some(image.subsystem))?;
     let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;

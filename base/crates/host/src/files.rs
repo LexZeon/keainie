@@ -2429,6 +2429,29 @@ pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status>
     Err(Status::ACCESS_DENIED)
 }
 
+/// Keainie 把这个环境里程序的输出接去记日志了（双击开的）：没有终端，Mac 这边的标准输入输出只顶替控制台
+fn logged() -> bool {
+    static SAID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SAID.get_or_init(|| std::env::var_os("KEAINIE_BASE_LOGGED").is_some_and(|said| said == "1"))
+}
+
+/// Mac 这边的标准输入、输出、错误（0、1、2）在程序眼里是不是控制台：终端是，接去记日志的也是；用户自己转走的不是
+pub fn is_console_of_mac(fd: BorrowedFd) -> bool {
+    // 安全：只是问一句
+    logged() || unsafe { libc::isatty(fd.as_raw_fd()) } == 1
+}
+
+/// 句柄指着控制台：终端，或者顶替它的那几个（几个进程之间认的是同一个 Mac 文件）
+pub fn is_console(file: &File<MacFile>) -> bool {
+    let id = |fd: RawFd| {
+        // 安全：stat 全 0 也合法，由系统来写
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        (unsafe { libc::fstat(fd, &mut stat) } == 0).then_some((stat.st_dev, stat.st_ino))
+    };
+    matches!(file.kind(), Kind::Stream(Stream::Console(_)))
+        || logged() && id(file.storage().raw()).is_some_and(|this| (0..3).any(|fd| id(fd) == Some(this)))
+}
+
 /// 这个 Mac 进程自己的标准输入、输出或错误，包成 Windows 的文件，加上该给的权限。启动时就关着的是 None。
 ///
 /// 另开一个 fd：程序关掉自己的句柄，不影响底座往终端里说话。两个 fd 的当前位置是同一个，`> 文件 2>&1` 不会互相盖掉。
