@@ -184,5 +184,5 @@ errors=$(tail -n +$((lines + 1)) "$log" | grep -v 'Failed to load Steam Service 
 check "再开的这一回，它自己的日志里没有服务的错" [ -z "$errors" ]
 [ -z "$errors" ] || printf '%s\n' "$errors" | head -5
 
-say "Steam $good / $all（$SECONDS 秒）"
+say "Steam $good / ${all}（$SECONDS 秒）"
 [ "$good" = "$all" ]
