@@ -341,3 +341,145 @@ Direct3DCreate9 失败
 profile-0 退出码 3
 ModuleNotFoundError: No module named 'mako'
 ```
+
+## 第三轮（B149，2026-12-27）
+
+维护者确认第二轮两种位数的 40 项都过。不等刷新换一千次，苹果从 8332 降到 85 毫秒，Mesa 为
+703 毫秒。老 Direct3D 是 297 对 418 毫秒，仍走苹果。给定的 `cx-things/prof/p5.txt` 用工作线程的
+RIP 采样。矩阵和 uniform 各有约七成多的工作线程样本落在上传根表和推送集。没有把主线程的等待再加一次。
+**第三轮还没有真显卡成绩。** 以下 CPU 数字只量上传，不能拿来宣称整笔画得和苹果一样快。
+
+### 真机一条命令
+
+手动运行本版的 `kosmickrisp` 作业，解开 Actions 产物，把里面的 `mesa.tar.gz` 放到本工作目录根部。
+
+```sh
+bash scripts/test-mesa-gl.sh mesa.tar.gz
+```
+
+需要本工作目录的 `cx-things/rt`、`cx-things/mesa/include`、两种位数的 MinGW 和 Xcode 命令行工具。
+脚本在 `target-cx/m.*` 里复制运行时、换库、建家目录，无窗口。各题单独留日志，一题失败还会跑后面的题，
+最后用退出码报总结果。比较时看这几处。
+
+- `compare.log` 的 glspeed 两轮换矩阵 20 万次、改 uniform 30 万次，分别对照同轮苹果。先查实际驱动，
+  再看三轮 glprofile 的工作线程采样。另有老 Direct3D 和两种交帧办法。`glmesa.log` 要两种位数 40 项都过。
+- `draw.log` 是 [kkdraw.c](../../tools/base-bench/kkdraw.c)，直接用驱动的 ICD 接口，离屏画 64×64。
+  按 SPIR-V 1.0 Instructions 和 Vulkan 的 Vertex Input、Descriptor Sets、Synchronization and Cache Control，
+  位置 5 从绑定 7 取三角形，每笔只留一点。RGBA 分别来自第零集两项推送 UBO、第一集第二个动态 UBO、
+  偏移 112 的推送常量。各自按不同周期变，混用模板、部分更新、重复推、不推、直接画和间接画。
+  同一条命令缓冲提交三遍，每遍都等完成、逐字节核对，再次提交前抹掉读回区。普通池重置、释放资源加 trim
+  后分别换一组颜色重录。应有九行「4096 点全对」。首遍和重放用到的池不同。这题不单独测计算着色器。
+- `pages.log` 对照匿名页和两种 Metal 堆，`lazy*.log`、`eager*.log` 分开量初始化，`frame.log` 看交帧前的等待。
+
+### 每笔写到哪里
+
+照 Mesa 26.3.3 的 `kk_bo.c`、`kk_private.h` 和 `bridge/mtl_heap.m`，上传用共享堆，
+选的是 [Metal 的默认 CPU 缓存模式](https://developer.apple.com/documentation/metal/mtlcpucachemode)，
+没有选合并写。先用 [kkpages.m](../../tools/base-bench/kkpages.m) 在 x86_64 下测 512 块 128 KiB
+匿名映射，最初一轮 2048+2240 首写 995.0 ns/笔、重复写 150.4 ns/笔，轻缺页 16385 和 0。
+同样的源和目的再写一次快了很多。这个对照支持先减触页量，不能证明 Metal 上的占比。最终版另用
+MTLHeapTypePlacement、两个 CPU 缓存模式分别测同样大小，建堆不计入。这里的设备为空，只跑到匿名页。
+
+[0002](../../patches/mesa/0002-kk-upload.patch) 依据 Vulkan 的
+[Descriptor Sets](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#descriptorsets)、
+[Vertex Input](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#fxvertex) 和
+[Command Buffers](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#commandbuffers)。
+
+1. 推送集按布局的 `max_buffer_size`，包含间隙和多平面步长。写前查上限，长度单独存，冲出不用再读布局。
+   普通写和模板共用一处。比较整个有效范围，长度相同且逐字节一样才复用上次地址，局部更新保留其他项。
+   单独留 CPU 副本，每个用过的推送集多约 2 KiB。内部绘图借第零集时连内容、长度和上次上传记录一起保存。
+2. 根表前 16 字节是自身和状态块的地址。后面每槽 24 字节，集号索引集地址，压紧的属性号索引顶点地址、
+   步长和越界上限。两个索引互不要求相等，复制到两者中较远的一项。集数取录制以来绑定过的上界，
+   防止部分重绑或切换兼容管线时漏掉旧集。顶点数按当前管线，和生成 NIR 时用同一张输入位置表。
+   步长仍取实际绑定号。换顶点着色器原来就置 `KK_DIRTY_VB`。取数的偏移跟着改，保留原来的顶点越界处理。
+3. 另一块含绘图状态或计算起始组、全部推送常量、各集动态起点和动态缓冲。按绑定点分开，变了另分配。
+   动态偏移照旧加到基址，保留范围和零字段，数组按录制以来用过的上界，至少留一项。
+   `kk_nir_add_device_barrier_workaround` 即使没有动态绑定也读第零项的 zero。普通动态访问与 SSBO
+   重索引都跟到新地址，保留 16 字节对齐。间接画仍走同一处刷新，间接派发把起始组还原为零，
+   计算第一次即使起始组全零也要建表。代价是读状态块要多取一个指针，GPU 影响待量。
+   Mesa 在 Mac 用驱动自身的 Mach-O UUID 生成管线缓存标识，见 `util/build_id.c`、
+   `kk_instance.c` 和 `kk_physical_device.c`。不能跨版本直接复用含旧偏移的着色器。
+4. 原来就有空闲链表，但创建用 `vk_alloc`，没初始化计数，trim 清表后也没清计数。现在两处清零，
+   空闲上限严格为 32 块即每池 4 MiB。Zink 的 `zink_batch.c` 用普通重置，这时页归池。带释放位的池重置、
+   trim 和销毁都还掉空闲块。单条命令缓冲重置归还给池。没有改提交、完成、重放时机，
+   没有在结束录制或提交时提前回收。重放用的副本由 `rerecord_commit_callback` 在完成后重置。
+
+### 本机核对
+
+`target-cx/b149c/test.py` 从给定源码和打完补丁的源码取结构体、`kk_pool_upload`、根表和推送集上传函数，
+把分配器换成按 128 KiB 分块的匿名页，保留对齐和换块。用 nice make -j 4、clang -arch x86_64 -O3。
+每遍重置录制状态，15000 笔都改第一个 UBO。按 `zink_descriptors.c::create_gfx_layout` 无帧缓冲读取时
+五个 UBO 算 80 字节，设一个顶点槽、一个集，不变的状态块只传一次。首遍原来写 64320000 字节，
+现在写 1800464 字节，含对齐的池占用见 pool。这里没有 Zink、Metal 和 GPU。原始输出节选自
+`target-cx/b149c/measurement.log`。
+
+```text
+old pass=1 bytes=64320000 pool=64461504 ns/draw=1073.5 minflt=15738
+old pass=2 bytes=64320000 pool=64461504 ns/draw=313.0 minflt=0
+old pass=3 bytes=64320000 pool=64461504 ns/draw=127.1 minflt=0
+new pass=1 bytes=1800464 pool=1920504 ns/draw=46.5 minflt=469
+new pass=2 bytes=1800464 pool=1920504 ns/draw=19.5 minflt=0
+new pass=3 bytes=1800464 pool=1920504 ns/draw=19.6 minflt=0
+相同集复用、局部写、旧快照、末槽、计算分离、空间不足通过
+无 Metal 设备，只测匿名页
+匿名 2048+2240 第1遍 15360笔 1189.1 ns/笔 minflt=16385 sum=80128
+匿名 2048+2240 第3遍 15360笔 122.6 ns/笔 minflt=0 sum=80128
+匿名 80+40 第1遍 524288笔 36.1 ns/笔 minflt=16384 sum=195840
+匿名 80+40 第3遍 524288笔 9.6 ns/笔 minflt=0 sum=195840
+```
+
+### 初始化和换帧
+
+[0003](../../patches/mesa/0003-kk-lazy-lib.patch) 依据
+[MTL4Compiler](https://developer.apple.com/documentation/metal/mtl4compiler)。
+`kk_device_init_lib` 原先对每个内部程序都从内置 MSL 建库、建计算管线。现在创建设备只填工作组大小，
+首次使用时编译。原子发布到本设备，竞争者释放多编的副本，失败记到命令缓冲。源码、入口、选项不变，
+没有根据客户程序改名，没有清系统缓存。没有证据表明共用 keainie-base 就一定命中或一定错过 Metal 缓存。
+`KEAINIE_KK_EAGER=1` 恢复预编做对照。看首次取设备、编译器到采样器、内部库和整个 eglInitialize，
+再看首次绘图多了哪些内部管线。若 205 和 18.6 毫秒的差主要落在取设备，延迟编译解决不了这一段。
+还没确定两次的差额归属。
+
+依据 GL_AMD_pinned_memory、GL_MESA_pack_invert 和 ARB_sync，`Frame::pack` 每帧先等上一位 Metal 读者，
+再向钉住的缓冲读回 BGRA、插栅栏、冲出和等 GL 完成。苹果路径不走这段。上屏线程能挪开 nextDrawable，
+这几步仍在提交前。`glprofile --frame` 在 128×128 帧缓冲分别做只等栅栏、加钉页读回两组，
+暖十帧后各量一千帧，检查角上蓝色交替。它不含 IOSurface 的读者等待、后续上屏和缺少倒行扩展时的翻转。
+读回可能在调用时就等，也可能把代价留给栅栏，要合看两项和 `glcompare.py` 的 nextDrawable。
+没用提前归还页面的办法省等待。这里无法量出 703 毫秒的分项。
+
+### 构建范围
+
+两条构建线仍先核对官方包。驱动两种架构打 0002、0003，GL 那份另加 0001，打包前核对驱动补丁摘要。
+用给定源码中涉及的文件在工作夹做小压缩包，直接跑 `patch-mesa.sh` 的两个分支各两次，逐文件 cmp 一样。
+ShellCheck 通过。另抽出动态绑定函数、内部编译函数，分别用内存里的描述符和替身编译器测。
+这里没有编完整 Mesa。以下是这次本机输出节选。
+
+```text
+kk       16
+gl       18
+kk       16
+gl       18
+动态偏移 62/63、低集重绑、同集换偏移、容量不足和参数不足通过
+并发 12，创建 12，保留 1
+首次失败、并发复用、预编失败和销毁通过
+target-cx/b149c/tmp/glprofile: Mach-O 64-bit executable x86_64
+target-cx/b149c/tmp/kkdraw:    Mach-O 64-bit executable x86_64
+target-cx/b149c/tmp/kkpages:   Mach-O 64-bit executable x86_64
+```
+
+工作目录没有钉死的原包和原生构建工具，PATH 查不到下列工具。未联网、未安装、未提权。
+nice 调优先级被拒，命令本身继续执行。没改来料驱动。用来料试题时无设备，没跑新库的 glmesa 和快慢对照。
+没有改 Rust，也没有跑会访问工作目录外资料的整套检查。
+
+```text
+mesa_clc not found
+kk_clc not found
+llvm-config not found
+ModuleNotFoundError: No module named 'mako'
+nice: setpriority: Operation not permitted
+devices=0
+kkdraw=1
+载库 8.091 毫秒
+MESA: error: ZINK: failed to choose pdev
+MESA-EGL: warning: egl: failed to create dri2 screen
+glprofile=3
+```

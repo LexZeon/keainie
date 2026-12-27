@@ -1,0 +1,652 @@
+SPDX-License-Identifier: MIT
+Mesa 26.3.3，B149。按 Vulkan Descriptor Sets、Command Buffers 和 Vertex Input 缩小每笔上传。
+
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -488,7 +488,8 @@
+ }
+
+ static void
+-kk_bind_descriptor_sets(struct kk_descriptor_state *desc,
++kk_bind_descriptor_sets(struct kk_cmd_buffer *cmd,
++                        struct kk_descriptor_state *desc,
+                         const VkBindDescriptorSetsInfoKHR *info)
+ {
+    VK_FROM_HANDLE(vk_pipeline_layout, pipeline_layout, info->layout);
+@@ -507,9 +508,13 @@
+     * it changes set_dynamic_buffer_start[s], this binding is implicitly
+     * invalidated.
+     */
+-   uint8_t dyn_buffer_start =
++   uint32_t dyn_buffer_start =
+       pipeline_layout->dynamic_descriptor_offset[info->firstSet];
+
++   /* Vulkan Descriptor Set Binding：静态使用的集必须绑定。只增不减，
++    * 部分重绑、换管线或内部绘图后，兼容的旧集仍在范围内。 */
++   desc->set_count = MAX2(desc->set_count,
++                          info->firstSet + info->descriptorSetCount);
+    uint32_t next_dyn_offset = 0;
+    for (uint32_t i = 0; i < info->descriptorSetCount; ++i) {
+       unsigned s = i + info->firstSet;
+@@ -517,10 +522,10 @@
+
+       if (desc->sets[s] != set) {
+          if (set != NULL) {
+-            desc->root.sets[s] = set->addr;
++            desc->root.slots[s].set_addr = set->addr;
+             desc->set_sizes[s] = set->size;
+          } else {
+-            desc->root.sets[s] = 0;
++            desc->root.slots[s].set_addr = 0;
+             desc->set_sizes[s] = 0;
+          }
+          desc->sets[s] = set;
+@@ -534,13 +539,24 @@
+             vk_to_kk_descriptor_set_layout(pipeline_layout->set_layouts[s]);
+
+          if (set != NULL && set_layout->vk.dynamic_descriptor_count > 0) {
+-            for (uint32_t j = 0; j < set_layout->vk.dynamic_descriptor_count;
+-                 j++) {
++            /* Vulkan Descriptor Set Binding：部分重绑不能截断后面的集。
++             * 布局不完整时 NIR 从表读起点，完整时编进着色器。 */
++            uint32_t count = set_layout->vk.dynamic_descriptor_count;
++            if (unlikely(dyn_buffer_start > KK_MAX_DYNAMIC_BUFFERS ||
++                         count > KK_MAX_DYNAMIC_BUFFERS - dyn_buffer_start ||
++                         count > info->dynamicOffsetCount - next_dyn_offset)) {
++               vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++               return;
++            }
++            desc->state.set_dynamic_buffer_start[s] = dyn_buffer_start;
++            desc->dynamic_count = MAX2(desc->dynamic_count, dyn_buffer_start + count);
++            desc->state_dirty = true;
++            for (uint32_t j = 0; j < count; j++) {
+                struct kk_buffer_address addr = set->dynamic_buffers[j];
+                addr.base_addr += info->pDynamicOffsets[next_dyn_offset + j];
+-               desc->root.dynamic_buffers[dyn_buffer_start + j] = addr;
++               desc->state.dynamic_buffers[dyn_buffer_start + j] = addr;
+             }
+-            next_dyn_offset += set->layout->vk.dynamic_descriptor_count;
++            next_dyn_offset += count;
+          }
+
+          dyn_buffer_start += set_layout->vk.dynamic_descriptor_count;
+@@ -562,12 +578,12 @@
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS) {
+-      kk_bind_descriptor_sets(&cmd->state.gfx.descriptors,
++      kk_bind_descriptor_sets(cmd, &cmd->state.gfx.descriptors,
+                               pBindDescriptorSetsInfo);
+    }
+
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) {
+-      kk_bind_descriptor_sets(&cmd->state.cs.descriptors,
++      kk_bind_descriptor_sets(cmd, &cmd->state.cs.descriptors,
+                               pBindDescriptorSetsInfo);
+    }
+ }
+@@ -579,6 +595,12 @@
+                         uint32_t set)
+ {
+    assert(set < KK_MAX_SETS);
++   /* Vulkan vkCmdPushDescriptorSetKHR：按布局含空隙和所有平面算，
++    * 写入前就检查。把长度存下来，冲出时不再解引用布局。 */
++   if (unlikely(set_layout->max_buffer_size > sizeof(desc->push[set]->data))) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return NULL;
++   }
+    if (unlikely(desc->push[set] == NULL)) {
+       size_t size = sizeof(*desc->push[set]);
+       desc->push[set] = vk_zalloc(&cmd->vk.pool->alloc, size, 8,
+@@ -591,8 +613,10 @@
+
+    /* Pushing descriptors replaces whatever sets are bound */
+    desc->push[set]->layout = set_layout;
++   desc->push[set]->size = set_layout->max_buffer_size;
+    desc->sets[set] = NULL;
+    desc->push_dirty |= BITFIELD_BIT(set);
++   desc->set_count = MAX2(desc->set_count, set + 1);
+
+    return desc->push[set];
+ }
+@@ -639,7 +663,10 @@
+                   struct kk_descriptor_state *desc,
+                   const VkPushConstantsInfoKHR *info)
+ {
+-   memcpy(desc->root.push + info->offset, info->pValues, info->size);
++   if (!memcmp(desc->state.push + info->offset, info->pValues, info->size))
++      return;
++   memcpy(desc->state.push + info->offset, info->pValues, info->size);
++   desc->state_dirty = true;
+    desc->root_dirty = true;
+ }
+
+@@ -767,13 +794,29 @@
+ {
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+    struct kk_root_descriptor_table *root = &desc->root;
+-   struct kk_ptr root_ptr = kk_pool_alloc(cmd, sizeof(*root), 8u);
++   /* Vulkan Drawing、Dispatching：直接和间接命令共用这条路。
++    * 保留推送常量全域和视口数组。即使没有动态绑定，设备屏障也读第零项的 zero。 */
++   if (desc->state_dirty || !root->state_addr) {
++      uint32_t bytes = offsetof(struct kk_root_state, dynamic_buffers) +
++                       MAX2(1u, desc->dynamic_count) * sizeof(struct kk_buffer_address);
++      struct kk_ptr state = kk_pool_upload(cmd, &desc->state, bytes, 16);
++      if (unlikely(!state.gpu))
++         return 0;
++      root->state_addr = state.gpu;
++      desc->state_dirty = false;
++   }
++
++   /* 计算不读顶点。换顶点着色器会置 KK_DIRTY_VB，按新管线重算槽数。 */
++   uint32_t slots = MAX2(desc->set_count, desc->fetch_count);
++   uint32_t bytes = offsetof(struct kk_root_descriptor_table, slots) +
++                    slots * sizeof(struct kk_root_slot);
++   struct kk_ptr root_ptr = kk_pool_alloc(cmd, bytes, 8u);
+    if (unlikely(!root_ptr.gpu))
+       return 0u;
+
+    root->addr = root_ptr.gpu;
+
+-   memcpy(root_ptr.cpu, root, sizeof(*root));
++   memcpy(root_ptr.cpu, root, bytes);
+    desc->root_dirty = false;
+
+    return root_ptr.gpu;
+@@ -785,16 +828,23 @@
+ {
+    u_foreach_bit(set_idx, desc->push_dirty) {
+       struct kk_push_descriptor_set *push_set = desc->push[set_idx];
+-      struct kk_ptr push_gpu = kk_pool_upload(
+-         cmd, push_set->data, sizeof(push_set->data), KK_MIN_UBO_ALIGNMENT);
+-      if (unlikely(!push_gpu.gpu))
+-         return;
+-
+-      desc->root.sets[set_idx] = push_gpu.gpu;
+-      desc->set_sizes[set_idx] = sizeof(push_set->data);
+-   }
+-
+-   desc->root_dirty = true;
++      uint32_t size = push_set->size;
++      if (size != push_set->uploaded_size ||
++          memcmp(push_set->data, push_set->uploaded, size)) {
++         struct kk_ptr gpu = kk_pool_upload(cmd, push_set->data, size,
++                                            KK_MIN_UBO_ALIGNMENT);
++         if (unlikely(!gpu.gpu))
++            return;
++         memcpy(push_set->uploaded, push_set->data, size);
++         push_set->uploaded_addr = gpu.gpu;
++         push_set->uploaded_size = size;
++      }
++      struct kk_root_slot *slot = &desc->root.slots[set_idx];
++      desc->root_dirty |= slot->set_addr != push_set->uploaded_addr;
++      slot->set_addr = push_set->uploaded_addr;
++      desc->set_sizes[set_idx] = size;
++   }
++
+    desc->push_dirty = 0;
+ }
+
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -27,16 +27,27 @@
+
+ struct kk_query_pool;
+
++/* Vulkan Vertex Input：NIR 的槽按着色器实际读的属性压紧。
++ * 步长仍来自绑定号，和地址、越界上限一起按槽存，稀疏绑定也不用填到末尾。 */
++struct kk_root_slot {
++   uint64_t set_addr;
++   uint64_t base;
++   uint32_t clamp;
++   uint32_t stride;
++};
++
+ struct kk_root_descriptor_table {
+    uint64_t addr;
+-
++   uint64_t state_addr;
++   /* 两种索引独立，交错后可以一次复制到两者中较远的那个。 */
++   struct kk_root_slot slots[MAX2(KK_MAX_SETS, KK_MAX_ATTRIBS)];
++};
++
++/* Vulkan Push Constants、Dynamic State：每个绑定点各保留一份快照。
++ * 变更才另分配，不覆盖旧命令看到的内容。 */
++struct kk_root_state {
+    union {
+       struct {
+-         /* Vertex input state */
+-         uint32_t buffer_strides[KK_MAX_VBUFS];
+-         uint64_t attrib_base[KK_MAX_ATTRIBS];
+-         uint32_t attrib_clamps[KK_MAX_ATTRIBS];
+-
+          float blend_constant[4];
+          float clip_z_coeff;
+
+@@ -49,22 +60,23 @@
+       } cs;
+    };
+
++   uint8_t padding[8];
+    /* Client push constants */
+    uint8_t push[KK_MAX_PUSH_SIZE];
+
+-   /* Descriptor set base addresses */
+-   uint64_t sets[KK_MAX_SETS];
+-
+-   /* Dynamic buffer bindings */
++   uint8_t set_dynamic_buffer_start[KK_MAX_SETS];
+    struct kk_buffer_address dynamic_buffers[KK_MAX_DYNAMIC_BUFFERS];
+-
+-   /* Start index in dynamic_buffers where each set starts */
+-   uint8_t set_dynamic_buffer_start[KK_MAX_SETS];
+-};
++};
++static_assert(offsetof(struct kk_root_state, dynamic_buffers) % 16 == 0,
++              "动态描述符的向量读取要对齐");
+
+ struct kk_descriptor_state {
+    bool root_dirty;
+    struct kk_root_descriptor_table root;
++   struct kk_root_state state;
++   uint32_t dynamic_count;
++   uint32_t fetch_count, set_count;
++   bool state_dirty;
+
+    uint32_t set_sizes[KK_MAX_SETS];
+    struct kk_descriptor_set *sets[KK_MAX_SETS];
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -27,7 +27,7 @@
+
+    if (desc->push_dirty)
+       kk_cmd_buffer_flush_push_descriptors(cmd, desc);
+-   if (desc->root_dirty)
++   if (desc->root_dirty || desc->state_dirty || !desc->root.addr)
+       kk_upload_descriptor_root(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+
+    if (desc->root.addr)
+@@ -70,12 +70,12 @@
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+-   desc->root_dirty |= desc->root.cs.base_group[0] != baseGroupX;
+-   desc->root_dirty |= desc->root.cs.base_group[1] != baseGroupY;
+-   desc->root_dirty |= desc->root.cs.base_group[2] != baseGroupZ;
+-   desc->root.cs.base_group[0] = baseGroupX;
+-   desc->root.cs.base_group[1] = baseGroupY;
+-   desc->root.cs.base_group[2] = baseGroupZ;
++   desc->state_dirty |= desc->state.cs.base_group[0] != baseGroupX;
++   desc->state_dirty |= desc->state.cs.base_group[1] != baseGroupY;
++   desc->state_dirty |= desc->state.cs.base_group[2] != baseGroupZ;
++   desc->state.cs.base_group[0] = baseGroupX;
++   desc->state.cs.base_group[1] = baseGroupY;
++   desc->state.cs.base_group[2] = baseGroupZ;
+
+    struct kk_shader *cs = cmd->state.shaders[MESA_SHADER_COMPUTE];
+    struct mtl_size local_size = cs->info.cs.local_size;
+@@ -119,12 +119,12 @@
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+
+    struct kk_descriptor_state *desc = &cmd->state.cs.descriptors;
+-   desc->root_dirty |= desc->root.cs.base_group[0] != 0;
+-   desc->root_dirty |= desc->root.cs.base_group[1] != 0;
+-   desc->root_dirty |= desc->root.cs.base_group[2] != 0;
+-   desc->root.cs.base_group[0] = 0;
+-   desc->root.cs.base_group[1] = 0;
+-   desc->root.cs.base_group[2] = 0;
++   desc->state_dirty |= desc->state.cs.base_group[0] != 0;
++   desc->state_dirty |= desc->state.cs.base_group[1] != 0;
++   desc->state_dirty |= desc->state.cs.base_group[2] != 0;
++   desc->state.cs.base_group[0] = 0;
++   desc->state.cs.base_group[1] = 0;
++   desc->state.cs.base_group[2] = 0;
+
+    struct kk_shader *cs = cmd->state.shaders[MESA_SHADER_COMPUTE];
+    struct mtl_size local_size = cs->info.cs.local_size;
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1266,13 +1266,6 @@
+    struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+    mtl_render_encoder *enc = cs_get_render(cmd);
+
+-   if (IS_DIRTY(VI_BINDING_STRIDES)) {
+-      u_foreach_bit(ndx, dyn->vi->bindings_valid) {
+-         desc->root.draw.buffer_strides[ndx] = dyn->vi_binding_strides[ndx];
+-      }
+-      desc->root_dirty = true;
+-   }
+-
+    if (IS_DIRTY(RS_RASTERIZER_DISCARD_ENABLE)) {
+       if (dyn->rs.rasterizer_discard_enable) {
+          set_empty_scissor(enc);
+@@ -1305,9 +1298,9 @@
+       kk_flush_vp_state(cmd);
+
+    if (IS_DIRTY(VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE)) {
+-      desc->root.draw.clip_z_coeff =
++      desc->state.draw.clip_z_coeff =
+          dyn->vp.depth_clip_negative_one_to_one ? 0.5f : 0.0f;
+-      desc->root_dirty = true;
++      desc->state_dirty = desc->root_dirty = true;
+    }
+
+    if (IS_DIRTY(RS_FRONT_FACE) || IS_DIRTY(TS_DOMAIN_ORIGIN) ||
+@@ -1353,10 +1346,10 @@
+          clip ? MTL_DEPTH_CLIP_MODE_CLIP : MTL_DEPTH_CLIP_MODE_CLAMP;
+       mtl_set_depth_clip_mode(enc, mode);
+
+-      desc->root.draw.emulate_depth_clamp = clamp && clip;
+-      desc->root.draw.emulate_viewport_z = !clamp && !clip;
+-      if (desc->root.draw.emulate_depth_clamp ||
+-          desc->root.draw.emulate_viewport_z) {
++      desc->state.draw.emulate_depth_clamp = clamp && clip;
++      desc->state.draw.emulate_viewport_z = !clamp && !clip;
++      if (desc->state.draw.emulate_depth_clamp ||
++          desc->state.draw.emulate_viewport_z) {
+          /* Ensure viewport depth ranges are up to date now, since we are
+           * dirtying root anyway. */
+          for (uint32_t i = 0; i < dyn->vp.viewport_count; i++) {
+@@ -1364,18 +1357,18 @@
+
+             /* These are mutually exclusive. Clamp expects the actual minimum
+              * and maximum values, viewport transform supports inverted depth */
+-            if (desc->root.draw.emulate_depth_clamp) {
+-               desc->root.draw.viewport_z_range[i * 2] =
++            if (desc->state.draw.emulate_depth_clamp) {
++               desc->state.draw.viewport_z_range[i * 2] =
+                   MIN2(vp->minDepth, vp->maxDepth);
+-               desc->root.draw.viewport_z_range[i * 2 + 1] =
++               desc->state.draw.viewport_z_range[i * 2 + 1] =
+                   MAX2(vp->minDepth, vp->maxDepth);
+             } else {
+-               desc->root.draw.viewport_z_range[i * 2] = vp->minDepth;
+-               desc->root.draw.viewport_z_range[i * 2 + 1] = vp->maxDepth;
++               desc->state.draw.viewport_z_range[i * 2] = vp->minDepth;
++               desc->state.draw.viewport_z_range[i * 2 + 1] = vp->maxDepth;
+             }
+          }
+       }
+-      desc->root_dirty = true;
++      desc->state_dirty = desc->root_dirty = true;
+    }
+
+    if ((IS_DIRTY(DS_DEPTH_BOUNDS_TEST_ENABLE) ||
+@@ -1395,13 +1388,13 @@
+          cmd->vk.dynamic_graphics_state.ds.stencil.back.reference);
+
+    if (IS_DIRTY(CB_BLEND_CONSTANTS)) {
+-      static_assert(sizeof(desc->root.draw.blend_constant) ==
++      static_assert(sizeof(desc->state.draw.blend_constant) ==
+                        sizeof(dyn->cb.blend_constants),
+                     "common size");
+
+-      memcpy(desc->root.draw.blend_constant, dyn->cb.blend_constants,
++      memcpy(desc->state.draw.blend_constant, dyn->cb.blend_constants,
+              sizeof(dyn->cb.blend_constants));
+-      desc->root_dirty = true;
++      desc->state_dirty = desc->root_dirty = true;
+    }
+
+    if (IS_DIRTY(VI) || IS_DIRTY(VI_BINDINGS_VALID) ||
+@@ -1413,15 +1406,16 @@
+             struct vk_vertex_attribute_state attr = dyn->vi->attributes[i];
+             struct kk_addr_range vb = gfx->vb.addr_range[attr.binding];
+
+-            desc->root.draw.attrib_clamps[slot] = kk_calculate_vbo_clamp(
++            desc->root.slots[slot].clamp = kk_calculate_vbo_clamp(
+                vb.addr, 0, vk_format_to_pipe_format(attr.format), vb.range,
+                dyn->vi_binding_strides[attr.binding], attr.offset,
+-               &desc->root.draw.attrib_base[slot]);
+-            desc->root.draw.buffer_strides[attr.binding] =
++               &desc->root.slots[slot].base);
++            desc->root.slots[slot].stride =
+                dyn->vi_binding_strides[attr.binding];
+          }
+          slot++;
+       }
++      desc->fetch_count = slot;
+       desc->root_dirty = true;
+    }
+
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -82,7 +82,7 @@
+    } pipeline;
+    struct kk_conditional_rendering_state cond_render;
+    struct kk_descriptor_set *desc0;
+-   struct kk_push_descriptor_set *push_desc0;
++   struct kk_push_descriptor_set push_desc0;
+    struct kk_addr_range vb0;
+    struct kk_buffer_address desc0_set_addr;
+    bool has_push_desc0;
+@@ -126,12 +126,13 @@
+
+    save->desc0 = desc->sets[0];
+    save->has_push_desc0 = desc->push[0];
++   /* Vulkan Push Descriptors：内部绘图也会改第零集，不能只留指针。 */
+    if (save->has_push_desc0)
+-      save->push_desc0 = desc->push[0];
+-
+-   static_assert(sizeof(save->push) == sizeof(desc->root.push),
++      save->push_desc0 = *desc->push[0];
++
++   static_assert(sizeof(save->push) == sizeof(desc->state.push),
+                  "Size mismatch for push in meta_save");
+-   memcpy(save->push, desc->root.push, sizeof(save->push));
++   memcpy(save->push, desc->state.push, sizeof(save->push));
+
+    if (kk_device_physical(kk_cmd_buffer_device(cmd))
+           ->settings.gpu_capture_enabled) {
+@@ -154,11 +155,11 @@
+
+    if (save->desc0) {
+       desc->sets[0] = save->desc0;
+-      desc->root.sets[0] = save->desc0->addr;
++      desc->root.slots[0].set_addr = save->desc0->addr;
+       desc->set_sizes[0] = save->desc0->size;
+       desc->push_dirty &= ~BITFIELD_BIT(0);
+    } else if (save->has_push_desc0) {
+-      desc->push[0] = save->push_desc0;
++      *desc->push[0] = save->push_desc0;
+       desc->push_dirty |= BITFIELD_BIT(0);
+    }
+
+@@ -197,7 +198,8 @@
+
+    cmd->state.cond_render = save->cond_render;
+
+-   memcpy(desc->root.push, save->push, sizeof(save->push));
++   memcpy(desc->state.push, save->push, sizeof(save->push));
++   desc->state_dirty = true;
+ }
+
+ VKAPI_ATTR void VKAPI_CALL
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -51,6 +51,7 @@
+       kk_cmd_bo_destroy(pool, bo);
+
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+ }
+
+ VkResult
+@@ -76,7 +77,7 @@
+ {
+    list_for_each_entry_safe(struct kk_cmd_bo, bo, bos, link) {
+       list_del(&bo->link);
+-      if (pool->num_free_bos > KK_CMD_POOL_BO_MAX) {
++      if (pool->num_free_bos >= KK_CMD_POOL_BO_MAX) {
+          kk_cmd_bo_destroy(pool, bo);
+       } else {
+          list_addtail(&bo->link, &pool->free_bos);
+@@ -148,6 +149,7 @@
+    pool->metal.free_cmd_bufs = UTIL_DYNARRAY_INIT;
+
+    list_inithead(&pool->free_bos);
++   pool->num_free_bos = 0;
+
+    *pCmdPool = kk_cmd_pool_to_handle(pool);
+
+@@ -199,6 +201,9 @@
+       return result;
+
+    if (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) {
++      /* Vulkan vkResetCommandPool：要求放回系统时连闲置上传页一起还。
++       * 普通重置仍由每条命令缓冲归还，重放的副本在 Metal 完成后才归还。 */
++      kk_cmd_pool_destroy_bos(pool);
+       kk_cmd_pool_release_mtl_objects(pool);
+    }
+
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -369,7 +369,7 @@
+                               const VkWriteDescriptorSet *writes)
+ {
+    struct kk_descriptor_set_layout *layout = push_set->layout;
+-   assert(layout->non_variable_descriptor_buffer_size < sizeof(push_set->data));
++   assert(layout->max_buffer_size <= sizeof(push_set->data));
+    struct kk_descriptor_set set = {
+       .layout = push_set->layout,
+       .size = sizeof(push_set->data),
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.h
+@@ -65,6 +65,10 @@
+
+ struct kk_push_descriptor_set {
+    uint8_t data[KK_PUSH_DESCRIPTOR_SET_SIZE];
++   /* Vulkan Push Descriptors：局部写保留其他绑定。只和上次完整的 CPU 副本比。 */
++   uint8_t uploaded[KK_PUSH_DESCRIPTOR_SET_SIZE];
++   uint32_t size, uploaded_size;
++   uint64_t uploaded_addr;
+    struct kk_descriptor_set_layout *layout;
+ };
+
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -53,13 +53,21 @@
+                                          .access = ACCESS_CAN_SPECULATE);
+ }
+
++/* 和 kk_upload_descriptor_root 配对。集合、顶点仍从绑定零直取；
++ * 动态 SSBO 重索引、普通描述符和设备屏障都要跟到同一份状态。 */
++static nir_def *
++load_state_addr(nir_builder *b)
++{
++   nir_def *root = nir_load_buffer_ptr_kk(b, 1, 64, .binding = 0);
++   return load_speculatable(b, 1, 64, nir_iadd_imm(
++      b, root, offsetof(struct kk_root_descriptor_table, state_addr)), 8);
++}
++
+ static nir_def *
+ load_root(nir_builder *b, unsigned num_components, unsigned bit_size,
+           nir_def *offset, unsigned align)
+ {
+-   nir_def *root = nir_load_buffer_ptr_kk(b, 1, 64, .binding = 0);
+-
+-   /* We've bound the address of the root descriptor, index in. */
++   nir_def *root = load_state_addr(b);
+    nir_def *addr = nir_iadd(b, root, nir_u2u64(b, offset));
+
+    return load_speculatable(b, num_components, bit_size, addr, align);
+@@ -79,7 +87,7 @@
+
+ /* helper macro for computing root descriptor byte offsets */
+ #define kk_root_descriptor_offset(member)                                      \
+-   offsetof(struct kk_root_descriptor_table, member)
++   offsetof(struct kk_root_state, member)
+
+ /* helper macro for computing per-draw data byte offsets */
+ #define kk_per_draw_offset(member) offsetof(struct kk_per_draw_data, member)
+@@ -89,9 +97,10 @@
+                          UNUSED const struct lower_descriptors_ctx *ctx)
+ {
+    uint32_t set_addr_offset =
+-      kk_root_descriptor_offset(sets) + set * sizeof(uint64_t);
+-
+-   return load_root(b, 1, 64, nir_imm_int(b, set_addr_offset), 8);
++      offsetof(struct kk_root_descriptor_table, slots[set].set_addr);
++
++   nir_def *root = nir_load_buffer_ptr_kk(b, 1, 64, .binding = 0);
++   return load_speculatable(b, 1, 64, nir_iadd_imm(b, root, set_addr_offset), 8);
+ }
+
+ static nir_def *
+@@ -650,7 +659,7 @@
+    }
+
+    case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
+-      nir_def *root_desc_addr = nir_load_buffer_ptr_kk(b, 1, 64, .binding = 0);
++      nir_def *root_desc_addr = load_state_addr(b);
+
+       nir_def *dynamic_buffer_start =
+          nir_iadd_imm(b, load_dynamic_buffer_start(b, set, ctx),
+@@ -908,7 +917,7 @@
+             b.cursor = nir_after_instr(instr);
+
+             /* The inserted load before the new barrier must not be constant */
+-            nir_def *root = nir_load_buffer_ptr_kk(&b, 1, 64, .binding = 0);
++            nir_def *root = load_state_addr(&b);
+             nir_def *addr = nir_iadd_imm(
+                &b, root, kk_root_descriptor_offset(dynamic_buffers[0].zero));
+             nir_def *zero =
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_vbo.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_vbo.c
+@@ -180,12 +180,12 @@
+    /* Load the pointer of the buffer from the argument buffer */
+    nir_def *argbuf = nir_load_buffer_ptr_kk(b, 1, 64, .binding = 0);
+    uint64_t attrib_base_offset =
+-      offsetof(struct kk_root_descriptor_table, draw.attrib_base[index]);
++      offsetof(struct kk_root_descriptor_table, slots[index].base);
+    nir_def *base = nir_load_global_constant(
+       b, 1, 64, nir_iadd_imm(b, argbuf, attrib_base_offset));
+
+    uint64_t buffer_stride_offset = offsetof(
+-      struct kk_root_descriptor_table, draw.buffer_strides[attrib.binding]);
++      struct kk_root_descriptor_table, slots[index].stride);
+    nir_def *stride = nir_load_global_constant(
+       b, 1, 32, nir_iadd_imm(b, argbuf, buffer_stride_offset));
+    nir_def *stride_offset_el =
+@@ -198,7 +198,7 @@
+
+    if (ctx->requires_robustness2) {
+       uint64_t attrib_clamp_offset =
+-         offsetof(struct kk_root_descriptor_table, draw.attrib_clamps[index]);
++         offsetof(struct kk_root_descriptor_table, slots[index].clamp);
+       nir_def *bounds = nir_load_global_constant(
+          b, 1, 32, nir_iadd_imm(b, argbuf, attrib_clamp_offset));
+       nir_def *oob = nir_ult(b, bounds, el);
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -869,18 +869,6 @@
+ }
+
+ static bool
+-gather_vs_inputs(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+-{
+-   if (intr->intrinsic != nir_intrinsic_load_input)
+-      return false;
+-
+-   struct nir_io_semantics io = nir_intrinsic_io_semantics(intr);
+-   BITSET_WORD *attribs_read = data;
+-   BITSET_SET(attribs_read, (io.location - VERT_ATTRIB_GENERIC0));
+-   return false;
+-}
+-
+-static bool
+ fs_uses_flat_varying(nir_shader *nir)
+ {
+    nir_foreach_function_impl(impl, nir) {
+@@ -905,8 +893,9 @@
+    shader->info.uses_per_draw_data = msl_gather_uses_per_draw_data(nir);
+    shader->info.num_cull_distances = nir->info.cull_distance_array_size;
+    if (nir->info.stage == MESA_SHADER_VERTEX) {
+-      nir_shader_intrinsics_pass(nir, gather_vs_inputs, nir_metadata_all,
+-                                 &shader->info.vs.attribs_read);
++      /* Vulkan Vertex Input：和 kk_lower_vs_vbo 用同一张位置表，
++       * 数组也要把首位置以外的槽算进去。 */
++      shader->info.vs.attribs_read = nir->info.inputs_read >> VERT_ATTRIB_GENERIC0;
+       shader->info.vs.outputs_written = nir->info.outputs_written;
+    } else if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+       /* Some meta shaders like vk-meta-resolve will have depth_layout as NONE

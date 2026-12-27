@@ -2,7 +2,7 @@
 // ADR 0329。只在自己的 x86_64 进程里采指令地址。Mesa 的活在它自己的工作线程里，getitimer(2) 的信号
 // 几乎都落在主线程上（只看得到它在等），所以由一条线程每毫秒数各线程的 CPU 时间，停住花了时间的那几条、读 RIP 再放开
 // （Mesa 的工作线程屏蔽了所有信号，发信号没用）。
-// Rosetta 外头看不到翻译前的地址。信号里不查符号、不分配、不加锁，停表后才用 dladdr(3)。
+// Rosetta 外头看不到翻译前的地址。停表后才用 dladdr(3)。--init 只到初始化，--frame 另量逐帧读回。
 // 和 glspeed.c 一样画到 640×480 的颜色缓冲。没有 PE 跳板，不上屏。
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -21,7 +21,9 @@
 #include <time.h>
 
 #define GL_FUNCTIONS(X) \
- X(glGetString) X(glGenFramebuffers) X(glBindFramebuffer) X(glGenRenderbuffers) X(glBindRenderbuffer) \
+ X(glGetIntegerv) X(glGetStringi) X(glPixelStorei) X(glClearColor) X(glReadPixels) X(glDeleteBuffers) \
+ X(glFenceSync) X(glClientWaitSync) X(glDeleteSync) X(glGetString) X(glGenFramebuffers) \
+ X(glBindFramebuffer) X(glGenRenderbuffers) X(glBindRenderbuffer) \
  X(glRenderbufferStorage) X(glFramebufferRenderbuffer) X(glCheckFramebufferStatus) X(glViewport) \
  X(glClear) X(glFinish) X(glPushMatrix) X(glTranslatef) X(glBegin) X(glVertex2f) X(glEnd) X(glPopMatrix) \
  X(glBindBuffer) X(glGenBuffers) X(glBufferData) X(glEnableClientState) X(glVertexPointer) X(glGetError) \
@@ -148,10 +150,77 @@ static void uniforms(void)
     }
 }
 
+// GL_AMD_pinned_memory、GL_MESA_pack_invert、ARB_sync，照 Frame::pack 的读回顺序。
+// 只量交给 Metal 以前那一段，另用无读回的同一张图量每帧等 GPU 本身的代价。
+static int packing(GLuint rb)
+{
+    GLint count=0;
+    int invert=0, pinned=0;
+    g.glGetIntegerv(GL_NUM_EXTENSIONS,&count);
+    for (int i=0;i<count;i++) {
+        const char *ext=(const char *)g.glGetStringi(GL_EXTENSIONS,i);
+        if (!ext) return 1;
+        invert |= !strcmp(ext,"GL_MESA_pack_invert");
+        pinned |= !strcmp(ext,"GL_AMD_pinned_memory");
+    }
+    if (!pinned) { puts("没有 GL_AMD_pinned_memory"); return 1; }
+    enum { side=128, bytes=side*side*4 };
+    GLuint buffers[3];
+    void *pages[3];
+    g.glGenBuffers(3,buffers);
+    for (int i=0;i<3;i++) {
+        if (posix_memalign(&pages[i],16384,bytes)) return 1;
+        g.glBindBuffer(GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD,buffers[i]);
+        g.glBufferData(GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD,bytes,pages[i],GL_STREAM_READ);
+    }
+    g.glBindBuffer(GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD,0);
+    g.glBindRenderbuffer(GL_RENDERBUFFER,rb);
+    g.glRenderbufferStorage(GL_RENDERBUFFER,GL_RGBA8,side,side);
+    if (g.glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) return 1;
+    g.glViewport(0,0,side,side);
+    if (invert) g.glPixelStorei(GL_PACK_INVERT_MESA,1);
+    if (g.glGetError()) return 1;
+    for (int copy=0;copy<2;copy++) {
+        double draw=0,pack=0,fence=0,wait=0;
+        for (int i=0;i<1010;i++) {
+            double t=now();
+            g.glClearColor(0,0,i&1,1);
+            g.glClear(GL_COLOR_BUFFER_BIT);
+            g.glBegin(GL_TRIANGLES);
+            g.glVertex2f(0,0); g.glVertex2f(1,0); g.glVertex2f(0,1);
+            g.glEnd();
+            double a=now();
+            if (copy) {
+                g.glBindBuffer(GL_PIXEL_PACK_BUFFER,buffers[i%3]);
+                g.glReadPixels(0,0,side,side,GL_BGRA,GL_UNSIGNED_BYTE,NULL);
+            }
+            double b=now();
+            GLsync sync=g.glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+            if (!sync) return 1;
+            if (copy) g.glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
+            double c=now();
+            GLenum status=g.glClientWaitSync(sync,GL_SYNC_FLUSH_COMMANDS_BIT,GL_TIMEOUT_IGNORED);
+            g.glDeleteSync(sync);
+            if (status!=GL_ALREADY_SIGNALED && status!=GL_CONDITION_SATISFIED) return 1;
+            double d=now();
+            if (copy && ((unsigned char *)pages[i%3])[0]!=(i&1)*255) return 1;
+            if (i>=10) {
+                draw+=a-t; pack+=b-a; fence+=c-b; wait+=d-c;
+            }
+        }
+        if (g.glGetError()) return 1;
+        printf("千帧 读回=%d 倒行=%d 绘图 %.3f 读回调用 %.3f 插栅栏 %.3f 冲出和等完成 %.3f ms\n",
+               copy,invert,draw,pack,fence,wait);
+    }
+    g.glDeleteBuffers(3,buffers);
+    for (int i=0;i<3;i++) free(pages[i]);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     setbuf(stdout,NULL);
-    if (argc!=2) return 2;
+    if (argc!=2 && (argc!=3 || (strcmp(argv[2],"--frame") && strcmp(argv[2],"--init")))) return 2;
     if (!strcmp(argv[1],"--self-test")) return measure(warm,"自测");
     double t=now();
     void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL|RTLD_FIRST);
@@ -162,8 +231,10 @@ int main(int argc, char **argv)
     LOAD(eglCreateContext); LOAD(eglMakeCurrent); LOAD(eglGetProcAddress); LOAD(eglDestroyContext);
     EGLDisplay d=p_eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,NULL,NULL);
     t=now();
-    if (!d || !p_eglInitialize(d,NULL,NULL) || !p_eglBindAPI(EGL_OPENGL_API)) return 3;
+    if (!d || !p_eglInitialize(d,NULL,NULL)) return 3;
     printf("初始化 %.3f 毫秒\n",now()-t);
+    if (argc==3 && !strcmp(argv[2],"--init")) return 0;
+    if (!p_eglBindAPI(EGL_OPENGL_API)) return 3;
     EGLint attrs[]={EGL_CONTEXT_MAJOR_VERSION,4,EGL_CONTEXT_MINOR_VERSION,5,
                     EGL_CONTEXT_OPENGL_PROFILE_MASK,EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT,EGL_NONE};
     t=now();
@@ -186,6 +257,12 @@ int main(int argc, char **argv)
     t=now();
     g.glBegin(GL_TRIANGLES); g.glVertex2f(0,0); g.glVertex2f(1,0); g.glVertex2f(0,1); g.glEnd(); g.glFinish();
     printf("首次画三角形 %.3f 毫秒\n",now()-t);
+    if (argc==3) {
+        int result=packing(rb);
+        p_eglMakeCurrent(d,NULL,NULL,NULL);
+        p_eglDestroyContext(d,c);
+        return result;
+    }
     matrices();
     if (g.glGetError() || measure(matrices,"矩阵") || g.glGetError()) return 7;
     GLuint b;
