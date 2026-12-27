@@ -9,7 +9,8 @@
 
 static WCHAR me[MAX_PATH], path[MAX_PATH], gui[MAX_PATH];
 static int second;
-static HANDLE stop, restored;
+static DWORD peer_pid, peer_tid;
+static HANDLE stop, restored, done;
 
 /* 文档「SetConsoleCtrlHandler」。外面的窗口收到中断时唤醒控制线程，先还原两项再退出。 */
 static BOOL WINAPI interrupted(DWORD event) {
@@ -37,6 +38,7 @@ static BOOL WINAPI closing(DWORD event) {
     if (event != CTRL_CLOSE_EVENT) return FALSE;
     say("%s关闭事件\t%lu", second ? "同伴" : "主", event);
     if (!second) Sleep(15000);
+    else SetEvent(done);
     ExitProcess(42);
 }
 /* 文档「PE Format」和 stdgui.c。只改本题副本的 Subsystem，让它作为窗口程序叫 AllocConsole。 */
@@ -60,21 +62,86 @@ static HANDLE start(WCHAR role, DWORD flags, HWND win, HANDLE ready) {
     STARTUPINFOW si = { .cb = sizeof si };
     PROCESS_INFORMATION pi;
     const WCHAR *exe = role == L'a' ? gui : me;
-    swprintf(cmd, 1024, L"\"%ls\" %lc \"%ls\" %llu %llu", exe, role, path,
-             (unsigned long long)(uintptr_t)win, (unsigned long long)(uintptr_t)ready);
+    swprintf(cmd, 1024, L"\"%ls\" %lc \"%ls\" %llu %llu %lu %lu %llu", exe, role, path,
+             (unsigned long long)(uintptr_t)win, (unsigned long long)(uintptr_t)ready,
+             GetCurrentProcessId(), GetCurrentThreadId(), (unsigned long long)(uintptr_t)done);
     if (!CreateProcessW(exe, cmd, NULL, NULL, ready != NULL, flags, NULL, NULL, &si, &pi)) {
         say("创建失败\t%lu", GetLastError());
         return NULL;
     }
+    peer_pid = pi.dwProcessId;
+    peer_tid = pi.dwThreadId;
     CloseHandle(pi.hThread);
     return pi.hProcess;
+}
+/* 文档「GetWindowThreadProcessId」「AttachConsole」。--owner 单独问，比较实际的进程、
+ * 主线程和查询线程。等待进程句柄变成有信号，避免把 FreeConsole 当成进程退出。 */
+static DWORD first_pid, first_tid;
+static HWND shared;
+static void whose(const char *when) {
+    DWORD pid = 0, tid = GetWindowThreadProcessId(shared, &pid);
+    say("%s\t同窗%d 进程%s 线程%s 空指针同答%d", when, shared && GetConsoleWindow() == shared,
+        !pid ? "无" : pid == first_pid ? "首" : (pid == peer_pid || pid == GetCurrentProcessId()) ? "伴" : "别",
+        !tid ? "无" : tid == first_tid ? "首" : tid == GetCurrentThreadId() ? "当前" : tid == peer_tid ? "伴" : "别",
+        GetWindowThreadProcessId(shared, NULL) == tid);
+}
+static DWORD WINAPI worker(void *unused) {
+    (void)unused;
+    whose("首进程副线程");
+    return 0;
+}
+static int owners(WCHAR role, HANDLE signal) {
+    if (role == L'c' || role == L'i') {
+        HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, first_pid);
+        whose("继承时同伴问");
+        if (role == L'c') {
+            if (!FreeConsole() || !AttachConsole(first_pid)) return 1;
+            whose("同伴再接");
+        }
+        SetEvent(signal);
+        if (!parent || WaitForSingleObject(parent, 15000)) return 1;
+        CloseHandle(parent);
+        whose("首进程退出后");
+        SetEvent(done);
+        return 0;
+    }
+    first_pid = GetCurrentProcessId();
+    first_tid = GetCurrentThreadId();
+    shared = GetConsoleWindow();
+    whose(role == L'o' ? "直接退出组" : "再接组");
+    HANDLE thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
+    if (!thread || WaitForSingleObject(thread, 5000)) return 1;
+    CloseHandle(thread);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE ready = CreateEventW(&sa, TRUE, FALSE, NULL);
+    done = signal;
+    HANDLE other = ready ? start(role == L'o' ? L'i' : L'c', 0, shared, ready) : NULL;
+    if (!other || WaitForSingleObject(ready, 15000)) return 1;
+    whose("共用时首问");
+    if (role == L'r') {
+        if (!FreeConsole()) return 1;
+        whose("首离开后问旧窗");
+        if (!AttachConsole(GetProcessId(other))) return 1;
+        whose("首再接");
+    }
+    CloseHandle(ready);
+    CloseHandle(other);
+    return 0;
 }
 static void size_of(HANDLE out, const char *what) {
     CONSOLE_SCREEN_BUFFER_INFO b = {0};
     int ok = GetConsoleScreenBufferInfo(out, &b);
-    say("%s\t%d %dx%d 窗口%d,%d-%d,%d 最大%dx%d 光标%d,%d 色%x", what, ok, b.dwSize.X, b.dwSize.Y,
-        b.srWindow.Left, b.srWindow.Top, b.srWindow.Right, b.srWindow.Bottom, b.dwMaximumWindowSize.X,
-        b.dwMaximumWindowSize.Y, b.dwCursorPosition.X, b.dwCursorPosition.Y, b.wAttributes);
+    /* 文档「GetSystemMetrics」「CONSOLE_SCREEN_BUFFER_INFO」及 window/windows-2025。
+     * metric_16、17 是最大化客户区，边框已在工作区外。按本题核对的 8×16 取整格。 */
+    int width = GetSystemMetrics(SM_CXFULLSCREEN) - GetSystemMetrics(SM_CXVSCROLL);
+    int height = GetSystemMetrics(SM_CYFULLSCREEN);
+    int cols = min(b.dwSize.X, max(1, width/8)), rows = min(b.dwSize.Y, max(1, height/16));
+    char limit[96] = "最大符合1";
+    if (!ok || b.dwMaximumWindowSize.X != cols || b.dwMaximumWindowSize.Y != rows)
+        snprintf(limit, sizeof limit, "最大%d×%d 应为%d×%d", b.dwMaximumWindowSize.X, b.dwMaximumWindowSize.Y, cols, rows);
+    say("%s\t%d %dx%d 窗口%d,%d-%d,%d %s 光标%d,%d 色%x", what, ok, b.dwSize.X, b.dwSize.Y,
+        b.srWindow.Left, b.srWindow.Top, b.srWindow.Right, b.srWindow.Bottom, limit,
+        b.dwCursorPosition.X, b.dwCursorPosition.Y, b.wAttributes);
 }
 static void records(HANDLE in, const char *what) {
     INPUT_RECORD r[64];
@@ -187,6 +254,30 @@ static void probe(HANDLE timer) {
     say("发关闭\t%d", PostMessageW(w, WM_CLOSE, 0, 0));
     Sleep(18000);
 }
+/* 文档「HandlerRoutine」「GetLargestConsoleWindowSize」。--details 另问未覆盖的情形。 */
+static BOOL WINAPI returns_true(DWORD event) {
+    return event == CTRL_CLOSE_EVENT;
+}
+static BOOL WINAPI exits_zero(DWORD event) {
+    if (event != CTRL_CLOSE_EVENT) return FALSE;
+    ExitProcess(0);
+}
+static int details(WCHAR role) {
+    HWND w = GetConsoleWindow();
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!w) return 1;
+    if (role == L'd') {
+        COORD largest = GetLargestConsoleWindowSize(out);
+        say("最大化客户区\t%dx%d 竖条%d 最大格%d×%d", GetSystemMetrics(SM_CXFULLSCREEN),
+            GetSystemMetrics(SM_CYFULLSCREEN), GetSystemMetrics(SM_CXVSCROLL), largest.X, largest.Y);
+        if (SetConsoleScreenBufferSize(out, (COORD){300, 100})) size_of(out, "大缓冲区");
+    }
+    if (role == L't' && !SetConsoleCtrlHandler(returns_true, TRUE)) return 1;
+    if (role == L'z' && !SetConsoleCtrlHandler(exits_zero, TRUE)) return 1;
+    if (!PostMessageW(w, WM_CLOSE, 0, 0)) return 1;
+    Sleep(9000);
+    return 2;
+}
 static const WCHAR key[] = L"Console\\%%Startup";
 static const WCHAR *names[] = {L"DelegationConsole", L"DelegationTerminal"};
 static const WCHAR legacy[] = L"{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}";
@@ -194,8 +285,16 @@ static struct { DWORD type, len; BYTE data[4096]; LONG status; } old[2];
 
 int wmain(int argc, WCHAR **argv) {
     if (!GetModuleFileNameW(NULL, me, MAX_PATH)) return 1;
-    if (argc == 5 && wcslen(argv[2]) < MAX_PATH) {
+    if (argc == 8 && wcslen(argv[2]) < MAX_PATH) {
         wcscpy(path, argv[2]);
+        done = (HANDLE)(uintptr_t)_wcstoui64(argv[7], NULL, 10);
+        if (wcschr(L"dtz", *argv[1])) return details(*argv[1]);
+        if (wcschr(L"orci", *argv[1])) {
+            shared = (HWND)(uintptr_t)_wcstoui64(argv[3], NULL, 10);
+            first_pid = wcstoul(argv[5], NULL, 10);
+            first_tid = wcstoul(argv[6], NULL, 10);
+            return owners(*argv[1], (HANDLE)(uintptr_t)_wcstoui64(argv[4], NULL, 10));
+        }
         if (*argv[1] == L's') {
             HWND w = (HWND)(uintptr_t)_wcstoui64(argv[3], NULL, 10);
             HANDLE ready = (HANDLE)(uintptr_t)_wcstoui64(argv[4], NULL, 10);
@@ -220,7 +319,9 @@ int wmain(int argc, WCHAR **argv) {
         } else probe((HANDLE)(uintptr_t)_wcstoui64(argv[4], NULL, 10));
         return 0;
     }
-    if (argc != 1 || !GetTempFileNameW(L".", L"cnw", 0, path)) return 1;
+    BOOL extra = argc == 2 && !wcscmp(argv[1], L"--owner");
+    BOOL more = argc == 2 && !wcscmp(argv[1], L"--details");
+    if ((!extra && !more && argc != 1) || !GetTempFileNameW(L".", L"cnw", 0, path)) return 1;
     if (!make_gui()) { DeleteFileW(path); return 1; }
     HKEY h;
     DWORD made;
@@ -240,9 +341,35 @@ int wmain(int argc, WCHAR **argv) {
         if (RegSetValueExW(h, names[changed], 0, REG_SZ, (const BYTE *)legacy, sizeof legacy)) goto restore;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE timer = CreateEventW(&sa, TRUE, FALSE, NULL);
-    if (!timer) goto restore;
+    done = CreateEventW(&sa, TRUE, FALSE, NULL);
+    if (!timer || !done) goto restore;
     result = 0;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < (more ? 3 : 2); ++i) {
+        if (more) {
+            HANDLE child = start(L"dtz"[i], CREATE_NEW_CONSOLE, NULL, timer);
+            DWORD code;
+            HANDLE waiting[] = {child, stop};
+            if (!child || WaitForMultipleObjects(2, waiting, FALSE, 30000) || !GetExitCodeProcess(child, &code)) {
+                result = 1;
+                break;
+            }
+            say("%s\t%lx", i == 0 ? "默认关闭" : i == 1 ? "返回真" : "主动退出零", code);
+            CloseHandle(child);
+            continue;
+        }
+        if (extra) {
+            ResetEvent(timer);
+            HANDLE owner = start(i ? L'r' : L'o', CREATE_NEW_CONSOLE, NULL, timer);
+            DWORD code;
+            HANDLE waiting[] = {owner, stop};
+            if (!owner || WaitForMultipleObjects(2, waiting, FALSE, 30000) ||
+                !GetExitCodeProcess(owner, &code) || code || WaitForSingleObject(timer, 15000)) {
+                result = 1;
+                break;
+            }
+            CloseHandle(owner);
+            continue;
+        }
         HANDLE child = start(i ? L'w' : L'a', i ? CREATE_NEW_CONSOLE : 0, NULL, i ? timer : NULL);
         if (!child) { result = 1; break; }
         HANDLE events[] = {timer, child, stop};
@@ -255,11 +382,14 @@ int wmain(int argc, WCHAR **argv) {
             say("主退出\t等待%lu 码%lx 关后%s", wait, code, !sent ? "没发" :
                 ms < 1000 ? "不到1秒" : ms < 4000 ? "1至4秒" : ms < 7000 ? "4至7秒" :
                 ms < 14000 ? "7至14秒" : "至少14秒");
+            /* conwin 的同伴可能在「主退出」之后才收到通知，等它写完再读文件。 */
+            if (sent && !wait && WaitForSingleObject(done, 7000)) result = 1;
         } else say("分配退出\t等待%lu 码%lx", wait, code);
         CloseHandle(child);
         if (wait) { result = 1; break; }
     }
     CloseHandle(timer);
+    CloseHandle(done);
 restore:
     while (changed) {
         int i = --changed;

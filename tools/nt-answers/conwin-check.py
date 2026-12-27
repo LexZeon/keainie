@@ -24,10 +24,11 @@ env = dict(os.environ, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_LOGGED="0",
 env.pop("KEAINIE_BASE_STAGE", None)
 failed = False
 for arch in ("x86_64", "i686"):
-    for name in ("conptystd", "ptyvt", "ptyvt2", "ptyscreen", "afunix", "stdgui"):
+    for name in ("conptystd", "ptyvt", "ptyvt2", "ptyscreen", "afunix", "stdgui", "conwin"):
         tag = f"{name}-{arch}"
         exe = drive / f"{tag}.exe"
-        opts = {"afunix": ["-lws2_32"], "stdgui": ["-lshell32"]}.get(name, ["-municode"])
+        opts = {"conwin": ["-municode", "-ladvapi32", "-luser32"],
+                "afunix": ["-lws2_32"], "stdgui": ["-lshell32"]}.get(name, ["-municode"])
         subprocess.run(["nice", f"{arch}-w64-mingw32-gcc", "-O2", "-static", src / f"{name}.c",
                         "-o", exe, *opts], env=env, check=True)
         if args.compile_only:
@@ -39,9 +40,10 @@ for arch in ("x86_64", "i686"):
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=log, env=env)
         if "别的进程往这个进程放不了句柄" in stderr.read_text(errors="replace"):
             raise SystemExit(f"跨进程放句柄失败，停在 {stderr}")
-        gui = name == "stdgui"
-        expected = (src / name / ("windows-2025.txt" if gui else "windows-2025.tsv")).read_text().splitlines()
-        if not gui:
+        # conwin 除了逐行数，还要按顺序检查关闭通知。原答案已经带 END。
+        answer = {"stdgui": "windows-2025.txt", "conwin": "windows-2025-relative.tsv"}
+        expected = (src / name / answer.get(name, "windows-2025.tsv")).read_text().splitlines()
+        if name not in answer:
             expected.append("END")
         got = stdout.read_text(errors="replace").splitlines()
         ok = run.returncode == 0 and got == expected

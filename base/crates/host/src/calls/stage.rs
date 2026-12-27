@@ -85,6 +85,17 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| crate::cocoa::headless() && std::env::var_os("KEAINIE_BASE_STAGE").is_some())
 }
 
+/// ADR 0330。台子用同一时钟串起父子进程，连同启动器和轮询一起算。
+/// 不开台子不取时间、不查内存。进程号只写到本地台子日志。
+pub(crate) fn stamp(step: &str) {
+    if on() {
+        if let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            let (rss, _, _) = crate::usage::this_process();
+            eprintln!("台子计时 {} {} {rss} {step}", std::process::id(), time.as_nanos());
+        }
+    }
+}
+
 /// 把一行命令的答写出去。几个进程往同一个文件末尾接，所以拼成一整段、一次写完（open(2) 的 O_APPEND：挪到末尾和写是一步做的），
 /// 分几次写会和别的进程的答搅在一起
 fn give(out: &mut impl Write, line: &str, answer: &str) -> std::io::Result<()> {

@@ -19,7 +19,8 @@ static BOOL interpreted;
 static uint64_t swallowed[2];
 
 typedef struct {
-    uint32_t cols, rows, left, top, x, y, cursor, mode, title, active;
+    uint32_t cols, rows, left, top, x, y, cursor, mode, title;
+    uint16_t active, height;
     struct { uint32_t glyph, fg, bg; } cells[];
 } Frame;
 
@@ -30,7 +31,8 @@ static NSColor *color(uint32_t value) {
 static void draw(NSView *v, SEL cmd, NSRect dirty) {
     const Frame *f = picture.bytes;
     if (!f || v.window.backingScaleFactor <= 1) return;
-    [color(0) setFill];
+    // conwin/windows-2025 的底色。整幅先铺一次，避免每个空格都另建颜色。
+    [color(0x0c0c0c) setFill];
     [K(NSBezierPath) fillRect:dirty];
     NSMutableDictionary *attrs = [K(NSMutableDictionary) dictionary];
     attrs[fontKey] = font;
@@ -45,7 +47,7 @@ static void draw(NSView *v, SEL cmd, NSRect dirty) {
             uint32_t fg = reverse ? f->cells[i].bg : f->cells[i].fg;
             uint32_t bg = reverse ? f->cells[i].fg : f->cells[i].bg;
             NSRect cell = NSMakeRect(x*8, bottom, glyph & (1<<24) ? 16 : 8, 16);
-            if (bg) {
+            if (bg != 0x0c0c0c) {
                 [color(bg) setFill];
                 [K(NSBezierPath) fillRect:cell];
             }

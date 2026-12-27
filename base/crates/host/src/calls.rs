@@ -7008,6 +7008,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
                 return Status(0);
             };
+            // conwin/windows-2025。只改 GetWindowThreadProcessId 的答复，绝不改 maker_of
+            // 或收发消息时的线程判断。先查真窗口，已经销毁的句柄仍然报错。
+            #[cfg(target_arch = "x86_64")]
+            let (process, thread) = crate::conpty::allocator(a.get(0) as u32).unwrap_or((process, thread));
             // 写不进去也照样答线程号（文档没说要失败）
             if a.get(1) != 0 {
                 self.memory.write(a.get(1), &process.to_le_bytes());

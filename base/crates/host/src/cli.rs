@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 /// （和 shell 的习惯一样：找到了但不能执行），panic 时返回 101（和 Rust 程序 panic 的退出码一样，说明 panic 自己打过了）。
 #[no_mangle]
 pub extern "C" fn keainie_base_main() -> i32 {
+    crate::calls::stage::stamp("进入底座");
     // M10 无窗口验收：每个进程一启动就记下自己的号，连另起的安装步骤也一样。只新建，不改已有文件。
     if let Some(dir) =
         std::env::var_os("KEAINIE_BASE_TEST_PIDS").filter(|_| std::env::var_os("KEAINIE_BASE_HEADLESS").is_some())

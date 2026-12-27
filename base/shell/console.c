@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * 文档「Console Screen Buffers」「Keyboard Input Overview」「Using the Clipboard」。
- * 这扇窗口只用公开 Win32。标准输入是格子和标题，标准输出是 INPUT_RECORD 和下列六种通知。
+ * 这扇窗口只用公开 Win32。标准输入是格子和标题，标准输出是 INPUT_RECORD 和下列七种通知。
  * 管道的另一头在 conpty/service/window.rs。读取另开线程，窗口线程不等下一幅。 */
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
@@ -8,11 +8,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-enum { READY = 0x10000, TAKEN, RESIZE, SCROLL_ROWS, CLOSE_VIEW, SELECTION };
+enum { READY = 0x10000, TAKEN, RESIZE, SCROLL_ROWS, CLOSE_VIEW, SELECTION, SCROLL_TO };
 enum { FRAME = WM_APP + 1, END_VIEW, TRAIL = 1 << 25, LEAD = 1 << 24, LINE = 1 << 26 };
 typedef struct { DWORD scalar; COLORREF fg, bg; } Cell;
 typedef struct {
-    DWORD cols, rows, left, top, x, y, cursor, mode, title, active;
+    DWORD cols, rows, left, top, x, y, cursor, mode, title;
+    WORD active, height;
 } Header;
 typedef struct { Header h; Cell cells[]; } Page;
 
@@ -246,7 +247,9 @@ static void paint(HWND w) {
     EndPaint(w, &ps);
 }
 static void fit(HWND w, int cols, int rows) {
-    RECT rect = {0, 0, cols*cw, rows*ch};
+    /* 文档「AdjustWindowRectExForDpi」不算滚动条。conwin 的 650 宽去掉
+     * 两边各 8 和竖条 17，客户区 617，刚好 77 列。WM_SIZE 已经扣过。 */
+    RECT rect = {0, 0, cols*cw + GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(w)), rows*ch};
     AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(w));
     placing = TRUE;
     SetWindowPos(w, NULL, 0, 0, rect.right-rect.left, rect.bottom-rect.top, SWP_NOZORDER|SWP_NOMOVE|SWP_NOACTIVATE);
@@ -268,12 +271,24 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (!next) return 0;
         Header h = next->h;
         BOOL resize = !page || h.cols != page->h.cols || h.rows != page->h.rows;
+        BOOL scroll = resize || h.top != page->h.top || h.height != page->h.height;
         if (resize || h.active != page->h.active || h.top != page->h.top || h.left != page->h.left) deselect(w);
         WCHAR *title = (WCHAR *)(next->cells + h.rows*h.cols);
         if (!page || wcscmp(title, (WCHAR *)(page->cells + page->h.rows*page->h.cols))) SetWindowTextW(w, title);
         free(page);
         page = next;
-        if (resize && !IsZoomed(w) && !IsIconic(w)) fit(w, h.cols, h.rows);
+        if (resize && !IsZoomed(w) && !IsIconic(w)) {
+            /* conwin 的 SetWindowPos 要原样保留外框，不把整格以外的几个像素裁掉。 */
+            RECT rect;
+            if (!GetClientRect(w, &rect) || (DWORD)(rect.right/cw) != h.cols || (DWORD)(rect.bottom/ch) != h.rows)
+                fit(w, h.cols, h.rows);
+        }
+        if (scroll) {
+            /* 文档「SetScrollInfo」：末行也算一行，滚动条不可用时仍保留宽度。 */
+            SCROLLINFO info = {.cbSize = sizeof info, .fMask = SIF_RANGE|SIF_PAGE|SIF_POS|SIF_DISABLENOSCROLL,
+                               .nMax = h.height-1, .nPage = h.rows, .nPos = (int)h.top};
+            SetScrollInfo(w, SB_VERT, &info, TRUE);
+        }
         InvalidateRect(w, NULL, FALSE);
         tell(TAKEN, 0);
         return 0;
@@ -290,6 +305,19 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         if (page && !placing && wp != SIZE_MINIMIZED)
             tell(RESIZE, MAKELONG(max(1, LOWORD(lp)/cw), max(1, HIWORD(lp)/ch)));
+        return 0;
+    /* 文档「WM_VSCROLL」。行号至多 32766，消息的高半字装得下。 */
+    case WM_VSCROLL:
+        if (!page) return 0;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: tell(SCROLL_ROWS, -1); break;
+        case SB_LINEDOWN: tell(SCROLL_ROWS, 1); break;
+        case SB_PAGEUP: tell(SCROLL_ROWS, -page->h.rows); break;
+        case SB_PAGEDOWN: tell(SCROLL_ROWS, page->h.rows); break;
+        case SB_TOP: tell(SCROLL_TO, 0); break;
+        case SB_BOTTOM: tell(SCROLL_TO, page->h.height-1); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: tell(SCROLL_TO, HIWORD(wp)); break;
+        }
         return 0;
     case WM_MOUSEWHEEL: case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
@@ -324,11 +352,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *args, int sho
     WNDCLASSW wc = {.lpfnWndProc = proc, .hInstance = instance, .lpszClassName = L"ConsoleWindowClass",
                     .hCursor = LoadCursorW(NULL, IDC_IBEAM)};
     if (!RegisterClassW(&wc)) return 1;
-    HWND w = CreateWindowW(wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    HWND w = CreateWindowW(wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW | WS_VSCROLL, CW_USEDEFAULT, CW_USEDEFAULT,
                            640, 400, NULL, NULL, instance, NULL);
     if (!w) return 2;
     set_font(w);
-    fit(w, 80, 25);
+    fit(w, 120, 30);
     HANDLE reader = CreateThread(NULL, 0, read_pages, w, 0, NULL);
     if (!reader) return 3;
     CloseHandle(reader);

@@ -1,5 +1,7 @@
 # 控制台窗口第一轮（B153）
 
+已有真机原卷。[第二轮](conwin2.md) 记了归属、尺寸、折行、配色、关闭、滚屏实测和追加题。下文保留第一轮记录。
+
 依据微软《Creation of a Console》《Console Screen Buffers》《Console Input Buffer》《HandlerRoutine》，[stdgui](../../tools/nt-answers/stdgui/windows-2025.txt) 和 [conptystd](../../tools/nt-answers/conptystd/windows-2025.tsv)。Wine 的 kernelbase 和 condrv.h 只用来接句柄、认控制码和布局。决定见 [0330](../adr/0330-console-window.md)。以下没有真 Windows 的新答案。
 
 ## 给真 Windows 的题

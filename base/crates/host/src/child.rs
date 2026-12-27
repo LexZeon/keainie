@@ -293,7 +293,7 @@ impl State {
 
 /// 从来没有过窗口的程序给停掉时的退出码（STATUS_CONTROL_C_EXIT）：真 Windows 2025 上关掉控制台、CTRL_BREAK、重启管理器停掉的都是它
 /// （tools/nt-answers/endcode.c）。没有控制台的也用它：重启管理器强制的给 0，可是开它的程序见 0 就当做成了，去删原件
-const STOPPED_EXIT: u32 = 0xC000_013A;
+pub(crate) const STOPPED_EXIT: u32 = 0xC000_013A;
 
 /// 给信号 `signal` 停掉的退出码：停环境时收的（[`crate::leaving`]）、关了终端、按了 Ctrl-C、用户在 Mac 上强制退出的，和真 Windows 上
 /// 关掉控制台的一样。崩了的不是

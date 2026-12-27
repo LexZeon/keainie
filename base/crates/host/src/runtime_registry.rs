@@ -394,8 +394,11 @@ fn sort_out(dlls: Vec<Dll>, said: &str) -> (Vec<Dll>, Vec<Dll>) {
 /// 都从 `from` 接着登记，哪一批没跑成，它那边就还是 `from` 里的样子。`only` 是上回没登记上的那些，只补它们
 fn registered_for_real(system: &Path, scratch: &Path, from: &[u8], only: Option<&[Dll]>) -> Registered {
     let only = only.map(with_twins);
+    crate::calls::stage::stamp("开始登记32位");
     let mut done = register_folder(system, true, from, only.as_deref(), scratch);
+    crate::calls::stage::stamp("开始登记64位");
     let high = register_folder(system, false, done.seed.as_deref().unwrap_or(from), only.as_deref(), scratch);
+    crate::calls::stage::stamp("登记完毕");
     done.seed = high.seed.or(done.seed);
     done.missing.extend(high.missing);
     done.refused.extend(high.refused);
@@ -840,6 +843,37 @@ mod tests {
             assert_eq!(seed_in(&file), None, "{} 字节", broken.len());
         }
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // ADR 0330。单独量开门里不启动别的进程的三段，不能当整次开门。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "手动给 KEAINIE_BASE_RT，见 docs/research/conwin.md"]
+    fn conwin_setup() -> std::io::Result<()> {
+        use std::time::Instant;
+        let Some(rt) = std::env::var_os("KEAINIE_BASE_RT") else { return Ok(()) };
+        let system = Path::new(&rt).join("lib/wine/x86_64-windows");
+        let scratch = std::env::temp_dir().join(format!("conwin-setup-{}", std::process::id()));
+        std::fs::create_dir(&scratch)?;
+        let own = of("S-1-5-21-1");
+        for _ in 0..3 {
+            let start = Instant::now();
+            let print = fingerprint(&system).ok_or(std::io::ErrorKind::NotFound)?;
+            let files = start.elapsed();
+            let start = Instant::now();
+            crate::side_by_side::folder(&system, &print, &scratch, false).ok_or(std::io::ErrorKind::NotFound)?;
+            let manifests = start.elapsed();
+            let start = Instant::now();
+            let (seed, _) = build(&system, &own, false);
+            let scripts = start.elapsed();
+            eprintln!("指纹 {files:?} 组件清单 {manifests:?} 注册脚本 {scripts:?} 种子 {} B", seed.len());
+        }
+        eprintln!(
+            "待登记 32 位 {} 个，64 位 {} 个",
+            to_register(&narrow_folder(&system)).len(),
+            to_register(&system).len()
+        );
+        std::fs::remove_dir_all(scratch)
     }
 
     fn of(user: &str) -> Own<'_> {

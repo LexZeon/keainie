@@ -11,6 +11,8 @@ pub(crate) const JOIN: u32 = 3;
 pub(crate) struct Session {
     pub line: Arc<UnixStream>,
     events: OnceLock<UnixStream>,
+    allocator: Option<u32>,
+    hwnd: OnceLock<u32>,
 }
 
 impl Drop for Session {
@@ -34,8 +36,30 @@ pub(crate) fn is_window(line: &Arc<UnixStream>) -> bool {
     window_line().is_some_and(|s| Arc::ptr_eq(&s, line))
 }
 
-fn join(line: Arc<UnixStream>) -> Result<Arc<Session>, Status> {
-    let session = Arc::new(Session { line, events: OnceLock::new() });
+// conwin/windows-2025 的「归属」：新建控制台的客户问到自己分配时的线程。
+// 只给公开查询用，窗口表、消息路由和窗口过程仍归画窗口的线程。继承和再接待 --owner。
+pub(crate) fn allocator(hwnd: u32) -> Option<(u32, u32)> {
+    current().upgrade()?.allocator(hwnd)
+}
+
+impl Session {
+    fn allocator(&self, hwnd: u32) -> Option<(u32, u32)> {
+        if self.hwnd.get() != Some(&hwnd) {
+            return None;
+        }
+        Some((base_nt::process::this_id(), self.allocator?))
+    }
+    pub(super) fn remember(&self, line: &Arc<UnixStream>, bytes: &[u8]) {
+        if Arc::ptr_eq(&self.line, line) {
+            if let Some(&word) = bytes.first_chunk() {
+                let _ = self.hwnd.set(u32::from_le_bytes(word));
+            }
+        }
+    }
+}
+
+fn join(line: Arc<UnixStream>, allocator: Option<u32>) -> Result<Arc<Session>, Status> {
+    let session = Arc::new(Session { line, events: OnceLock::new(), allocator, hwnd: OnceLock::new() });
     {
         let mut active = ACTIVE.get_or_init(Mutex::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if active.strong_count() != 0 {
@@ -50,7 +74,7 @@ fn join(line: Arc<UnixStream>) -> Result<Arc<Session>, Status> {
 }
 
 pub(super) fn arrive_window(line: UnixStream) -> io::Result<()> {
-    let session = join(Arc::new(line)).map_err(|_| io::ErrorKind::InvalidData)?;
+    let session = join(Arc::new(line), None).map_err(|_| io::ErrorKind::InvalidData)?;
     *ARRIVING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session);
     Ok(())
 }
@@ -62,14 +86,15 @@ pub(super) fn owner() -> Option<Arc<Session>> {
 pub(crate) fn bind(how: file::Open, line: Option<Arc<UnixStream>>) -> Result<File<MacFile>, Status> {
     let bound = OnceLock::new();
     if let Some(line) = line {
-        bound.set(join(line)?).map_err(|_| Status::INVALID_HANDLE)?;
+        let thread = base_nt::thread::Thread::current().map(|t| t.id() as u32);
+        bound.set(join(line, thread)?).map_err(|_| Status::INVALID_HANDLE)?;
     }
     device(how, Port::Binding(bound))
 }
 pub(super) fn attach(slot: &OnceLock<Arc<Session>>, input: &[u8]) -> Result<Vec<u8>, Status> {
     let id = u32::from_le_bytes(input.try_into().map_err(|_| Status::INVALID_PARAMETER)?);
     let line = peer::console_line(id).map_err(|_| Status::INVALID_HANDLE)?;
-    slot.set(join(Arc::new(line))?).map_err(|_| Status::ACCESS_DENIED)?;
+    slot.set(join(Arc::new(line), None)?).map_err(|_| Status::ACCESS_DENIED)?;
     Ok(Vec::new())
 }
 
@@ -80,7 +105,7 @@ pub(crate) fn handler(notify: crate::run::Control) -> io::Result<()> {
     } else if CLIENT.get().is_some() {
         listen(|code| {
             if let Some(f) = HANDLER.get() {
-                f.notify(code)
+                f.notify(code, false)
             }
         })
     } else {
@@ -108,7 +133,7 @@ fn watch(session: &Arc<Session>) -> io::Result<()> {
             }
             _ => {
                 if let Some(f) = HANDLER.get() {
-                    f.notify(code.into())
+                    f.notify(code.into(), true)
                 }
             }
         }
@@ -137,4 +162,18 @@ pub(crate) fn view(
         }
     })?;
     Ok([pictures.into(), events.into()])
+}
+
+// conwin 的「归属」「最后离开」。只有当前连接答过的 HWND 能用客户身份。
+#[test]
+fn client_identity_is_scoped_to_the_connection() -> io::Result<()> {
+    let (line, other) = UnixStream::pair()?;
+    let line = Arc::new(line);
+    let session = Session { line: line.clone(), events: OnceLock::new(), allocator: Some(123), hwnd: OnceLock::new() };
+    session.remember(&Arc::new(other), &47u32.to_le_bytes());
+    assert_eq!(session.allocator(47), None);
+    session.remember(&line, &47u32.to_le_bytes());
+    assert_eq!(session.allocator(47), Some((base_nt::process::this_id(), 123)));
+    assert_eq!(session.allocator(48), None);
+    Ok(())
 }

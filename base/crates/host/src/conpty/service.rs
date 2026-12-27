@@ -24,6 +24,7 @@ use std::{
 mod grid;
 mod keys;
 mod mouse;
+mod rows;
 mod vt;
 pub(super) mod window;
 use grid::Grid;
@@ -162,6 +163,9 @@ impl Screen {
         }
     }
     fn resize(&mut self, w: u16, h: u16) -> Result<(), Status> {
+        if !Grid::valid(w, h) {
+            return Err(Status::INVALID_PARAMETER);
+        }
         self.grid.resize(w, h, true)?;
         if let Some(alt) = &mut self.alt {
             alt.resize(w, h, true)?
@@ -679,24 +683,33 @@ mod tests {
     #[ignore = "手动量一万行，见 ADR 0330"]
     fn window_cost() {
         use std::time::Instant;
-        let start = Instant::now();
-        let mut s = Screen::new((80, 300));
-        s.hwnd = Some(1);
-        s.grid.win = [0, 0, 79, 24];
-        let made = start.elapsed();
-        for i in 0..10000 {
-            s.print("abcdefgh你好0123456789\r\n");
-            if i % 64 == 0 {
-                s.output.clear();
+        for (w, h) in [(80, 300), (120, 9001)] {
+            for _ in 0..5 {
+                let start = Instant::now();
+                let mut s = Screen::new((w, h));
+                s.hwnd = Some(1);
+                s.grid.win = [0, 0, w - 1, if w == 80 { 24 } else { 29 }];
+                let made = start.elapsed();
+                let initial = s.grid.cells.bytes();
+                let mut lines = || {
+                    let start = Instant::now();
+                    for i in 0..10000 {
+                        s.print("abcdefgh你好0123456789\r\n");
+                        if i % 64 == 0 {
+                            s.output.clear();
+                        }
+                    }
+                    start.elapsed()
+                };
+                let first = lines();
+                let full = lines();
+                eprintln!(
+                    "{w}x{h} 建屏 {made:?} 初始 {initial} B 一万行 {first:?} 满屏再一万行 {full:?} 最后 {} B",
+                    s.grid.cells.bytes()
+                );
+                assert_eq!(s.grid.y, h - 1);
             }
         }
-        eprintln!(
-            "建屏 {:?} 一万行 {:?} 格子 {} B",
-            made,
-            start.elapsed() - made,
-            s.grid.cells.capacity() * std::mem::size_of::<grid::Cell>()
-        );
-        assert_eq!(s.grid.y, 299);
     }
 
     #[test]
@@ -786,7 +799,7 @@ mod tests {
     fn vt_attributes() {
         let mut s = Screen::new((20, 2));
         s.print("\x1b[7;4mU\x1b[27mL\x1b[24mN\x1b[38;5;123mQ\x1b[38;5;196;48;5;21mY\x1b[38;2;0;0;0;48;2;250;240;10mZ");
-        assert!(s.grid.cells.iter().take(6).map(|c| c.attr).eq([0x4007, 7, 7, 11, 0x9c, 0xe0]));
+        assert!((0..6).map(|i| s.grid.cells[i].attr).eq([0x4007, 7, 7, 11, 0x9c, 0xe0]));
         s.output.clear();
         s.redraw();
         assert!(String::from_utf8_lossy(s.output.make_contiguous()).contains(";4;7mU\x1b[0;4mL\x1b[0mN"));
@@ -897,10 +910,10 @@ mod tests {
         let mut s = Screen::new((2, 1));
         s.print("中");
         s.control(End::Output, console::WRITE_OUTPUT, 4, &words(&[0, 0, 0, 0, 0x420041]))?;
-        assert_eq!(s.grid.cells, [grid::Cell::plain(65, 7), grid::Cell::plain(66, 7)]);
+        assert_eq!([s.grid.cells[0], s.grid.cells[1]], [grid::Cell::plain(65, 7), grid::Cell::plain(66, 7)]);
         s.print("\x1b[HA中");
         s.resize(1, 1)?;
-        assert_eq!(s.grid.cells, [grid::Cell::plain(32, 7)]);
+        assert_eq!([s.grid.cells[0]], [grid::Cell::plain(32, 7)]);
         assert!(s.resize(32767, 32767).is_err());
         Ok(())
     }

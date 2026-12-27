@@ -28,7 +28,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use window::JOIN;
-pub(crate) use window::{bind, handler, is_window, view, window_line, VIEW};
+pub(crate) use window::{allocator, bind, handler, is_window, view, window_line, VIEW};
 
 #[derive(Debug)]
 pub(crate) enum Port {
@@ -331,15 +331,22 @@ impl Port {
         };
         data.extend(id.to_le_bytes());
         data.extend(input);
-        let stream = match line {
-            Some(channel) => handoff(&channel, &data),
+        let stream = match &line {
+            Some(channel) => handoff(channel, &data),
             None => connect(&data),
         }
         .map_err(broken)?;
         let (answer, _) = peer::receive(&stream).map_err(broken)?.ok_or(Status::PIPE_BROKEN)?;
         let (status, bytes) = answer.split_first_chunk().ok_or(Status::PIPE_BROKEN)?;
         match Status(u32::from_le_bytes(*status)) {
-            Status::SUCCESS => Ok(bytes.to_vec()),
+            Status::SUCCESS => {
+                if code == console::GET_WINDOW {
+                    if let (Some(line), Some(session)) = (&line, window::current().upgrade()) {
+                        session.remember(line, bytes);
+                    }
+                }
+                Ok(bytes.to_vec())
+            }
             status => Err(status),
         }
     }

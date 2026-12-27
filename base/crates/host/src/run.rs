@@ -223,6 +223,12 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
+    let closing = CLOSE_THREAD.load(std::sync::atomic::Ordering::Acquire);
+    let code = if closing == 0 {
+        code
+    } else {
+        close_code(code, closing, base_nt::thread::Thread::current().map_or(0, |t| t.id()))
+    };
     finish(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
@@ -695,6 +701,7 @@ fn wants_administrator(exe: &Path, narrow: bool) -> bool {
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromParent) -> Result<Infallible, Error> {
+    crate::calls::stage::stamp("开始装程序");
     let ntdll_path = ntdll.to_path_buf();
     crate::shells::running(exe);
     // 从外面看得出它在（[`crate::peer::running`]），停住了也是。要在开门最花时间的几步以前：不然停环境的说都停了，它接着开起来
@@ -777,7 +784,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
+    crate::calls::stage::stamp("开始查指纹");
     let runtime = crate::runtime_registry::fingerprint(&system);
+    crate::calls::stage::stamp("开始摆盘");
     let bundled = set_drives(&calls.drives, &system, runtime.as_deref())?;
     // 没有 Mono 时借来的 mscoree 只往调试输出里写一句，程序拿着 255 就退了。在这里拦下：底座说的话 App 看得到，
     // 开它的程序也马上知道没开成，不用等它自己退
@@ -817,8 +826,10 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         shared: base_nt::system_keys::shared_print(&facts),
         different: &|| base_nt::system_keys::own_steps(&facts),
     };
+    crate::calls::stage::stamp("开始取种子");
     let (seed, built) =
         crate::runtime_registry::seed_known(&system, runtime.as_deref(), &own, &cache, crate::verbose());
+    crate::calls::stage::stamp("取到种子");
     // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
     if let Some(count) = &built {
         make_folders(&folder.join("drive_c"), &count.folders)?;
@@ -869,6 +880,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         Some(folder) => calls.set_nls_folder(folder),
         None => eprintln!("底座：没找到 NLS 表的文件夹（ntdll.dll 往上三层的 share/wine/nls）"),
     }
+    crate::calls::stage::stamp("开始映射");
     // 系统启动时放进 \KnownDlls 的 ntdll.dll（ADR 0184）：真 Windows 上程序打得开（NtOpenSection/known_dll 这些）
     let opened = std::fs::File::open(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
@@ -881,6 +893,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     if let Some(highest) = base_nt::wow::highest() {
         calls.space.end_at(highest);
     }
+    crate::calls::stage::stamp("开始映射主程序");
     let module = load::map(&calls, exe, any_width)?;
     // 只有中间代码的入口由 ntdll.dll 换成 mscoree.dll 的（ECMA-335 II.25.2.3.1 说的那个入口只有老系统用），编译器可以不写
     let il_only = clr.is_some_and(|clr| clr.il_only());
@@ -1008,6 +1021,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         let fds: Vec<BorrowedFd> = fds.iter().map(|fd| fd.as_fd()).chain(extra.iter().map(AsFd::as_fd)).collect();
         let view;
         let program = if launch.pseudo == crate::conpty::VIEW {
+            crate::calls::stage::stamp("准备开窗口进程");
             view = ntdll_path.with_file_name("keainie-console.exe");
             &view
         } else {
@@ -1058,6 +1072,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         if ctrl != 0 {
             crate::conpty::handler(Control { process, init, thread_start, ctrl }).map_err(Error::Memory)?;
         }
+        crate::calls::stage::stamp("进入装载器");
         thread.start_in_ntdll(init, &first)
     })
 }
@@ -1070,8 +1085,20 @@ pub(crate) struct Control {
     ctrl: u64,
 }
 
+// 真 Windows 的 endcode.c 和 conwin：窗口默认关闭和超时都答 STATUS_CONTROL_C_EXIT。
+// Wine 的默认处理函数给 0。只在窗口的关闭线程上换掉这个 0，保留别的线程和非零码。
+static CLOSE_THREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn close_code(code: u32, closing: u64, caller: u64) -> u32 {
+    if code == 0 && closing != 0 && closing == caller {
+        crate::child::STOPPED_EXIT
+    } else {
+        code
+    }
+}
+
 impl Control {
-    pub(crate) fn notify(&self, argument: u64) {
+    pub(crate) fn notify(&self, argument: u64, window: bool) {
         let Self { process, init, thread_start, ctrl } = *self;
         // 文档「HandlerRoutine」：系统为通知另开线程。Wine ntdll/loader.c 的入口会自己退出。
         let object = Arc::new(base_nt::thread::Thread::suspended(ctrl, 1));
@@ -1085,6 +1112,9 @@ impl Control {
             teb_flags: 0,
         };
         if crate::thread::spawn(process, init, thread_start, new).is_ok() {
+            if argument == 2 && window {
+                CLOSE_THREAD.store(object.id(), std::sync::atomic::Ordering::Release);
+            }
             object.started();
             object.resume();
             if argument == 2 {
@@ -1094,14 +1124,24 @@ impl Control {
                 while object.about().over.is_none() && std::time::Instant::now() < until {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                exit_now(0);
+                exit_now(if window { crate::child::STOPPED_EXIT } else { 0 });
             }
+        } else if argument == 2 && window {
+            exit_now(crate::child::STOPPED_EXIT);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_window_close_changes_the_default_exit_code() {
+        assert_eq!(super::close_code(0, 0, 0), 0);
+        assert_eq!(super::close_code(0, 7, 8), 0);
+        assert_eq!(super::close_code(42, 7, 7), 42);
+        assert_eq!(super::close_code(0, 7, 7), 0xc000013a);
+    }
+
     #[test]
     fn powershell_at_start_and_after_an_installer_edits_path() {
         use base_nt::registrar::{Data, Root, Step, Tree};
