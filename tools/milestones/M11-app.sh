@@ -425,26 +425,26 @@ if wants setup; then
           for _ in $(seq $((enters - 1))); do printf 'key 24 down\nkey 24 up\nwait 1500\n'; done
           printf 'wait 15000\nshot %s/8-%s-done.bmp last\nkey 24 down\nkey 24 up\n' "$shots" "$icon"; } >"$work/setup8.txt"
         open_with "$app" "$work/app8.txt" "$work/setup8.txt" "" "$disk/包/${setup##*/}"
-        check "$icon：图标出来了" wait_for 90 test -d "$icons/$icon.app"
+        check "${icon}：图标出来了" wait_for 90 test -d "$icons/$icon.app"
         # 装完自己接着开的，等它更新完、窗口画出来
         sleep "${M11_FIRST:-60}"
-        check "$icon：装完接着开，窗口画出来了" wait_for 60 biggest "8-$icon-first"
+        check "${icon}：装完接着开，窗口画出来了" wait_for 60 biggest "8-$icon-first"
         say "  那扇窗口叫：${title:-}"
         prefix=$disk/keainie/envs/$(plutil -extract KeainieEnv raw "$icons/$icon.app/Contents/Info.plist" 2>/dev/null)/prefix
         stop_all
-        check "$icon：停得干净，Keainie 跟着退了" closed
+        check "${icon}：停得干净，Keainie 跟着退了" closed
         # shellcheck disable=SC2046 # 一个个进程号
         closed || kill $(pgrep -f "^$app/Contents/MacOS/Keainie") 2>/dev/null
         start=$(now)
         open_with "$icons/$icon.app" "" "" ""
         found=$("$work/dock" window "$disk" "$app" 60)
-        check "$icon：点图标，窗口出来了" test -n "$found"
+        check "${icon}：点图标，窗口出来了" test -n "$found"
         say "  点图标到有窗口 $(python3 -I -c 'import sys; print(round((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$start" "${found#*	}" 2>/dev/null) 毫秒"
         sleep "${M11_SETTLE:-12}"
-        check "$icon：窗口画出来了" wait_for 60 biggest "8-$icon-again"
+        check "${icon}：窗口画出来了" wait_for 60 biggest "8-$icon-again"
         "$work/dock" "$("$work/dock" window "$disk" "$app" 2 | cut -f1)" "$shots/8-$icon-dock.png" >"$work/dock.txt"
         say "  程序坞里叫：$(cat "$work/dock.txt")"
-        check "$icon：它的 $exe 开着" test -n "$(running "$prefix" "$exe")"
+        check "${icon}：它的 $exe 开着" test -n "$(running "$prefix" "$exe")"
         stop_all
     done <<<"${M11_SETUP:-}"
     pictures
