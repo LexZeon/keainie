@@ -101,46 +101,8 @@ wm legacy=0 23 45 client=1 files=2 [Y:\一 1.txt] open=1 [X:\third.txt] open=1
 
 ## 留给真 Windows 和真窗口
 
-请用真 Windows 跑 [drop.c](../../tools/nt-answers/drop.c) 的两个位数，不用鼠标。下面是底座自己的输出，
-两份 diff 没有差别。请核对 w 行给 0 格、1 格、恰好少结尾和越界的返回长度、首格、末格、下一格，
-point 的返回和负坐标，样式差值以及重复登记、重复撤销的 HRESULT。没问 DoDragDrop。
-
-```text
-HDROP/init	00000000 1
-HDROP/style0	00000000 00000010
-HDROP/style1	00000000 00000010
-HDROP/style2	00000000 00000000
-HDROP/point17	1 17 -23
-HDROP/count	2 2
-HDROP/length0	10 10
-HDROP/w0_0	0 10 eeee eeee eeee
-HDROP/w0_1	1 0 0000 0000 eeee
-HDROP/w0_2	4 3 0043 0000 eeee
-HDROP/w0_3	10 9 0043 0000 eeee
-HDROP/w0_4	11 10 0043 0000 eeee
-HDROP/w0_5	40 10 0043 eeee eeee
-HDROP/length1	10 10
-HDROP/w1_0	0 10 eeee eeee eeee
-HDROP/w1_1	1 0 0000 0000 eeee
-HDROP/w1_2	4 3 0044 0000 eeee
-HDROP/w1_3	10 9 0044 0000 eeee
-HDROP/w1_4	11 10 0044 0000 eeee
-HDROP/w1_5	40 10 0044 eeee eeee
-HDROP/length2	0 0
-HDROP/w2_0	0 0 eeee eeee eeee
-HDROP/w2_1	1 0 eeee eeee eeee
-HDROP/w2_2	4 0 eeee eeee eeee
-HDROP/w2_3	0 0 eeee eeee eeee
-HDROP/w2_4	1 0 eeee eeee eeee
-HDROP/w2_5	40 0 eeee eeee eeee
-HDROP/a	10 3 00
-HDROP/point18	0 18 -23
-HDROP/register0	00000000
-HDROP/register1	80040101
-HDROP/revoke0	00000000
-HDROP/revoke1	80040100
-END
-```
+**2026-12-27 问过了**：[drop.c](../../tools/nt-answers/drop.c) 两种位数各 33 行，和真 Windows Server 2025 一字不差
+（[答案](../../tools/nt-answers/drop/windows-2025.tsv)）。没问的是 DoDragDrop 那半边：谁先收、一共叫几次、带什么键标志。
 
 真窗口请从访达拖中文、空格和多个文件，先越过不接收的空白处，再进接收区。看允许和禁止光标、Ctrl 和 Option、
 拖走和松手、子窗口有 Metal 视图时的命中、负坐标副屏、标题栏和客户区交界。用只给程序目录的空环境，

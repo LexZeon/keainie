@@ -1,0 +1,33 @@
+HDROP/init	00000000 1
+HDROP/style0	00000000 00000010
+HDROP/style1	00000000 00000010
+HDROP/style2	00000000 00000000
+HDROP/point17	1 17 -23
+HDROP/count	2 2
+HDROP/length0	10 10
+HDROP/w0_0	0 10 eeee eeee eeee
+HDROP/w0_1	1 0 0000 0000 eeee
+HDROP/w0_2	4 3 0043 0000 eeee
+HDROP/w0_3	10 9 0043 0000 eeee
+HDROP/w0_4	11 10 0043 0000 eeee
+HDROP/w0_5	40 10 0043 eeee eeee
+HDROP/length1	10 10
+HDROP/w1_0	0 10 eeee eeee eeee
+HDROP/w1_1	1 0 0000 0000 eeee
+HDROP/w1_2	4 3 0044 0000 eeee
+HDROP/w1_3	10 9 0044 0000 eeee
+HDROP/w1_4	11 10 0044 0000 eeee
+HDROP/w1_5	40 10 0044 eeee eeee
+HDROP/length2	0 0
+HDROP/w2_0	0 0 eeee eeee eeee
+HDROP/w2_1	1 0 eeee eeee eeee
+HDROP/w2_2	4 0 eeee eeee eeee
+HDROP/w2_3	0 0 eeee eeee eeee
+HDROP/w2_4	1 0 eeee eeee eeee
+HDROP/w2_5	40 0 eeee eeee eeee
+HDROP/a	10 3 00
+HDROP/point18	0 18 -23
+HDROP/register0	00000000
+HDROP/register1	80040101
+HDROP/revoke0	00000000
+HDROP/revoke1	80040100
