@@ -1,0 +1,222 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 接投影矩阵、平面旋转、DPI 和预乘位图源
+
+依据 Learn 的 3D transform、3D perspective transform、DPI compensation、Bitmap source 和 d2dprops 的属性序号。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -17,6 +17,7 @@
+  */
+ 
+ #include "d2d1_private.h"
++#include "wincodec.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -63,10 +63,96 @@
+     return v;
+ }
+ 
++/* Learn「Bitmap source effect」「IWICBitmapSource」：先取实际接口。
++ * 暂只读原尺寸、无旋转、不作 DPI 修正的 32 位预乘位图。 */
++static HRESULT fx_wic(struct d2d_effect *e, IWICBitmapSource **source)
++{
++    D2D1_RECT_F scale = fx_vector(e,1);
++    IUnknown *object;
++    HRESULT hr;
++    if (scale.left != 1 || scale.top != 1 || fx_uint(e,3) || fx_uint(e,4) != 1 || fx_uint(e,5) != 1)
++        return E_NOTIMPL;
++    if (FAILED(hr = d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_IUNKNOWN,(BYTE *)&object,sizeof(object))))
++        return hr;
++    if (!object) return E_NOTIMPL;
++    hr = IUnknown_QueryInterface(object,&IID_IWICBitmapSource,(void **)source);
++    IUnknown_Release(object);
++    return hr;
++}
++
++/* Learn「3D transform effect」：输入点为 (x,y,0,1)，行向量右乘，再除以 w。
++ * 只需保存 x、y、w 三个分量的系数。跨过投影平面的裁剪还没有实测。 */
++struct fx_projection { float x[3], y[3], w[3]; };
++
++static HRESULT fx_projection(struct d2d_effect *e, struct fx_projection *p)
++{
++    if (fx_uint(e,0) > 1 || fx_uint(e,1)) return E_NOTIMPL;
++    if (e->kind == FX_3DTransform)
++    {
++        float m[16];
++        HRESULT hr = d2d_effect_get_value(e,2,D2D1_PROPERTY_TYPE_MATRIX_4X4,(BYTE *)m,sizeof(m));
++        if (FAILED(hr)) return hr;
++        *p = (struct fx_projection){{m[0],m[4],m[12]},{m[1],m[5],m[13]},{m[3],m[7],m[15]}};
++    }
++    else
++    {
++        /* Learn「3D perspective transform effect」：平面内绕旋转中心转动，
++         * 局部偏移在旋转前，全局偏移在旋转后。非零深度偏移和多轴顺序待问。 */
++        D2D1_RECT_F local = fx_vector(e,4), global = fx_vector(e,5);
++        D2D1_RECT_F pivot = fx_vector(e,6), angle = fx_vector(e,7);
++        float rad = angle.right*.01745329252f, c = cosf(rad), s = sinf(rad);
++        float dx = local.left-pivot.left, dy = local.top-pivot.top;
++        if (angle.left || angle.top || local.right || global.right || !(fx_float(e,2)>0)) return E_NOTIMPL;
++        *p = (struct fx_projection){{c,-s,c*dx-s*dy+pivot.left+global.left},
++                {s,c,s*dx+c*dy+pivot.top+global.top},{0,0,1}};
++    }
++    return S_OK;
++}
++
++static float fx_dot(const float *v, float x, float y)
++{
++    return v[0]*x+v[1]*y+v[2];
++}
++
++static HRESULT fx_project_bounds(struct d2d_effect *e, D2D1_RECT_F a, D2D1_RECT_F *out)
++{
++    struct fx_projection p;
++    D2D1_RECT_F r = {FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    unsigned int i;
++    HRESULT hr;
++    if (FAILED(hr = fx_projection(e,&p))) return hr;
++    if (fx_uint(e,0)) a = fx_pad(a,.5f,.5f);
++    for (i=0; i<4; ++i)
++    {
++        float x = i & 1 ? a.right : a.left, y = i & 2 ? a.bottom : a.top;
++        float w = fx_dot(p.w,x,y);
++        D2D1_POINT_2F q;
++        if (!(w>0)) return E_NOTIMPL;
++        q.x = fx_dot(p.x,x,y)/w;
++        q.y = fx_dot(p.y,x,y)/w;
++        if (!isfinite(q.x) || !isfinite(q.y)) return E_NOTIMPL;
++        d2d_rect_expand(&r,&q);
++    }
++    *out = fx_round(r);
++    return S_OK;
++}
++
+ static D2D1_MATRIX_3X2_F fx_matrix(struct d2d_effect *e)
+ {
+     D2D1_MATRIX_3X2_F m;
+-    if (e->kind == FX_Scale)
++    if (e->kind == FX_DpiCompensation)
++    {
++        /* Learn「DPI compensation effect」：按目标和输入的 DPI 比例换算。 */
++        D2D1_RECT_F dpi = fx_vector(e,2);
++        const D2D1_RENDER_TARGET_PROPERTIES *target = &e->effect_context->device_context->desc;
++        m = (D2D1_MATRIX_3X2_F){0};
++        if (dpi.left>0 && dpi.top>0)
++        {
++            m._11 = target->dpiX/dpi.left;
++            m._22 = target->dpiY/dpi.top;
++        }
++    }
++    else if (e->kind == FX_Scale)
+     {
+         D2D1_RECT_F s = fx_vector(e, 0), c = fx_vector(e, 1);
+         m._11 = s.left; m._22 = s.top; m._12 = m._21 = 0;
+@@ -112,6 +198,21 @@
+         case FX_Tile: case FX_Border: case FX_Flood:
+             a = (D2D1_RECT_F){INT_MIN, INT_MIN, 2147483648.0f, 2147483648.0f};
+             break;
++        case FX_3DTransform: case FX_3DPerspectiveTransform:
++            return fx_project_bounds(e,a,out);
++        case FX_BitmapSource:
++        {
++            IWICBitmapSource *source;
++            UINT width, height;
++            HRESULT hr;
++            if (FAILED(hr = fx_wic(e,&source))) return hr;
++            hr = IWICBitmapSource_GetSize(source,&width,&height);
++            IWICBitmapSource_Release(source);
++            if (FAILED(hr)) return hr;
++            if (!width || !height || width > 16384 || height > 16384) return E_NOTIMPL;
++            a = (D2D1_RECT_F){0,0,width,height};
++            break;
++        }
+         case FX_Turbulence:
+             a = fx_vector(e, 0); b = fx_vector(e, 1);
+             a.right = a.left + b.left; a.bottom = a.top + b.top;
+@@ -135,7 +236,7 @@
+         case FX_Histogram:
+             a = (D2D1_RECT_F){0};
+             break;
+-        case FX_2DAffineTransform: case FX_Scale:
++        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+             i = fx_uint(e, e->kind == FX_Scale ? 2 : 0);
+             m = fx_matrix(e);
+             /* d2ddraw/2DAffineTransform/2～4、Scale/1：三次插值在像素中心外
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -39,6 +39,8 @@
+         ID2D1Bitmap_Release(bitmap);
+         return revision;
+     }
++    /* IWICBitmapSource 的像素可由调用方改写，DPI 也可以逐帧改变。 */
++    if (e->kind == FX_BitmapSource || e->kind == FX_DpiCompensation) return d2d_next_revision();
+     revision = e->revision;
+     for (i=0; i<e->input_count; ++i)
+     {
+@@ -319,7 +321,10 @@
+     *r = out;
+     switch (e->kind)
+     {
+-        case FX_2DAffineTransform: case FX_Scale:
++        case FX_3DTransform: case FX_3DPerspectiveTransform:
++            /* 逆投影在包围盒内也可能跨过无穷远，先保留整张有限输入。 */
++            return d2d_graph_bounds(e->inputs[input],r,0);
++        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+             m = fx_matrix(e);
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             /* d2ddraw/Scale/1：高质量缩小要保留两倍采样区。 */
+@@ -386,6 +391,19 @@
+         return S_OK;
+     }
+     if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
++    if (e->kind == FX_BitmapSource)
++    {
++        IWICBitmapSource *source;
++        WICPixelFormatGUID format;
++        if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
++        if (FAILED(hr = fx_wic(e,&source))) return hr;
++        hr = IWICBitmapSource_GetPixelFormat(source,&format);
++        if (SUCCEEDED(hr) && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPBGRA)
++                && !IsEqualGUID(&format,&GUID_WICPixelFormat32bppPRGBA)) hr = E_NOTIMPL;
++        if (SUCCEEDED(hr)) hr = d2d_bitmap_create_from_wic_bitmap(ctx,source,NULL,&out->bitmap);
++        IWICBitmapSource_Release(source);
++        return hr;
++    }
+     out->rect = fx_intersect(out->rect,fx_cover(need));
+     revision = fx_revision(image,depth);
+     if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -164,7 +164,28 @@
+             code = fx_uint(e,1) ? "if(any(p<u.xy)||any(p>=u.zw))a=0;" :
+                     "float2 f=saturate(min(p+.5,u.zw)-max(p-.5,u.xy));a*=f.x*f.y;";
+             break;
+-        case FX_2DAffineTransform: case FX_Scale:
++        case FX_3DTransform: case FX_3DPerspectiveTransform:
++        {
++            /* 见 fx_projection。伴随矩阵的公共因子在透视除法中抵消。 */
++            struct fx_projection h;
++            float det;
++            if (FAILED(hr = fx_projection(e,&h))) return hr;
++            for (i=0; i<3; ++i)
++            {
++                unsigned int a = (i+1)%3, b = (i+2)%3;
++                v[i][0] = h.y[a]*h.w[b]-h.y[b]*h.w[a];
++                v[i][1] = h.w[a]*h.x[b]-h.w[b]*h.x[a];
++                v[i][2] = h.x[a]*h.y[b]-h.x[b]*h.y[a];
++            }
++            det = h.x[0]*v[0][0]+h.x[1]*v[1][0]+h.x[2]*v[2][0];
++            if (!det || !isfinite(det)) return E_NOTIMPL;
++            v[2][3] = det;
++            s->point = !fx_uint(e,0);
++            code = "float3 q=float3(p,1);float d=dot(q,w.xyz);"
++                   "if(d*w.w>0)a=readA(float2(dot(q,u.xyz),dot(q,v.xyz))/d);else a=0;";
++            break;
++        }
++        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+         {
+             D2D1_MATRIX_3X2_F m = fx_matrix(e), inv;
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;

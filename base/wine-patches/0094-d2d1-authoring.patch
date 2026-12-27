@@ -1,0 +1,411 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按文档对齐自定义变换的输入、常数和纹理槽
+
+依据 Adding a pixel shader to a custom effect、ID2D1DrawInfo、ID2D1ComputeInfo 和 d2dcustom 的完整签名题。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -792,10 +792,10 @@
+     ID2D1ComputeInfo ID2D1ComputeInfo_iface;
+     BOOL cached, compute;
+     D2D1_BUFFER_PRECISION precision;
+-    BYTE *constants;
+-    UINT32 constant_size;
+-    ID2D1ResourceTexture *texture;
+-    UINT32 texture_index;
++    BYTE *constants, *vertex_constants;
++    UINT32 constant_size, vertex_size, input_count;
++    D2D1_FILTER filters[2];
++    ID2D1ResourceTexture *textures[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+     ID2D1VertexBuffer *vertices;
+     D2D1_VERTEX_RANGE range;
+ };
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -2585,8 +2585,11 @@
+ 
+     if (!refcount)
+     {
++        unsigned int i;
+         free(render_info->constants);
+-        if (render_info->texture) ID2D1ResourceTexture_Release(render_info->texture);
++        free(render_info->vertex_constants);
++        for (i = 0; i < ARRAY_SIZE(render_info->textures); ++i)
++            if (render_info->textures[i]) ID2D1ResourceTexture_Release(render_info->textures[i]);
+         if (render_info->vertices) ID2D1VertexBuffer_Release(render_info->vertices);
+         free(render_info);
+     }
+@@ -2597,9 +2600,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetInputDescription(ID2D1DrawInfo *iface,
+         UINT32 index, D2D1_INPUT_DESCRIPTION description)
+ {
+-    FIXME("iface %p, index %u stub.\n", iface, index);
+-
+-    return E_NOTIMPL;
++    /* Learn「ID2D1RenderInfo::SetInputDescription」：每个输入有自己的过滤器。
++     * 目前只分配一个纹理层，不能承诺生成额外的细节层。 */
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    if (index >= info->input_count) return E_INVALIDARG;
++    if (index >= ARRAY_SIZE(info->filters) || description.levelOfDetailCount) return E_NOTIMPL;
++    info->filters[index] = description.filter;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetOutputBuffer(ID2D1DrawInfo *iface,
+@@ -2607,7 +2614,10 @@
+ {
+     struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
+     if (depth && depth != D2D1_CHANNEL_DEPTH_4) return E_NOTIMPL;
+-    if (precision && precision != D2D1_BUFFER_PRECISION_8BPC_UNORM) return E_NOTIMPL;
++    /* Learn「D2D1_BUFFER_PRECISION」：只接受实际能分配的输出格式。 */
++    if (precision && precision != D2D1_BUFFER_PRECISION_8BPC_UNORM &&
++            precision != D2D1_BUFFER_PRECISION_16BPC_FLOAT && precision != D2D1_BUFFER_PRECISION_32BPC_FLOAT)
++        return E_NOTIMPL;
+     info->precision = precision;
+     return S_OK;
+ }
+@@ -2623,38 +2633,45 @@
+     FIXME("iface %p, count %u stub.\n", iface, count);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShaderConstantBuffer(ID2D1DrawInfo *iface,
+-        const BYTE *buffer, UINT32 size)
+-{
+-    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++/* Learn「SetVertexShaderConstantBuffer」「SetPixelShaderConstantBuffer」和
++ * D3D11_BUFFER_DESC：两阶段独立保存，字节宽度向上补齐到 16。 */
++static HRESULT fx_constants(BYTE **dst, UINT32 *width, const BYTE *buffer, UINT32 size)
++{
+     BYTE *copy = NULL;
+     if (size && (!buffer || size > 65536)) return E_INVALIDARG;
+     if (size && !(copy = calloc(1,(size+15)&~15u))) return E_OUTOFMEMORY;
+     if (size) memcpy(copy,buffer,size);
+-    free(info->constants);
+-    info->constants = copy;
+-    info->constant_size = (size+15)&~15u;
+-    return S_OK;
++    free(*dst);
++    *dst = copy;
++    *width = (size+15)&~15u;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShaderConstantBuffer(ID2D1DrawInfo *iface,
++        const BYTE *buffer, UINT32 size)
++{
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    return fx_constants(&info->constants,&info->constant_size,buffer,size);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetResourceTexture(ID2D1DrawInfo *iface,
+         UINT32 index, ID2D1ResourceTexture *texture)
+ {
+     struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
+-    if (index >= 2 || (texture && texture->lpVtbl != &fx_texture_vtbl)) return E_NOTIMPL;
++    /* Learn「SetResourceTexture」：索引是着色器槽号，改一个槽不影响别的槽。 */
++    if (index < info->input_count) return E_INVALIDARG;
++    if (index >= ARRAY_SIZE(info->textures) || (texture && texture->lpVtbl != &fx_texture_vtbl)) return E_NOTIMPL;
+     if (texture) ID2D1ResourceTexture_AddRef(texture);
+-    if (info->texture) ID2D1ResourceTexture_Release(info->texture);
+-    info->texture = texture;
+-    info->texture_index = index;
++    if (info->textures[index]) ID2D1ResourceTexture_Release(info->textures[index]);
++    info->textures[index] = texture;
+     return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetVertexShaderConstantBuffer(ID2D1DrawInfo *iface,
+         const BYTE *buffer, UINT32 size)
+ {
+-    FIXME("iface %p, buffer %p, size %u stub.\n", iface, buffer, size);
+-
+-    return E_NOTIMPL;
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    return fx_constants(&info->vertex_constants,&info->vertex_size,buffer,size);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShader(ID2D1DrawInfo *iface,
+@@ -2705,13 +2722,15 @@
+     d2d_draw_info_SetVertexProcessing,
+ };
+ 
+-static HRESULT d2d_effect_render_info_create(struct d2d_render_info **obj)
++static HRESULT d2d_effect_render_info_create(struct d2d_render_info **obj, UINT32 inputs)
+ {
+     struct d2d_render_info *object;
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+         return E_OUTOFMEMORY;
+ 
++    object->input_count = inputs;
++    object->filters[0] = object->filters[1] = D2D1_FILTER_MIN_MAG_MIP_LINEAR;
+     object->ID2D1DrawInfo_iface.lpVtbl = &d2d_draw_info_vtbl;
+     object->refcount = 1;
+ 
+--- a/dlls/d2d1/effect_dispatch.h
++++ b/dlls/d2d1/effect_dispatch.h
+@@ -36,10 +36,11 @@
+     ID3D11DeviceContext1 *dc;
+     ID3DDeviceContextState *prev;
+     ID3D11Buffer *cb = NULL;
++    ID3D11ShaderResourceView *views[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
+     HRESULT hr;
+ 
+-    if (out->format.format != DXGI_FORMAT_R8G8B8A8_UNORM && out->format.format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+-        return E_NOTIMPL;
++    fx_bind_textures(node->render_info,views,samplers);
+     d.Width = out->pixel_size.width; d.Height = out->pixel_size.height;
+     d.Format = out->format.format;
+     d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+@@ -57,10 +58,16 @@
+     ID3D11Device1_GetImmediateContext1(ctx->d3d_device,&dc);
+     ID3D11DeviceContext1_SwapDeviceContextState(dc,ctx->d3d_state,&prev);
+     ID3D11DeviceContext1_CSSetShader(dc,shader,NULL,0);
++    ID3D11DeviceContext1_CSSetShaderResources(dc,0,ARRAY_SIZE(views),views);
++    ID3D11DeviceContext1_CSSetSamplers(dc,0,ARRAY_SIZE(samplers),samplers);
+     ID3D11DeviceContext1_CSSetConstantBuffers(dc,0,1,&cb);
+     ID3D11DeviceContext1_CSSetUnorderedAccessViews(dc,0,1,&uav,NULL);
+     ID3D11DeviceContext1_Dispatch(dc,node->groups[0],node->groups[1],node->groups[2]);
+     ID3D11DeviceContext1_CSSetUnorderedAccessViews(dc,0,1,&empty,NULL);
++    memset(views,0,sizeof(views));
++    memset(samplers,0,sizeof(samplers));
++    ID3D11DeviceContext1_CSSetShaderResources(dc,0,ARRAY_SIZE(views),views);
++    ID3D11DeviceContext1_CSSetSamplers(dc,0,ARRAY_SIZE(samplers),samplers);
+     ID3D11DeviceContext1_CopyResource(dc,out->resource,(ID3D11Resource *)texture);
+     ID3D11DeviceContext1_SwapDeviceContextState(dc,prev,NULL);
+     ID3DDeviceContextState_Release(prev);
+@@ -125,11 +132,15 @@
+         if (FAILED(hr)) goto done;
+     }
+     out->rect = fx_rect_f(node->requested);
+-    if (info && (info->compute || info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM))
++    if (info && (info->compute || info->precision))
+     {
+         D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},
+                 96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
+         float w = out->rect.right-out->rect.left, h = out->rect.bottom-out->rect.top;
++        if (info->precision == D2D1_BUFFER_PRECISION_16BPC_FLOAT)
++            props.pixelFormat.format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++        if (info->precision == D2D1_BUFFER_PRECISION_32BPC_FLOAT)
++            props.pixelFormat.format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+         if (!(w>0 && h>0 && w<=16384 && h<=16384)) { hr = E_NOTIMPL; goto done; }
+         hr = d2d_bitmap_create(ctx,(D2D1_SIZE_U){w,h},NULL,0,&props,&out->bitmap);
+     }
+@@ -159,7 +170,7 @@
+     s->c[4][3] = out->bitmap->pixel_size.height;
+     if (info)
+     {
+-        /* d2dcustom/resource 超出纹理时取边缘像素，复算整图为 6645a047。 */
++        /* d2dcustom 的旧签名对照题超出纹理时取边缘像素。 */
+         s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+         ps = (ID3D11PixelShader *)shader;
+     }
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -131,11 +131,11 @@
+     return ID3D11Device1_CreateBlendState(ctx->d3d_device,&desc,state);
+ }
+ 
+-/* Learn「Custom effects」：不改程序的字节码。场景位置和两个输入分别传递。
+- * d2dcustom 的坐标对照题用来核对默认顶点输出的寄存器顺序。 */
++/* Learn「Adding a pixel shader to a custom effect」及 d2dcustom/pair：
++ * 屏幕、场景、两个输入的语义和顺序都要匹配。 */
+ static const char fx_transform_vs[] =
+     "cbuffer Params:register(b0){float4 c[5];};"
+-    "struct O{float4 pos:SV_POSITION;float4 scene:TEXCOORD0;float4 a:TEXCOORD1;float4 b:TEXCOORD2;};"
++    "struct O{float4 pos:SV_POSITION;float4 scene:SCENE_POSITION;float4 a:TEXCOORD0;float4 b:TEXCOORD1;};"
+     "O main(uint id:SV_VertexID){O o;float2 q=float2(id==1?2.0:0.0,id==2?2.0:0.0);"
+     "o.pos=float4(q*float2(2,-2)+float2(-1,1),0,1);o.scene=float4(c[4].xy+c[4].zw*q,0,1);"
+     "o.a=float4((o.scene.xy-c[0].xy)/c[0].zw,1/c[0].zw);"
+@@ -149,8 +149,9 @@
+     D3D11_BUFFER_DESC desc = {sizeof(s->c),D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
+     D3D11_SUBRESOURCE_DATA data = {s->c};
+     D3D11_SAMPLER_DESC sd = {0};
+-    ID3D11ShaderResourceView *srv[2] = {0};
+-    ID3D11SamplerState *samplers[2] = {0};
++    ID3D11ShaderResourceView *srv[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0};
++    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT] = {0}, *inputs[2] = {0};
++    UINT slots = info ? ARRAY_SIZE(srv) : 2;
+     ID3D11BlendState *bs = NULL;
+     ID3D11Buffer *cb = NULL, *params = NULL;
+     ID3D11VertexShader *vs = NULL;
+@@ -185,18 +186,22 @@
+     sd.AddressU = s->x; sd.AddressV = s->y; sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+     sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+     sd.MaxAnisotropy = 1;
+-    if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&samplers[0]))) goto done;
+-    samplers[1] = samplers[0];
+-    if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto done;
++    for (i = 0; i < (info ? info->input_count : 1); ++i)
++    {
++        if (info) sd.Filter = (D3D11_FILTER)info->filters[i];
++        if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&inputs[i]))) goto done;
++        samplers[i] = inputs[i];
++    }
++    if (info && info->vertices)
++    {
++        desc.ByteWidth = info->vertex_size;
++        data.pSysMem = info->vertex_constants;
++    }
++    if (desc.ByteWidth && FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto done;
+ 
+     if (info)
+     {
+-        if (info->texture)
+-        {
+-            struct fx_texture *texture = (struct fx_texture *)info->texture;
+-            if (srv[info->texture_index]) { hr = E_INVALIDARG; goto done; }
+-            srv[info->texture_index] = texture->srv;
+-        }
++        fx_bind_textures(info,srv,samplers);
+         if (info->constant_size)
+         {
+             desc.ByteWidth = info->constant_size;
+@@ -242,24 +247,26 @@
+     ID3D11DeviceContext1_VSSetShader(dc,vs ? vs : info ? ctx->transform_vs : ctx->effect_vs,NULL,0);
+     ID3D11DeviceContext1_PSSetShader(dc,ps,NULL,0);
+     ID3D11DeviceContext1_PSSetConstantBuffers(dc,0,1,info ? &params : &cb);
+-    ID3D11DeviceContext1_PSSetSamplers(dc,0,2,samplers);
++    ID3D11DeviceContext1_PSSetSamplers(dc,0,slots,samplers);
+     ID3D11DeviceContext1_RSSetViewports(dc,1,&viewport);
+     ID3D11DeviceContext1_RSSetScissorRects(dc,1,&clip);
+     ID3D11DeviceContext1_RSSetState(dc,ctx->rs);
+     ID3D11DeviceContext1_OMSetBlendState(dc,bs,NULL,D3D11_DEFAULT_SAMPLE_MASK);
+     ID3D11DeviceContext1_OMSetRenderTargets(dc,1,&out->rtv,NULL);
+-    ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
++    ID3D11DeviceContext1_PSSetShaderResources(dc,0,slots,srv);
+     if (vb) ID3D11DeviceContext1_Draw(dc,info->range.vertexCount,info->range.startVertex);
+     else ID3D11DeviceContext1_Draw(dc,3,0);
+-    srv[0] = srv[1] = NULL;
+-    ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
++    memset(srv,0,sizeof(srv));
++    memset(samplers,0,sizeof(samplers));
++    ID3D11DeviceContext1_PSSetShaderResources(dc,0,slots,srv);
++    ID3D11DeviceContext1_PSSetSamplers(dc,0,slots,samplers);
+     ID3D11DeviceContext1_OMSetRenderTargets(dc,0,NULL,NULL);
+     ID3D11DeviceContext1_SwapDeviceContextState(dc,prev,NULL);
+     ID3DDeviceContextState_Release(prev);
+     ID3D11DeviceContext1_Release(dc);
+     if (ctx->cs) LeaveCriticalSection(ctx->cs);
+ done:
+-    if (samplers[0]) ID3D11SamplerState_Release(samplers[0]);
++    for (i = 0; i < ARRAY_SIZE(inputs); ++i) if (inputs[i]) ID3D11SamplerState_Release(inputs[i]);
+     if (cb) ID3D11Buffer_Release(cb);
+     if (params) ID3D11Buffer_Release(params);
+     if (vs) ID3D11VertexShader_Release(vs);
+--- a/dlls/d2d1/effect_resources.h
++++ b/dlls/d2d1/effect_resources.h
+@@ -6,6 +6,7 @@
+     ID2D1ResourceTexture iface;
+     LONG refs;
+     ID3D11ShaderResourceView *srv;
++    ID3D11SamplerState *sampler;
+ };
+ 
+ static HRESULT WINAPI fx_texture_query(ID2D1ResourceTexture *iface, REFIID iid, void **out)
+@@ -28,6 +29,7 @@
+     ULONG refs = InterlockedDecrement(&t->refs);
+     if (!refs)
+     {
++        ID3D11SamplerState_Release(t->sampler);
+         ID3D11ShaderResourceView_Release(t->srv);
+         free(t);
+     }
+@@ -48,6 +50,10 @@
+ static HRESULT fx_texture_create(struct d2d_device_context *ctx, const D2D1_RESOURCE_TEXTURE_PROPERTIES *p,
+         const BYTE *data, const UINT32 *strides, UINT32 size, ID2D1ResourceTexture **out)
+ {
++    /* Learn「D2D1_RESOURCE_TEXTURE_PROPERTIES」「D2D1_FILTER」：过滤和寻址随资源走。 */
++    static const D3D11_TEXTURE_ADDRESS_MODE modes[] =
++        {D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_WRAP,D3D11_TEXTURE_ADDRESS_MIRROR};
++    D3D11_SAMPLER_DESC sd = {0};
+     D3D11_TEXTURE2D_DESC desc = {0};
+     D3D11_SUBRESOURCE_DATA init = {data};
+     struct fx_texture *t;
+@@ -58,6 +64,14 @@
+     if (!p || !p->extents || !strides || !data || p->dimensions != 2 ||
+             p->bufferPrecision != D2D1_BUFFER_PRECISION_8BPC_UNORM || p->channelDepth != D2D1_CHANNEL_DEPTH_4)
+         return E_NOTIMPL;
++    if (!p->extendModes || (UINT)p->extendModes[0] >= ARRAY_SIZE(modes) ||
++            (UINT)p->extendModes[1] >= ARRAY_SIZE(modes)) return E_INVALIDARG;
++    sd.Filter = (D3D11_FILTER)p->filter;
++    sd.AddressU = modes[p->extendModes[0]];
++    sd.AddressV = modes[p->extendModes[1]];
++    sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
++    sd.MaxAnisotropy = 1;
++    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+     desc.Width = p->extents[0]; desc.Height = p->extents[1];
+     if (!desc.Width || !desc.Height || desc.Width > 16384 || desc.Height > 16384 ||
+             strides[0] < desc.Width*4 || (UINT64)(desc.Height-1)*strides[0]+desc.Width*4 > size) return E_INVALIDARG;
+@@ -70,6 +84,11 @@
+     if (!(t = calloc(1,sizeof(*t)))) hr = E_OUTOFMEMORY;
+     else if (FAILED(hr = ID3D11Device1_CreateShaderResourceView(ctx->d3d_device,(ID3D11Resource *)texture,NULL,&t->srv)))
+         free(t);
++    else if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&t->sampler)))
++    {
++        ID3D11ShaderResourceView_Release(t->srv);
++        free(t);
++    }
+     else
+     {
+         t->iface.lpVtbl = &fx_texture_vtbl;
+@@ -78,6 +97,20 @@
+     }
+     ID3D11Texture2D_Release(texture);
+     return hr;
++}
++
++/* Learn「SetResourceTexture」：像素与计算着色器都用同一索引绑定视图和采样器。 */
++static void fx_bind_textures(struct d2d_render_info *info, ID3D11ShaderResourceView **views,
++        ID3D11SamplerState **samplers)
++{
++    unsigned int i;
++    for (i = 0; i < ARRAY_SIZE(info->textures); ++i)
++    {
++        struct fx_texture *t = (struct fx_texture *)info->textures[i];
++        if (!t) continue;
++        views[i] = t->srv;
++        samplers[i] = t->sampler;
++    }
+ }
+ 
+ static HRESULT fx_vertices(struct d2d_device_context *ctx, const D2D1_VERTEX_BUFFER_PROPERTIES *p,
+--- a/dlls/d2d1/effect_transform.h
++++ b/dlls/d2d1/effect_transform.h
+@@ -32,7 +32,7 @@
+ 
+ static HRESULT WINAPI fx_compute_output(ID2D1ComputeInfo *iface, D2D1_BUFFER_PRECISION p, D2D1_CHANNEL_DEPTH d)
+ {
+-    return E_NOTIMPL;
++    return d2d_draw_info_SetOutputBuffer(&fx_info(iface)->ID2D1DrawInfo_iface,p,d);
+ }
+ 
+ static void WINAPI fx_compute_cache(ID2D1ComputeInfo *iface, BOOL cached)
+@@ -57,7 +57,7 @@
+ 
+ static HRESULT WINAPI fx_compute_texture(ID2D1ComputeInfo *iface, UINT32 i, ID2D1ResourceTexture *t)
+ {
+-    return E_NOTIMPL;
++    return d2d_draw_info_SetResourceTexture(&fx_info(iface)->ID2D1DrawInfo_iface,i,t);
+ }
+ 
+ static const ID2D1ComputeInfoVtbl fx_compute_vtbl =
+@@ -74,14 +74,14 @@
+ 
+     if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1DrawTransform,(void **)&draw)))
+     {
+-        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
++        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info,node->input_count)))
+             hr = ID2D1DrawTransform_SetDrawInfo(draw,&node->render_info->ID2D1DrawInfo_iface);
+         ID2D1DrawTransform_Release(draw);
+         return hr;
+     }
+     if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1ComputeTransform,(void **)&compute)))
+     {
+-        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
++        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info,node->input_count)))
+         {
+             node->render_info->compute = TRUE;
+             node->render_info->ID2D1ComputeInfo_iface.lpVtbl = &fx_compute_vtbl;

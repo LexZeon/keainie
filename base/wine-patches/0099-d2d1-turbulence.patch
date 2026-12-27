@@ -1,0 +1,136 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机样点和 SVG 梯度算法生成两种非拼接噪声
+
+依据 Learn 的 Turbulence effect、SVG 1.1 feTurbulence 和 d2ddraw 的两组噪声。
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/d2d1/effect_noise.h
+@@ -0,0 +1,90 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「Turbulence effect」、SVG 1.1「feTurbulence」和 d2ddraw/Turbulence。
++ * 四个通道各有一组单位梯度，共用一次打乱的格点索引。 */
++struct fx_noise
++{
++    float gradient[256][4][2];
++    unsigned int order[256];
++};
++
++static unsigned int fx_random(unsigned int *state)
++{
++    *state = (UINT64)*state*16807 % 2147483647;
++    return *state;
++}
++
++static void fx_noise_init(struct fx_noise *n, INT32 seed)
++{
++    unsigned int state, i, k;
++    if (seed <= 0) state = (-(INT64)seed % 2147483646) + 1;
++    else state = min(seed,2147483646);
++    for (i=0; i<256; ++i) n->order[i] = i;
++    for (k=0; k<4; ++k)
++        for (i=0; i<256; ++i)
++        {
++            float x = (int)(fx_random(&state)%512)-256;
++            float y = (int)(fx_random(&state)%512)-256;
++            float length = sqrtf(x*x+y*y);
++            n->gradient[i][k][0] = length ? x/length : 0;
++            n->gradient[i][k][1] = length ? y/length : 0;
++        }
++    for (i=255; i; --i)
++    {
++        unsigned int j = fx_random(&state)%256, tmp = n->order[j];
++        n->order[j] = n->order[i];
++        n->order[i] = tmp;
++    }
++}
++
++static void fx_noise_pixel(const struct fx_noise *n, float x, float y, UINT32 octaves, BOOL absolute, float *out)
++{
++    unsigned int i, j, k, level;
++    float weight = 1;
++    memset(out,0,4*sizeof(*out));
++    for (level=0; level<octaves; ++level)
++    {
++        float sum[4] = {0};
++        float dx = x-floorf(x), dy = y-floorf(y);
++        float tx = dx*dx*(3-2*dx), ty = dy*dy*(3-2*dy);
++        unsigned int ix = (int)fmodf(floorf(x),256), iy = (int)fmodf(floorf(y),256);
++        for (i=0; i<2; ++i)
++            for (j=0; j<2; ++j)
++            {
++                unsigned int slot = n->order[(n->order[(ix+i)&255]+iy+j)&255];
++                float t = (i ? tx : 1-tx)*(j ? ty : 1-ty);
++                for (k=0; k<4; ++k)
++                {
++                    const float *g = n->gradient[slot][k];
++                    sum[k] += t*((dx-i)*g[0]+(dy-j)*g[1]);
++                }
++            }
++        for (k=0; k<4; ++k) out[k] += weight*(absolute ? fabsf(sum[k]) : sum[k]);
++        x *= 2;
++        y *= 2;
++        weight *= .5f;
++    }
++    if (!absolute) for (k=0; k<4; ++k) out[k] = .5f+.5f*out[k];
++    for (k=0; k<3; ++k) out[k] *= out[3];
++}
++
++/* d2ddraw/Turbulence/0、1：整数像素坐标，不加半个像素。裁过的请求区
++ * 仍按原坐标求值。只接零偏移、非拼接，限制单次暂存为 64 MiB。 */
++static HRESULT fx_noise_image(struct d2d_effect *e, D2D1_RECT_F r, float **data, D2D1_SIZE_U *size)
++{
++    D2D1_RECT_F f = fx_vector(e,2), origin = fx_vector(e,0);
++    UINT32 levels = fx_uint(e,3), mode = fx_uint(e,5);
++    float width = r.right-r.left, height = r.bottom-r.top;
++    unsigned int x, y;
++    struct fx_noise n;
++    if (origin.left || origin.top || fx_uint(e,6) || mode>1 || !levels || levels>15 ||
++            !(f.left>=0 && f.left<=1 && f.top>=0 && f.top<=1) ||
++            !(width>0 && height>0 && width<=16384 && height<=16384 && width*height<=4194304) ||
++            floorf(width)!=width || floorf(height)!=height) return E_NOTIMPL;
++    *size = (D2D1_SIZE_U){width,height};
++    if (!(*data = malloc(size->width*size->height*4*sizeof(float)))) return E_OUTOFMEMORY;
++    fx_noise_init(&n,(INT32)fx_uint(e,4));
++    for (y=0; y<size->height; ++y)
++        for (x=0; x<size->width; ++x)
++            fx_noise_pixel(&n,(x+r.left)*f.left,(y+r.top)*f.top,levels,mode,*data+4*(y*size->width+x));
++    return S_OK;
++}
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -366,6 +366,7 @@
+ static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+         struct fx_surface *out, unsigned int depth);
+ #include "effect_dispatch.h"
++#include "effect_noise.h"
+ 
+ static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+         struct fx_surface *out, unsigned int depth)
+@@ -410,13 +411,25 @@
+     if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+     if (!e->builtin && !e->graph) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+     if (e->cached && !e->invalid && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
+-            && (e->cached->format.format == ctx->target.bitmap->format.format ||
++            && (e->kind == FX_Turbulence || e->cached->format.format == ctx->target.bitmap->format.format ||
+                 (!e->builtin && e->graph->output && e->graph->output->render_info &&
+                  e->graph->output->render_info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM)))
+     {
+         out->bitmap = e->cached;
+         ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
+         return S_OK;
++    }
++    if (e->kind == FX_Turbulence)
++    {
++        D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},
++                96,96,D2D1_BITMAP_OPTIONS_NONE,NULL};
++        D2D1_SIZE_U size;
++        float *pixels;
++        if (FAILED(hr = fx_noise_image(e,out->rect,&pixels,&size))) return hr;
++        hr = d2d_bitmap_create(ctx,size,pixels,size.width*4*sizeof(float),&props,&out->bitmap);
++        free(pixels);
++        if (SUCCEEDED(hr)) fx_store(e,out,revision);
++        return hr;
+     }
+     if (!e->builtin)
+     {

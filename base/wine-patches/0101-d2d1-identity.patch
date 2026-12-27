@@ -1,0 +1,214 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 分开持有特效工厂对象和实现接口，按真机顺序访问绑定属性
+
+依据 d2dget 的创建、销毁、读写 N、B、R 和 Default 记录。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -921,6 +921,7 @@
+     D2D1_RECT_F dirty;
+     enum effect_kind kind;
+     BOOL builtin;
++    IUnknown *factory_object;
+     ID2D1EffectImpl *impl;
+     struct d2d_effect_properties properties;
+     struct d2d_effect_context *effect_context;
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1422,14 +1422,14 @@
+ {
+     struct d2d_effect *effect = properties->effect;
+     struct d2d_effect_property *prop;
+-    UINT32 size;
++    UINT32 size = 0;
+ 
+     if (!(prop = d2d_effect_properties_get_property_by_index(properties, index)))
+         return 0;
+ 
+     if (effect && prop->get_function)
+     {
+-        if (FAILED(prop->get_function((IUnknown *)effect->impl, NULL, 0, &size))) return 0;
++        if (FAILED(prop->get_function(effect->factory_object, NULL, 0, &size))) return 0;
+         return size;
+     }
+ 
+@@ -1450,9 +1450,10 @@
+ {
+     struct d2d_effect *effect = properties->effect;
+     PD2D1_PROPERTY_GET_FUNCTION get_function = effect ? prop->get_function : NULL;
+-    UINT32 actual_size;
+-
+-    memset(value, 0, size);
++    UINT32 actual_size = 0;
++
++    /* d2dget 的 N8、N2 清零，B4 缓冲保持原样，B8 的多余字节清零。 */
++    if (size && !(get_function && prop->type == D2D1_PROPERTY_TYPE_BLOB)) memset(value,0,size);
+ 
+     if (type != D2D1_PROPERTY_TYPE_UNKNOWN && prop->type != type) return E_INVALIDARG;
+     /* Do not check sizes for variable-length properties. */
+@@ -1464,7 +1465,12 @@
+     }
+ 
+     if (get_function)
+-        return get_function((IUnknown *)effect->impl, value, size, &actual_size);
++    {
++        HRESULT hr = get_function(effect->factory_object,value,size,&actual_size);
++        if (SUCCEEDED(hr) && prop->type == D2D1_PROPERTY_TYPE_BLOB && actual_size < size)
++            memset(value+actual_size,0,size-actual_size);
++        return hr;
++    }
+ 
+     switch (prop->type)
+     {
+@@ -1504,13 +1510,33 @@
+     struct d2d_effect *effect = properties->effect;
+     if (prop->readonly || !effect) return E_INVALIDARG;
+     if (type != D2D1_PROPERTY_TYPE_UNKNOWN && prop->type != type) return E_INVALIDARG;
+-    if (prop->get_function && !prop->set_function) return E_INVALIDARG;
++    /* d2dget 的设 N、设 B、设 R：先问当前长度，再取旧值；取值失败就返回。
++     * 同值写入是否跳过回调仍待真机确认。接口属性取出的引用也要释放。 */
++    if (prop->get_function)
++    {
++        UINT32 length = 0, actual = 0;
++        BYTE *old;
++        HRESULT hr;
++        if (FAILED(hr = prop->get_function(effect->factory_object,NULL,0,&length))) return hr;
++        if (!(old = calloc(1,max(1,length)))) return E_OUTOFMEMORY;
++        hr = prop->get_function(effect->factory_object,old,length,&actual);
++        if (SUCCEEDED(hr) && length == sizeof(IUnknown *) &&
++                (prop->type == D2D1_PROPERTY_TYPE_IUNKNOWN || prop->type == D2D1_PROPERTY_TYPE_COLOR_CONTEXT))
++        {
++            IUnknown *ref;
++            memcpy(&ref,old,sizeof(ref));
++            if (ref) IUnknown_Release(ref);
++        }
++        free(old);
++        if (FAILED(hr)) return hr;
++        if (!prop->set_function) return E_INVALIDARG;
++    }
+     if (prop->index < 0x80000000 && !prop->set_function && !effect->builtin) return E_INVALIDARG;
+ 
+     effect->revision = d2d_next_revision();
+     if (prop->set_function)
+     {
+-        HRESULT hr = prop->set_function((IUnknown *)effect->impl,value,size);
++        HRESULT hr = prop->set_function(effect->factory_object,value,size);
+         if (SUCCEEDED(hr) && !effect->change) effect->change = D2D1_CHANGE_TYPE_PROPERTIES;
+         return hr;
+     }
+@@ -1955,6 +1981,8 @@
+     d2d_effect_properties_cleanup(&effect->properties);
+     if (effect->impl)
+         ID2D1EffectImpl_Release(effect->impl);
++    if (effect->factory_object)
++        IUnknown_Release(effect->factory_object);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_QueryInterface(ID2D1Effect *iface, REFIID iid, void **out)
+@@ -2803,15 +2831,21 @@
+         return hr;
+     }
+ 
+-    if (FAILED(hr = reg->factory((IUnknown **)&object->impl)))
+-    {
+-        WARN("Failed to create implementation object, hr %#lx.\n", hr);
++    /* d2dget：工厂交出的是 IUnknown。属性绑定一直用此指针，初始化及绘制
++     * 只用查询得到的 ID2D1EffectImpl。两者即使地址相同也各持有一次引用。 */
++    if (FAILED(hr = reg->factory(&object->factory_object)) || !object->factory_object)
++    {
+         ID2D1Effect_Release(&object->ID2D1Effect_iface);
+-        return hr;
+-    }
+-
+-    if (FAILED(hr = ID2D1EffectImpl_Initialize(object->impl, &effect_context->ID2D1EffectContext_iface,
+-            &object->graph->ID2D1TransformGraph_iface)))
++        return FAILED(hr) ? hr : E_NOINTERFACE;
++    }
++    IUnknown_AddRef(object->factory_object);
++    hr = IUnknown_QueryInterface(object->factory_object,&IID_ID2D1EffectImpl,(void **)&object->impl);
++    if (SUCCEEDED(hr) && !object->impl) hr = E_NOINTERFACE;
++    if (SUCCEEDED(hr))
++        hr = ID2D1EffectImpl_Initialize(object->impl,&effect_context->ID2D1EffectContext_iface,
++                &object->graph->ID2D1TransformGraph_iface);
++    IUnknown_Release(object->factory_object);
++    if (FAILED(hr))
+     {
+         WARN("Failed to initialize effect, hr %#lx.\n", hr);
+         ID2D1Effect_Release(&object->ID2D1Effect_iface);
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -757,11 +757,53 @@
+     return props->custom_count;
+ }
+ 
++/* Learn「D2D1_SUBPROPERTY」和 d2dget 的默认值：XML 的 Default 属于
++ * 子属性，不能拿它代替实现对象返回的当前值。 */
++static HRESULT parse_effect_children(IXmlReader *reader, struct d2d_effect_property *parent)
++{
++    static const WCHAR *names[] = {L"DisplayName",L"IsReadOnly",L"Min",L"Max",L"Default"};
++    unsigned int depth, i;
++    XmlNodeType node;
++    HRESULT hr;
++
++    if (IXmlReader_IsEmptyElement(reader)) return S_OK;
++    while ((hr = parse_effect_get_next_xml_node(reader,XmlNodeType_None,NULL,&depth)) == S_OK)
++    {
++        WCHAR *name = NULL, *value = NULL;
++        const WCHAR *tag;
++        D2D1_PROPERTY_TYPE type;
++        if (FAILED(hr = IXmlReader_GetNodeType(reader,&node))) return hr;
++        if (node == XmlNodeType_EndElement) return S_OK;
++        if (node != XmlNodeType_Element) continue;
++        if (FAILED(hr = IXmlReader_GetLocalName(reader,&tag,NULL))) return hr;
++        if (!wcscmp(tag,L"Property") && SUCCEEDED(parse_effect_get_attribute(reader,L"name",&name)))
++        {
++            for (i=0; i<ARRAY_SIZE(names); ++i) if (!wcscmp(name,names[i])) break;
++            if (i < ARRAY_SIZE(names) && SUCCEEDED(parse_effect_get_property_type(reader,&type)) &&
++                    SUCCEEDED(parse_effect_get_attribute(reader,L"value",&value)))
++            {
++                if (!parent->subproperties)
++                {
++                    if (!(parent->subproperties = calloc(1,sizeof(*parent->subproperties)))) hr = E_OUTOFMEMORY;
++                    else d2d_effect_init_properties(NULL,parent->subproperties);
++                }
++                if (SUCCEEDED(hr)) hr = d2d_effect_subproperties_add(parent->subproperties,name,
++                        D2D1_SUBPROPERTY_DISPLAYNAME+i,type,value);
++            }
++            free(value);
++            free(name);
++            if (FAILED(hr)) return hr;
++        }
++        IXmlReader_MoveToElement(reader);
++        if (FAILED(hr = parse_effect_skip_element(reader,depth))) return hr;
++    }
++    return hr;
++}
++
+ static HRESULT parse_effect_property(IXmlReader *reader, struct d2d_effect_registration *effect)
+ {
+     WCHAR *name = NULL, *value = NULL;
+     D2D1_PROPERTY_TYPE type;
+-    unsigned int depth;
+     UINT32 index;
+     HRESULT hr;
+ 
+@@ -782,16 +824,11 @@
+ 
+     if (SUCCEEDED(hr))
+     {
+-        /* FIXME: sub properties are ignored */
+         IXmlReader_MoveToElement(reader);
+-        IXmlReader_GetDepth(reader, &depth);
+-        hr = parse_effect_skip_element(reader, depth);
+-    }
+-
+-    if (SUCCEEDED(hr))
+-    {
+         index = parse_effect_get_property_index(effect->properties, name);
+         hr = d2d_effect_properties_add(effect->properties, name, index, type, value);
++        if (SUCCEEDED(hr)) hr = parse_effect_children(reader,
++                &effect->properties->properties[effect->properties->count-1]);
+     }
+ 
+     free(value);

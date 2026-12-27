@@ -1,0 +1,55 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机补登记方向模糊核
+
+依据 d2dprops/windows-2025.tsv 的 registered 和 extra，尚无单独绘制答案。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -902,6 +902,7 @@
+     FX_Tint,
+     FX_WhiteLevelAdjustment,
+     FX_HdrToneMap,
++    FX_DirectionalBlurKernel,
+ };
+ 
+ struct d2d_effect
+--- a/dlls/d2d1/effect_table.h
++++ b/dlls/d2d1/effect_table.h
+@@ -671,6 +671,27 @@
+     {L"InputMaxLuminance", D2D1_PROPERTY_TYPE_FLOAT, {0x457a0000}},
+     {L"OutputMaxLuminance", D2D1_PROPERTY_TYPE_FLOAT, {0x43960000}},
+     {L"DisplayMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_HdrToneMap_DisplayMode},
++};
++
++/* d2dprops/windows-2025.tsv 的 extra/{58EB6E2A-...}：只测到声明和初值。 */
++static const struct builtin_field fields_kernel_direction[] =
++{
++    {L"Horizontal", L"Horizontal"},
++    {L"Vertical", L"Vertical"},
++    {NULL, NULL},
++};
++static const struct builtin_field fields_kernel_transform[] =
++{
++    {L"None", L"None"},
++    {L"HalfScaleQuarterPixelTranslation", L"Half Scale Quarter Pixel Translation"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_DirectionalBlurKernel[] =
++{
++    {L"StandardDeviation", D2D1_PROPERTY_TYPE_FLOAT, {0x40400000}},
++    {L"Direction", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_kernel_direction},
++    {L"KernelRangeFactor", D2D1_PROPERTY_TYPE_FLOAT, {0x40200000}},
++    {L"OptimizationTransform", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_kernel_transform},
+ };
+ 
+ static const struct builtin_effect builtin_effects[] =
+@@ -935,4 +956,7 @@
+     {{0x7b0b748d,0x4610,0x4486,{0xa9,0x0c,0x99,0x9d,0x9a,0x2e,0x2b,0x11}},
+         L"HDR Tone Map", L"Color", L"Compress the luminance range.",
+         1, 1, 1u, props_HdrToneMap, ARRAY_SIZE(props_HdrToneMap)},
+-};
++    {{0x58eb6e2a,0xd779,0x4b7d,{0xad,0x39,0x6f,0x5a,0x9f,0xc9,0xd2,0x88}},
++        L"Directional Blur Kernel", L"Filter", L"Blur along a horizontal or vertical axis.",
++        1, 1, 1u, props_DirectionalBlurKernel, ARRAY_SIZE(props_DirectionalBlurKernel)},
++};
