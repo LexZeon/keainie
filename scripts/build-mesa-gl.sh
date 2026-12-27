@@ -76,7 +76,7 @@ if [ "$old" != "@loader_path/$gallium" ]; then
     install_name_tool -change "$old" "@loader_path/$gallium" "$gl/libEGL.1.dylib"
 fi
 for lib in "$gl"/*.dylib "$out/lib/keainie"/*.dylib; do
-    lipo -verify_arch x86_64 "$lib"
+    lipo "$lib" -verify_arch x86_64
     otool -L "$lib"
     if otool -L "$lib" | tail -n +3 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/|@loader_path/)'; then
         echo "$lib 依赖了包外的库" >&2
