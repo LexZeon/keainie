@@ -5,8 +5,8 @@
 // Mac 的键按美式键盘的同一个位置换成虚拟键、扫描码，Option 当 Alt。
 // 普通窗口：底座在顶层窗口显示时建 Mac 那一半（ADR 0275；以前只给 D3D 的建，这里要建 D3D11 交换链）。
 // 最多等 10 秒（SetTimer、GetMessage，ADR 0273）。脚本最后点关闭按钮（ADR 0276）：收到 WM_SYSCOMMAND(SC_CLOSE)、WM_CLOSE，
-// 程序不关；再按两次 Cmd-Q（ADR 0279）：程序对 WM_QUERYENDSESSION 一律答 FALSE（有的游戏就这样）。第一次收到 WM_ENDSESSION(FALSE)，
-// 接着跑；第二次紧跟着按，底座强制：照样问，再发 WM_ENDSESSION(TRUE)、WM_CLOSE（真 Windows 的重启管理器强制关一个程序时这样），
+// 程序不关；再按两次 Cmd-Q（ADR 0324）：第一次还是 SC_CLOSE、WM_CLOSE，程序不关，
+// 接着跑；第二次紧跟着按，底座强制：问 WM_QUERYENDSESSION，程序答 FALSE，再发 WM_ENDSESSION(TRUE)、WM_CLOSE（真 Windows 的重启管理器强制关一个程序时这样），
 // 这次交给 DefWindowProc 关掉，WM_DESTROY 时 PostQuitMessage，程序自己退、退出码 0。线程看到的几个键和光标在第一次问的时候打。
 // 关以前按两次 F11（ADR 0280）：照程序切无边框全屏的常见写法（GetWindowPlacement 记下位置、GetMonitorInfo 拿显示器的矩形、
 // SetWindowLong 去掉 WS_OVERLAPPEDWINDOW、SetWindowPos 盖满屏带 SWP_FRAMECHANGED）切过去，再切回来；
@@ -150,9 +150,9 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         say("command", "%04x", (unsigned)(wparam & 0xfff0));
         break;
     case WM_CLOSE:
-        // 点关闭按钮那一次不交给 DefWindowProc：窗口留着，后面按 Cmd-Q；结束会话发来的那一次照默认的关
+        // 关闭按钮和头一次 Cmd-Q 都不关；结束会话发来的那一次照默认的关
         say("close", "%s", "ok");
-        if (++closes == 1)
+        if (++closes <= 2)
             return 0;
         break;
     case WM_QUERYENDSESSION:

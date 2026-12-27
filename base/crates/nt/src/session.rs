@@ -1,4 +1,4 @@
-//! 结束会话（ADR 0279）：Mac 上点「退出」（Cmd-Q、Dock）、注销、重启、关机时，照 Windows 结束会话的规矩先问程序。
+//! 结束会话（ADR 0279）：Mac 上点「退出」（Cmd-Q、Dock）先试关窗口（ADR 0324）。要结束会话、注销、重启、关机时，照 Windows 结束会话的规矩先问程序。
 //!
 //! 文档「WM_QUERYENDSESSION」「WM_ENDSESSION」：先给顶层窗口发 WM_QUERYENDSESSION，都答 TRUE 才结束，接着发 WM_ENDSESSION(TRUE)，
 //! 程序处理完以后随时可以被结束；有一个答 FALSE 就不结束，发 WM_ENDSESSION(FALSE)。
@@ -24,7 +24,7 @@ pub const SAVING_WITHIN: u64 = 30 * 10_000_000;
 /// 为什么要结束（Mac 的退出请求带的原因，`AERegistry.h` 的 `kAEQuitReason`）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// 只退出这个程序（Cmd-Q、Dock 的「退出」）：像重启管理器关一个程序，ENDSESSION_CLOSEAPP
+    /// 只退出这个程序（Cmd-Q、Dock 的「退出」）：先关窗口，退到重启管理器那条路时用 ENDSESSION_CLOSEAPP
     Quit,
     /// 注销：ENDSESSION_LOGOFF
     LogOut,

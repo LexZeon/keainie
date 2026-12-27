@@ -389,7 +389,7 @@ extern "C" fn should_close_window(window: Id, _selector: Id, _sender: Id) -> boo
 
 /// 我们的应用委托 `KeainieApplicationDelegate`（ADR 0279），头一回要时建一个，一直留着（`setDelegate:` 不持有它）：
 /// `applicationShouldTerminate:`：Cmd-Q（[`take_event`]）、Dock 的「退出」、注销、重启、关机都问它（AppKit 文档「NSApplicationDelegate」）。
-/// 交给输入线程（[`crate::mac_input::MacInput::Quit`]），照 Windows 结束会话的规矩先问程序，程序答应了底座自己结束进程。
+/// 交给输入线程（[`crate::mac_input::MacInput::Quit`]），只退出这个程序先试关窗口（ADR 0324），注销、关机照结束会话的规矩问。
 /// 只是退出这个程序的答 NSTerminateCancel，不让 AppKit 自己退；注销、重启、关机答 NSTerminateLater，Mac 等回话，
 /// 程序不答应时 [`reply_terminate`] 说不（答应了进程就结束了，不用回话）。
 /// 原因照 Wine 的 Mac 驱动看的那个：当前 Apple 事件的 `kAEQuitReason` 属性（`AERegistry.h`），没有就是只退出这个程序

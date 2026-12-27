@@ -1475,6 +1475,29 @@ impl Windows {
         seen.map(|(slot, w)| Seen { hwnd: slot.handle(), thread: w.thread, dialog: w.dialog != 0 }).collect()
     }
 
+    /// 文档「Managing Taskbar Buttons」「GetLastActivePopup」（Window/bits_popup）：这个进程看得见、有任务栏按钮的窗口。
+    /// 禁用的换成最近激活的弹窗。再按本进程的 Z 序捡一遍，弹窗自己也有按钮的只算一次，别的进程的不在表里。
+    pub fn quit_windows(&self) -> Vec<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let wanted = slots.level(0).filter(|(_, w)| w.seen() && crate::zoom::on_taskbar(w.style, w.ex_style, w.owner));
+        let targets: std::collections::HashSet<_> =
+            wanted.map(|(slot, w)| if w.style & WS_DISABLED != 0 { w.last_popup } else { slot.handle() }).collect();
+        Windows::ranked(
+            slots
+                .level(0)
+                .filter(|(slot, w)| targets.contains(&slot.handle()) && w.seen() && w.style & WS_DISABLED == 0),
+        )
+    }
+
+    /// ADR 0324：任务栏上还有窗口，或者代主人关的弹窗还在。两样要一起看，弹窗关了主人可能又能用了。
+    pub fn has_quit_window(&self, targets: &[u32]) -> bool {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut tops = slots.level(0);
+        tops.any(|(slot, w)| {
+            w.seen() && (targets.contains(&slot.handle()) || crate::zoom::on_taskbar(w.style, w.ex_style, w.owner))
+        })
+    }
+
     /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）。只有消息窗口的不算，和
     /// [`Windows::top_levels`] 一样：叫过 CoInitialize 的线程都有一扇，问它也没有窗口可问，它不取消息就白等到没响应
     pub fn top_level_threads(&self) -> Vec<u64> {
@@ -3051,6 +3074,44 @@ mod tests {
         assert_eq!(windows.top_level(u64::from(child)), Some(b));
         assert_eq!(windows.top_level(u64::from(a)), Some(a));
         assert_eq!(windows.top_level(0x1234), None);
+    }
+
+    /// 文档「Managing Taskbar Buttons」「GetLastActivePopup」：弹窗也有按钮时只关一次，按弹窗自己的 Z 序。
+    #[test]
+    fn quit_uses_taskbar_buttons_and_the_active_popup() {
+        let windows = Windows::new();
+        let add = |owner, style, ex_style| windows.add(Window { owner, style, ex_style, ..plain() }).unwrap();
+        let main = add(0, WS_VISIBLE | WS_DISABLED, 0);
+        let middle = add(0, WS_VISIBLE, 0);
+        let popup = add(main, WS_VISIBLE, 0);
+        windows.note_activated(popup);
+        add(0, 0, WS_EX_APPWINDOW);
+        add(main, WS_VISIBLE, 0);
+        add(0, WS_VISIBLE, WS_EX_TOOLWINDOW);
+        let app = add(main, WS_VISIBLE, WS_EX_APPWINDOW | WS_EX_TOOLWINDOW);
+        assert_eq!(windows.quit_windows(), [app, popup, middle]);
+        windows.note_activated(app);
+        assert_eq!(windows.quit_windows(), [app, middle]);
+    }
+
+    /// ADR 0324：共享桌面上，别的进程的主窗口、它替这边弹的窗口都不关。
+    #[test]
+    fn quit_stays_in_its_own_process() {
+        let pair = Pair::new();
+        let [here, there] = &pair.tables;
+        let mine = pair.open(0, 0);
+        let theirs = pair.open(1, 0);
+        let popup = pair.open(1, mine);
+        assert_eq!(here.quit_windows(), [mine]);
+        here.with(mine.into(), |w| {
+            w.style |= WS_DISABLED;
+            w.last_popup = popup;
+        });
+        assert!(here.quit_windows().is_empty());
+        assert!(here.has_quit_window(&[]));
+        assert_eq!(there.quit_windows(), [theirs]);
+        here.with(mine.into(), |w| w.style &= !WS_VISIBLE);
+        assert!(!here.has_quit_window(&[]));
     }
 
     /// 真 Windows 的 `Window/bits_popup`（GetLastActivePopup）

@@ -27,8 +27,13 @@ heard() { if [ -e "$1/drive_c/saved.txt.told" ]; then echo 说过; elif [ -e "$1
 cell() { # 第几格 名字 先关掉哪扇窗口 词 怎么停 该答什么
     local first home="$work/$1" stage="$work/$1/stage" how=- left='' said code began took asked file now before=''
     cp -cR "$work/warm" "$home" && mkdir "$stage"
+    # ADR 0324：在 WM_ENDSESSION 里动手的这些题，单在 Cmd-Q 那一格用工具窗口，仍考原来那条路。
+    local style=
+    if [ "$5" = quit ]; then
+        case " $4 " in *" bye "*|*" later "*|*" late:"*|*" swap "*|*" tuck "*|*" stuck "*) style=tools ;; esac
+    fi
     # shellcheck disable=SC2086
-    KEAINIE_BASE_STAGE=$stage run "$home" $4 > "$home/out" 2> "$home/err" &
+    KEAINIE_BASE_STAGE=$stage run "$home" $style $4 > "$home/out" 2> "$home/err" &
     for _ in $(seq 600); do grep -q ready "$home/out" && break; sleep 0.1; done
     if [ -n "$3" ]; then
         echo windows > "$stage/in"; for _ in $(seq 100); do grep -q " $3\$" "$stage/out" 2> /dev/null && break; sleep 0.1; done

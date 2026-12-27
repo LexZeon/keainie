@@ -1,6 +1,7 @@
 # 0279 Cmd-Q、Dock 的「退出」、注销照 Windows 结束会话的规矩：先问程序，答应了才结束
 
 - 状态：已采纳
+- [0324](0324-quit-closes-windows-first.md) 改了「决定」第 2 条里只退出这个程序的头一步和第 6 条的输入题：Cmd-Q、程序坞的「退出」先试关窗口，没窗口、藏到托盘或卡住才照这里问。拒绝后再按一次的强制、注销和关机照旧。
 - 日期：2026-12-14
 - 相关：[0272](0272-mac-events-into-the-input-pipeline.md)（Mac 窗口的事件）、[0273](0273-foreground-focus-timers.md)（系统给线程的事）、
   [0276](0276-window-style-close-button-first-click.md)（关闭按钮交给程序；那一篇「没做的」第一条就是这一轮）

@@ -128,7 +128,8 @@ int main(int argc, char **argv)
         helper = pi.hProcess;
     }
     memset(&c, 0, sizeof c); c.lpfnWndProc = proc; c.hInstance = GetModuleHandleA(NULL); c.lpszClassName = "leave"; RegisterClassA(&c);
-    CreateWindowA("leave", strcmp(argv[argc - 1], "taken") ? "leave" : "taken", WS_OVERLAPPEDWINDOW | (hidden ? 0 : WS_VISIBLE), 0, 0, 200, 100, NULL, NULL, c.hInstance, NULL);
+    /* ADR 0324：专考结束会话时用工具窗口，Cmd-Q 直接问。 */
+    CreateWindowExA(!strcmp(argv[argc - 1], "tool") ? WS_EX_TOOLWINDOW : 0, "leave", strcmp(argv[argc - 1], "taken") ? "leave" : "taken", WS_OVERLAPPEDWINDOW | (hidden ? 0 : WS_VISIBLE), 0, 0, 200, 100, NULL, NULL, c.hInstance, NULL);
     if (two) { HANDLE opened = CreateEventA(NULL, FALSE, FALSE, NULL); CreateThread(NULL, 0, second, opened, 0, NULL); WaitForSingleObject(opened, INFINITE); }
     printf("ready\n"); fflush(stdout);
     if (file) { FILE *f; snprintf(line, sizeof line, "%s.ready", file); if ((f = fopen(line, "w"))) fclose(f); }

@@ -72,9 +72,9 @@ MacInput/62	msgbox 1
 MacInput/63	mouse 0200:0:13,12
 MacInput/64	command f060
 MacInput/65	close ok
+MacInput/66	command f060
+MacInput/67	close ok
 MacInput/state	shift=0000 menu=0001 a=0001 cursor=13,12
-MacInput/66	query 00000001
-MacInput/67	endsession 0:00000001
 MacInput/68	query 00000001
 MacInput/69	endsession 1:00000001
 MacInput/70	close ok

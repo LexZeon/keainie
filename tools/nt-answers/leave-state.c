@@ -165,9 +165,11 @@ static void ask_user(HWND owner, int seconds)
     CloseHandle(CreateThread(NULL, 0, hand, (void *)(INT_PTR)(which << 16 | seconds), 0, NULL));
     note("box"); MessageBoxA(owner, "save?", title, MB_YESNO); note("answered");
 }
+/* ADR 0324：专考 WM_ENDSESSION 的退出题用工具窗口。 */
+static DWORD extra;
 static HWND open_window(const char *title, BOOL seen)
 {
-    last = CreateWindowA("state", title, WS_OVERLAPPEDWINDOW | (seen ? WS_VISIBLE : 0), 0, 0, 200, 100, NULL, NULL, NULL, NULL);
+    last = CreateWindowExA(extra, "state", title, WS_OVERLAPPEDWINDOW | (seen ? WS_VISIBLE : 0), 0, 0, 200, 100, NULL, NULL, NULL, NULL);
     note("%s %p", seen ? "open" : "hidden", last);
     return last;
 }
@@ -241,8 +243,9 @@ static HANDLE kid_is_up(void)
 }
 static DWORD WINAPI act(void *first)
 {
-    static const struct { DLGTEMPLATE t; WORD menu, class, title; } blank = { { WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, 0, 0, 0, 200, 100 }, 0, 0, 0 };
+    struct { DLGTEMPLATE t; WORD menu, class, title; } blank = { { WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, 0, 0, 0, 0, 200, 100 }, 0, 0, 0 };
     int i = (int)(INT_PTR)first >> 8, ready = 0, n; MSG m; HANDLE never = CreateEventA(NULL, TRUE, FALSE, NULL);
+    blank.t.dwExtendedStyle = extra;
     number = (int)(INT_PTR)first & 0xff; ids[number] = GetCurrentThreadId();
     for (n = 0; ; i++, n++) {
         char word[40]; char *colon; int seconds;
@@ -331,6 +334,7 @@ int main(int argc, char **argv)
     WNDCLASSA c; int i; char name[MAX_PATH];
     if (argc < 3) return 2;
     file = argv[1]; words = argv + 2;
+    if (!strcmp(*words, "tools")) { extra = WS_EX_TOOLWINDOW; words++; }
     is_kid = strlen(file) > 4 && !strcmp(file + strlen(file) - 4, ".kid");
     for (i = 0; words[i]; i++) if (*words[i] == '+') { words[i] = NULL; kid_words = words + i + 1; break; }
     snprintf(name, sizeof name, "%s.log", file);
