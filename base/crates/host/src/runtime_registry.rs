@@ -222,7 +222,17 @@ pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     });
     let _ = std::fs::remove_dir_all(&home);
-    placed
+    placed.inspect(|()| translate_later(ntdll))
+}
+
+/// 运行时别的库在后台翻（十几秒，叫的人不等，自己先结束了也照样翻完）。没开成不要紧，用到时再翻
+fn translate_later(ntdll: &Path) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let Ok(base) = crate::shells::original() else { return };
+    let mut command = std::process::Command::new(base);
+    command.arg("--translate").arg(ntdll).process_group(0);
+    let _ = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
 /// `system` 文件夹（挂成 `C:\windows\system32` 的那个）里每个文件的注册脚本照「登记」跑成种子，

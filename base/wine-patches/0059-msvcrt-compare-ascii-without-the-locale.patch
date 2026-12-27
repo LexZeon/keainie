@@ -1,0 +1,93 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt: Compare equal and ASCII characters without asking the locale.
+
+_wcsicmp and _wcsnicmp asked the locale for the lower case of both
+characters, one at a time, also when they were the same. Programs that
+look names up in a list spend most of their time there: with the font
+families of a Mac it was 30% of listing them.
+
+Characters that are the same are now skipped, and two ASCII characters
+are lowered directly. That gives the same answer in every locale:
+tools/nt-answers/widecase.c compares all ASCII letters in seven locales
+on Windows Server 2025, Turkish among them. The first pair with another
+character goes the old way.
+
+Not applied by scripts/build-wine.sh yet, like the other patches here.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/msvcrt/wcs.c
++++ b/dlls/msvcrt/wcs.c
+@@ -116,15 +116,55 @@
+ wint_t CDECL towlower(wint_t c)
+ {
+     return _towlower_l(c, NULL);
++}
++
++/* Compares as long as the locale does not matter: equal characters stay equal in lower case, and the lower case
++ * of ASCII is the same everywhere. Returns FALSE where the locale is needed, with the strings moved there. */
++static BOOL compare_without_locale(const wchar_t **str1, const wchar_t **str2, size_t *n, int *ret)
++{
++    const wchar_t *s1 = *str1, *s2 = *str2;
++    size_t left = *n;
++    wchar_t c1, c2;
++
++    for(*ret = 0; left; left--, s1++, s2++)
++    {
++        c1 = *s1;
++        c2 = *s2;
++        if(c1 == c2)
++        {
++            if(!c1) return TRUE;
++            continue;
++        }
++        if((c1 | c2) >= 0x80)
++        {
++            *str1 = s1;
++            *str2 = s2;
++            *n = left;
++            return FALSE;
++        }
++        if(c1 >= 'A' && c1 <= 'Z') c1 += 'a' - 'A';
++        if(c2 >= 'A' && c2 <= 'Z') c2 += 'a' - 'A';
++        if(c1 != c2)
++        {
++            *ret = c1 - c2;
++            return TRUE;
++        }
++    }
++    return TRUE;
+ }
+ 
+ INT CDECL _wcsicmp_l(const wchar_t *str1, const wchar_t *str2, _locale_t locale)
+ {
+     _locale_tstruct tmp = {0};
++    size_t n = ~(size_t)0;
+     wchar_t c1, c2;
++    int ret;
+ 
+     if(!MSVCRT_CHECK_PMT(str1 != NULL) || !MSVCRT_CHECK_PMT(str2 != NULL))
+         return _NLSCMPERROR;
++
++    if(compare_without_locale(&str1, &str2, &n, &ret))
++        return ret;
+ 
+     if(!locale)
+         locale = get_current_locale_noalloc(&tmp);
+@@ -165,12 +205,16 @@
+ {
+     _locale_tstruct tmp = {0};
+     wchar_t c1, c2;
++    int ret;
+ 
+     if (!n)
+         return 0;
+ 
+     if(!MSVCRT_CHECK_PMT(str1 != NULL) || !MSVCRT_CHECK_PMT(str2 != NULL))
+         return _NLSCMPERROR;
++
++    if(compare_without_locale(&str1, &str2, &n, &ret))
++        return ret;
+ 
+     if(!locale)
+         locale = get_current_locale_noalloc(&tmp);

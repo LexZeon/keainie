@@ -56,8 +56,8 @@ pub struct Launch {
     pub parent: u32,
     /// 父进程在 STARTUPINFO 里填的，原样给
     pub startup: Startup,
-    /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
-    /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
+    /// 标准输入、输出、错误三个句柄的号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些），照 [`base_nt::console::Standards`]
+    /// 定好的：[`base_nt::console::ITS_CONSOLE`] 是它的控制台，底座上就是 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
     /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
     pub console: u64,

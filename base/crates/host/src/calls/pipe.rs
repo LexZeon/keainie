@@ -20,6 +20,23 @@ fn is_synchronous(file: &Pipe) -> bool {
 const MOST_WAIT: usize = 14 + 0xFFFF;
 
 impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 打开管道的另一端（[`crate::pipes::Pipes::open`]）。是服务管理器的管道、还没有人建过，先开一个服务管理器
+    pub(super) fn open_pipe(&self, name: &[u16], open: base_nt::file::Open) -> Result<Pipe, Status> {
+        match self.pipes.open(name, open) {
+            Err(Status::OBJECT_NAME_NOT_FOUND) if self.wake_services(name) => self.pipes.open(name, open),
+            answer => answer,
+        }
+    }
+
+    /// `name` 是服务管理器的管道：没有就开一个，有了答 true（[`crate::services`]）
+    fn wake_services(&self, name: &[u16]) -> bool {
+        let Some((folder, ntdll)) = self.services.get().filter(|_| crate::services::is_its_pipe(name)) else {
+            return false;
+        };
+        let there = || self.pipes.wait(name, Some(std::time::Duration::ZERO)) != Status::OBJECT_NAME_NOT_FOUND;
+        crate::services::wake(folder, ntdll, &there)
+    }
+
     /// 管道上的 NtReadFile、NtWriteFile（`write`）。检查和文件的一样（[`file::check_read`]、[`file::check_write`]），给的位置不算数
     pub(super) fn pipe_file(&self, file: &Pipe, end: &Arc<End>, access: u32, a: &Arguments, write: bool) -> Status {
         let (at, length, iosb) = (a.get(5), a.get(6) as u32, a.get(4));
@@ -163,7 +180,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             let name: Vec<u16> = name.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             let time = time.unsigned_abs();
             let time = std::time::Duration::new(time / 10_000_000, (time % 10_000_000) as u32 * 100);
-            Ok(self.pipes.wait(&name, (given[12] != 0).then_some(time)))
+            let time = (given[12] != 0).then_some(time);
+            Ok(match self.pipes.wait(&name, time) {
+                Status::OBJECT_NAME_NOT_FOUND if self.wake_services(&name) => self.pipes.wait(&name, time),
+                status => status,
+            })
         };
         match wait() {
             Ok(status) => {

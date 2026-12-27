@@ -21,7 +21,7 @@ pub const NOT_ENUM: u32 = 0x20;
 pub const PRIVATE: u32 = 0x10;
 
 /// 程序自己带来的字体的号从这里起，和装好的错开；一个号只用一回
-const FIRST: usize = 1 << 32;
+pub(super) const FIRST: usize = 1 << 32;
 
 pub(super) struct Own {
     pub known: Known,

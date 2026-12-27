@@ -358,6 +358,8 @@ pub struct Calls<H: Host, P> {
     pub drives: crate::files::Drives,
     /// 命名管道（ADR 0173）
     pub pipes: crate::pipes::Pipes,
+    /// 服务管理器怎么开（[`crate::services::wake`]）：底座的文件夹、ntdll.dll 在哪，由启动程序告诉这里（[`Calls::set_services`]）
+    services: std::sync::OnceLock<(std::path::PathBuf, std::path::PathBuf)>,
     /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
     peb: AtomicU64,
     /// 程序占下的地址最多的时候（ADR 0199）：查内存计数时记
@@ -400,6 +402,10 @@ pub struct Calls<H: Host, P> {
     windows: base_nt::window::Windows,
     /// 顶层窗口在 Mac 上的那一半（ADR 0238）：顶层窗口显示时建（ADR 0275），DXMT 借窗口记录时没有也建
     cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
+    /// 画着 D3D 的窗口（`paint/panels.rs`）
+    drawn: std::sync::Mutex<paint::panels::Drawn>,
+    /// 有没有那样的窗口：多数程序没有，挪窗口时看一眼这个就够
+    has_drawn: AtomicBool,
     /// 正在收 WM_NCDESTROY 的窗口（[`Calls::destroy`]）：这时候又销毁它的，不再报一回 EVENT_OBJECT_DESTROY
     nc_destroying: std::sync::Mutex<std::collections::HashSet<u32>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
@@ -692,6 +698,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             registry,
             drives: crate::files::Drives::default(),
             pipes: crate::pipes::Pipes::default(),
+            services: std::sync::OnceLock::new(),
             peb: AtomicU64::new(0),
             reserved_peak: AtomicU64::new(0),
             unix_libraries: crate::unix_libraries::Libraries::default(),
@@ -713,6 +720,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
+            drawn: std::sync::Mutex::default(),
+            has_drawn: AtomicBool::new(false),
             nc_destroying: std::sync::Mutex::new(std::collections::HashSet::new()),
             input: base_nt::attach::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
@@ -764,6 +773,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// user32 交过来的回调表：A 版、W 版、worker 表、user32 自己的地址（`NtUserInitializeClientPfnArrays`），还没交是 `None`
     pub fn client_procedures(&self) -> Option<[u64; 4]> {
         *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 以后有人要服务管理器、又没有的时候，照这个开（[`crate::services`]）。只能设一次。
+    pub fn set_services(&self, folder: std::path::PathBuf, ntdll: std::path::PathBuf) {
+        let _ = self.services.set((folder, ntdll));
     }
 
     /// 以后 `NtCreateUserProcess` 用这个开子进程（ADR 0211）。只能设一次。
@@ -1383,6 +1397,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetCharWidthInfo" => Self::char_width_info,
             "NtGdiGetTextCharsetInfo" => Self::text_charset_info,
             "NtGdiGetFontData" => Self::font_data,
+            "NtGdiGetRealizationInfo" => Self::font_realization,
+            "NtGdiGetFontFileInfo" => Self::font_file_info,
+            "NtGdiGetFontFileData" => Self::font_file_data,
             "NtGdiAddFontMemResourceEx" => Self::add_font_memory,
             "NtGdiRemoveFontMemResourceEx" => Self::remove_font_memory,
             "NtGdiAddFontResourceW" => Self::add_font_file,
@@ -1474,7 +1491,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             #[cfg(feature = "trace")]
             let name = &entry.name;
             #[cfg(feature = "trace")]
-            trace(format_args!("进 {name} {:x?}", (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>()));
+            trace(format_args!(
+                "进 {name} {:x?}{}",
+                (0..8).map(|i| arguments.get(i)).collect::<Vec<_>>(),
+                self.traced_name(name, &arguments)
+            ));
             #[cfg(feature = "count")]
             let started = crate::count::enter();
             let mut status = match entry.handler {
@@ -1492,6 +1513,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             trace(format_args!("出 {name} {:#x}", status.0));
             status.0
         }
+    }
+
+    /// 追踪时带上名字：开的哪个文件、哪把键、哪个事件，查的哪个值。第三个参数是 OBJECT_ATTRIBUTES 的那些调用都这样排
+    #[cfg(feature = "trace")]
+    fn traced_name(&self, call: &str, a: &Arguments) -> String {
+        const NAMED: [&str; 11] = [
+            "File",
+            "Key",
+            "KeyEx",
+            "Event",
+            "Section",
+            "Mutant",
+            "Semaphore",
+            "Timer",
+            "NamedPipeFile",
+            "Directory",
+            "Job",
+        ];
+        let kind = call.strip_prefix("NtCreate").or_else(|| call.strip_prefix("NtOpen"));
+        let text = if kind.is_some_and(|kind| NAMED.contains(&kind)) {
+            Name::read(&self.memory, a.get(2)).ok().and_then(|name| name.text)
+        } else if matches!(call, "NtQueryValueKey" | "NtSetValueKey") {
+            self.unicode_string(a.get(1)).ok()
+        } else {
+            None
+        };
+        text.map(|text| format!(" 「{}」", String::from_utf16_lossy(&text))).unwrap_or_default()
     }
 
     /// 编号表里没有的，每个编号说一次
@@ -3202,10 +3250,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match name.asked() {
                 Some(asked) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
-                    let once = || {
-                        let found = crate::files::find_to_open(&self.drives, asked, how, itself)?;
-                        crate::files::open_existing(&found, how, false, delete_on_close)
-                    };
+                    let once = || crate::files::open_once(&self.drives, asked, how, itself, delete_on_close);
                     let file = crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
                     (file, file::FILE_OPENED)
                 }
@@ -3319,7 +3364,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
             // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）。怎么建（disposition）对管道有什么用还没问过，都当打开
-            Target::Pipe(name) => (self.pipes.open(name, how)?, file::FILE_OPENED),
+            Target::Pipe(name) => (self.open_pipe(name, how)?, file::FILE_OPENED),
             Target::PipeRoot => (crate::files::open_pipe_root(how, PipeRoot::Root)?, file::FILE_OPENED),
             Target::PipeDevice => (crate::files::open_pipe_root(how, PipeRoot::Device)?, file::FILE_OPENED),
             Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
@@ -3367,6 +3412,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = self.name_of_a_file(a.get(2))?;
             let (file, information) = match name.asked() {
                 None => self.open_device(&name, how.open)?,
+                Some(asked) if how.disposition == file::Disposition::Open => {
+                    let once = || crate::files::open_once(&self.drives, asked, how.open, itself, how.delete_on_close);
+                    let file = crate::files::until_settled(once)?.ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+                    (file, file::FILE_OPENED)
+                }
                 Some(asked) => {
                     // 有没有、开哪个要落在同一刻：找到以后没了的、没找到以后给别人建了的，从头再找
                     // （两条线程同时「没有就建」，后到的那条要开到先到的建的）
@@ -7303,6 +7353,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn remove_window(&self, hwnd: u32) {
         let Some(gone) = self.windows.remove(u64::from(hwnd)) else { return };
         crate::opengl::window_gone(hwnd);
+        self.settle_drawn(Some(hwnd));
         if gone.joined != 0 {
             self.input.unlink(gone.thread, gone.joined, &self.window_thread());
         }
@@ -7525,8 +7576,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
     /// 已经看得见的摆到屏幕上（是前台窗口的同时成为 key 窗口）。顶层窗口刚显示时 [`Calls::place`] 叫它（ADR 0275：普通窗口也有），
-    /// D3D 要画的窗口 DXMT 经 Mac 驱动的表叫它。子窗口、不认得的、不开 Mac 窗口时（[`crate::cocoa::headless`]）答 None
-    /// （子窗口在 Wine 里是父窗口里的子视图，以后做）
+    /// D3D 要画的窗口 DXMT 经 Mac 驱动的表叫它（[`Calls::mac_half`]）。子窗口、不认得的、不开 Mac 窗口时
+    /// （[`crate::cocoa::headless`]）答 None
     pub fn cocoa_window(&self, hwnd: u32) -> Option<std::sync::Arc<crate::cocoa::Window>> {
         use base_nt::window::*;
         let mut cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -7554,6 +7605,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         cocoa.insert(hwnd, window.clone());
         drop(cocoa);
+        self.settle_drawn(None);
         self.present_all(hwnd);
         self.check_covering();
         Some(window)
@@ -7935,6 +7987,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.present_picture(p.hwnd);
             }
         }
+        // 顶层窗口的 Mac 那一半都摆好了，画着 D3D 的再跟着摆
+        self.settle_drawn(None);
         if let Some(hwnd) = active.filter(|_| !first) {
             send::before_more(true, || self.activate(hwnd, asker));
         }
@@ -8438,6 +8492,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 顶层窗口的画面盖住哪一块照样式算（边框、标题栏归 Mac 画的不在里头）：样式换了，画好的留在屏幕上原来的地方，不跟着错位
         // （`Restyle/*`，tools/nt-answers/repaint.c）
         self.move_canvas(hwnd, was, now);
+        self.settle_drawn(None);
         if ex {
             self.layer_restyled(hwnd, old, new);
         } else if seen_other {
@@ -9923,15 +9978,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(parent) => parent,
             Err(status) => return status,
         };
-        let exe = match self.find_image(list) {
-            Ok(exe) => exe,
+        let (exe, subsystem) = match self.find_image(list) {
+            Ok(found) => found,
             Err(status) => return status,
         };
         if crate::verbose() {
             // 几个进程一起跑时，看得出哪个是干什么的
             eprintln!("底座：{} 号进程开子进程：{}", process::this_id(), launch.command_line);
         }
-        let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
+        let inherit = process_flags & INHERIT_HANDLES != 0;
+        let mut inherited = if inherit { self.to_inherit(list) } else { Vec::new() };
+        self.give_standards(&mut launch, &mut inherited, inherit, subsystem);
         if crate::verbose() {
             let (me, handles) = (std::process::id(), inherited.len());
             eprintln!("底座[{me}]：开子进程 {}（继承 {handles} 个句柄）", launch.command_line);
@@ -9992,6 +10049,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
+    /// 三个标准句柄各给什么（[`base_nt::console::Standards`]），写回 `launch`；没标继承也要交过去的添进 `inherited`
+    fn give_standards(
+        &self,
+        launch: &mut crate::child::Launch,
+        inherited: &mut Vec<(Handle, base_nt::handles::Lent<Object<H>>)>,
+        inherit: bool,
+        subsystem: u16,
+    ) {
+        use base_nt::console::{Given, Standards, ITS_CONSOLE};
+        let told = launch.startup.told_standard_handles();
+        let rule = Standards { told, inherit, subsystem, console: launch.console };
+        for place in &mut launch.standard {
+            let (number, handle) = (*place, *place as Handle);
+            let lent = self.handles.lend(handle);
+            let is_console = lent
+                .as_ref()
+                .is_ok_and(|lent| matches!(&lent.opened.object, Object::File(file) if crate::files::is_console(file)));
+            *place = match (rule.give(number, is_console), lent) {
+                (Given::Nothing, _) | (Given::Copy, Err(_)) => 0,
+                (Given::Console, _) => ITS_CONSOLE,
+                (Given::Number, _) => number,
+                (Given::Copy, Ok(lent)) => {
+                    if inherited.iter().all(|(other, _)| *other != handle) {
+                        inherited.push((handle, lent));
+                    }
+                    number
+                }
+            };
+        }
+    }
+
     /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
     /// （单子里没标继承的不交，没问过真 Windows 会不会答错）。
     fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Lent<Object<H>>)> {
@@ -10010,7 +10098,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 属性表里 IMAGE_NAME 给的程序（NT 路径，`\??\Z:\…`）在 Mac 上的哪里。先照 NtCreateSection 的规矩看它是不是 exe
     /// （文件不是 PE 的说 C000012F 这些，`base_nt::image::status_of`），不成就不开进程。
-    fn find_image(&self, list: u64) -> Result<std::path::PathBuf, Status> {
+    /// 连同它文件头里的 Subsystem 一起答。
+    fn find_image(&self, list: u64) -> Result<(std::path::PathBuf, u16), Status> {
         let item = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_IMAGE_NAME);
         // 没给程序：没问过（Wine 的 kernelbase 总是给）
         let [_, size, at, _] = item.ok_or(Status::INVALID_PARAMETER)?;
@@ -10031,7 +10120,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !base_nt::topology::runs(image.machine) {
             return Err(Status::EXE_MACHINE_TYPE_MISMATCH);
         }
-        Ok(found.path)
+        Ok((found.path, image.subsystem))
     }
 
     /// 从程序的内存读 `size` 个字节的 UTF-16（`size` 是单数时丢掉最后一个字节）。

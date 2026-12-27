@@ -54,8 +54,68 @@ impl Named {
 pub const PARAMETER: u64 = 0x10;
 /// 借来的 kernelbase 认的几个号（Wine 的 include/wine/condrv.h）：开子进程时填的「给它一个新的」「给它一个看不见的」；
 /// 「有一个，不用再连」
+const GIVE_NEW: u32 = -1i32 as u32;
 const GIVE_HIDDEN: u32 = -2i32 as u32;
+/// IMAGE_SUBSYSTEM_WINDOWS_CUI：命令行程序（文档「PE Format」）
+pub const SUBSYSTEM_CONSOLE: u16 = 3;
 pub const ATTACHED: u64 = -4i64 as u64;
+
+/// 交给子进程的标准句柄写成这个号：它的控制台的那一端。真句柄没有这个号（INVALID_HANDLE_VALUE，借来的 kernelbase 当没有）
+pub const ITS_CONSOLE: u64 = u64::MAX;
+
+/// 开子进程时三个标准句柄各给什么。CreateProcess 的文档没说没填 STARTF_USESTDHANDLES 时怎样，这几条是问真 Windows 问出来的
+/// （Server 2025：stdgui.c，五种父进程、两种子进程、十八种开法）。双击一个程序就是没有标准句柄的父进程 ShellExecuteEx，
+/// 窗口程序三个都是 0，两用的程序（mpv 这些）靠它认出自己是双击开的
+#[derive(Debug, Clone, Copy)]
+pub struct Standards {
+    /// 填了 STARTF_USESTDHANDLES
+    pub told: bool,
+    /// CreateProcess 的 bInheritHandles
+    pub inherit: bool,
+    /// 子程序文件头的 Subsystem
+    pub subsystem: u16,
+    /// 启动参数里控制台那一格（[`PARAMETER`]）
+    pub console: u64,
+}
+
+/// 一个标准句柄给什么
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    /// 0
+    Nothing,
+    /// 号码照给；句柄照继承的规矩交，没标继承的在那边是个坏的
+    Number,
+    /// 号码照给，没标继承的也交过去
+    Copy,
+    /// 它的控制台的那一端
+    Console,
+}
+
+impl Standards {
+    /// `number` 是启动参数里填的，`is_console` 是它指着控制台
+    pub fn give(&self, number: u64, is_console: bool) -> Given {
+        let start = at_start(self.subsystem, Some(self.console));
+        let command_line = self.subsystem == SUBSYSTEM_CONSOLE;
+        // 和开它的程序用同一个控制台；借来的 kernelbase 在新开一个时填 -1，不管是它说了要新的还是开它的程序自己没有
+        let shared = start == Start::Terminal && self.console as u32 != GIVE_NEW;
+        let fresh = command_line && start != Start::None && !shared;
+        let nothing = if fresh { Given::Console } else { Given::Nothing };
+        let hidden = matches!(self.console as u32, 0 | GIVE_HIDDEN);
+        let given = match (self.told, self.inherit) {
+            (true, true) => Given::Number,
+            (true, false) => return nothing,
+            (false, true) if shared || !command_line && !hidden => Given::Number,
+            (false, false) if shared => Given::Copy,
+            (false, _) => return nothing,
+        };
+        // 控制台的句柄窗口程序用不了
+        if matches!(number, 0 | u64::MAX) || !command_line && is_console {
+            nothing
+        } else {
+            given
+        }
+    }
+}
 
 /// 一个程序开起来有没有控制台
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,9 +130,8 @@ pub enum Start {
 
 /// `given` 是开它的程序在那一格里填的；底座自己开的第一个程序没有
 pub fn at_start(subsystem: u16, given: Option<u64>) -> Start {
-    const IMAGE_SUBSYSTEM_WINDOWS_CUI: u16 = 3;
     match given {
-        _ if subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI => Start::None,
+        _ if subsystem != SUBSYSTEM_CONSOLE => Start::None,
         Some(0) => Start::None,
         // 32 位程序填的是 32 位的 -2
         Some(given) if given as u32 == GIVE_HIDDEN => Start::Hidden,
@@ -292,6 +351,54 @@ mod tests {
         assert_eq!(WRITE_CONSOLE, 0x0050_8078);
         assert!(is_console_code(GET_OUTPUT_INFO));
         assert!(!is_console_code(0x0009_0000));
+    }
+
+    /// stdgui.c 在真 Windows 上的答案，一行一行对。经 ShellExecuteEx、cmd 的不在这里：那是几步合起来的，整个跑（small.txt）
+    #[test]
+    fn standard_handles_follow_real_windows() {
+        let answers = include_str!("../../../../tools/nt-answers/stdgui/windows-2025.txt");
+        let mut asked = 0;
+        for line in answers.lines() {
+            let (what, got) = line.split_once(" | ").unwrap().0.split_once("： ").unwrap();
+            let Some((parent, how)) = what.split_once(" 开") else { continue };
+            if ["ShellExecuteEx", "cmd"].iter().any(|chain| how.contains(chain)) {
+                continue;
+            }
+            // 父进程的三个句柄：（号码，指着控制台，标了继承）
+            let handles = match parent {
+                "文件" | "拿着文件的窗口程序" => [(4, false, true); 3],
+                "没有、不能继承的文件、文件" => [(0, false, false), (4, false, false), (8, false, true)],
+                "自己的控制台" => [(4, true, true); 3],
+                "没有的窗口程序" => [(0, false, false); 3],
+                other => panic!("{other}"),
+            };
+            let subsystem = if how.starts_with("窗口程序") { 2 } else { 3 };
+            // 借来的 kernelbase 在那一格里填的
+            let console = match how {
+                _ if how.contains("不要控制台") => 0,
+                _ if how.contains("看不见") => -2,
+                _ if how.contains("新控制台") || parent.ends_with("窗口程序") => -1,
+                _ => -4,
+            };
+            let (told, inherit) = (how.contains("说了"), how.contains("继承"));
+            // 说了要新控制台、不要控制台的，没说标准句柄时它填的是 0
+            let blank = !told && (how.contains("不要控制台") || how.contains("新控制台"));
+            let rule = Standards { told, inherit, subsystem, console: console as i64 as u64 };
+            let given = handles.map(|(number, is_console, inheritable)| {
+                match rule.give(if blank { 0 } else { number }, is_console) {
+                    Given::Nothing => "0",
+                    Given::Console => "控制台",
+                    Given::Number if !inheritable => "坏的",
+                    // 没有控制台的程序拿着控制台的句柄，问不出模式
+                    _ if is_console && console == 0 => "类型2",
+                    _ if is_console => "控制台",
+                    _ => "类型1",
+                }
+            });
+            assert_eq!(given.join(" "), got, "{what}");
+            asked += 1;
+        }
+        assert_eq!(asked, 130);
     }
 
     #[test]

@@ -1,0 +1,32 @@
+BareEnv/nothing	exit 0
+BareEnv/nothing/user	1
+BareEnv/nothing/profile	1
+BareEnv/nothing/appdata	1
+BareEnv/nothing/local	1
+BareEnv/nothing/documents	1
+BareEnv/nothing/desktop	1
+BareEnv/nothing/common	-
+BareEnv/root	exit 0
+BareEnv/root/user	1
+BareEnv/root/profile	1
+BareEnv/root/appdata	1
+BareEnv/root/local	1
+BareEnv/root/documents	1
+BareEnv/root/desktop	1
+BareEnv/root/common	-
+BareEnv/path_root	exit 0
+BareEnv/path_root/user	1
+BareEnv/path_root/profile	1
+BareEnv/path_root/appdata	1
+BareEnv/path_root/local	1
+BareEnv/path_root/documents	1
+BareEnv/path_root/desktop	1
+BareEnv/path_root/common	-
+BareEnv/all	exit 0
+BareEnv/all/user	1
+BareEnv/all/profile	1
+BareEnv/all/appdata	1
+BareEnv/all/local	1
+BareEnv/all/documents	1
+BareEnv/all/desktop	1
+BareEnv/all/common	1

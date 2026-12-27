@@ -294,6 +294,18 @@ pub fn command_line(program: &str, arguments: &[String]) -> String {
 
 /// 底座从 Mac 这边开的第一个进程用的用户名（ADR 0215）：固定的，不用 Mac 的登录名
 pub const USER: &str = "Keainie";
+/// 借来的 dll 从这个变量知道用户名（[`default_environment`]）
+const USER_VARIABLE: &str = "KEAINIE_USERNAME";
+
+/// 开子进程的人给的环境变量里没有 [`USER_VARIABLE`] 时补上。只给几条、一条都不给的不少（Node、Python 的 `env`、
+/// CreateEnvironmentBlock，服务管理器开服务也是）；真 Windows 上用户名、用户的文件夹不看环境变量，照样答得对（bareenv.c）
+pub fn with_user(mut environment: Vec<String>) -> Vec<String> {
+    let named = |one: &String| one.split_once('=').is_some_and(|(name, _)| name.eq_ignore_ascii_case(USER_VARIABLE));
+    if !environment.iter().any(named) {
+        environment.push(format!("{USER_VARIABLE}={USER}"));
+    }
+    environment
+}
 
 /// 电脑名（ADR 0215「后来」）：每个环境第一次起时生成一次，之后不变；不用 Mac 的电脑名，大家也不同名（局域网里按电脑名认机器的不撞）。
 /// 照新装的 Windows 常见的样子：`DESKTOP-` 加 7 个大写字母或数字，一共 15 个字（NetBIOS 名字最多 15 个）。
@@ -363,7 +375,7 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str, compute
         // 不是 Windows 的：运行时问用户名用它（我们自己的 Wine 补丁 patches/wine/0005，主线每个环境都设；ADR 0257）。
         // 没有它 advapi32 的 GetUserNameW 答 CrossOver 写死的 crossover，shell32 照用户名拼用户文件夹，
         // SHGetFolderPathW(CSIDL_APPDATA) 答 C:\users\crossover\…、文件夹不在答 0x80070002，游戏存不了档
-        ("KEAINIE_USERNAME", USER.into()),
+        (USER_VARIABLE, USER.into()),
         ("windir", r"C:\Windows".into()),
     ]
     .into_iter()
@@ -685,6 +697,17 @@ mod tests {
     }
 
     /// 装上软件以后新开的程序的环境：和 `envblock.c` 写同样的几个值，逐行对真 Windows 2025 的 `CreateEnvironmentBlock`
+    /// 少的补在最后，有的不动，别的一条不改
+    #[test]
+    fn a_bare_environment_still_says_who_the_user_is() {
+        let own = |given: &[&str]| given.iter().map(|one| one.to_string()).collect::<Vec<_>>();
+        assert_eq!(with_user(Vec::new()), own(&["KEAINIE_USERNAME=Keainie"]));
+        let some = own(&["=C:=C:\\", "KEAINIE_USERNAMES=1", "PATH=a"]);
+        assert_eq!(with_user(some.clone()), [&some[..], &own(&["KEAINIE_USERNAME=Keainie"])].concat());
+        let there = own(&["keainie_username=Other", "PATH=a"]);
+        assert_eq!(with_user(there.clone()), there);
+    }
+
     #[test]
     fn environment_from_the_registry_is_like_windows() {
         let machine: &[(&str, u32, &str)] = &[

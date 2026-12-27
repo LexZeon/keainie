@@ -16,6 +16,8 @@ use crate::{procs, run_to_end, Words};
 
 /// 说环境在哪的变量
 pub(crate) const HOME: &str = "KEAINIE_BASE_HOME";
+/// 设成 1：程序的输出接去记日志了，没有终端
+pub(crate) const LOGGED: &str = "KEAINIE_BASE_LOGGED";
 
 /// 底座管一个环境用的
 pub(crate) struct Base<'a> {

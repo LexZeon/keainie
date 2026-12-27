@@ -14,6 +14,8 @@ const PROCESS_DEBUG_PORT: u32 = 7;
 const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
 /// 在哪个会话里（文档「ProcessIdToSessionId」经它问）：整个环境是一个会话，和自己的 PEB 里写的一样
 const PROCESS_SESSION_INFORMATION: u32 = 24;
+/// Wine 自己的类（include/winternl.h 的 ProcessWineMakeProcessSystem）：借来的 services.exe 和 sechost.dll 用
+const PROCESS_WINE_MAKE_PROCESS_SYSTEM: u32 = 1000;
 const PROCESS_WOW64_INFORMATION: u32 = 26;
 const PROCESS_IMAGE_INFORMATION: u32 = 37;
 const PROCESS_CYCLE_TIME: u32 = 38;
@@ -168,6 +170,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if class == PROCESS_ACCESS_TOKEN {
             return self.change_token(a).err().unwrap_or(Status::SUCCESS);
         }
+        if class == PROCESS_WINE_MAKE_PROCESS_SYSTEM {
+            return self.step_back(a).err().unwrap_or(Status::SUCCESS);
+        }
         if let Some(status) = self.tune_process(a) {
             return status;
         }
@@ -200,6 +205,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         base_nt::process::check_is_this(&self.handles, a.handle(0), PROCESS_SET_INFORMATION)?;
         token::find_real(&self.handles, &self.token, given, token::TOKEN_ASSIGN_PRIMARY)?;
         Err(Status::PRIVILEGE_NOT_HELD)
+    }
+
+    /// 这个进程是后台的（服务管理器、服务）：给一个事件，平常的程序都走了就触发（[`crate::services`]）。
+    /// 几个进程共用的表打不开时不知道还有谁在，答 C00000BB：服务管理器自己就退了，不会一直留着
+    fn step_back(&self, a: &Arguments) -> Result<(), Status> {
+        const SYNCHRONIZE: u32 = 0x10_0000;
+        if a.get(3) & 0xffff_ffff != 8 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        if !self.memory.can_write(a.get(2), 8) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        base_nt::process::check_is_this(&self.handles, a.handle(0), PROCESS_SET_INFORMATION)?;
+        let shared = crate::shared::shared().ok_or(Status::NOT_SUPPORTED)?;
+        let event = Arc::new(base_nt::Event::new(false, false));
+        let alone = Arc::clone(&event);
+        crate::services::step_back(shared, move || {
+            alone.set();
+            base_nt::wait::changed();
+        })
+        .map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+        self.place.keeps_services();
+        let handle = self.handles.insert(Object::Event(event), SYNCHRONIZE);
+        self.memory.write(a.get(2), &handle.to_le_bytes());
+        Ok(())
     }
 
     /// 只留地址，提交哪几页由调的人自己来。长度不对 C0000004、读写不了 C0000005
@@ -492,6 +522,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.zero_narrow_tls_cell(index);
                 return Ok(());
             }
+            // 程序直接读的那一份在 gs 里
+            #[cfg(target_arch = "x86_64")]
+            crate::thread::clear_tls_slot(index as usize);
             for thread in Thread::all() {
                 let teb = thread.teb();
                 if teb == 0 {

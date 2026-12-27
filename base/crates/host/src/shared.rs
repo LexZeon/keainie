@@ -102,6 +102,8 @@ const SLOT_BYTE: i64 = TABLE_BYTE + 1;
 const CLIPBOARD_BYTE: i64 = SLOT_BYTE + SLOTS as i64;
 /// 剪贴板的主人是这个进程的窗口（[`Shared::own_clipboard`]）
 const CLIPBOARD_OWNER_BYTE: i64 = CLIPBOARD_BYTE + 1;
+/// 还有平常的程序在（[`Shared::count_me_in`]）：平常的进程都共享锁着它
+const ORDINARY_BYTE: i64 = CLIPBOARD_OWNER_BYTE + 1;
 /// 动名字的（[`Shared::lock_names`]）：文件夹散到这么多个字节上，离上面的远一点，两边再加也碰不上
 const NAMES_BYTE: i64 = TABLE_BYTE + 4096;
 const NAMES_BYTES: u64 = 64;
@@ -114,9 +116,9 @@ const PROCESS_BYTE: i64 = 1 << 41;
 /// 从这里起，Mac 进程号是几的底座进程开过顶层窗口了，就锁着第几个字节（[`Shared::windowed`]）
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 const WINDOWED_BYTE: i64 = PROCESS_BYTE + (1 << 32);
-/// 几段各锁各的：槽、剪贴板在动名字的前面，动名字的 [`NAMES_BYTES`] 个和 [`GOINGS_TURN`] 那一个在进程的前面
+/// 几段各锁各的：槽、剪贴板、平常的程序在动名字的前面，动名字的 [`NAMES_BYTES`] 个和 [`GOINGS_TURN`] 那一个在进程的前面
 const _: () = assert!(
-    CLIPBOARD_OWNER_BYTE < NAMES_BYTE && GOINGS_TURN >= NAMES_BYTES && NAMES_BYTE + (GOINGS_TURN as i64) < PROCESS_BYTE
+    ORDINARY_BYTE < NAMES_BYTE && GOINGS_TURN >= NAMES_BYTES && NAMES_BYTE + (GOINGS_TURN as i64) < PROCESS_BYTE
 );
 
 /// 文件记录的种类
@@ -460,6 +462,30 @@ impl Shared {
     /// 剪贴板的主人在别的底座进程里
     pub(crate) fn clipboard_owned_elsewhere(&self) -> bool {
         held_elsewhere(self.raw(), CLIPBOARD_OWNER_BYTE, 1, libc::F_WRLCK).unwrap_or(false)
+    }
+
+    /// 这个进程算平常的程序：它在，后台的（[`crate::services`]）就不收场。进程没了 Mac 自己放
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn count_me_in(&self) {
+        // 后台的正拿着看一眼的话，等它放手（马上就放）
+        let _ = ofd(self.raw(), ORDINARY_BYTE, libc::F_RDLCK, true);
+    }
+
+    /// 这个进程算后台的了
+    pub(crate) fn count_me_out(&self) {
+        let _ = ofd(self.raw(), ORDINARY_BYTE, libc::F_UNLCK, false);
+    }
+
+    /// 等到一个平常的程序都没有。要先 [`Shared::count_me_out`]；锁不了答 false
+    pub(crate) fn wait_until_alone(&self) -> bool {
+        let alone = ofd(self.raw(), ORDINARY_BYTE, libc::F_WRLCK, true).is_ok();
+        self.count_me_out();
+        alone
+    }
+
+    /// 这会儿有没有平常的程序
+    pub(crate) fn is_alone(&self) -> bool {
+        !held_elsewhere(self.raw(), ORDINARY_BYTE, 1, libc::F_WRLCK).unwrap_or(true)
     }
 
     /// 测试里装作这个进程没了：放开槽的锁

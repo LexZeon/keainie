@@ -388,12 +388,16 @@ progman.c	progman/windows-2025.txt	64	-m32 -luser32 -ldwmapi
 duplicate.c	duplicate/windows-2025.txt	35	-ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
 duplicate.c	duplicate/windows-2025.txt	35	-m32 -ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
 ownstack.c	ownstack/windows-2025.txt	57	-
+gstls.c	gstls/windows-2025.tsv	24	-
 piperoot.c	piperoot/windows-2025.txt	104	-lntdll
 devtype.c	devtype/windows-2025.txt	108	-lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-
 piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
 devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-m32
+# stdgui：没有终端时控制台由 Mac 的标准输入输出顶替，说「控制台」的行对不上；窗口程序那一半在 KEAINIE_BASE_LOGGED=1 时全对
+stdgui.c	stdgui/windows-2025.txt	115	-lshell32 -luser32
+stdgui.c	stdgui/windows-2025.txt	115	-m32 -lshell32 -luser32
 pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
 pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
 gsid.c	gsid/windows-2025.txt	1	-luser32
@@ -410,3 +414,17 @@ refused.c	refused/windows-2025.txt	23	-lws2_32
 refused.c	refused/windows-2025.txt	23	-m32 -lws2_32
 httpd.c	httpd/windows-2025.txt	410	-lhttpapi -lws2_32
 httpd.c	httpd/small32.windows-2025.txt	410	-m32 -lhttpapi -lws2_32
+service.c	service/windows-2025.tsv	69	-ladvapi32 -luser32
+service.c	service32/windows-2025.tsv	67	-m32 -ladvapi32 -luser32
+service_many.c	service/many.windows-2025.tsv	5	-ladvapi32
+service_many.c	service32/many.windows-2025.tsv	5	-m32 -ladvapi32
+bareenv.c	bareenv/windows-2025.tsv	29	-municode -lshell32 -ladvapi32
+bareenv.c	bareenv/windows-2025.tsv	29	-m32 -municode -lshell32 -ladvapi32
+notdll.c	notdll/windows-2025.tsv	28	-
+notdll.c	notdll/windows-2025.tsv	28	-m32
+fullname.c	fullname/windows-2025.tsv	145	-ldwrite -lgdi32 -luser32
+fullname.c	fullname/windows-2025.tsv	145	-m32 -ldwrite -lgdi32 -luser32
+childview.c	childview/windows-2025.tsv	208	-ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
+childview.c	childview/windows-2025.tsv	208	-m32 -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32
+widecase.c	widecase/windows-2025.tsv	152	-
+widecase.c	widecase/windows-2025.tsv	152	-m32

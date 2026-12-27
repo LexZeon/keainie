@@ -1,8 +1,9 @@
 name: ci
 
+# check- 开头的分支：进 main 以前先在干净的机器上跑整套（本机的系统通知服务忙的时候，盯文件夹的测试等不到）
 on:
   push:
-    branches: [main]
+    branches: [main, 'check-*']
   pull_request:
 
 # 只读：检查不需要写仓库（ADR 0071）

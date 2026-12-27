@@ -209,6 +209,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         self.mac_placed(&p, &done);
+        self.settle_drawn(None);
         if p.parent == 0 {
             self.dress(hwnd);
             self.present_all(hwnd);

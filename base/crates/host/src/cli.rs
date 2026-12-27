@@ -34,6 +34,7 @@ pub extern "C" fn keainie_base_main() -> i32 {
 /// `--shell <程序>…`：刚建好图标的程序，把程序坞的壳先摆好（[`crate::shells::warm`]）。
 ///
 /// 还有一个不管环境的：`--prepare <ntdll.dll>`，刚装好、刚选用的运行时先备一遍（[`crate::runtime_registry::prepare`]）。
+/// 它备好以后另起一个 `--translate <ntdll.dll>`，在后台把运行时的库都载入一遍（[`crate::unix_libraries::translate`]）。
 ///
 /// 答退出码；不是这几个的 None
 fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::Error>> {
@@ -50,6 +51,10 @@ fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::
     if let [what, ntdll] = arguments {
         if what == "--prepare" {
             crate::runtime_registry::prepare(&std::path::absolute(ntdll)?)?;
+            return Ok(Some(0));
+        }
+        if what == "--translate" {
+            crate::unix_libraries::translate(&std::path::absolute(ntdll)?);
             return Ok(Some(0));
         }
     }
@@ -170,6 +175,25 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     }
     if let Some(done) = environment(&arguments)? {
         std::process::exit(done);
+    }
+    // 没有服务管理器时底座自己开的那个（[`crate::services`]）
+    if arguments.first().is_some_and(|a| a == crate::services::FLAG) {
+        let [_, ntdll] = &arguments[..] else {
+            return Err("用法：keainie-base --services <ntdll.dll>".into());
+        };
+        let image = r"C:\windows\system32\services.exe";
+        let start = Start {
+            image,
+            directory: "C:\\windows\\system32\\",
+            command_line: image,
+            environment: &crate::run::default_environment()?,
+            input: 0,
+            output: 0,
+            error: 0,
+            startup: &Startup::of_the_first(image),
+        };
+        let program = crate::services::program(ntdll.as_ref());
+        match crate::run::run_in_ntdll(ntdll.as_ref(), &program, start, Default::default())? {}
     }
     let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
     if in_ntdll {

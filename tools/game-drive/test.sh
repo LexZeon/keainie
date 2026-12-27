@@ -555,9 +555,10 @@ case_hangup() { # 真的 act：终端关掉（HUP）也走到「松开」那一�
     /bin/sleep 60 &
     local target=$!
     start "$FAKE/act" --marks "$FAKE/marks.txt" 段 "$target" k49@60000+10
-    # 刚编好的程序头一回开，机器忙时要好几秒：等它记了段名（这时已经接得住 HUP）再发，别拿秒数猜
-    until_true 40 says "$FAKE/marks.txt" ' 段$' || bad "act 没起来"
-    kill -HUP "$job" 2> /dev/null
+    # 刚编好的程序头一回开，机器忙时要好几秒：等它记了段名（这时已经接得住 HUP）再发，别拿秒数猜。有人在用它就自己退了，不记
+    decided() { gone || says "$FAKE/marks.txt" ' 段$'; }
+    until_true 40 decided || bad "act 没起来"
+    gone || kill -HUP "$job" 2> /dev/null
     ends 20
     { kill $target; wait $target; } 2> /dev/null
     if says "$FAKE/out.txt" 有人; then echo "跳过 ${name}：有人在用电脑，act 不肯跑"; return; fi

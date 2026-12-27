@@ -705,9 +705,9 @@ pub(super) fn give_up() {
 pub(super) mod slow {
     use super::*;
 
-    /// 扣着的，只扣号不比 `from` 小的流
+    /// 扣着的，只扣号在 `which` 里的流
     struct Kept {
-        from: usize,
+        which: std::ops::Range<usize>,
         all: Vec<(usize, Vec<Heard>)>,
     }
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
@@ -721,14 +721,21 @@ pub(super) mod slow {
     pub struct Slow;
 
     pub fn begin() -> Slow {
-        *kept() = Some(Kept { from: 0, all: Vec::new() });
+        *kept() = Some(Kept { which: 0..usize::MAX, all: Vec::new() });
         Slow
     }
 
     /// 只扣以后新起的流
     pub fn begin_next() -> Slow {
         let from = streams().next;
-        *kept() = Some(Kept { from, all: Vec::new() });
+        *kept() = Some(Kept { which: from..usize::MAX, all: Vec::new() });
+        Slow
+    }
+
+    /// 只扣现在有的流
+    pub fn begin_now() -> Slow {
+        let next = streams().next;
+        *kept() = Some(Kept { which: 0..next, all: Vec::new() });
         Slow
     }
 
@@ -753,6 +760,20 @@ pub(super) mod slow {
             }
             on_queue(say, 0);
         }
+    }
+
+    /// 扣着的里说 `path` 的先放开，别的接着扣：Mac 分两批说，中间隔得久
+    pub fn let_go(path: &Path) {
+        unsafe extern "C" fn say(path: *mut c_void) {
+            // 安全：下面装进去的，只在这里拿出来一次
+            let path = unsafe { Box::from_raw(path.cast::<PathBuf>()) };
+            let mut now = Vec::new();
+            for (number, batch) in kept().iter_mut().flat_map(|kept| &mut kept.all) {
+                now.push((*number, batch.extract_if(.., |one| one.path == *path).collect::<Vec<_>>()));
+            }
+            now.into_iter().for_each(|(number, batch)| tell(number, &plain(batch)));
+        }
+        on_queue(say, Box::into_raw(Box::new(path.to_path_buf())) as usize);
     }
 
     /// 扣着的里有没有说 `path` 出过 `flags` 这样的事
@@ -787,7 +808,7 @@ pub(super) mod slow {
 
     pub(super) fn keep(number: usize, batch: Vec<Heard>) -> Option<Vec<Heard>> {
         match &mut *kept() {
-            Some(kept) if number >= kept.from => {
+            Some(kept) if kept.which.contains(&number) => {
                 kept.all.push((number, batch));
                 None
             }

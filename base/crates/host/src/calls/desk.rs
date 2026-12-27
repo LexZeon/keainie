@@ -49,6 +49,8 @@ pub(super) struct Place {
     moved: AtomicBool,
     /// 启动参数里说的桌面没有
     lost: AtomicBool,
+    /// 替服务建的窗口站和桌面（[`Place::keeps_services`]），这个进程在就在。不是后台的进程没有这一格
+    kept: std::sync::OnceLock<Mutex<Vec<Arc<UserObject>>>>,
 }
 
 impl Default for Place {
@@ -61,7 +63,14 @@ impl Default for Place {
             threads: HashMap::default(),
         };
         let held = [AtomicI64::new(0), AtomicI64::new(0)];
-        Place { catalog, state: Mutex::new(state), held, moved: false.into(), lost: false.into() }
+        Place {
+            catalog,
+            state: Mutex::new(state),
+            held,
+            moved: false.into(),
+            lost: false.into(),
+            kept: Default::default(),
+        }
     }
 }
 
@@ -83,6 +92,29 @@ impl Place {
                 (state.station.object, state.home.object) = (station, desktop);
             }
             None => self.lost.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// 这个进程是服务管理器：它开的服务，说的窗口站没有就替它建好。文档「Process Connection to a Window Station」：服务的登录不是
+    /// 交互的，连的是那次登录自己的窗口站，没有的话系统建窗口站和一个叫 Default 的桌面。平常的进程开子进程说了没有的，照样开不起来
+    /// （`run_missing_station`）
+    pub(super) fn keeps_services(&self) {
+        let _ = self.kept.set(Mutex::default());
+    }
+
+    /// 后台的进程要开子进程，在 `path`（`窗口站\桌面`）上：没有的先建好
+    fn make_for_service(&self, path: &[u16]) {
+        let Some(kept) = self.kept.get() else { return };
+        if self.catalog.open_path(&[], path).is_some() {
+            return;
+        }
+        let Some(at) = path.iter().position(|&unit| unit == BACKSLASH) else { return };
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        for (kind, station, name) in
+            [(Kind::WindowStation, &[][..], &path[..at]), (Kind::Desktop, &path[..at], &path[at + 1..])]
+        {
+            // 建不了（表满了）：子进程那边会说没有
+            kept.extend(self.catalog.create(kind, station, name, None).ok().map(|(object, _)| object));
         }
     }
 
@@ -110,6 +142,7 @@ impl Place {
     /// 子进程没给 lpDesktop 时在哪：这个进程的窗口站、线程 `thread` 的桌面。给了的照给的，只有桌面名字的在这个进程的窗口站里
     pub(super) fn for_child(&self, thread: u64, asked: &str) -> String {
         if asked.contains('\\') {
+            self.make_for_service(&asked.encode_utf16().collect::<Vec<_>>());
             return asked.to_string();
         }
         let station = self.state().station.object.clone();
@@ -466,5 +499,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let flags = self.handles.describe(handle, |_, _| false).map(|described| described.flags).unwrap_or_default();
         let _ = self.handles.set_flags(handle, HandleFlags { inherit: word(0) != 0, ..flags });
         Status(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 服务管理器开的服务说的窗口站没有，替它建好、一直留着；平常的进程不建（`run_missing_station`）
+    #[test]
+    fn a_service_station_is_made_only_by_the_manager() {
+        let place = Place::default();
+        let asked = r"Service-0x0-3e7$\Default";
+        let units: Vec<u16> = asked.encode_utf16().collect();
+        assert_eq!(place.for_child(1, asked), asked);
+        assert!(place.catalog.open_path(&[], &units).is_none());
+        place.keeps_services();
+        for _ in 0..2 {
+            assert_eq!(place.for_child(1, asked), asked);
+            let [_, desktop] = place.catalog.open_path(&[], &units).expect("建好了");
+            assert_eq!(desktop.path(), units);
+        }
+        assert_eq!(place.kept.get().map(|kept| kept.lock().unwrap().len()), Some(2));
+        // 已经有的、只有桌面名字的不建
+        place.for_child(1, r"WinSta0\Default");
+        place.for_child(1, "Other");
+        assert_eq!(place.kept.get().map(|kept| kept.lock().unwrap().len()), Some(2));
     }
 }

@@ -62,6 +62,91 @@ const GUARANTEED_STACK_BYTES: usize = 0x1748;
 /// 没有它就只写 TEB，gs 里的要等下一次系统调用回去时才跟上，这中间程序的 TLS 回调读到的是空指针
 const GS_BASE: usize = 0x16b8;
 
+/// 线程本地存储的头 64 格（文档「TEB structure」的 TlsSlots），和放着后面 1024 格的那一块的指针（TlsExpansionSlots）。
+///
+/// 程序直接从 gs 读写它们：Mono 编出来的代码、Go 的运行时都这样（真 Windows 的 tools/nt-answers/gstls.c）。以 gs 里的为准，kernelbase
+/// 的 TlsAlloc、TlsSetValue 两处都写（补丁 0060）。在 Mac 上是 pthread 的 656 到 719 号和 752 号键（[`keep_keys`] 占着），
+/// 进出 Windows 时不用换。
+const TLS_SLOTS: usize = 0x1480;
+const TLS_SLOT_COUNT: usize = 64;
+const TLS_EXPANSION_SLOTS: usize = 0x1780;
+
+/// 在跑着的线程，各自的 gs 指着哪。放掉一格本地存储时别的线程里的也要清；拿着锁，那条线程就还没结束
+static RUNNING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+fn running() -> std::sync::MutexGuard<'static, Vec<usize>> {
+    RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 每条线程的 gs 里第 `index` 格清零（`ThreadZeroTlsCell`）；后面 1024 格不在 gs 里
+pub(crate) fn clear_tls_slot(index: usize) {
+    if index < TLS_SLOT_COUNT {
+        for base in running().iter() {
+            let at = (base + TLS_SLOTS + 8 * index) as *mut usize;
+            // 安全：在 [`RUNNING`] 里的线程还没结束，它的线程数据在；按 8 字节对齐
+            unsafe { std::sync::atomic::AtomicUsize::from_ptr(at) }.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// 占住 [`TLS_SLOTS`]、[`TLS_EXPANSION_SLOTS`] 对着的 pthread 键，Mac 的库就拿不到它们。键从 258 号起挨个发，
+/// 要一直要到最后那个，多要的还掉（495 个，一共 55 微秒）；没有收尾函数，线程结束时 Mac 不碰里面的值
+fn keep_keys() {
+    const FIRST: usize = TLS_SLOTS / 8;
+    const LAST: usize = TLS_EXPANSION_SLOTS / 8;
+    let mut ours = 0;
+    let mut spare = Vec::with_capacity(LAST);
+    loop {
+        let mut key: libc::pthread_key_t = 0;
+        // 安全：key 是自己的；没有收尾函数
+        if unsafe { libc::pthread_key_create(&mut key, None) } != 0 {
+            break;
+        }
+        match key as usize {
+            at if (FIRST..FIRST + TLS_SLOT_COUNT).contains(&at) || at == LAST => ours += 1,
+            _ => spare.push(key),
+        }
+        if key as usize >= LAST {
+            break;
+        }
+    }
+    for key in spare {
+        // 安全：刚要来的，没有人用过
+        unsafe { libc::pthread_key_delete(key) };
+    }
+    if ours != TLS_SLOT_COUNT + 1 {
+        eprintln!("底座：线程本地存储的 {} 格只占住了 {ours} 格", TLS_SLOT_COUNT + 1);
+    }
+}
+
+/// 这条线程要进 Windows 了：那几格清零（Mac 会拿结束了的线程留下的那块内存给新的用），记下它的 gs 指着哪
+fn begin_tls(base: usize) {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    KEPT.call_once(keep_keys);
+    // 安全：自己这条线程的，没有别的人用（见 [`TLS_SLOTS`]）
+    unsafe {
+        asm!(
+            "2:",
+            "mov qword ptr gs:[{at} + {start}], 0",
+            "add {at}, 8",
+            "cmp {at}, {size}",
+            "jb 2b",
+            "mov qword ptr gs:[{more}], 0",
+            at = inout(reg) 0usize => _,
+            start = const TLS_SLOTS, size = const TLS_SLOT_COUNT * 8, more = const TLS_EXPANSION_SLOTS,
+            options(nostack)
+        );
+    }
+    if base != 0 {
+        running().push(base);
+    }
+}
+
+/// 这条线程不再回 Windows 了，在它自己上叫
+fn end_tls(base: usize) {
+    running().retain(|&at| at != base);
+}
+
 /// 借来的 ntdll.dll 开线程时从现场所在的那一页往下清这么多（dlls/ntdll/signal_x86_64.c 的 signal_start_thread，15 页）
 const START_CLEARS: u64 = 0xf000;
 
@@ -1051,6 +1136,8 @@ impl<'p> Thread<'p> {
         // 安全：exit_point 是这条线程自己的；run 不返回，只会被 keainie_base_leave_thread 带回来
         unsafe { keainie_base_run_thread(run, (&raw const job).cast_mut().cast(), self.exit_point.as_ptr()) };
         self.exit_point.set(0);
+        // 安全：自己的 TEB，按 8 字节对齐；start_in_ntdll 写的
+        end_tls(unsafe { self.teb.base().add(GS_BASE).cast::<usize>().read() });
         // 从 [`Thread::windows`] 里面直接跳出来的，那边没机会收拾
         HOST.set(std::ptr::null());
     }
@@ -1686,8 +1773,10 @@ impl<'p> Thread<'p> {
         // 换过去以后 Rust 这边的几层放在 CONTEXT 下面，跳走以后就不要了
         self.windows_stack.set(at - 0x100);
         self.open_small_stack(at, context::rip_of(&context.0));
+        let gs = gs_base();
         // 安全：自己的 TEB，按 8 字节对齐
-        unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs_base()) };
+        unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs) };
+        begin_tls(gs as usize);
         // 安全：上面摆好的那一份，还没有人用
         let first = unsafe { &mut *(at as *mut [u8; context::SIZE]) };
         let me = crate::suspend::me();
