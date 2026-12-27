@@ -301,3 +301,320 @@ error: test failed, to rerun pass `-p base-host --test mac_window`
 ```
 
 </details>
+
+## 从 Windows 程序拖给另一个窗口（2026-12-27）
+
+依据微软文档 [DoDragDrop](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-dodragdrop)、
+[QueryContinueDrag](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idropsource-querycontinuedrag)、
+[IDropTarget](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nn-oleidl-idroptarget) 和
+[WM_DROPFILES](https://learn.microsoft.com/en-us/windows/win32/shell/wm-dropfiles)，
+[dragreal.c](../../tools/nt-answers/dragreal.c) 把同一组 16 道题各跑两回。thread 的源、目标各一条 STA 线程，
+process 的目标在另一个进程。登记和撤销都在目标线程做。源的 IDataObject 只给 CF_HDROP，两个假文件名，不读磁盘。
+共享内存只认窗口、收记录、等对方取完消息。问文件、取文件和决定效果都交给真正的 DoDragDrop 和程序实现的接口。
+没有用访达入口，也没有改 0070 或替 OLE 补发文件消息。还没有真 Windows 对这道新题的答案。
+
+### 两个断点
+
+1. 同进程。64 位改前第一题如下。源在目标处收到鼠标消息，光标和 WindowFromPoint 都对，目标没收到 Enter。
+
+```text
+thread/ole hit=ole
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+```
+
+照本目录 LGPL Wine 的 ole32/ole2.c，登记后有 WineMarshalledDropTarget 属性，取回时要从目标进程复制映射句柄，
+最后解封送。在临时单题另查属性、复制和映射，用微软文档 CoMarshalInterThreadInterfaceInStream、
+CoGetInterfaceAndReleaseStream 单试同一目标。先用原来的线程号，再只临时把起点从 0x80000 换成 0x1000。
+第二段的头两次代理调用是额外的对照。单题只跑一项，所以配套脚本最后要求 32 项的断言失败。
+这里摘出断点，完整题不做这些额外调用。
+
+```text
+marshal 00000000
+thread/ole hit=ole
+samepid=1 open=1 prop=1 copy=1 err=0
+map=1 info=1 size=4096
+unmarshal 80010108
+msg 120 130 hit=ole keys=1
+msg 120 130 hit=ole keys=1
+msg 120 130 hit=ole keys=0
+```
+
+```text
+marshal 00000000
+thread/ole hit=ole
+samepid=1 open=1 prop=1 copy=1 err=0
+map=1 info=1 size=4096
+unmarshal 00000000
+proxy Leave 00000000
+proxy Enter 00000000
+```
+
+80010108 是 RPC_E_DISCONNECTED。小号行、大号不行，根在借来的 combase：接口的标识（IPID）里只有 16 位放线程号，
+存的时候截断，找的时候拿整个线程号去比（stubmanager.c、apartment.c）。底座的线程号从 0x80000 起，
+**同一个程序里两个 STA 之间的 COM 调用因此一次都没成过**，不只是拖放。
+补丁 0076 两头都按低 16 位比，低 16 位正好是 0 的记成 1（线程号都是 4 的倍数，撞不上），0 留给 MTA。
+题 [stacall.c](../../tools/nt-answers/stacall.c)：STA 到 STA、STA 到 MTA、再开过两万条线程以后，改前三样都答 80010108，
+改后两种位数和真 Windows 一字不差。试过另一条路（先发小号的线程号，用完再发大号），没收：
+要动共享表和进程号的换法，软件开久了号用完又会断回去。
+
+2. 跨进程。原来的 WindowFromPoint 只看这个进程的窗口。按微软文档 WindowFromPoint、Window Features，
+以及真机 Window/enable_click_child 的结果，改成在同一桌面比顶层窗口的 Z 序，再往胜出的窗口里找。
+本地仍检查形状和分层窗口像素，问 WM_NCHITTEST 时已放开锁。别的进程只看共享的矩形、样式和父子关系，
+还看不到异形窗口的精确轮廓和逐像素透明。鼠标输入的归属没改。以下依次是改前、改后。
+
+```text
+process/ole hit=none
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+```
+
+```text
+process/ole hit=ole
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+```
+
+跨进程现在命中窗口，仍没有目标回调，没完成跨进程交付。沙盒拒绝底座跨进程传句柄的通道。
+没有提权、另开通道或代替 OLE 传数据，无法在这里验证通道可用时的属性读取、复制句柄和进程间解封送。
+nice 降优先级也被拒，命令自行继续。两种位数都有以下标准错误。
+
+```text
+nice: setpriority: Operation not permitted
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+```
+
+### 哪几行等真答案
+
+下表行号按这次底座标准输出数，从 1 起。真机可能多行或少行，以题名为准。点和效果箭头左边是收到的值，右边是目标选择，
+键和效果用十六进制。目标固定选复制或拒收，不能把它选的 1 当成系统默认。只收文件消息的窗口没有自写的目标，
+看那几题的 feedback（末次 GiveFeedback）和 effect（DoDragDrop 返回的效果）。
+Over 的 first=yes 指和 Enter 之间没有新一次 QueryContinueDrag。相同点、键、输入效果的连续 Over 只记第一次。
+WM_DROPFILES 的 afterDrop 表示截至收消息时有没有进过 Drop，结合是否有 Drop 行区分在前和根本没调。
+Leave 接口不带键、点和效果。
+
+| thread 行 | process 行 | 等真 Windows 判定的事 |
+|---|---|---|
+| 1–6 | 84–86 | 第一次 Enter 后是否立即 Over，Query 答松手前后各调什么，Drop 还带不带左键、收到哪些允许的效果 |
+| 7–21 | 87–95 | 只收消息、两样都有、子窗口收消息而父窗口登记 OLE，谁收到，点、fNC 和文件数，是否两处都收 |
+| 22–27 | 96–98 | Enter 和 Over 都给 0 后，是否调 Leave、是否另发文件消息 |
+| 28–39 | 99–104 | WS_EX_TRANSPARENT 和禁用的子窗口，分别命中谁、调谁 |
+| 40–66 | 105–122 | Ctrl、Shift、Alt 各自的键标志、默认效果和反馈 |
+| 67–83 | 123–131 | Enter 内撤销后还有哪些调用，ESC 时的 Leave，Drop 答 E_FAIL 后是否另投文件、最终返回码和效果 |
+
+### 重跑和比较
+
+在有交互桌面的 Windows 上用两种 MinGW 分别编，直接运行，不给参数。用 SetCursorPos、SendInput，
+会动鼠标和按键，请用专门的答题桌面。源在目标处数过一轮查询再松手或发 ESC，等实际键状态再答。
+另一条线程专管限时，主进程、子进程共用从主程序入口算起的 9300 毫秒截止点。到点给松键和报错最多 150 毫秒，
+然后结束自己的进程。底座另编一份临时副本，在 Enter 开头加 Sleep(INFINITE)，从宿主启动量到退出，实测如下。
+这次错误退出不当成答完。建环境和登记运行时发生在探针入口以前，冷启动要另算。
+
+```text
+timeout
+END
+exit=2 elapsed=9.499s
+```
+
+在本克隆沿用前文的编译变量、D、N、B、TMPDIR、无窗口设置和构建命令，用空的 KEAINIE_HOME。
+[台子脚本](../../tools/nt-answers/dragreal.py)按探针的请求送 move、left down/up 和 key，
+不调 drag、drop。第四个参数可给同位数 Windows 标准输出文件，脚本去掉行首的「答 」和换行差异后逐行比较。
+这次用前一遍底座输出试了比较入口，没有把它存成真答案。
+
+```bash
+for a in x86_64 i686; do
+    nice "$a-w64-mingw32-gcc" -O1 -Wall -static tools/nt-answers/dragreal.c -o "$D/dragreal-$a.exe" -lole32 -luuid -lshell32
+    for pass in 1 2; do
+        nice python3 tools/nt-answers/dragreal.py "$B" "$N" "$D/dragreal-$a.exe" > "$D/final-$a-$pass.log" || exit 1
+    done
+    cmp "$D/final-$a-1.log" "$D/final-$a-2.log" && echo "$a cmp OK"
+done
+cmp "$D/final-i686-1.log" "$D/final-x86_64-1.log" && echo "32/64 cmp OK"
+```
+
+四遍退出码都是 0，每遍 132 行。两边的 fmt、底座两种架构和 App 的 clippy 用前文的命令。
+下面按 x86_64、aarch64、App 排，接着是 x86_64 底座 host、nt 和 App 附件的相关单测。
+
+```text
+x86_64 cmp OK
+i686 cmp OK
+32/64 cmp OK
+fmt OK
+    Finished `dev` profile [unoptimized] target(s) in 10.38s
+    Finished `dev` profile [unoptimized] target(s) in 9.43s
+    Finished `dev` profile [unoptimized] target(s) in 0.04s
+test shared::tests::short_thread_ids_follow_their_slot ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 593 filtered out; finished in 0.01s
+test process::tests::process_ids_are_nonzero_multiples_of_four ... ok
+test window::tests::desktop_hit_compares_roots_then_descends_in_the_winner ... ok
+test result: ok. 75 passed; 0 failed; 0 ignored; 0 measured; 877 filtered out; finished in 1.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 174 filtered out; finished in 0.04s
+```
+
+底座在 base 下跑，App 在仓库根目录跑。
+
+```bash
+nice cargo test --offline -j 4 --target x86_64-apple-darwin --lib -p base-nt -p base-host -- powershell bundled:: system_keys:: file_drop:: start::tests::environment process_ids_are_nonzero thread_ids window::tests::
+nice cargo test --offline -j 4 --lib -p keainie-wine powershell
+```
+
+磁盘记录：开工时已有 1820 MiB 的 target-cx。这轮新增不到 2 GiB，但编单测时整个目录一度超过 2 GiB。
+下面是 `du -sm target-cx` 开始、编译中一次和清掉本轮临时环境后的数。
+
+```text
+1820	target-cx
+2110	target-cx
+1848	target-cx
+```
+
+<details>
+<summary>底座标准输出全文，两种位数相同</summary>
+
+```text
+thread/ole hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query drop keys=0 escape=0
+Drop ole keys=0 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/wm hit=wm
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+thread/both hit=both
+Enter both keys=1 pt=256,130 effect=7->1 files=2
+Over first=yes both keys=1 pt=256,130 effect=7->1
+Query drop keys=0 escape=0
+Drop both keys=0 pt=256,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/parent hit=child
+Enter parent keys=1 pt=324,130 effect=7->1 files=2
+Over first=yes parent keys=1 pt=324,130 effect=7->1
+Query drop keys=0 escape=0
+Drop parent keys=0 pt=324,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/refuse hit=refuse
+Enter refuse keys=1 pt=392,130 effect=7->0 files=2
+Over first=yes refuse keys=1 pt=392,130 effect=7->0
+Query drop keys=0 escape=0
+Leave refuse
+Result hr=00040100 effect=0 feedback=0 over=yes wm=no
+thread/transparent hit=child
+Enter child keys=1 pt=460,130 effect=7->1 files=2
+Over first=yes child keys=1 pt=460,130 effect=7->1
+Query drop keys=0 escape=0
+Drop child keys=0 pt=460,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/disabled hit=disabled
+Enter disabled keys=1 pt=528,130 effect=7->1 files=2
+Over first=yes disabled keys=1 pt=528,130 effect=7->1
+Query drop keys=0 escape=0
+Drop disabled keys=0 pt=528,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/ctrl hit=ole
+Enter ole keys=9 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=9 pt=120,130 effect=7->1
+Query drop keys=8 escape=0
+Drop ole keys=8 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/shift hit=ole
+Enter ole keys=5 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=5 pt=120,130 effect=7->1
+Query drop keys=4 escape=0
+Drop ole keys=4 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/alt hit=ole
+Enter ole keys=21 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=21 pt=120,130 effect=7->1
+Query drop keys=20 escape=0
+Drop ole keys=20 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/wm-ctrl hit=wm
+Query drop keys=8 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+thread/wm-shift hit=wm
+Query drop keys=4 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+thread/wm-alt hit=wm
+Query drop keys=20 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+thread/revoke hit=revoke
+Enter revoke keys=1 pt=596,130 effect=7->1 files=2
+Revoke 00000000
+Query drop keys=0 escape=0
+Result hr=80040100 effect=7 feedback=7 over=no wm=no
+thread/escape hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query cancel keys=1 escape=1
+Leave ole
+Result hr=00040101 effect=0 feedback=1 over=yes wm=no
+thread/fail hit=fail
+Enter fail keys=1 pt=664,130 effect=7->1 files=2
+Over first=yes fail keys=1 pt=664,130 effect=7->1
+Query drop keys=0 escape=0
+Drop E_FAIL fail keys=0 pt=664,130 effect=7->1 files=2
+Result hr=80004005 effect=1 feedback=1 over=yes wm=no
+process/ole hit=ole
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/wm hit=wm
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/both hit=both
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/parent hit=child
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/refuse hit=refuse
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/transparent hit=child
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/disabled hit=disabled
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/ctrl hit=ole
+Query drop keys=8 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/shift hit=ole
+Query drop keys=4 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/alt hit=ole
+Query drop keys=20 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/wm-ctrl hit=wm
+Query drop keys=8 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/wm-shift hit=wm
+Query drop keys=4 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/wm-alt hit=wm
+Query drop keys=20 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/revoke hit=revoke
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/escape hit=ole
+Query cancel keys=1 escape=1
+Result hr=00040101 effect=0 feedback=0 over=no wm=no
+process/fail hit=fail
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+END
+```
+
+</details>
+
+## 问过真 Windows 以后（2026-12-27）
+
+[真答案](../../tools/nt-answers/dragreal/windows-2025.tsv)（Windows Server 2025，179 行）。真 Windows 的拖放循环只在来了鼠标键盘消息时才问源，
+题里加了一条动鼠标的线程才问得出来。底座在沙盒外两种位数都跑得完，跨进程的 OLE 拖放也通了，167 行里的分歧只有一类：
+- 目标窗口没登记 IDropTarget、只收 WM_DROPFILES（WS_EX_ACCEPTFILES）的：真 Windows 当成「复制」，松手时投 WM_DROPFILES，
+  点是客户区坐标、fNC 为 0，DoDragDrop 答 DRAGDROP_S_DROP、效果 1。跨进程一样。底座现在当成没有目标。
+- 登记了、但答「不要」（效果 0）的，同时又收 WM_DROPFILES：先 DragLeave，再投 WM_DROPFILES，效果 1。
+- IDropTarget::Drop 答 E_FAIL 的，同时又收 WM_DROPFILES：再投一次，DoDragDrop 照样答 DRAGDROP_S_DROP。
+- 进去时目标自己撤了登记的：真 Windows 答 DRAGDROP_S_DROP、效果 0；底座答 80040100、效果 7。

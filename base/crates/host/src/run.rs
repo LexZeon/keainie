@@ -99,7 +99,7 @@ impl process::Process for MacProcess {
         }
     }
     fn image_by_id(id: u32) -> Option<String> {
-        id.is_multiple_of(4).then(|| crate::peer::image_of(id / 4)).flatten()
+        id.is_multiple_of(4).then(|| crate::peer::image_of(process::mac_from_id(id))).flatten()
     }
     fn end(&self, code: u32) -> Result<(), Status> {
         match self {
@@ -117,8 +117,8 @@ impl process::Process for MacProcess {
         }
     }
     fn by_id(id: u32) -> Option<Self> {
-        // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
-        id.is_multiple_of(4).then(|| crate::peer::process(id / 4, None)).flatten()
+        // 从程序看到的进程号换回 Mac 的（[`process::this_id`]）
+        id.is_multiple_of(4).then(|| crate::peer::process(process::mac_from_id(id), None)).flatten()
     }
     fn this() -> Option<Self> {
         Some(MacProcess::This)
@@ -458,18 +458,27 @@ fn place_gdi(calls: &Calls<Mac, Current>, peb: u64) -> Result<(), Error> {
     }
 }
 
-/// 登记项里写着的环境变量摆进 `start`（[`base_nt::start::environment_with`]）；三把键一把都没有时答 None
-fn kept_environment(registry: &Registry, user: &str, start: &[String]) -> Option<Vec<String>> {
+/// 登记项里写着的环境变量摆进 `start`（[`base_nt::start::environment_with`]）；三把键都没有、也没挂附件时答 None
+fn kept_environment(registry: &Registry, user: &str, start: &[String], powershell: bool) -> Option<Vec<String>> {
     registry.fresh();
     let read = |path: String| Some(registry.open(None, &path.encode_utf16().collect::<Vec<_>>(), 0).ok()?.texts());
     let machine = read(r"\REGISTRY\MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment".into());
     let person = read(format!(r"\REGISTRY\USER\{user}\Environment"));
     let volatile = read(format!(r"\REGISTRY\USER\{user}\Volatile Environment"));
-    if machine.is_none() && person.is_none() && volatile.is_none() {
+    if !powershell && machine.is_none() && person.is_none() && volatile.is_none() {
         return None;
     }
     let of = |table: Option<Vec<_>>| table.unwrap_or_default();
-    Some(base_nt::start::environment_with(start.to_vec(), &of(machine), &of(person), &of(volatile)))
+    let mut start = start.to_vec();
+    // 文档「Installing PowerShell on Windows」的 ADD_PATH。只在机器没有 Path 时补起始值。
+    if powershell && !machine.iter().flatten().any(|(name, _, _)| name.eq_ignore_ascii_case("Path")) {
+        if let Some(line) = start.iter_mut().find(|line| line.starts_with("PATH=")) {
+            let mut path = line.split_off("PATH=".len());
+            base_nt::bundled::add_powershell(&mut path);
+            line.push_str(&path);
+        }
+    }
+    Some(base_nt::start::environment_with(start, &of(machine), &of(person), &of(volatile)))
 }
 
 /// 32 位的进程数据块里 `at` 那一格写上低处的地址 `value`；不是 32 位程序的不用写
@@ -769,6 +778,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         guid: &guid,
         mono: bundled.mono.is_some(),
         gecko: bundled.gecko.as_deref(),
+        powershell: bundled.powershell,
     };
     let print = base_nt::system_keys::print(&facts);
     let keys = || base_nt::system_keys::steps(&facts);
@@ -880,8 +890,11 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
     // 从 Mac 这边开的第一个：装过的软件往环境里加的（登记项里写着）也算上；子进程的由开它的给
-    let kept =
-        if crate::child::is_child() { None } else { kept_environment(&calls.registry, &user, start.environment) };
+    let kept = if crate::child::is_child() {
+        None
+    } else {
+        kept_environment(&calls.registry, &user, start.environment, bundled.powershell)
+    };
     let environment = kept.as_deref().unwrap_or(start.environment);
     // 32 位进程的环境变量是另一套说法；32 位程序开的 64 位子进程，换回来
     let environment = match narrow {
@@ -1019,6 +1032,33 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn powershell_at_start_and_after_an_installer_edits_path() {
+        use base_nt::registrar::{Data, Root, Step, Tree};
+        let user = "S-1-5-21-1";
+        let registry = super::Registry::new(user);
+        let initial = [r"PATH=C:\Windows".into()];
+        let kept = |start: &[String], mounted| super::kept_environment(&registry, user, start, mounted);
+        assert!(kept(&initial, false).is_none());
+        let added = kept(&initial, true).unwrap();
+        assert_eq!(added, [r"PATH=C:\Windows;C:\Program Files\PowerShell\7\"]);
+        assert!(base_nt::wow::environment(&added).contains(&added[0]));
+        let same = [r"PATH=C:\program files\PowerShell\7;D:\bin".into()];
+        assert_eq!(kept(&same, true).unwrap(), same);
+
+        let mut tree = Tree::new(user);
+        let path =
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment".split('\\').map(String::from).collect();
+        tree.register(&[Step::Value {
+            root: Root::LocalMachine,
+            path,
+            name: "Path".into(),
+            data: Data::Text(r"D:\custom".into()),
+        }]);
+        assert!(registry.attach_seed(std::sync::Arc::new(tree.to_bytes()), 0));
+        assert_eq!(kept(&initial, true).unwrap(), [r"PATH=D:\custom"]);
+    }
+
     /// 底座自己的东西（电脑名、C: 盘）放在 Keainie 的根目录下面，不放系统会定期清的临时文件夹（ADR 0215「后来」，顾问审 f36997b）
     #[test]
     fn base_folder_is_kept_under_keainie_home() {

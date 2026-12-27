@@ -69,10 +69,10 @@ pub const ADDONS: &[Addon] = &[
     ),
 ];
 
-// B150：PowerShell（MIT）官方原件 https://github.com/PowerShell/PowerShell/releases/tag/v7.6.0
-// 等维护者核对大小、摘要和发布页。单列，免得以后填了摘要就跟着后台补齐一起下。
+// B150：PowerShell（MIT）官方原件 https://github.com/PowerShell/PowerShell/releases/tag/v7.6.11
+// 附件还没发布，暂不填写大小和摘要。单列，免得以后填了摘要就跟着后台补齐一起下。
 const POWERSHELL: Addon =
-    addon!("powershell", "PowerShell-7.6.0-win-x64", "PowerShell-7.6.0-win-x64.zip", "7.6.0", 0, "");
+    addon!("powershell", "PowerShell-7.6.11-win-x64", "PowerShell-7.6.11-win-x64.zip", "7.6.11", 0, "");
 
 fn choices(sub: Option<&str>) -> &'static [Addon] {
     if sub == Some(POWERSHELL.sub) {
@@ -379,7 +379,7 @@ mod tests {
         let w = Words::default();
         let base = runtime(&home, "base", "base");
         assert!(choices(None).iter().all(|a| a.sub != "powershell"));
-        assert!(POWERSHELL.pin.url.ends_with("/wine-addons-1/PowerShell-7.6.0-win-x64.zip"));
+        assert!(POWERSHELL.pin.url.ends_with("/wine-addons-1/PowerShell-7.6.11-win-x64.zip"));
         if POWERSHELL.pin.sha256.is_empty() {
             assert!(add(&home, "base", Some("powershell"), true, &|| (), &w).unwrap().is_empty());
         }

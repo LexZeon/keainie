@@ -1,0 +1,65 @@
+From: Keainie contributors
+Subject: [PATCH] combase: 线程号超过 16 位时也找得到单元
+
+IPID 里只有 16 位放线程号（存的时候截断，找的时候拿整个线程号比），线程号一过 65535，
+同一个进程里两个 STA 之间的调用就全答 RPC_E_DISCONNECTED。文档「GetCurrentThreadId」没有给线程号上限。
+两头都按低 16 位比；低 16 位正好是 0 的记成 1，0 留给 MTA。
+题：tools/nt-answers/dragreal.c、stacall.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/combase/apartment.c
++++ b/dlls/combase/apartment.c
+@@ -679,14 +679,14 @@
+ /* gets the apartment which has a given creator thread ID. The caller must
+  * release the reference from the apartment as soon as the apartment pointer
+  * is no longer required. */
+-struct apartment * apartment_findfromtid(DWORD tid)
++struct apartment * apartment_findfromtid(USHORT tid)
+ {
+     struct apartment *result = NULL, *apt;
+ 
+     EnterCriticalSection(&apt_cs);
+     LIST_FOR_EACH_ENTRY(apt, &apts, struct apartment, entry)
+     {
+-        if (apt != mta && apt->tid == tid)
++        if (apt != mta && apartment_ipid_tid(apt->tid) == tid)
+         {
+             result = apt;
+             apartment_addref(result);
+@@ -694,7 +694,7 @@
+         }
+     }
+ 
+-    if (!result && mta && mta->tid == tid)
++    if (!result && mta && apartment_ipid_tid(mta->tid) == tid)
+     {
+         result = mta;
+         apartment_addref(result);
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -172,7 +172,13 @@
+         DWORD clscontext);
+ void apartment_revoke_all_classes(const struct apartment *apt);
+ struct apartment * apartment_findfromoxid(OXID oxid);
+-struct apartment * apartment_findfromtid(DWORD tid);
++struct apartment * apartment_findfromtid(USHORT tid);
++
++/* An IPID has 16 bits for the thread id, and 0 there means the MTA. Thread ids are multiples of 4, so 1 is free. */
++static inline USHORT apartment_ipid_tid(DWORD tid)
++{
++    return LOWORD(tid) ? LOWORD(tid) : 1;
++}
+ 
+ HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid, IUnknown *object,
+         DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags);
+--- a/dlls/combase/stubmanager.c
++++ b/dlls/combase/stubmanager.c
+@@ -62,7 +62,7 @@
+     }
+ 
+     ipid->Data1 = InterlockedIncrement(&m->apt->ipidc);
+-    ipid->Data2 = !m->apt->multi_threaded ? (USHORT)m->apt->tid : 0;
++    ipid->Data2 = !m->apt->multi_threaded ? apartment_ipid_tid(m->apt->tid) : 0;
+     ipid->Data3 = (USHORT)GetCurrentProcessId();
+     return S_OK;
+ }

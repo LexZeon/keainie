@@ -34,6 +34,8 @@ pub struct Facts<'a> {
     pub mono: bool,
     /// 运行时带着哪一版 Gecko（[`crate::bundled::gecko`]）
     pub gecko: Option<&'a str>,
+    /// 是否挂上了 PowerShell 7 附件
+    pub powershell: bool,
 }
 
 /// 表里一格的内容；`Text`、`Path` 里的 `{名字}` 换成这台机器的
@@ -310,6 +312,11 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
             for (name, cell) in *cells {
                 let data = match cell {
                     Text(text) => Data::Text(filled(text, &known)),
+                    Path(text) if *name == "Path" && facts.powershell => {
+                        let mut value = text.to_string();
+                        crate::bundled::add_powershell(&mut value);
+                        Data::Expand(value)
+                    }
                     Path(text) => Data::Expand((*text).into()),
                     Number(n) => Data::Number(*n),
                     Bytes(bytes) => Data::Bytes(bytes.to_vec()),
@@ -338,6 +345,12 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
         let (path, name) = (parts(&format!(r"SOFTWARE\Wine\MSHTML\{version}")), "GeckoPath".into());
         let data = Data::Text(format!(r"C:\{}", crate::bundled::gecko("system32", version)));
         steps.push(Step::Value { root: Root::LocalMachine, path, name, data });
+    }
+    // 文档「Application Registration」的 App Paths，默认值是完整文件名。wowreg.c：两种位数共用。
+    if facts.powershell {
+        let path = parts(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe");
+        let data = Data::Text(format!(r"C:\{}\pwsh.exe", crate::bundled::POWERSHELL));
+        steps.push(Step::Value { root: Root::LocalMachine, path, name: String::new(), data });
     }
     steps.extend(low(&steps));
     steps
@@ -494,6 +507,7 @@ mod tests {
             guid: GUID,
             mono: true,
             gecko: None,
+            powershell: false,
         };
         let theirs = Facts { computer: "DESKTOP-OTHER", guid: "ffffffff-0000-4000-8000-0123456789ab", ..ours };
         assert_eq!(shared_print(&ours), shared_print(&theirs));
@@ -521,6 +535,7 @@ mod tests {
             guid: GUID,
             mono: true,
             gecko: Some("2.0"),
+            powershell: false,
         };
         let hash = format!("{:?}", steps(&facts))
             .bytes()
@@ -535,6 +550,10 @@ mod tests {
     const GUID: &str = "0a1b2c3d-0000-4000-8000-0123456789ab";
 
     fn placed() -> Registry {
+        placed_with_shell(false)
+    }
+
+    fn placed_with_shell(powershell: bool) -> Registry {
         let machine = Machine { processors: 3, physical_pages: 1 << 20, signature: 0x906EA };
         let facts = Facts {
             machine: &machine,
@@ -545,6 +564,7 @@ mod tests {
             guid: GUID,
             mono: true,
             gecko: Some("2.47.4"),
+            powershell,
         };
         let mut tree = crate::registrar::Tree::new("S-1-5-21-1");
         tree.register(&steps(&facts));
@@ -623,6 +643,7 @@ mod tests {
             guid: GUID,
             mono: true,
             gecko: Some("2.0"),
+            powershell: false,
         };
         for step in steps(&facts) {
             if let Step::Value { name, data: Data::Text(text) | Data::Expand(text), .. } = step {
@@ -659,6 +680,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn powershell_is_in_both_views_only_when_mounted() {
+        let key = r"\Registry\Machine\SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+        let original = r"%SystemRoot%\system32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\;%SYSTEMROOT%\System32\OpenSSH\";
+        for mounted in [false, true] {
+            let registry = placed_with_shell(mounted);
+            let tail = if mounted { r";C:\Program Files\PowerShell\7\" } else { "" };
+            assert_eq!(read(&registry, key, "Path"), Some((2, format!("{original}{tail}"))));
+            for view in ["", r"Wow6432Node\"] {
+                let app =
+                    format!(r"\Registry\Machine\SOFTWARE\{view}Microsoft\Windows\CurrentVersion\App Paths\pwsh.exe");
+                assert_eq!(
+                    read(&registry, &app, ""),
+                    mounted.then(|| (1, r"C:\Program Files\PowerShell\7\pwsh.exe".into()))
+                );
+            }
+        }
+    }
+
     /// 装软件的程序怎么认 .NET 装没装（文档「How to determine which .NET Framework versions are installed」），两种位数各看各的
     /// （`tools/nt-answers/dotnet.c`）；运行时没带 Mono、Gecko 的一把都没有
     #[test]
@@ -688,6 +728,7 @@ mod tests {
             guid: GUID,
             mono: false,
             gecko: None,
+            powershell: false,
         };
         let said = format!("{:?}", steps(&facts));
         assert!(!said.contains("NET Framework Setup") && !said.contains("MSHTML") && !said.contains(".NETFramework"));
@@ -706,6 +747,7 @@ mod tests {
             guid: GUID,
             mono: true,
             gecko: Some("2.0"),
+            powershell: false,
         };
         let folders = folders(&steps(&facts));
         for want in [

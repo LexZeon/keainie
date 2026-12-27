@@ -82,8 +82,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let values = [base_nt::handles::CURRENT_PROCESS as u64, milliseconds.into(), 0];
         let patience = longest.map(|longest| (0, longest));
-        // 程序看到的进程号是 Mac 的乘 4（[`process::this_id`]）
-        match self.do_abroad(id / 4, NAME, SHAPE, &values, patience) {
+        // 从程序看到的进程号换回 Mac 的（[`process::this_id`]）
+        match self.do_abroad(process::mac_from_id(id), NAME, SHAPE, &values, patience) {
             Ok(outcome) => {
                 if let Some(code) = outcome.error {
                     self.set_last_error(code);
