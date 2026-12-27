@@ -34,6 +34,7 @@ pub extern "C" fn keainie_base_main() -> i32 {
 /// `--shell <程序>…`：刚建好图标的程序，把程序坞的壳先摆好（[`crate::shells::warm`]）。
 ///
 /// 还有一个不管环境的：`--prepare <ntdll.dll>`，刚装好、刚选用的运行时先备一遍（[`crate::runtime_registry::prepare`]）。
+/// 它备好以后另起一个 `--translate <ntdll.dll>`，在后台把运行时的库都载入一遍（[`crate::unix_libraries::translate`]）。
 ///
 /// 答退出码；不是这几个的 None
 fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::Error>> {
@@ -50,6 +51,10 @@ fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::
     if let [what, ntdll] = arguments {
         if what == "--prepare" {
             crate::runtime_registry::prepare(&std::path::absolute(ntdll)?)?;
+            return Ok(Some(0));
+        }
+        if what == "--translate" {
+            crate::unix_libraries::translate(&std::path::absolute(ntdll)?);
             return Ok(Some(0));
         }
     }

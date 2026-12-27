@@ -304,11 +304,7 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。
-fn place_inherited(
-    calls: &Calls<Mac, Current>,
-    inherited: Vec<Inherited>,
-    fds: Vec<OwnedFd>,
-) -> Result<(), Error> {
+fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<Inherited>, fds: Vec<OwnedFd>) -> Result<(), Error> {
     let mut fds = fds.into_iter();
     let shelf = crate::shared::named().map(|shelf| shelf as _);
     for Inherited { handle, access, protect, what } in inherited {

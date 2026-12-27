@@ -109,7 +109,11 @@ impl Standards {
             (false, _) => return nothing,
         };
         // 控制台的句柄窗口程序用不了
-        if matches!(number, 0 | u64::MAX) || !command_line && is_console { nothing } else { given }
+        if matches!(number, 0 | u64::MAX) || !command_line && is_console {
+            nothing
+        } else {
+            given
+        }
     }
 }
 

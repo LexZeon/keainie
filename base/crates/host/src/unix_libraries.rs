@@ -220,6 +220,35 @@ fn real(path: &Path) -> PathBuf {
     }
 }
 
+/// 运行时里 `ntdll` 那一份的 unix 库，从小到大：小的几乎每个程序都要，先轮到
+#[cfg(target_arch = "x86_64")]
+fn libraries_beside(ntdll: &Path) -> Vec<PathBuf> {
+    let folder = beside(ntdll).and_then(|so| so.parent().map(Path::to_path_buf));
+    let all = folder.and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten();
+    let mut all: Vec<_> = all
+        .filter(|one| Path::new(&one.file_name()).extension().is_some_and(|e| e == "so"))
+        .filter_map(|one| Some((one.metadata().ok()?.len(), one.path())))
+        .collect();
+    all.sort();
+    all.into_iter().map(|(_, path)| path).collect()
+}
+
+/// 把运行时的 unix 库都载入一遍（`keainie-base --translate`），答试了几个。x86_64 的库头一回从一个地方载入时，Rosetta 要整个翻译一遍、
+/// 留在系统的缓存里：小的一个 0.2 秒，显卡那个（28 MB）9.5 秒，以后都不到 40 毫秒；挪了地方重来。不先做，就是用户头一回开用显卡的程序时
+/// 对着没有窗口的屏幕等。载得成载不成都算翻过（少了替身的载不成，翻译在那以前）。
+/// 要在单独一个什么也不干的进程里叫：库自己的初始化会跑
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn translate(ntdll: &Path) -> usize {
+    let all = libraries_beside(ntdll);
+    for path in &all {
+        if let Ok(path) = CString::new(path.as_os_str().as_bytes()) {
+            // 安全：路径以 0 结尾；载入运行时自己的库，和平常用到它时一样（[`Libraries::functions_of`]）。这个进程马上就结束
+            unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        }
+    }
+    all.len()
+}
+
 /// Wine 放 dll 的地方旁边放 unix 库的地方：`…/x86_64-windows/a.dll` 对 `…/x86_64-unix/a.so`
 fn beside(image: &Path) -> Option<PathBuf> {
     let arch = std::env::consts::ARCH;
@@ -550,6 +579,26 @@ mod tests {
         let drv = PathBuf::from(format!("/a/{arch}-windows/winemac.drv"));
         assert_eq!(beside(&drv), Some(PathBuf::from(format!("/a/{arch}-unix/winemac.so"))));
         assert_eq!(beside(Path::new("/a/b/system32/winemetal.dll")), None);
+    }
+
+    /// 只要 `.so`，小的在前；坏的、空的载不成，接着下一个；没有文件夹的一个也没有
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn every_library_of_the_runtime_is_loaded_once_small_ones_first() {
+        let root = std::env::temp_dir().join(format!("keainie-translate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let arch = std::env::consts::ARCH;
+        let (windows, unix) = (root.join(format!("{arch}-windows")), root.join(format!("{arch}-unix")));
+        let ntdll = windows.join("ntdll.dll");
+        assert_eq!(translate(&ntdll), 0);
+        std::fs::create_dir_all(&unix).unwrap();
+        for (name, size) in [("big.so", 3000), ("small.so", 5), ("empty.so", 0), ("notes.txt", 1), ("so", 1)] {
+            std::fs::write(unix.join(name), vec![b'x'; size]).unwrap();
+        }
+        let names: Vec<_> = libraries_beside(&ntdll).iter().map(|p| p.file_name().unwrap().to_owned()).collect();
+        assert_eq!(names, ["empty.so", "small.so", "big.so"]);
+        assert_eq!(translate(&ntdll), 3);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

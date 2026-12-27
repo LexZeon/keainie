@@ -248,6 +248,23 @@ impl Of {
         }
     }
 
+    /// 整个文件多大、怎么读里头的一段
+    fn file(&self) -> Option<(u64, Read)> {
+        match self {
+            Of::Installed(Known { held: Some(bytes), .. }) => {
+                Some((bytes.len() as u64, Box::new(move |at, n| own::read(bytes, at, n))))
+            }
+            Of::Installed(known) => {
+                let file = File::open(&known.path).ok()?;
+                Some((file.metadata().ok()?.len(), Box::new(move |at, n| read_at(&file, at, n))))
+            }
+            Of::Own(own) => {
+                let glyphs = own.glyphs.clone();
+                Some((glyphs.bytes.len() as u64, Box::new(move |at, n| own::read(&glyphs.bytes, at, n))))
+            }
+        }
+    }
+
     /// 算度量要的几样；`tables` 给每张表
     fn parse(&self, tables: &mut dyn FnMut(&[u8; 4]) -> Option<Vec<u8>>) -> Option<Face> {
         let mut face = Face::parse(self.naming.family.clone(), &mut |tag| match tag {
@@ -578,7 +595,7 @@ fn installed(find: impl Fn(&str) -> Option<usize>, raw: &str) -> Option<usize> {
     find(raw).or_else(|| find(raw.trim()))
 }
 
-type Read = Box<dyn Fn(u64, usize) -> Option<Vec<u8>> + Send + Sync>;
+pub type Read = Box<dyn Fn(u64, usize) -> Option<Vec<u8>> + Send + Sync>;
 
 /// 一个字体文件的微调程序（[`base_nt::hint`]）：几张表读一次，每个字号的 `prep` 跑一次，每个字形在每个字号下跑一次
 struct Hinter {
@@ -887,20 +904,30 @@ impl Picked {
 
     /// 整个字体文件（GetFontData 的表给 0）：多大、怎么读里头的一段。不先读进来：Mac 的表情字体将近 200 MB
     pub fn file(&self) -> Option<(u64, Read)> {
-        match at(self.index)? {
-            Of::Installed(Known { held: Some(bytes), .. }) => {
-                Some((bytes.len() as u64, Box::new(move |at, n| own::read(bytes, at, n))))
-            }
-            Of::Installed(known) => {
-                let file = File::open(&known.path).ok()?;
-                Some((file.metadata().ok()?.len(), Box::new(move |at, n| read_at(&file, at, n))))
-            }
-            Of::Own(own) => {
-                let glyphs = own.glyphs.clone();
-                Some((glyphs.bytes.len() as u64, Box::new(move |at, n| own::read(&glyphs.bytes, at, n))))
-            }
-        }
+        at(self.index)?.file()
     }
+
+    /// 这个字体的号（[`numbered`] 认它），和字体集里排第几个
+    pub fn number(&self) -> (u32, u16) {
+        let number = match self.index.checked_sub(own::FIRST) {
+            Some(own) => OWN_NUMBER | own as u32,
+            None => self.index as u32 + 1,
+        };
+        (number, at(self.index).map_or(0, |of| of.directory.place))
+    }
+}
+
+/// 程序自己带来的字体，号的最高一位是 1；装好的从 1 起
+const OWN_NUMBER: u32 = 1 << 31;
+
+/// 号是 `number`（[`Picked::number`]）的字体：文件在 Mac 上哪里（内存里来的是空的）、是不是装好的、多大、怎么读里头的一段
+pub fn numbered(number: u32) -> Option<(PathBuf, bool, (u64, Read))> {
+    let i = match number & OWN_NUMBER {
+        0 => (number as usize).checked_sub(1)?,
+        _ => own::FIRST + (number & !OWN_NUMBER) as usize,
+    };
+    let of = at(i)?;
+    Some((of.path.clone(), matches!(of, Of::Installed(_)), of.file()?))
 }
 
 /// 第 `i` 个字体照 `lf` 用时的样子；`like` 是照哪个 Windows 字体的度量（[`standing`]），没有照它自己
@@ -1066,6 +1093,29 @@ fn weight_of(lf: &LogFont) -> i32 {
     }
 }
 
+/// 顶上来的 Windows 字体，粗的那个的完整名后面这一截
+const BOLD: &str = " Bold";
+
+/// 完整名（「Arial Bold」，不分大小写）是 `name` 的：家族在 Windows 上叫什么、是哪个。顶上来的 Windows 字体列出来只有平常的和粗的
+/// （[`listed_substitute`]），粗的也认得出
+fn full_named(name: &str) -> Option<(String, usize)> {
+    let own = own::all();
+    let want = Wanted::new(name);
+    let mine = called(&own, &want, Called::Full).first().map(|&k| own[k].0);
+    if let Some(i) = mine.or_else(|| called(known(), &want, Called::Full).first().copied()) {
+        return Some((at(i)?.naming.family.clone(), i));
+    }
+    let at = name.len().checked_sub(BOLD.len())?;
+    let family = name.get(..at).filter(|_| name[at..].eq_ignore_ascii_case(BOLD))?;
+    match substitute(family) {
+        Some((names, families, Font(_, true, _))) => {
+            let i = families.iter().find_map(|f| member(f, font::FW_BOLD, false))?;
+            Some((names[0].to_string(), i))
+        }
+        _ => None,
+    }
+}
+
 /// 照 Windows 的替换表、Mac 上有的字体挑一个
 fn choose_now(lf: &LogFont) -> Option<Chosen> {
     let raw = lf.face_name();
@@ -1091,16 +1141,27 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
         None => real.map(|i| (family(i), i)),
     };
     let real = installed(|name| member(name, weight, italic), &raw).filter(fits);
-    let (name, i) = match called(asked, real) {
-        Some((name, i)) => (format!("{vertical}{name}"), i),
-        None => {
-            // 程序自己带来的 Arial 不顶这个（Window/memfont_arial 的 unknown）
-            let real = |name: &str| installed_member(name, weight, italic);
-            let instead = font::stand_in(lf.char_set, lf.pitch_and_family);
-            let arial = || real("Arial").or_else(|| (!known().is_empty()).then_some(0)).map(|i| (family(i), i));
-            called(instead, real(instead)).or_else(arial)?
-        }
+    let whole = || full_named(raw.trim()).filter(|(_, i)| fits(i));
+    // `shown`：GetTextFaceW 答的，照完整名要的就是程序写的那个名字（考题 fullname.c）
+    let (name, i, shown) = match called(asked, real) {
+        Some((name, i)) => (format!("{vertical}{name}"), i, None),
+        None => match whole() {
+            Some((name, i)) => (format!("{vertical}{name}"), i, Some(raw.trim().to_string())),
+            None => {
+                // 程序自己带来的 Arial 不顶这个（Window/memfont_arial 的 unknown）
+                let real = |name: &str| installed_member(name, weight, italic);
+                let instead = font::stand_in(lf.char_set, lf.pitch_and_family);
+                let arial = || real("Arial").or_else(|| (!known().is_empty()).then_some(0)).map(|i| (family(i), i));
+                let (name, i) = called(instead, real(instead)).or_else(arial)?;
+                (name, i, None)
+            }
+        },
     };
+    // 照完整名要的，粗细、斜不斜跟着那个字体：缺的字到别的字体里找时也照它
+    let own = at(i).filter(|_| shown.is_some());
+    let own = own.map_or((0, false), |of| (of.naming.weight, of.naming.italic));
+    let (weight, italic) = (weight.max(own.0), italic || own.1);
+    let lf = &if shown.is_some() { LogFont { weight, italic: italic.into(), ..*lf } } else { *lf };
     let system = name == "System";
     // 系统字体在 Windows 上是点阵字体，只有一个字号，Mac 上没有：Microsoft Sans Serif 字高 16 加粗以后高、上、下、平均宽都一样，
     // 别的几样照真 Windows 的 Window/text_metrics_system；要多大都是这个字号（Window/text_faces）
@@ -1132,7 +1193,7 @@ fn choose_now(lf: &LogFont) -> Option<Chosen> {
         _ => None,
     };
     let first = first.filter(|first| has(&first.family));
-    Some(Chosen { name, main, lf: sized_as, first, fallbacks: OnceLock::new() })
+    Some(Chosen { name: shown.unwrap_or(name), main, lf: sized_as, first, fallbacks: OnceLock::new() })
 }
 
 /// 程序要的字体（[`LogFont`]）在 Mac 上是哪个；挑过的留着。一个字体也认不出答 None
@@ -1233,7 +1294,7 @@ fn listed_substitute(name: &str, families: &[&str], kind: Kind) -> Vec<(Listed, 
                 let Some(found) = i.and_then(listed) else { continue };
                 let mut made = named(&found);
                 made.style = style.to_string();
-                made.full = if weight == font::FW_BOLD { format!("{name} Bold") } else { name.to_string() };
+                made.full = if weight == font::FW_BOLD { format!("{name}{BOLD}") } else { name.to_string() };
                 made.sized.weight = weight;
                 if pitch_and_family != 0 {
                     made.sized.pitch_and_family = pitch_and_family;
@@ -1615,6 +1676,44 @@ pub fn replacements() -> Vec<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 照完整名要（真 Windows 的 fullname.c）：挑中的就是那一个，不分大小写，名字答程序写的；顶上来的 Windows 字体的粗的也认得；
+    /// 家族名先认；PostScript 名不认
+    #[test]
+    fn full_names_pick_that_very_font() {
+        let ask = |name: &str, weight| {
+            let chosen = choose(&LogFont { weight, ..named(name, -20) }).unwrap();
+            (chosen.name.clone(), chosen.sized().weight, chosen.sized().italic, chosen.sized().bold)
+        };
+        let is = |name: &str, weight, italic| (name.to_string(), weight, italic, false);
+        assert_eq!(ask("Arial Bold", 0), is("Arial Bold", 700, false));
+        assert_eq!(ask("Arial Bold", 700), is("Arial Bold", 700, false));
+        assert_eq!(ask("arial bold", 400), is("arial bold", 700, false));
+        assert_eq!(ask("Arial Bold Italic", 400), is("Arial Bold Italic", 700, true));
+        assert_eq!(ask("Arial", 700), is("Arial", 700, false));
+        assert_eq!(ask("Arial-BoldMT", 400), is("Arial", 400, false));
+        assert_eq!(ask("Segoe UI Bold", 400), is("Segoe UI Bold", 700, false));
+        let [bold, by_full] = [("Segoe UI", 700), ("Segoe UI Bold", 400)]
+            .map(|(name, weight)| choose(&LogFont { weight, ..named(name, -20) }).unwrap());
+        assert_eq!(by_full.main.index, bold.main.index);
+        assert_eq!(by_full.sized(), bold.sized(), "照 Segoe UI 的度量");
+    }
+
+    /// 字体的号认得回同一个文件，字体集里第几个也对
+    #[test]
+    fn a_numbered_font_is_found_again() {
+        for (name, weight) in [("Arial", 700), ("Segoe UI", 700), ("SimSun", 400), ("Segoe MDL2 Assets", 400)] {
+            let picked = &choose(&LogFont { weight, ..named(name, -20) }).unwrap().main;
+            let (number, place) = picked.number();
+            let (path, installed, (size, read)) = numbered(number).unwrap();
+            assert!(installed && size == picked.file().unwrap().0, "{name}");
+            assert_eq!(path, at(picked.index).unwrap().path);
+            let directories = font::directories(&mut |at, n| read(at, n));
+            let same = directories.iter().find(|d| d.place == place).unwrap();
+            assert_eq!(*same, at(picked.index).unwrap().directory, "{name}");
+        }
+        assert!(numbered(0).is_none() && numbered(u32::MAX).is_none() && numbered(OWN_NUMBER - 1).is_none());
+    }
 
     /// dwrite 的换名单：中日韩、常用的 Windows 字体都有真的 Mac 字体顶着，Mac 自己有的不换
     #[test]

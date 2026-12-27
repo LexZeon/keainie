@@ -228,6 +228,8 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 /// 字体文件里一个字体的表目录：每张表的标签、从文件第几个字节起、多长
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Directory {
+    /// 字体集里第几个（单个字体的 0）
+    pub place: u16,
     pub tables: Vec<([u8; 4], u32, u32)>,
 }
 
@@ -254,7 +256,7 @@ pub fn directories(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Vec<D
         vec![0]
     };
     let mut out = Vec::new();
-    for start in starts {
+    for (place, start) in (0..).zip(starts) {
         let Some(top) = read(u64::from(start), 12) else { continue };
         let version = u32_at(&top, 0).unwrap_or(0);
         if !matches!(version, 0x0001_0000 | 0x4F54_544F | 0x7472_7565) {
@@ -268,7 +270,7 @@ pub fn directories(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Vec<D
                 Some(([r[0], r[1], r[2], r[3]], u32_at(r, 8)?, u32_at(r, 12)?))
             })
             .collect();
-        out.push(Directory { tables });
+        out.push(Directory { place, tables });
     }
     out
 }

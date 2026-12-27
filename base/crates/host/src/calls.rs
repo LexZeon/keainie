@@ -1391,6 +1391,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetCharWidthInfo" => Self::char_width_info,
             "NtGdiGetTextCharsetInfo" => Self::text_charset_info,
             "NtGdiGetFontData" => Self::font_data,
+            "NtGdiGetRealizationInfo" => Self::font_realization,
+            "NtGdiGetFontFileInfo" => Self::font_file_info,
+            "NtGdiGetFontFileData" => Self::font_file_data,
             "NtGdiAddFontMemResourceEx" => Self::add_font_memory,
             "NtGdiRemoveFontMemResourceEx" => Self::remove_font_memory,
             "NtGdiAddFontResourceW" => Self::add_font_file,
@@ -10044,15 +10047,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         inherit: bool,
         subsystem: u16,
     ) {
-        use base_nt::console::{Given, ITS_CONSOLE, Standards};
+        use base_nt::console::{Given, Standards, ITS_CONSOLE};
         let told = launch.startup.told_standard_handles();
         let rule = Standards { told, inherit, subsystem, console: launch.console };
         for place in &mut launch.standard {
             let (number, handle) = (*place, *place as Handle);
             let lent = self.handles.lend(handle);
-            let is_console = lent.as_ref().is_ok_and(
-                |lent| matches!(&lent.opened.object, Object::File(file) if crate::files::is_console(file)),
-            );
+            let is_console = lent
+                .as_ref()
+                .is_ok_and(|lent| matches!(&lent.opened.object, Object::File(file) if crate::files::is_console(file)));
             *place = match (rule.give(number, is_console), lent) {
                 (Given::Nothing, _) | (Given::Copy, Err(_)) => 0,
                 (Given::Console, _) => ITS_CONSOLE,

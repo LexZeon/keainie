@@ -421,3 +421,5 @@ bareenv.c	bareenv/windows-2025.tsv	29	-municode -lshell32 -ladvapi32
 bareenv.c	bareenv/windows-2025.tsv	29	-m32 -municode -lshell32 -ladvapi32
 notdll.c	notdll/windows-2025.tsv	28	-
 notdll.c	notdll/windows-2025.tsv	28	-m32
+fullname.c	fullname/windows-2025.tsv	145	-ldwrite -lgdi32 -luser32
+fullname.c	fullname/windows-2025.tsv	145	-m32 -ldwrite -lgdi32 -luser32

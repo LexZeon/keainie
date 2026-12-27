@@ -17,6 +17,7 @@ use super::*;
 /// 文档「System Error Codes」
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_PARAMETER: u32 = 87;
+const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiGetGlyphIndicesW(DC, 字, 几个, 放字形号的地方, 标志)`（文档「GetGlyphIndicesW」）：答几个；主字体里没有的字
@@ -296,18 +297,100 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// [`Self::font_data`] 要整个文件的：只读要的那一段，一次一兆
     fn whole_font_data(&self, picked: &crate::fonts::Picked, offset: u32, wanted: u32, to: u64) -> u32 {
-        const PIECE: u32 = 1 << 20;
         let Some((size, read)) = picked.file() else { return text::GDI_ERROR };
-        let count = match text::font_data_part(size, offset, wanted) {
-            Ok(count) => count,
-            Err(answer) => return answer,
+        match text::font_data_part(size, offset, wanted) {
+            Ok(count) if self.copy_font(&read, offset.into(), count.into(), to) => count,
+            Ok(_) => text::GDI_ERROR,
+            Err(answer) => answer,
+        }
+    }
+
+    /// 字体文件从 `offset` 起的 `count` 个字节抄给程序
+    fn copy_font(&self, read: &crate::fonts::Read, offset: u64, count: u64, to: u64) -> bool {
+        const PIECE: u64 = 1 << 20;
+        (0..count).step_by(PIECE as usize).all(|done| {
+            let part = read(offset + done, PIECE.min(count - done) as usize);
+            part.is_some_and(|part| self.memory.write(to + done, &part))
+        })
+    }
+
+    /// `NtGdiGetRealizationInfo(DC, font_realization_info)`：选进来的字体的号（[`crate::fonts::Picked::number`]）、几个文件、
+    /// 字体集里第几个、是不是硬加粗的（1）硬斜的（2，文档「DWRITE_FONT_SIMULATIONS」）。结构是借来的 gdi32、dwrite 的
+    /// （include/ntgdi.h），老的只有前 16 个字节。DirectWrite 照它把 GDI 的字体变成自己的字体面（文档「CreateFontFaceFromHdc」）
+    pub(crate) fn font_realization(&self, a: &Arguments) -> Status {
+        const SCALABLE: u32 = 3;
+        let mut size = [0; 4];
+        let whole = self.memory.read(a.get(1), &mut size) && matches!(u32::from_le_bytes(size), 16 | 24);
+        let chosen = self.find_dc(a.get(0)).and_then(|dc| self.font_of(&dc)).filter(|_| whole);
+        let Some(chosen) = chosen else { return Status(0) };
+        let (number, place) = chosen.main.number();
+        let made_up = u32::from(chosen.sized().bold) | u32::from(chosen.sized().slant) << 1;
+        let all = [u32::from_le_bytes(size), SCALABLE, number, number, 1, u32::from(place) | made_up << 16];
+        let out = all.map(u32::to_le_bytes);
+        Status(self.memory.write(a.get(1), &out.as_flattened()[..all[0] as usize]).into())
+    }
+
+    /// `NtGdiGetFontFileInfo(字体的号, 第几个文件, font_fileinfo, 它多大, 要多大写在哪)`：文件什么时候写的、多大、路径。
+    /// 装好的是 `C:\windows\fonts` 里的那一个，写法和借来的 dwrite 自己认系统字体时一字不差：它拿路径和时间比是不是同一个文件。
+    /// 程序的盘上没有的（内存里来的、同名的换了别的）路径是空的，dwrite 改从 [`Self::font_file_data`] 读
+    pub(crate) fn font_file_info(&self, a: &Arguments) -> Status {
+        let found = crate::fonts::numbered(a.get(0) as u32);
+        let info = found.map(|(mac, installed, (size, _))| {
+            let (path, written) = self.font_place(&mac, installed).unwrap_or_default();
+            let mut info = [written.to_le_bytes(), size.to_le_bytes()].concat();
+            info.extend(path.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+            info.resize(info.len().next_multiple_of(8), 0);
+            info
+        });
+        let needed = info.as_ref().map_or(0, Vec::len) as u64;
+        if a.get(4) != 0 && !self.memory.write(a.get(4), &needed.to_le_bytes()) {
+            return Status(0);
+        }
+        match info {
+            Some(info) if needed <= a.get(3) => Status(self.memory.write(a.get(2), &info).into()),
+            Some(_) => {
+                self.set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                Status(0)
+            }
+            None => Status(0),
+        }
+    }
+
+    /// Mac 上的字体文件 `mac` 在程序那边的路径、什么时候写的
+    fn font_place(&self, mac: &std::path::Path, installed: bool) -> Option<(String, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let path = if installed {
+            format!("C:\\windows\\fonts\\{}", mac.file_name()?.to_str()?)
+        } else {
+            self.drives.windows_path(mac)?
         };
-        for done in (0..count).step_by(PIECE as usize) {
-            let part = read(u64::from(offset) + u64::from(done), PIECE.min(count - done) as usize);
-            if !part.is_some_and(|part| self.memory.write(to + u64::from(done), &part)) {
-                return text::GDI_ERROR;
+        let units = format!("\\??\\{path}").encode_utf16().collect();
+        let name = base_nt::names::Name { root: 0, text: Some(units), flags: 0 };
+        let Ok(base_nt::dos::Target::File(at)) = base_nt::dos::parse(&name) else { return None };
+        let found = crate::files::find(&self.drives, &at).ok()?;
+        // 底座自己带的图标字体在 Mac 上没有别的地方（[`crate::fonts::place_links`]），别的核对是不是同一个文件
+        if mac.is_absolute() {
+            let (seen, own) = (std::fs::metadata(&found.path).ok()?, std::fs::metadata(mac).ok()?);
+            if (seen.dev(), seen.ino()) != (own.dev(), own.ino()) {
+                return None;
             }
         }
-        count
+        let basic = crate::files::basic_information(&found);
+        Some((path, u64::from_le_bytes(basic[16..24].try_into().ok()?)))
+    }
+
+    /// `NtGdiGetFontFileData(字体的号, 第几个文件, 从第几个字节的地址, 放的地方, 要几个)`：过了头的一个也不给
+    pub(crate) fn font_file_data(&self, a: &Arguments) -> Status {
+        let mut offset = [0; 8];
+        let Some((.., (size, read))) = crate::fonts::numbered(a.get(0) as u32) else { return Status(0) };
+        if !self.memory.read(a.get(2), &mut offset) {
+            return Status(0);
+        }
+        let (offset, count) = (u64::from_le_bytes(offset), a.get(4));
+        if offset.checked_add(count).is_none_or(|end| end > size) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        Status(self.copy_font(&read, offset, count, a.get(3)).into())
     }
 }

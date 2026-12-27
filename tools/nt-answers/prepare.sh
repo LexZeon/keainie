@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# 备运行时（keainie-base --prepare，ADR 0320 第 10 条）半路被停掉、盘满了：不留半份，环境照样建得了，再备一回就好。不开窗口，半分钟。
+# 备运行时（keainie-base --prepare，ADR 0320 第 10 条）半路被停掉、盘满了：不留半份，环境照样建得了，再备一回就好。不开窗口，一分钟。
 # 用法：tools/nt-answers/prepare.sh <keainie-base> <运行时的文件夹> <工作文件夹>
 set -uo pipefail
 [ $# -eq 3 ] || { echo "用法：$0 <keainie-base> <运行时的文件夹> <工作文件夹>" >&2; exit 2; }
@@ -29,6 +29,12 @@ makes() {
 
 # 头一回要等系统翻好那些 dll，先备一回，后面才快，停得到每一步
 "$base" --prepare "$ntdll"; check "头一回就备得好" 0 $?
+# 备好以后自己在后台把运行时的库都载入一遍（新地方的库头一回载入时 Rosetta 要翻，显卡那个近 10 秒）；翻完就走，再来一遍不到 2 秒
+translating() { ps -axww -o command= | grep -xF -- "$base --translate $ntdll" >/dev/null; }
+translating; check "备好以后在后台翻别的库" 0 $?
+for _ in $(seq 300); do translating || break; sleep 0.2; done
+translating; check "翻完自己走" 1 $?
+SECONDS=0; "$base" --translate "$ntdll"; check "都翻过了，再来一遍马上完" 1 $((SECONDS < 3))
 rm -f "$ready"/registry.*
 # 从刚开始到快好了，在五个时刻强行停掉它和它开的
 for at in 0.1 0.4 0.8 1.2 1.6; do

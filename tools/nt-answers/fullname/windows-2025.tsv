@@ -1,0 +1,164 @@
+FullName/arial_0/listed	Arial | Arial | Regular | weight=400 italic=0 type=4
+FullName/arial_0/text_face	6 Arial
+FullName/arial_0/otm	Arial | Arial | Regular | weight=400 italic=0
+FullName/arial_0/face	00000000 weight=400 stretch=5 style=0 | 0 1 Arial | 0 1 Arial | 0 1 ArialMT
+FullName/arial_0/found	00000000 weight=400 simulations=0
+FullName/arial_1/listed	Arial | Arial Bold | Bold | weight=700 italic=0 type=4
+FullName/arial_1/text_face	11 Arial Bold
+FullName/arial_1/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/arial_1/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/arial_1/found	00000000 weight=700 simulations=0
+FullName/arial_2/listed	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1 type=4
+FullName/arial_2/text_face	18 Arial Bold Italic
+FullName/arial_2/otm	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1
+FullName/arial_2/face	00000000 weight=700 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Negreta cursiva | 0 1 Arial-BoldItalicMT
+FullName/arial_2/found	00000000 weight=700 simulations=0
+FullName/arial_3/listed	Arial | Arial Italic | Italic | weight=400 italic=1 type=4
+FullName/arial_3/text_face	13 Arial Italic
+FullName/arial_3/otm	Arial | Arial Italic | Italic | weight=400 italic=1
+FullName/arial_3/face	00000000 weight=400 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Cursiva | 0 1 Arial-ItalicMT
+FullName/arial_3/found	00000000 weight=400 simulations=0
+FullName/arial	4
+FullName/times_0/listed	Times New Roman | Times New Roman | Regular | weight=400 italic=0 type=4
+FullName/times_0/text_face	16 Times New Roman
+FullName/times_0/otm	Times New Roman | Times New Roman | Regular | weight=400 italic=0
+FullName/times_0/face	00000000 weight=400 stretch=5 style=0 | 0 1 Times New Roman | 0 1 Times New Roman | 0 1 TimesNewRomanPSMT
+FullName/times_0/found	00000000 weight=400 simulations=0
+FullName/times_1/listed	Times New Roman | Times New Roman Bold | Bold | weight=700 italic=0 type=4
+FullName/times_1/text_face	21 Times New Roman Bold
+FullName/times_1/otm	Times New Roman | Times New Roman Bold | Bold | weight=700 italic=0
+FullName/times_1/face	00000000 weight=700 stretch=5 style=0 | 0 1 Times New Roman | 0 1 Times New Roman Negreta | 0 1 TimesNewRomanPS-BoldMT
+FullName/times_1/found	00000000 weight=700 simulations=0
+FullName/times_2/listed	Times New Roman | Times New Roman Bold Italic | Bold Italic | weight=700 italic=1 type=4
+FullName/times_2/text_face	28 Times New Roman Bold Italic
+FullName/times_2/otm	Times New Roman | Times New Roman Bold Italic | Bold Italic | weight=700 italic=1
+FullName/times_2/face	00000000 weight=700 stretch=5 style=2 | 0 1 Times New Roman | 0 1 Times New Roman Negreta cursiva | 0 1 TimesNewRomanPS-BoldItalicMT
+FullName/times_2/found	00000000 weight=700 simulations=0
+FullName/times_3/listed	Times New Roman | Times New Roman Italic | Italic | weight=400 italic=1 type=4
+FullName/times_3/text_face	23 Times New Roman Italic
+FullName/times_3/otm	Times New Roman | Times New Roman Italic | Italic | weight=400 italic=1
+FullName/times_3/face	00000000 weight=400 stretch=5 style=2 | 0 1 Times New Roman | 0 1 Times New Roman cursiva | 0 1 TimesNewRomanPS-ItalicMT
+FullName/times_3/found	00000000 weight=400 simulations=0
+FullName/times	4
+FullName/courier_0/listed	Courier New | Courier New | Regular | weight=400 italic=0 type=4
+FullName/courier_0/text_face	12 Courier New
+FullName/courier_0/otm	Courier New | Courier New | Regular | weight=400 italic=0
+FullName/courier_0/face	00000000 weight=400 stretch=5 style=0 | 0 1 Courier New | 0 1 Courier New | 0 1 CourierNewPSMT
+FullName/courier_0/found	00000000 weight=400 simulations=0
+FullName/courier_1/listed	Courier New | Courier New Bold | Bold | weight=700 italic=0 type=4
+FullName/courier_1/text_face	17 Courier New Bold
+FullName/courier_1/otm	Courier New | Courier New Bold | Bold | weight=700 italic=0
+FullName/courier_1/face	00000000 weight=700 stretch=5 style=0 | 0 1 Courier New | 0 1 Courier New Negreta | 0 1 CourierNewPS-BoldMT
+FullName/courier_1/found	00000000 weight=700 simulations=0
+FullName/courier_2/listed	Courier New | Courier New Bold Italic | Bold Italic | weight=700 italic=1 type=4
+FullName/courier_2/text_face	24 Courier New Bold Italic
+FullName/courier_2/otm	Courier New | Courier New Bold Italic | Bold Italic | weight=700 italic=1
+FullName/courier_2/face	00000000 weight=700 stretch=5 style=2 | 0 1 Courier New | 0 1 Courier New Negreta cursiva | 0 1 CourierNewPS-BoldItalicMT
+FullName/courier_2/found	00000000 weight=700 simulations=0
+FullName/courier_3/listed	Courier New | Courier New Italic | Italic | weight=400 italic=1 type=4
+FullName/courier_3/text_face	19 Courier New Italic
+FullName/courier_3/otm	Courier New | Courier New Italic | Italic | weight=400 italic=1
+FullName/courier_3/face	00000000 weight=400 stretch=5 style=2 | 0 1 Courier New | 0 1 Courier New Cursiva | 0 1 CourierNewPS-ItalicMT
+FullName/courier_3/found	00000000 weight=400 simulations=0
+FullName/courier	4
+FullName/segoe_0/listed	Segoe UI | Segoe UI | Regular | weight=400 italic=0 type=4
+FullName/segoe_0/text_face	9 Segoe UI
+FullName/segoe_0/otm	Segoe UI | Segoe UI | Regular | weight=400 italic=0
+FullName/segoe_0/face	00000000 weight=400 stretch=5 style=0 | 0 1 Segoe UI | 0 1 Segoe UI | 0 1 SegoeUI
+FullName/segoe_0/found	00000000 weight=400 simulations=0
+FullName/segoe_1/listed	Segoe UI | Segoe UI Bold | Bold | weight=700 italic=0 type=4
+FullName/segoe_1/text_face	14 Segoe UI Bold
+FullName/segoe_1/otm	Segoe UI | Segoe UI Bold | Bold | weight=700 italic=0
+FullName/segoe_1/face	00000000 weight=700 stretch=5 style=0 | 0 1 Segoe UI | 0 1 Segoe UI Negreta | 0 1 SegoeUI-Bold
+FullName/segoe_1/found	00000000 weight=700 simulations=0
+FullName/segoe_2/listed	Segoe UI | Segoe UI Bold Italic | Bold Italic | weight=700 italic=1 type=4
+FullName/segoe_2/text_face	21 Segoe UI Bold Italic
+FullName/segoe_2/otm	Segoe UI | Segoe UI Bold Italic | Bold Italic | weight=700 italic=1
+FullName/segoe_2/face	00000000 weight=700 stretch=5 style=2 | 0 1 Segoe UI | 0 1 Segoe UI Negreta Cursiva | 0 1 SegoeUI-BoldItalic
+FullName/segoe_2/found	00000000 weight=700 simulations=0
+FullName/segoe_3/listed	Segoe UI | Segoe UI Italic | Italic | weight=400 italic=1 type=4
+FullName/segoe_3/text_face	16 Segoe UI Italic
+FullName/segoe_3/otm	Segoe UI | Segoe UI Italic | Italic | weight=400 italic=1
+FullName/segoe_3/face	00000000 weight=400 stretch=5 style=2 | 0 1 Segoe UI | 0 1 Segoe UI Cursiva | 0 1 SegoeUI-Italic
+FullName/segoe_3/found	00000000 weight=400 simulations=0
+FullName/segoe	4
+FullName/lower_0/listed	Arial | Arial | Regular | weight=400 italic=0 type=4
+FullName/lower_0/text_face	6 Arial
+FullName/lower_0/otm	Arial | Arial | Regular | weight=400 italic=0
+FullName/lower_0/face	00000000 weight=400 stretch=5 style=0 | 0 1 Arial | 0 1 Arial | 0 1 ArialMT
+FullName/lower_0/found	00000000 weight=400 simulations=0
+FullName/lower_1/listed	Arial | Arial Bold | Bold | weight=700 italic=0 type=4
+FullName/lower_1/text_face	11 Arial Bold
+FullName/lower_1/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/lower_1/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/lower_1/found	00000000 weight=700 simulations=0
+FullName/lower_2/listed	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1 type=4
+FullName/lower_2/text_face	18 Arial Bold Italic
+FullName/lower_2/otm	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1
+FullName/lower_2/face	00000000 weight=700 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Negreta cursiva | 0 1 Arial-BoldItalicMT
+FullName/lower_2/found	00000000 weight=700 simulations=0
+FullName/lower_3/listed	Arial | Arial Italic | Italic | weight=400 italic=1 type=4
+FullName/lower_3/text_face	13 Arial Italic
+FullName/lower_3/otm	Arial | Arial Italic | Italic | weight=400 italic=1
+FullName/lower_3/face	00000000 weight=400 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Cursiva | 0 1 Arial-ItalicMT
+FullName/lower_3/found	00000000 weight=400 simulations=0
+FullName/lower	4
+FullName/by_full_0/listed	Arial | Arial Bold | Bold | weight=700 italic=0 type=4
+FullName/by_full_0/text_face	11 Arial Bold
+FullName/by_full_0/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/by_full_0/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/by_full_0/found	00000000 weight=700 simulations=0
+FullName/by_full	1
+FullName/none	0
+FullName/empty	0
+FullName/made_bold/text_face	6 Arial
+FullName/made_bold/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/made_bold/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/made_bold/found	00000000 weight=700 simulations=0
+FullName/made_bold_italic/text_face	6 Arial
+FullName/made_bold_italic/otm	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1
+FullName/made_bold_italic/face	00000000 weight=700 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Negreta cursiva | 0 1 Arial-BoldItalicMT
+FullName/made_bold_italic/found	00000000 weight=700 simulations=0
+FullName/made_full/text_face	11 Arial Bold
+FullName/made_full/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/made_full/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/made_full/found	00000000 weight=700 simulations=0
+FullName/made_full_bold/text_face	11 Arial Bold
+FullName/made_full_bold/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/made_full_bold/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/made_full_bold/found	00000000 weight=700 simulations=0
+FullName/made_full_lower/text_face	11 arial bold
+FullName/made_full_lower/otm	Arial | Arial Bold | Bold | weight=700 italic=0
+FullName/made_full_lower/face	00000000 weight=700 stretch=5 style=0 | 0 1 Arial | 0 1 Arial Negreta | 0 1 Arial-BoldMT
+FullName/made_full_lower/found	00000000 weight=700 simulations=0
+FullName/made_full_italic/text_face	18 Arial Bold Italic
+FullName/made_full_italic/otm	Arial | Arial Bold Italic | Bold Italic | weight=700 italic=1
+FullName/made_full_italic/face	00000000 weight=700 stretch=5 style=2 | 0 1 Arial | 0 1 Arial Negreta cursiva | 0 1 Arial-BoldItalicMT
+FullName/made_full_italic/found	00000000 weight=700 simulations=0
+FullName/made_dash/text_face	6 Arial
+FullName/made_dash/otm	Arial | Arial | Regular | weight=400 italic=0
+FullName/made_dash/face	00000000 weight=400 stretch=5 style=0 | 0 1 Arial | 0 1 Arial | 0 1 ArialMT
+FullName/made_dash/found	00000000 weight=400 simulations=0
+FullName/made_nothing/text_face	6 Arial
+FullName/made_nothing/otm	Arial | Arial | Regular | weight=400 italic=0
+FullName/made_nothing/face	00000000 weight=400 stretch=5 style=0 | 0 1 Arial | 0 1 Arial | 0 1 ArialMT
+FullName/made_nothing/found	00000000 weight=400 simulations=0
+FullName/made_shell/text_face	13 MS Shell Dlg
+FullName/made_shell/otm	Microsoft Sans Serif | Microsoft Sans Serif | Regular | weight=400 italic=0
+FullName/made_shell/face	00000000 weight=400 stretch=5 style=0 | 0 1 Microsoft Sans Serif | 0 1 Microsoft Sans Serif | 0 1 MicrosoftSansSerif
+FullName/made_shell/found	00000000 weight=400 simulations=0
+FullName/made_helv/text_face	5 Helv
+FullName/made_helv/otm	MS Sans Serif | MS Sans Serif |  | weight=400 italic=0
+FullName/made_helv/face	88985000
+FullName/own_memory/text_face	6 KQone
+FullName/own_memory/otm	KQone | KQone | Regular | weight=400 italic=0
+FullName/own_memory/face	00000000 weight=400 stretch=5 style=0 | 0 1 KQone | 0 1 KQone | 0 1 KQone
+FullName/own_memory/found	88985002 weight=0 simulations=0
+FullName/own_made_up/text_face	6 KQone
+FullName/own_made_up/otm	KQone | KQone | Regular | weight=700 italic=1
+FullName/own_made_up/face	00000000 weight=700 stretch=5 style=1 | 0 1 KQone | 0 1 KQone | 0 1 KQone
+FullName/own_made_up/found	88985002 weight=0 simulations=3
+FullName/own_file/text_face	6 KQone
+FullName/own_file/otm	KQone | KQone | Regular | weight=700 italic=1
+FullName/own_file/face	00000000 weight=700 stretch=5 style=1 | 0 1 KQone | 0 1 KQone | 0 1 KQone
+FullName/own_file/found	88985002 weight=0 simulations=3
