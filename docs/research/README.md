@@ -45,6 +45,8 @@
 | 底座上的终端（伪控制台） | 两种位数的 ptyscreen、ptyvt、ptyvt2 已有答案共 177 行相符，系统消息补了 822 条，AF_UNIX 先关后接待实测 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md)、[conpty4.md](conpty4.md) |
 | 底座的 Vulkan 和新 OpenGL | Mesa 的 KosmicKrisp 直接接上，两种位数画对；叠 Zink 有 OpenGL 3.3，ImHex、WezTerm、PPSSPP 开得了，还没打进运行时 | [vulkan.md](vulkan.md)、[ADR 0326](../adr/0326-vulkan-through-kosmickrisp.md) |
 | 底座按上下文选 Mac 版 Mesa | 两张表和高地址映射用测试替身核过，Mesa 构建、读回、上屏和换帧计时等真机 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
+| [conwin.md](conwin.md) | 没有终端时的控制台窗口，头一轮：放哪、什么时候开、真 Windows 49 行 |
+| [conwin2.md](conwin2.md) | 控制台窗口第二轮：归属、9001 行、改大小折行、关窗口的退出码，滚屏快慢 |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |
 | powershell.exe 是空壳怎么办 | 自己写一个，把命令原样转给装着的 PowerShell 7；没装时说清楚 | [powershell.md](powershell.md) |
 | 再扫一批没试过的软件，按根归类 | 二十四款头一遍 16 款开得了，挡着的多半是几类共同的缺口 | [sweep2.md](sweep2.md)、[sweep4.md](sweep4.md) |
