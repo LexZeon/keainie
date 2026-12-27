@@ -16,6 +16,18 @@ pub(crate) fn prepare(system: &Path) {
     }
 }
 
+// ADR 0329：没带这两个库时连探测也走原路。已经试过 EGL 则无须再等。
+pub(super) fn cold() -> bool {
+    EGL.get().is_none()
+        && LIBRARY.get().is_some_and(|path| {
+            path.is_file()
+                && path
+                    .parent()
+                    .and_then(Path::parent)
+                    .is_some_and(|dir| dir.join("libvulkan_kosmickrisp.dylib").is_file())
+        })
+}
+
 pub(super) type Lookup = unsafe extern "C" fn(*const c_char) -> Cgl;
 type Bind = unsafe extern "C" fn(u32) -> u32;
 type Create = unsafe extern "C" fn(usize, usize, Cgl, *const i32) -> Cgl;
@@ -36,10 +48,25 @@ unsafe extern "C" fn lookup(name: *const c_char) -> Cgl {
     EGL.get().and_then(Option::as_ref).map_or(null_mut(), |e| (e.get)(name))
 }
 
+// 只在显式计时的冷启动和创建路径上读钟，不在每笔绘图里计时。
+struct Clock(Option<std::time::Instant>);
+impl Clock {
+    fn start() -> Self {
+        Self(std::env::var_os("KEAINIE_BASE_GL_TIME").map(|_| std::time::Instant::now()))
+    }
+    fn mark(&self, step: &str) {
+        if let Some(start) = self.0 {
+            eprintln!("底座的 OpenGL：{step} 累计 {:.3} 毫秒", start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+}
+
 impl Egl {
     unsafe fn open(path: &Path) -> Option<Self> {
         let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+        let clock = Clock::start();
         let lib = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_FIRST);
+        clock.mark("载库");
         if lib.is_null() {
             return None;
         }
@@ -56,7 +83,10 @@ impl Egl {
         let init = load!(c"eglInitialize", unsafe extern "C" fn(usize, usize, usize) -> u32);
         let get = load!(c"eglGetProcAddress", Lookup);
         let display = platform(0x31dd, 0, 0);
-        if display == 0 || init(display, 0, 0) == 0 {
+        clock.mark("取 display");
+        let ready = display != 0 && init(display, 0, 0) != 0;
+        clock.mark("eglInitialize");
+        if !ready {
             return None;
         }
         Some(Self {
@@ -82,12 +112,15 @@ pub(super) unsafe fn create(core: bool, with: Cgl) -> Option<*mut Native> {
     }
     // EGL_CONTEXT_MAJOR_VERSION、MINOR_VERSION、OPENGL_PROFILE_MASK。补丁上限 4.5。
     let want = [0x3098, 4, 0x30fb, 5, 0x30fd, if core { 1 } else { 2 }, 0x3038];
+    let clock = Clock::start();
     let raw = (egl.create)(egl.display, 0, with, want.as_ptr());
+    clock.mark("eglCreateContext");
     if raw.is_null() {
         return None;
     }
     static READY: std::sync::Once = std::sync::Once::new();
     READY.call_once(|| fill(&MESA, lookup, false));
+    clock.mark("建表");
     let profile = if core { Profile::Core } else { Profile::Legacy };
     Some(Box::into_raw(Box::new(Native { raw, egl: Some(egl), profile })))
 }
@@ -95,7 +128,7 @@ pub(super) unsafe fn create(core: bool, with: Cgl) -> Option<*mut Native> {
 pub(super) struct Native {
     pub(super) raw: Cgl,
     pub(super) egl: Option<&'static Egl>,
-    profile: Profile,
+    pub(super) profile: Profile,
 }
 
 fn table(mesa: bool) -> *const c_void {

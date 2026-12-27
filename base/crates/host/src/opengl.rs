@@ -7,7 +7,7 @@
 //! WGL_ARB_create_context_profile、WGL_EXT_swap_control。
 //!
 //! 在 Mac 上怎么画：
-//! - 苹果能给的走 CGL；兼容版和较新的核心版按请求走无窗口 EGL（ADR 0329）。0071 把选好的表记在句柄里。
+//! - 明要 3.2～4.1 核心版的走 CGL；其余优先走无窗口 EGL（ADR 0329）。0071 把选好的表记在句柄里。
 //! - 两种上下文不挂窗口。窗口的「默认帧缓冲」是一个帧缓冲对象（正面、背面两张颜色，一张深度模板），opengl32.so 本来就认得这种
 //!   （程序绑 0 时它换成 `draw_fbo`，GL_BACK 换成 `buffer_map` 里的）；
 //! - SwapBuffers 把背面倒过来（OpenGL 的第一行在下面）拷进一块 IOSurface，Metal 再放上窗口（[`crate::cocoa::surfaces`]）。
@@ -172,7 +172,10 @@ fn request(attributes: &[i32]) -> Result<Request, u32> {
         _ if core => Ok(Profile::Core),
         _ => Err(ERROR_INVALID_PROFILE_ARB),
     };
-    Ok(Request { apple, core, prefer_mesa: apple.is_err() || (version == (3, 1) && !core) })
+    // WGL_ARB_create_context 允许给更高的向后兼容版本。没写配置和明写核心
+    // 在 3.2 起都给核心版，但只有后者优先用 CGL。缺库仍照原来的 apple 答。
+    let explicit_core = mask == Some(1) && ((3, 2)..=(4, 1)).contains(&version);
+    Ok(Request { apple, core, prefer_mesa: !explicit_core })
 }
 
 // ---------------------------------------------------------------- CGL 和自己要用的 OpenGL 函数
@@ -439,7 +442,15 @@ impl Frames {
         let count = self.all.len();
         let mut ready = false;
         if count > 0 {
-            let at = self.next % count;
+            // CAMetalLayer 可以尚未交出 drawable。上屏线程拿着的、等待上屏的
+            // 或者还留作最后画面的都不能写。提交后再由 wait_reader 管 GPU 的读取。
+            let at = (self.next..self.next + count)
+                .map(|i| i % count)
+                .find(|&i| Arc::strong_count(&self.all[i].surface) == 1);
+            let Some(at) = at else {
+                kept.back();
+                return None;
+            };
             self.next = at + 1;
             let (width, height) = (size.0 as i32, size.1 as i32);
             let on = [SCISSOR_TEST, FRAMEBUFFER_SRGB].map(|what| (what, glIsEnabled(what) != 0));
@@ -980,6 +991,8 @@ fn keep(hwnd: u32, picture: &Surface) {
 }
 
 thread_local! {
+    // 0092：只问 WGL 时尚无帧缓冲，交换间隔仍属于当前的绘制窗口。
+    static PROBE_WINDOW: Cell<Option<u32>> = const { Cell::new(None) };
     /// 这条线程当前的上下文
     static CURRENT: Cell<*mut Context> = const { Cell::new(std::ptr::null_mut()) };
     /// 这条线程当前的上下文收拾到 [`GONE`] 的哪个数了
@@ -1112,7 +1125,15 @@ unsafe extern "C" fn context_reset(
         take_apart(context);
         return 1;
     }
-    let Some((_, number)) = target(hdc) else { return 0 };
+    // 0092：兑现时沿用创建时已经核对的格式。原 DC 可能已经还了，
+    // wglMakeCurrent 允许同格式的另一个 DC，仍在绑定时逐个查。
+    let number = if context.private.is_null() && context.format != 0 {
+        context.format
+    } else if let Some((_, number)) = target(hdc) {
+        number
+    } else {
+        return 0;
+    };
     let mut length = 0;
     // 安全：以 0 结尾（WGL_ARB_create_context）；最多数 64 个，坏的不一直读下去
     while !attributes.is_null() && length < 64 && *attributes.add(length) != 0 {
@@ -1135,6 +1156,20 @@ unsafe extern "C" fn context_reset(
         },
         |other| other.egl.is_some(),
     );
+    // 0092：新 Unix 库首次给的是只含 WGL 的表，0071 直接给 DC 表。
+    // WGL_ARB_create_context、wglGetProcAddress：尚未共享、没指定属性时，
+    // 只查 WGL 不需要 GL 的版本和扩展。涉及对象、实际版本或画面前再走一次 reset。
+    if use_mesa
+        && handshake
+        && context.internal != TABLE.as_ptr().cast_mut().cast()
+        && context.format == 0
+        && share.is_null()
+        && attributes.is_empty()
+        && mesa::cold()
+    {
+        context.format = number;
+        return 1;
+    }
     let with = shared.map_or(std::ptr::null_mut(), |other| other.raw);
     let mut native = None;
     if use_mesa && handshake {
@@ -1153,6 +1188,9 @@ unsafe extern "C" fn context_reset(
     let Some(native) = native else {
         return fail(if shared.is_some() { ERROR_INVALID_OPERATION } else { ERROR_INVALID_VERSION_ARB });
     };
+    if std::env::var_os("KEAINIE_BASE_GL_TIME").is_some() {
+        eprintln!("底座的 OpenGL：{} {:?}", if (*native).egl.is_some() { "Mesa" } else { "CGL" }, (*native).profile);
+    }
     take_apart(context);
     context.private = native;
     if handshake {
@@ -1177,6 +1215,7 @@ unsafe fn leave(context: *const Context) {
 unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Context) -> i32 {
     let before = CURRENT.get();
     if context.is_null() {
+        PROBE_WINDOW.set(None);
         if !before.is_null() {
             leave(before);
             if !bind(std::ptr::null_mut()) {
@@ -1188,7 +1227,7 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
         }
         return 1;
     }
-    if (*context).private.is_null() {
+    if (*context).private.is_null() && ((*context).format == 0 || (*context).internal.is_null()) {
         return fail(ERROR_INVALID_HANDLE);
     }
     let Some((hwnd, number)) = target(draw) else { return 0 };
@@ -1198,6 +1237,14 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
     let from = if read == draw { Some((hwnd, number)) } else { target(read) };
     let Some((from, from_number)) = from else { return 0 };
     let cgl = (*context).private;
+    if cgl.is_null() {
+        // wglMakeCurrent：旧上下文仍要冲出，失败不能把新窗口记成当前。
+        if make_context_current(0, 0, std::ptr::null_mut()) == 0 {
+            return 0;
+        }
+        PROBE_WINDOW.set(Some(hwnd));
+        return 1;
+    }
     if before != context {
         if !before.is_null() {
             leave(before);
@@ -1216,6 +1263,7 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
     } else if !(*context).draw.is_null() && (*(*context).draw).hwnd() != hwnd {
         leave(context);
     }
+    PROBE_WINDOW.set(None);
     let Some(draw) = drawable(hwnd, number, cgl) else { return fail(ERROR_INVALID_PIXEL_FORMAT) };
     let read = if from == hwnd { draw } else { drawable(from, from_number, cgl).unwrap_or(draw) };
     ((*context).draw, (*context).read) = (draw, read);
@@ -1427,6 +1475,9 @@ unsafe extern "C" fn get_pixel_formats(to: *mut [u8; DESCRIPTION], room: u32, co
 
 /// 当前上下文画的那扇窗口的交换间隔
 fn current_window() -> Option<u32> {
+    if let Some(hwnd) = PROBE_WINDOW.get() {
+        return Some(hwnd);
+    }
     let context = CURRENT.get();
     // 安全：当前的上下文、它的帧缓冲都还在
     unsafe { (!context.is_null() && !(*context).draw.is_null()).then(|| (*(*context).draw).hwnd()) }
@@ -1459,7 +1510,7 @@ extern "C" fn query_renderer(attribute: u32, value: *mut u32) -> i32 {
         0x8187 => u32::try_from(crate::gpu::gpu().memory >> 20).unwrap_or(u32::MAX),
         _ => return 0,
     };
-    if value.is_null() || CURRENT.get().is_null() {
+    if value.is_null() || current_window().is_none() {
         return 0;
     }
     // 安全：opengl32.so 给的，放得下一个数
@@ -1595,31 +1646,41 @@ mod tests {
 
     #[test]
     fn versions_and_profiles() {
-        for (major, minor, mask, flags, mesa) in [
-            (1, 0, 0, 0, false),
-            (2, 1, 2, 0, false),
-            (3, 0, 1, 0, true),
-            (3, 0, 0, 2, false),
-            (3, 1, 0, 0, true),
-            (3, 1, 1, 0, false),
-            (3, 1, 2, 0, true),
-            (3, 1, 0, 2, false),
-            (3, 2, 0, 0, false),
-            (3, 2, 2, 0, true),
-            (3, 3, 2, 0, true),
-            (4, 0, 2, 0, true),
-            (4, 1, 1, 0, false),
-            (4, 2, 1, 0, true),
-            (4, 5, 2, 0, true),
+        // WGL_ARB_create_context_profile：3.2 起省略掩码默认核心；
+        // ADR 0329：只有明确指定核心且在苹果范围内的才优先选苹果。
+        for attrs in [&[][..], &[0x2094, 1], &[0x9126, 1]] {
+            assert_eq!(request(attrs), Ok(Request { apple: Ok(Profile::Legacy), core: false, prefer_mesa: true }));
+        }
+        for (major, minor, mask, flags, core, mesa, apple) in [
+            (1, 0, 0, 0, false, true, Ok(Profile::Legacy)),
+            (1, 5, 1, 0, false, true, Ok(Profile::Legacy)),
+            (2, 0, 0, 0, false, true, Ok(Profile::Legacy)),
+            (2, 1, 2, 0, false, true, Ok(Profile::Legacy)),
+            (3, 0, 1, 0, false, true, Err(ERROR_INVALID_VERSION_ARB)),
+            (3, 0, 0, 2, true, true, Ok(Profile::Core)),
+            (3, 1, 0, 0, false, true, Ok(Profile::Core)),
+            (3, 1, 1, 0, true, true, Ok(Profile::Core)),
+            (3, 1, 2, 0, false, true, Ok(Profile::Core)),
+            (3, 1, 0, 2, true, true, Ok(Profile::Core)),
+            (3, 2, 0, 0, true, true, Ok(Profile::Core)),
+            (3, 2, 1, 0, true, false, Ok(Profile::Core)),
+            (3, 2, 2, 0, false, true, Err(ERROR_INVALID_PROFILE_ARB)),
+            (3, 3, 1, 2, true, false, Ok(Profile::Core)),
+            (3, 3, 2, 0, false, true, Err(ERROR_INVALID_PROFILE_ARB)),
+            (4, 0, 1, 0, true, false, Ok(Profile::Core)),
+            (4, 0, 2, 0, false, true, Err(ERROR_INVALID_PROFILE_ARB)),
+            (4, 1, 0, 0, true, true, Ok(Profile::Core)),
+            (4, 1, 1, 0, true, false, Ok(Profile::Core)),
+            (4, 2, 1, 0, true, true, Err(ERROR_INVALID_VERSION_ARB)),
+            (4, 5, 2, 0, false, true, Err(ERROR_INVALID_VERSION_ARB)),
         ] {
             let mut attrs = vec![0x2091, major, 0x2092, minor, 0x2094, flags];
             if mask != 0 {
                 attrs.extend([0x9126, mask]);
             }
-            assert_eq!(request(&attrs).unwrap().prefer_mesa, mesa, "{attrs:?}");
+            assert_eq!(request(&attrs), Ok(Request { apple, core, prefer_mesa: mesa }), "{attrs:?}");
         }
-        assert_eq!(request(&[]).unwrap().apple, Ok(Profile::Legacy));
-        assert_eq!(request(&[0x2091, 3, 0x2092, 1]).unwrap().apple, Ok(Profile::Core));
+        assert_eq!(request(&[0x2091, 2, 0x2094, 2]), Err(ERROR_INVALID_VERSION_ARB));
         assert_eq!(request(&[0x2091, 4, 0x9126, 3]), Err(ERROR_INVALID_PROFILE_ARB));
         assert_eq!(request(&[0x2091, 4, 0x2092, 6]), Err(ERROR_INVALID_VERSION_ARB));
     }

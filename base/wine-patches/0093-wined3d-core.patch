@@ -1,0 +1,43 @@
+Subject: [PATCH] wined3d：单独选择苹果能给的核心配置
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+依据 WGL_ARB_create_context_profile 和 CGL 的 4.1 核心配置。
+探测的第一个上下文只查 WGL，真正的上下文和后续共享上下文都明要核心。
+保留 MaxVersionGL 覆盖和 1.0 回退。只改底座借用的 wined3d，见 ADR 0329。
+
+--- a/dlls/wined3d/wined3d_main.c
++++ b/dlls/wined3d/wined3d_main.c
+@@ -116,7 +116,8 @@
+ struct wined3d_settings wined3d_settings =
+ {
+     .cs_multithreaded = WINED3D_CSMT_ENABLE,
+-    .max_gl_version = MAKEDWORD_VERSION(4, 4),
++    /* ADR 0329：在 4.4、3.2、1.0 中默认从 3.2 开始，CGL 答 4.1。 */
++    .max_gl_version = MAKEDWORD_VERSION(3, 2),
+     .pci_vendor_id = PCI_VENDOR_NONE,
+     .pci_device_id = PCI_DEVICE_NONE,
+     .multisample_textures = TRUE,
+--- a/dlls/wined3d/context_gl.c
++++ b/dlls/wined3d/context_gl.c
+@@ -1830,7 +1830,7 @@
+ {
+     HGLRC ctx;
+     unsigned int ctx_attrib_idx = 0;
+-    GLint ctx_attribs[7], ctx_flags = 0;
++    GLint ctx_attribs[9], ctx_flags = 0;
+ 
+     if (context_debug_output_enabled(gl_info))
+         ctx_flags = WGL_CONTEXT_DEBUG_BIT_ARB;
+@@ -1838,6 +1838,12 @@
+     ctx_attribs[ctx_attrib_idx++] = gl_info->selected_gl_version >> 16;
+     ctx_attribs[ctx_attrib_idx++] = WGL_CONTEXT_MINOR_VERSION_ARB;
+     ctx_attribs[ctx_attrib_idx++] = gl_info->selected_gl_version & 0xffff;
++    /* WGL_ARB_create_context_profile：从 3.2 起可以明要核心。标志仍放最后，供下面重试。 */
++    if (gl_info->selected_gl_version >= MAKEDWORD_VERSION(3, 2))
++    {
++        ctx_attribs[ctx_attrib_idx++] = WGL_CONTEXT_PROFILE_MASK_ARB;
++        ctx_attribs[ctx_attrib_idx++] = WGL_CONTEXT_CORE_PROFILE_BIT_ARB;
++    }
+     if (ctx_flags)
+     {
+         ctx_attribs[ctx_attrib_idx++] = WGL_CONTEXT_FLAGS_ARB;

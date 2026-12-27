@@ -126,7 +126,7 @@ static int color(int green, int x, int y) {
 
 static int cycle(int green) {
     const char *v = (const char *)glGetString(GL_VERSION);
-    if (!v || strncmp(v, green ? "4.5" : "2.1", 3)) return 0;
+    if (!v || strncmp(v, green ? "4.5" : "4.1", 3)) return 0;
     glClearColor(!green, green, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     return color(green, 32, 32) && mapped();
@@ -175,6 +175,10 @@ static int lists(HDC dc, HGLRC src, HGLRC apple) {
     DWORD error = GetLastError();
     printf("cross=%d error=%lu\n", !!bad, error);
     if (bad || error != ERROR_INVALID_OPERATION) return 0;
+    HGLRC other = modern(dc,NULL,3,3,2);
+    if (!other) return 0;
+    SetLastError(0);
+    if (wglShareLists(apple,other) || GetLastError()!=ERROR_INVALID_OPERATION || !wglDeleteContext(other)) return 0;
     for (int i=0; i<2; i++) {
         HGLRC dest = modern(dc, i ? NULL : src, i ? 3 : 2, i ? 3 : 1, i ? 2 : 0);
         if (!dest || (i && !wglShareLists(src,dest)) || !wglMakeCurrent(dc,dest) || !glIsList(id)) return 0;
@@ -204,6 +208,53 @@ static int bench(HDC dc) {
     return pixel("glBegin",0);
 }
 
+// 微软 wglMakeCurrent、wglShareLists 和 WGL_ARB_create_context。
+// 在读任何 GL 值以前共享，随后在源里编一张表，到目的里真的执行。
+static int cold_share(HDC dc, HGLRC source, int at_creation) {
+    create=(void *)wglGetProcAddress("wglCreateContextAttribsARB");
+    if (!create) return 0;
+    HGLRC dest=at_creation ? modern(dc,source,2,1,0) : wglCreateContext(dc);
+    if (!dest || (!at_creation && !wglShareLists(source,dest))) return 0;
+    GLuint id=glGenLists(1);
+    if (!id) return 0;
+    glNewList(id, GL_COMPILE);
+    glClearColor(0,1,0,1); glClear(GL_COLOR_BUFFER_BIT);
+    glEndList(); glFinish();
+    if (!wglMakeCurrent(dc,dest) || !glIsList(id)) return 0;
+    glCallList(id);
+    int ok=color(1,32,32);
+    glDeleteLists(id,1);
+    return ok && wglDeleteContext(dest) && wglDeleteContext(source);
+}
+
+static DWORD WINAPI busy(void *arg) {
+    struct job *j=arg;
+    SetLastError(0);
+    if (wglMakeCurrent(j->dc,j->rc)) return 0;
+    return GetLastError();
+}
+
+static int errors(HDC dc,HGLRC rc) {
+    // ADR 0329：挂起期间仍走原来的 DC 和线程检查，不触发 GL 初始化。
+    struct job j={.rc=rc,.dc=dc};
+    HANDLE t=CreateThread(NULL,0,busy,&j,0,NULL);
+    DWORD code=0;
+    if (!t || WaitForSingleObject(t,10000)) ExitProcess(2);
+    GetExitCodeThread(t,&code); CloseHandle(t);
+    HWND other=CreateWindowA("glnew","",WS_POPUP,0,0,32,32,NULL,NULL,GetModuleHandleA(NULL),NULL);
+    HDC second=other ? GetDC(other) : NULL;
+    if (!second || !SetPixelFormat(second,GetPixelFormat(dc)==1 ? 2 : 1,&format)) return 0;
+    SetLastError(0);
+    if (wglMakeCurrent(second,rc)) return 0;
+    DWORD format_error=GetLastError();
+    SetLastError(0);
+    if (wglMakeCurrent(NULL,rc)) return 0;
+    DWORD handle_error=GetLastError();
+    printf("busy=%lu format=%lu handle=%lu\n",code,format_error,handle_error);
+    ReleaseDC(other,second); DestroyWindow(other);
+    return code==ERROR_BUSY && format_error==ERROR_INVALID_PIXEL_FORMAT && handle_error==ERROR_INVALID_HANDLE;
+}
+
 int main(int argc, char **argv) {
     const char *mode = argc>1 ? argv[1] : "hold";
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -211,8 +262,30 @@ int main(int argc, char **argv) {
     RegisterClassA(&wc);
     HWND w;
     HDC dc = window(64,&w);
+    LARGE_INTEGER hz, start, end;
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&start);
     HGLRC initial = dc ? wglCreateContext(dc) : NULL;
     if (!initial || !wglMakeCurrent(dc,initial)) { printf("initial error=%lu\n", GetLastError()); return 1; }
+    if (!strcmp(mode,"errors") || !strcmp(mode,"cold-attr") || !strcmp(mode,"cold-lists")) {
+        int ok=!strcmp(mode,"errors") ? errors(dc,initial) && wglDeleteContext(initial)
+                                     : cold_share(dc,initial,!strcmp(mode,"cold-attr"));
+        ReleaseDC(w,dc); DestroyWindow(w); puts(ok ? "done" : "FAIL"); return !ok;
+    }
+    if (!strcmp(mode,"probe")) {
+        // wglGetProcAddress、WGL_ARB_extensions_string：只问 WGL，不读 GL_VERSION。
+        PFNWGLGETEXTENSIONSSTRINGARBPROC arb = (void *)wglGetProcAddress("wglGetExtensionsStringARB");
+        PFNWGLGETEXTENSIONSSTRINGEXTPROC ext = (void *)wglGetProcAddress("wglGetExtensionsStringEXT");
+        const char *a = arb ? arb(dc) : NULL, *b = ext ? ext() : NULL;
+        if (!a || !b || !strstr(a,"WGL_ARB_create_context") || !strstr(b,"WGL_EXT_swap_control")
+            || !wglGetProcAddress("wglCreateContextAttribsARB") || !wglGetProcAddress("wglChoosePixelFormatARB")
+            || wglGetCurrentContext()!=initial || wglGetCurrentDC()!=dc || !wglMakeCurrent(NULL,NULL)
+            || !wglDeleteContext(initial)) return 1;
+        QueryPerformanceCounter(&end);
+        printf("probe ms=%.3f\n",(end.QuadPart-start.QuadPart)*1000.0/hz.QuadPart);
+        ReleaseDC(w,dc); DestroyWindow(w);
+        puts("done"); return 0;
+    }
     printf("initial=%s renderer=%s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
     int ok=1;
     if (!strcmp(mode,"old")) {
@@ -222,6 +295,14 @@ int main(int argc, char **argv) {
     } else {
         create=(void *)wglGetProcAddress("wglCreateContextAttribsARB");
         if (!create) return 1;
+        if (!strcmp(mode,"switch") || !strcmp(mode,"threads") || !strcmp(mode,"share")) {
+            // ADR 0329：普通创建也给 Mesa。另取显式核心，仍须真的跨表切换。
+            HGLRC apple=modern(dc,NULL,4,1,WGL_CONTEXT_CORE_PROFILE_BIT_ARB);
+            if (!apple || !wglMakeCurrent(dc,apple) || !wglDeleteContext(initial)) return 1;
+            initial=apple;
+            const char *v=(const char *)glGetString(GL_VERSION);
+            if (!v || strncmp(v,"4.1",3)) return 1;
+        }
         BUFFERS(LOAD)
         int core=!strcmp(mode,"core"), high=core || !strcmp(mode,"450");
         HGLRC next=modern(dc,NULL,high?4:3,high?5:3,core?1:2);
