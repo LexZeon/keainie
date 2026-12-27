@@ -1,5 +1,7 @@
 # 底座接 KosmicKrisp，再试 Zink（B149，2026-12-27）
 
+OpenGL 的选择和复测后来移到 [Mac 版 Mesa](mesagl.md)。下表保留第一次试 Zink 时的历史数字。
+
 ## 合进来以后，在真显卡上（2026-12-27）
 
 下面几节是在看不见显卡的沙盒里写的，这一节是在这台 M2 Max、macOS 27.2.1 上跑的，以这一节为准。
@@ -31,8 +33,6 @@ x86_64 和 i686 的 MinGW 编。两种位数用同一份 x86_64 的 `winevulkan.
 |---|---|
 | 缺驱动，两个 `vktri.exe` | 都只报一次不给表，枚举 0 个扩展，建实例返回 −3，进程退出 1 |
 | 真实驱动，两个 `vktri.exe` | 都建成实例，11 个扩展里看得到 Win32，看不到 Metal。0 个设备，退出 1 |
-| 两个 `glnew.exe`，程序旁放 Mesa | 都装到旁边的 DLL，走到 Zink 选设备，选不到，退出 1 |
-| 64 位 `imhex-gui.exe`，临时副本旁放 Mesa | Zink 同样选不到设备。台子看到错误框，送回车后退出 1 |
 | 临时测试驱动，两个 `vktri.exe device` | 都拿到设备和队列，空提交、等空闲、建缓冲、分配、绑定、映射、写入、解除映射、销毁成功，退出 0 |
 
 ### 真驱动和缺驱动
@@ -51,22 +51,6 @@ CreateInstance(&ci, NULL, &instance) = -3
 instance extensions=11 win32=1 metal=0
 instance ok
 devices=0
-```
-
-`glnew` 里 `GetModuleFileNameA` 问到的结尾分别是 `x86_64\OPENGL32.dll`、`i686\OPENGL32.DLL`，
-`getenv("GALLIUM_DRIVER")` 答 `zink`。两个探针都报
-
-```text
-pixel format error=203
-MESA: error: ZINK: failed to choose pdev
-```
-
-ImHex 的标准错误和台子的 `windows` 节选
-
-```text
-MESA: error: ZINK: failed to choose pdev
-window 60022 761 441 398 198 1 [#32770] Error
-window 450020 0 0 136 39 0 [GLFW3 Helper] GLFW message window
 ```
 
 ### 没有显卡也能核对的接口
@@ -145,7 +129,7 @@ Windows 端用 `vktri init`。都先跑一次，再量 100 次建实例、枚举
 python3 tools/nt-answers/vulkan.py cx-things target-cx/b149-gpu
 ```
 
-脚本需要两种位数的 MinGW。自动编两道题，给底座指定工作目录里的 `KEAINIE_HOME`，开无窗口模式。
+脚本需要两种位数的 MinGW。自动编 Vulkan 题，给底座指定工作目录里的 `KEAINIE_HOME`，开无窗口模式。
 每一项都打印自己的目录，里面 `log` 是标准错误，`out` 是台子答的，`screen.bmp` 是放上去以后的图。
 有一项失败整批退出 1，其余项照跑。本次实跑脚本退出 1。真机要看以下几处。
 
@@ -153,10 +137,6 @@ python3 tools/nt-answers/vulkan.py cx-things target-cx/b149-gpu
   命令缓冲画一个绿三角，拷中间和角上的两个像素进主机可见的缓冲，等队列做完再核对。
   预期 `center=00ff00ff corner=000000ff ok` 和 `present ok`。32 位还要 `map ok low=1`。
   [复测脚本](../../tools/nt-answers/vulkan.py) 在收到上屏消息后叫台子截图，另查 `00ff00 000000`。
-- [glnew.c](../../tools/nt-answers/glnew.c) 按 WGL_ARB_create_context_profile 明要 3.3 兼容版，打印实际版本、配置和渲染器。
-  两套 GLSL 都编顶点、片元、链接、画、读回，要 `130` 和 `330` 两行都是绿心蓝角。
-  关着色器以后用 `glBegin` 再画，红心蓝角，台子也要读到 `ff0000 0000ff`。
-  3.3 兼容题通过仍要看实际 `context=` 才知道有没有 4.x。
 - 如果设备正常但上屏失败，先看 `surface=` 一行的格式、大小和 `usage`，再比较读回和台子的值。
   只读回成功不能说明窗口画面正确。另要在带遮挡的子窗口里画，移动、缩放、隐藏、换父窗口，再和
   [childview.c](../../tools/nt-answers/childview.c) 的可见区域比。
@@ -172,36 +152,6 @@ mkdir -p "$KEAINIE_HOME" cx-things/rt/lib/keainie
 cp target-cx/x86_64-apple-darwin/debug/keainie-base target-cx/x86_64-apple-darwin/debug/libbase_host.dylib cx-things/rt/bin/
 cp cx-things/kk/x86_64/lib/libvulkan_kosmickrisp.dylib cx-things/rt/lib/keainie/
 ```
-
-## 选哪份 OpenGL
-
-底座默认不给 Windows 程序 Mac 的环境变量。只在这次启动设 `KEAINIE_BASE_ZINK=1` 时，给 Windows 初始环境加
-`WINEDLLOVERRIDES=opengl32=n` 和 `GALLIUM_DRIVER=zink`。不改登记项，不替换运行时里的 DLL。
-按程序位数从 `gl-x86_64/bin` 或 `gl-i686/bin` 取 `opengl32.dll`、`libgallium_wgl.dll`、`libz-1.dll` 三个，
-放在程序的测试副本旁。**只去掉开关不能保证退回来**。没设开关、DLL 还在旁边的对照，实际仍然加载旁边的 Mesa。
-要回到原来的路径就用没放这三份文件的原目录。
-
-下面在空的测试目录里试这份材料里的 64 位程序。问台子要图前可以按加载速度改等待时间。
-
-```sh
-rt="$PWD/cx-things/rt"
-trial=$(mktemp -d "$PWD/target-cx/imhex.XXXXXX")
-cp -cR cx-things/imhex "$trial/app"
-cp -n cx-things/gl-x86_64/bin/*.dll "$trial/app/"
-mkdir "$trial/home" "$trial/stage"
-printf 'wait 6000\nwindows\nshot %s/imhex.bmp\nwait 1000\nquit\n' "$trial" > "$trial/stage/in"
-KEAINIE_BASE_HEADLESS=1 KEAINIE_HOME="$trial/home" KEAINIE_BASE_STAGE="$trial/stage" \
-  KEAINIE_BASE_ZINK=1 "$rt/bin/keainie-base" --ntdll-start \
-  "$rt/lib/wine/x86_64-windows/ntdll.dll" "$trial/app/imhex-gui.exe"
-cat "$trial/stage/out"
-```
-
-老程序的对照用 `glnew old`，脚本两种位数都做。不开 3.3，只用原来的上下文，固定 128×128，
-先查颜色，再量连续清画面、`glBegin` 画三角 1000 次到 `glFinish` 的时间，不含换画面。
-分别看 `renderer`、`1000 frames ms` 和台子的图。这里系统版两种位数都报
-`initial context error=8341`、`底座的 OpenGL：建不了 Legacy 的上下文：CGL 错误 10017`，Mesa 选不到设备。
-所以还不能判断老程序变快还是变慢。换默认以前还要在同一台机器交替测两条路径的首次启动和持续上屏，
-跑过两种位数的 `wgl.c`，特别看单缓冲、上下文换线程、删掉以后留下的画面。没 Metal 4 的系统还需要原来的路。
 
 ## 检查
 
@@ -243,7 +193,7 @@ i686 diff=0
 ## 要问真 Windows 的问题
 
 1. 同一块显卡、同一份驱动下，`glnew` 默认上下文给什么版本，明要 3.3 兼容后给什么版本？两种位数的
-   `130`、`330`、`glBegin` 各读到什么？用 Windows 自带的 OpenGL 装载器跑，旁边不放 Mesa。
+   `130`、`330`、`glBegin` 各读到什么？用 Windows 自带的 OpenGL 装载器跑。
 2. `vktri` 在真 Windows 上的 `surface`、`usage`、两点读回和上屏结果是什么？同一张交换链建好后，
    把客户区变大、缩到零、恢复或销毁，下一次查询尺寸、取图和上屏分别答什么？后半题要另加改窗口的步骤。
 3. Vulkan 画在子窗口上时，兄弟遮挡、带 `WS_CLIPCHILDREN` 的父窗口和换父窗口后各露出哪些像素？

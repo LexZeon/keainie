@@ -42,6 +42,7 @@
 | 自己的底座跑 32 位 Windows 程序 | 探路走通：Notepad++ 32 位版能打字存盘，NSIS 安装包走到许可页，真 Windows 的 32 位整卷 2422 / 2542。挡着「装得上」的是登记项不留、32 位那份不分开 | [wow64.md](wow64.md) |
 | 底座上的终端（伪控制台） | 从头写了一条服务端线程，屏幕、转义、按键 165 行两种位数和真 Windows 一字不差，AF_UNIX 套接字通了 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md) |
 | 底座的 Vulkan 和新 OpenGL | Mesa 的 KosmicKrisp 直接接上，两种位数画对；叠 Zink 有 OpenGL 3.3，ImHex、WezTerm、PPSSPP 开得了，还没打进运行时 | [vulkan.md](vulkan.md)、[ADR 0326](../adr/0326-vulkan-through-kosmickrisp.md) |
+| 底座按上下文选 Mac 版 Mesa | 两张表和高地址映射用测试替身核过，Mesa 构建、读回、上屏和换帧计时等真机 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |
 | powershell.exe 是空壳怎么办 | 自己写一个，把命令原样转给装着的 PowerShell 7；没装时说清楚 | [powershell.md](powershell.md) |
 | 再扫一批没试过的软件，按根归类 | 二十四款头一遍 16 款开得了，挡着的多半是几类共同的缺口 | [sweep2.md](sweep2.md)、[sweep4.md](sweep4.md) |

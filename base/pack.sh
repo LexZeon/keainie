@@ -1,14 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# 拼一份底座的运行时，App 装上就能用：base/pack.sh <编好的 Wine> <依赖库来源> <DXMT> <放哪> [编好的底座]
+# 拼一份底座的运行时，App 装上就能用：base/pack.sh <编好的 Wine> <依赖库来源> <DXMT> <放哪> [编好的底座] [Mesa 夹]
 #   编好的 Wine：KEAINIE_BASE=1 scripts/build-wine.sh 的产物（带 patches/wine 和 base/wine-patches 的那一份），里面是 lib/ share/
 #   依赖库来源：base/deps.sh 从源码编出来的那个文件夹（lib/、licenses/、SOURCE.txt）
 #   DXMT：keainie component install dxmt 装下的文件夹（自己编、已经发布的那一份），或者 dxmt.yml 编出来还没发布的
 #   放哪：<放哪>/<id>/{keainie-runtime.json,bin,lib,share}，已经有了就停下
 #   编好的底座：keainie-base、libbase_host.dylib 和三个替身库在一起的文件夹；不给就在这里编
+#   Mesa 夹：scripts/build-mesa-gl.sh 的 mesa/，含许可证和驱动。不指定底座时第五项传空串。
 # 从哪来的每一样写进 share/doc/keainie-base/SOURCE.txt。没有服务进程、没有 wine 这个程序：底座不用它们。
 set -euo pipefail
-wine=${1:?编好的 Wine} deps=${2:?依赖库来源} dxmt=${3:?DXMT} out=${4:?放哪} built=${5:-}
+wine=${1:?编好的 Wine} deps=${2:?依赖库来源} dxmt=${3:?DXMT} out=${4:?放哪} built=${5:-} mesa=${6:-}
 here=$(cd "$(dirname "$0")" && pwd)
 id=keainie-base-$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$here/Cargo.toml" | head -1)
 to=$out/$id
@@ -47,6 +48,13 @@ mkdir -p "$to/share/doc/keainie-base/licenses"
 # 系统自带的 ICU：源码包放在 KEAINIE_ICU_SRC（没给就放临时文件夹，每次重下 28 MB）
 "$here/icu/build.sh" "${KEAINIE_ICU_SRC:-${TMPDIR:-/tmp}/keainie-icu-src}" "$to" > /dev/null
 cp "$deps"/licenses/*.txt "$to/share/doc/keainie-base/licenses/"
+if [ -n "$mesa" ]; then
+    mkdir -p "$to/lib/keainie/mesa"
+    cp "$mesa/lib/keainie/libvulkan_kosmickrisp.dylib" "$to/lib/keainie/"
+    cp "$mesa/lib/keainie/mesa/"{libEGL.1,libgallium-26.3.3}.dylib "$to/lib/keainie/mesa/"
+    cp "$mesa/MESA-LICENSE.rst" "$to/share/doc/keainie-base/licenses/"
+    echo "Mesa 加上驱动共 $(du -sm "$to/lib/keainie" | cut -f1) MiB" >&2
+fi
 cp "$built/keainie-base" "$built/libbase_host.dylib" "$to/bin/"
 for library in ntdll win32u winemac; do
     cp "$stand/$library.so" "$to/bin/"
@@ -60,6 +68,7 @@ rm -f "$to/lib/wine/x86_64-unix/"{win32u,winemac}.so
     echo "powershell.exe：base/shell/powershell.c（MIT），只转交命令，包里没有 PowerShell 引擎。"
     echo "lib/*.dylib：base/deps.sh 从下面这些源码编的，没有改过；许可证在 licenses/ 里："
     cat "$deps/SOURCE.txt"
+    if [ -n "$mesa" ]; then cat "$mesa/SOURCE.txt"; fi
     echo "d3d10core、d3d11、dxgi、winemetal：DXMT，来历见 $(basename "$dxmt")/SOURCE.txt。"
     echo "$(cd "$here/dlls" && for f in *.c; do printf '%s ' "${f%.c}"; done)：base/dlls；msmpeg2vdec、msauddecmft：base/media。"
 } > "$to/share/doc/keainie-base/SOURCE.txt"

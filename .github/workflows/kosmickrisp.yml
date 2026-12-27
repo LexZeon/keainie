@@ -25,13 +25,19 @@ jobs:
           xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
 
       - name: 构建工具（只给构建机上的 mesa_clc 用，不进产物）
-        run: brew install -q llvm libclc spirv-llvm-translator spirv-tools ninja
+        run: brew install -q llvm libclc spirv-llvm-translator spirv-tools ninja bison flex
 
       - name: 原生（arm64），顺带装上 mesa_clc
         run: sh scripts/build-kosmickrisp.sh native "$RUNNER_TEMP/kk"
 
       - name: x86_64（给 Rosetta 下的 Wine 用）
         run: sh scripts/build-kosmickrisp.sh x86_64 "$RUNNER_TEMP/kk"
+
+      - name: 给底座的无窗口 OpenGL 和驱动
+        run: |
+          sh scripts/build-mesa-gl.sh "$RUNNER_TEMP/kk"
+          mkdir -p "$RUNNER_TEMP/out"
+          tar -czf "$RUNNER_TEMP/out/mesa.tar.gz" -C "$RUNNER_TEMP/kk" mesa
 
       - name: 收集产物
         if: always()
@@ -42,7 +48,7 @@ jobs:
               tar -czf "$RUNNER_TEMP/out/kosmickrisp-$arch.tar.gz" -C "$RUNNER_TEMP/kk" "$arch"
             fi
           done
-          for b in build-native build-x86_64; do
+          for b in build-native build-x86_64 build-gl-mac; do
             if [ -f "$RUNNER_TEMP/kk/$b/meson-logs/meson-log.txt" ]; then
               cp "$RUNNER_TEMP/kk/$b/meson-logs/meson-log.txt" "$RUNNER_TEMP/out/$b-meson-log.txt"
             fi

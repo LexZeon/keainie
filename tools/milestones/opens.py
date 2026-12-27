@@ -19,7 +19,7 @@ def select(path, names):
                 or not re.fullmatch(r"https://\S+/[^/?#]+\.(zip|7z|exe)", url, re.I)
                 or (sha and not re.fullmatch("[0-9a-f]{64}", sha))
                 or not exe or Path(exe).is_absolute() or ".." in Path(exe).parts
-                or not re.fullmatch(r"(窗口|字|输出)=.+", want)):
+                or not re.fullmatch(r"(窗口|字|输出|托盘)=.+", want)):
             sys.exit(f"请检查清单：{line}")
         rows[name] = line
     for name in dict.fromkeys(names or rows):
@@ -76,6 +76,10 @@ def judge(log, work, want):
         (log / "text").write_text("\n".join(words))
         if not images:
             return "看图失败"
+    if kind == "托盘":
+        # 舞台的 tray：一行一个图标，`tray 1 hwnd=… hidden=0 image=1 tip="…"`。只进托盘的程序没有窗口才是对的
+        shown = [i for i in tree.split("\n") if i.startswith("tray ") and " hidden=0 " in i and f'tip="{value}' in i]
+        return "过" if shown else "托盘里没有"
     if not titles:
         return "没有可见窗口"
     for line in titles + body + words:

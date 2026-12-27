@@ -1,0 +1,141 @@
+SPDX-License-Identifier: MIT
+Mesa 26.3.3，限底座的无窗口 Mac 构建。没有 DRM 也试硬件 Zink，
+只接随包的 KosmicKrisp，不依赖 Vulkan 装载器和系统安装目录。
+
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -389,8 +389,11 @@
+     */
+    driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                             disp->Options.Zink);
+-   if (!driver_loaded && disp->Options.ForceSoftware) {
+-      _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
++   /* EGL_MESA_platform_surfaceless：Mac 没有 DRM 节点，仍能用 Zink 的无窗口入口。
++    * 不要求 CPU 设备，也不改进程的 LIBGL_ALWAYS_SOFTWARE。 */
++   if (!driver_loaded) {
++      disp->Options.Zink = true;
++      _eglLog(_EGL_DEBUG, "Trying Zink without DRM.");
+       driver_loaded = surfaceless_probe_device_sw(disp);
+    }
+ 
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -72,7 +72,7 @@
+ #include <unistd.h>
+ #if DETECT_OS_APPLE
+ /* See the vulkan-loader-rpath meson option for how to specify rpath at build time. */
+-#define VK_LIBNAME "@rpath/libvulkan.1.dylib"
++#define VK_LIBNAME "@loader_path/../libvulkan_kosmickrisp.dylib"
+ #elif DETECT_OS_ANDROID
+ #define VK_LIBNAME "libvulkan.so"
+ #else
+@@ -157,6 +157,71 @@
+ static struct zink_instance_info instance_info;
+ static unsigned instance_refcount;
+ static VkInstance instance;
++
++/* Vulkan 装载器平时给的层查询和 VK_EXT_debug_utils。没有层，不产生调试消息。
++ * 实例和设备沿用 Zink 的寿命；同一份 ICD 的查找入口可跨屏幕使用。 */
++static PFN_vkGetInstanceProcAddr icd_get;
++static PFN_vkGetDeviceProcAddr icd_device;
++
++static VkResult no_layers(uint32_t *count, VkLayerProperties *props)
++{
++   *count = 0;
++   return VK_SUCCESS;
++}
++
++static VkResult quiet_name(VkDevice d, const VkDebugUtilsObjectNameInfoEXT *info) { return VK_SUCCESS; }
++static VkResult quiet_tag(VkDevice d, const VkDebugUtilsObjectTagInfoEXT *info) { return VK_SUCCESS; }
++static void quiet_cmd(VkCommandBuffer b, const VkDebugUtilsLabelEXT *info) {}
++static void quiet_cmd_end(VkCommandBuffer b) {}
++static void quiet_queue(VkQueue q, const VkDebugUtilsLabelEXT *info) {}
++static void quiet_queue_end(VkQueue q) {}
++static VkResult quiet_create(VkInstance inst, const VkDebugUtilsMessengerCreateInfoEXT *info,
++                             const VkAllocationCallbacks *alloc, VkDebugUtilsMessengerEXT *out)
++{
++   *out = (VkDebugUtilsMessengerEXT)(uintptr_t)1;
++   return VK_SUCCESS;
++}
++static void quiet_destroy(VkInstance inst, VkDebugUtilsMessengerEXT m, const VkAllocationCallbacks *alloc) {}
++static void quiet_submit(VkInstance inst, VkDebugUtilsMessageSeverityFlagBitsEXT severity,
++                         VkDebugUtilsMessageTypeFlagsEXT type, const VkDebugUtilsMessengerCallbackDataEXT *data) {}
++
++static PFN_vkVoidFunction
++quiet_proc(const char *name)
++{
++#define ANSWER(n, f) if (!strcmp(name, "vk" #n "EXT")) return (PFN_vkVoidFunction)f
++   ANSWER(SetDebugUtilsObjectName, quiet_name);
++   ANSWER(SetDebugUtilsObjectTag, quiet_tag);
++   ANSWER(CmdBeginDebugUtilsLabel, quiet_cmd);
++   ANSWER(CmdInsertDebugUtilsLabel, quiet_cmd);
++   ANSWER(CmdEndDebugUtilsLabel, quiet_cmd_end);
++   ANSWER(QueueBeginDebugUtilsLabel, quiet_queue);
++   ANSWER(QueueInsertDebugUtilsLabel, quiet_queue);
++   ANSWER(QueueEndDebugUtilsLabel, quiet_queue_end);
++   ANSWER(CreateDebugUtilsMessenger, quiet_create);
++   ANSWER(DestroyDebugUtilsMessenger, quiet_destroy);
++   ANSWER(SubmitDebugUtilsMessage, quiet_submit);
++#undef ANSWER
++   return NULL;
++}
++
++static PFN_vkVoidFunction
++device_proc(VkDevice d, const char *name)
++{
++   PFN_vkGetDeviceProcAddr get = __atomic_load_n(&icd_device, __ATOMIC_ACQUIRE);
++   PFN_vkVoidFunction fn = get ? get(d, name) : NULL;
++   return fn ? fn : quiet_proc(name);
++}
++
++static PFN_vkVoidFunction
++instance_proc(VkInstance inst, const char *name)
++{
++   if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)instance_proc;
++   if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)device_proc;
++   if (!strcmp(name, "vkEnumerateInstanceLayerProperties")) return (PFN_vkVoidFunction)no_layers;
++   PFN_vkGetInstanceProcAddr get = __atomic_load_n(&icd_get, __ATOMIC_ACQUIRE);
++   PFN_vkVoidFunction fn = get(inst, name);
++   return fn ? fn : quiet_proc(name);
++}
+ 
+ static const char *
+ zink_get_vendor(struct pipe_screen *pscreen)
+@@ -3520,14 +3585,17 @@
+       goto fail;
+    }
+ 
+-   screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetInstanceProcAddr");
+-   screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetDeviceProcAddr");
+-   if (!screen->vk_GetInstanceProcAddr ||
+-       !screen->vk_GetDeviceProcAddr) {
+-      if (!screen->driver_name_is_inferred)
+-         mesa_loge("ZINK: failed to get proc address");
++   /* LoaderDriverInterface.md：直接协商 ICD 第五版。只给这个构建用。 */
++   VkResult (*negotiate)(uint32_t *) = (void *)util_dl_get_proc_address(
++      screen->loader_lib, "vk_icdNegotiateLoaderICDInterfaceVersion");
++   uint32_t version = 5;
++   PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)
++      util_dl_get_proc_address(screen->loader_lib, "vk_icdGetInstanceProcAddr");
++   if (!negotiate || !get || negotiate(&version) != VK_SUCCESS)
+       goto fail;
+-   }
++   __atomic_store_n(&icd_get, get, __ATOMIC_RELEASE);
++   screen->vk_GetInstanceProcAddr = instance_proc;
++   screen->vk_GetDeviceProcAddr = device_proc;
+ 
+    if (config) {
+       driParseConfigFiles(config->options, config->options_info,
+@@ -3551,6 +3619,12 @@
+       simple_mtx_unlock(&instance_lock);
+       goto fail;
+    }
++   PFN_vkGetDeviceProcAddr device_get = (PFN_vkGetDeviceProcAddr)get(instance, "vkGetDeviceProcAddr");
++   if (!device_get) {
++      simple_mtx_unlock(&instance_lock);
++      goto fail;
++   }
++   __atomic_store_n(&icd_device, device_get, __ATOMIC_RELEASE);
+    screen->instance = instance;
+    screen->instance_info = &instance_info;
+    simple_mtx_unlock(&instance_lock);

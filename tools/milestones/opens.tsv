@@ -1,22 +1,22 @@
 # 名	官方下载地址	sha256	程序路径	参数	期望	备注
 # 前两轮实测。LÖVE 的摘要取自这轮给的下载包。没有摘要的只打印实收的值，等人核对。
-localsend	https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-1.19.1-windows-x86-64.zip	d1053adabb90d8bf957506edb6579be72470fd9fded855b12fa5d06b59994250	localsend_app.exe		窗口=LocalSend	还不行：到点没有可见窗口
-alacritty	https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0-portable.exe	5ad70ddc5c2a2bfe84084a2c4c73558e9360914f035a902d7a69277be7249f1f	Alacritty-v0.17.0-portable.exe		窗口=Alacritty	还不行：创建伪控制台时断言失败，弹出 Runtime Error
-wezterm	https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/WezTerm-windows-20240203-110809-5046fc22.zip		WezTerm-windows-20240203-110809-5046fc22/wezterm-gui.exe		窗口=WezTerm	还不行：报创建伪控制台失败，退出 1
-imhex	https://github.com/WerWolv/ImHex/releases/download/v1.38.1/imhex-1.38.1-Windows-Portable-x86_64.zip	32520e57712894bc8304c4b01553223e7dda25852326184f99dfd72a09a80187	imhex-gui.exe		窗口=ImHex	还不行：启动画面上还有 Error 对话框
+localsend	https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-1.19.1-windows-x86-64.zip	d1053adabb90d8bf957506edb6579be72470fd9fded855b12fa5d06b59994250	localsend_app.exe		窗口=LocalSend	Flutter，用 DXGI 的软件显卡（v5-106 起开得了）
+alacritty	https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0-portable.exe	5ad70ddc5c2a2bfe84084a2c4c73558e9360914f035a902d7a69277be7249f1f	Alacritty-v0.17.0-portable.exe		窗口=Alacritty	终端，走伪控制台（v5-106 起开得了）
+wezterm	https://github.com/wezterm/wezterm/releases/download/20240203-110809-5046fc22/WezTerm-windows-20240203-110809-5046fc22.zip		WezTerm-windows-20240203-110809-5046fc22/wezterm-gui.exe		窗口=WezTerm	终端，自带 conpty.dll，要 OpenGL 3.3 兼容版
+imhex	https://github.com/WerWolv/ImHex/releases/download/v1.38.1/imhex-1.38.1-Windows-Portable-x86_64.zip	32520e57712894bc8304c4b01553223e7dda25852326184f99dfd72a09a80187	imhex-gui.exe		窗口=ImHex	要 OpenGL 3.0 以上
 heidisql	https://github.com/HeidiSQL/HeidiSQL/releases/download/v12.23/HeidiSQL_12.23_64_Portable.zip	15f4967e4db2bfdc35542fb60e65b9766e588097b800776476755752363f413e	heidisql.exe		窗口=Session manager
 doublecmd	https://github.com/doublecmd/doublecmd/releases/download/v1.2.13/doublecmd-1.2.13.x86_64-win64.zip	821734f192078c4cb0c65fc08bf2b40d5fa2dfc7d0ae256b6f127f1eada01be1	doublecmd.exe		窗口=Double Commander
 paintnet	https://github.com/paintdotnet/release/releases/download/v5.2.1/paint.net.5.2.1.portable.x64.zip	1796ca08747513530982f6f6a8bca05327f399268253557604abbe56f80abb40	paintdotnet.exe		窗口=paint.net	还不行：五秒内退出 82
 sqlitebrowser	https://github.com/sqlitebrowser/sqlitebrowser/releases/download/v3.13.1/DB.Browser.for.SQLite-v3.13.1-win64.zip		DB Browser for SQLite.exe		窗口=DB Browser for SQLite
 musescore	https://github.com/musescore/MuseScore/releases/download/v4.7.8/MuseScore-Studio-4.7.8.261202124-x86_64.paf.exe	1dde31d45c4cd4322cc51314260dbcfb8399f5ec0a33d02b517b1d54b519515b	MuseScore4.exe		窗口=MuseScore Studio
-flameshot	https://github.com/flameshot-org/flameshot/releases/download/v15.0.0/flameshot-15.0.0-win64.zip	c07506aafb5a4af6a31177b9e4d001f6d14abbb112dd43a21ff7e636f9958a95	flameshot.exe		窗口=Flameshot	还不行：到点没有可见窗口，待确认是否只进托盘
+flameshot	https://github.com/flameshot-org/flameshot/releases/download/v15.0.0/flameshot-15.0.0-win64.zip	c07506aafb5a4af6a31177b9e4d001f6d14abbb112dd43a21ff7e636f9958a95	flameshot.exe		托盘=Flameshot	只进托盘；点托盘出截屏
 winmerge	https://github.com/WinMerge/winmerge/releases/download/v2.16.60.2/winmerge-2.16.60.2-x64-exe.zip	efffb5e08fa0e4fa8035ea57dac811a2d23927063baa6e63998fa8b621b27934	WinMerge/WinMergeU.exe		窗口=WinMerge
 gvim	https://github.com/vim/vim-win32-installer/releases/download/v9.2.1600/gvim_9.2.1600_x64.zip	0e478f35349cf40d55eda9f5e44722aab89af6dc65b99ec796ed343ab8337bd9	vim/vim92/gvim.exe		窗口=GVIM	还不行：只看到 Vim Initialisation 小对话框
 terminal	https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.WindowsTerminal_1.25.3551.0_x64.zip	46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52	WindowsTerminal.exe		窗口=Windows Terminal	还不行：五秒内退出 5
 arduino	https://github.com/arduino/arduino-ide/releases/download/2.3.11/arduino-ide_2.3.11_Windows_64bit.zip	c52f6bb6ae8ca511875d28b76d552c835a2f8c4dc0ef823614e0a107021a0544	Arduino IDE.exe		窗口=Arduino IDE
 cherrytree	https://github.com/giuspen/cherrytree/releases/download/v1.7.4/cherrytree_1.7.4.0_win64_portable.7z	6904b073dc1c61c6c5692eeeadcd258a1cc0d836375fbca5c8c606c0dc44237c	cherrytree.exe		窗口=CherryTree
-ppsspp	https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/PPSSPP-v2.0.2-Windows-x64.zip	2daea2ef643667d199978168d4a45d15dea50a37d0136a6f5283a68855250b0c	PPSSPPWindows64.exe		窗口=PPSSPP	还不行：主窗口上还有 Graphics Error 对话框
-naps2	https://github.com/cyanfish/naps2/releases/download/v8.6.1/naps2-8.6.1-win-x64.zip	62edd2b2a833dc097a0c8395de37757702ed19be2ade95921749a804a68927ae	NAPS2.Portable.exe		窗口=NAPS2	还不行：上回没找到入口，换便携版启动器待测
+ppsspp	https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/PPSSPP-v2.0.2-Windows-x64.zip	2daea2ef643667d199978168d4a45d15dea50a37d0136a6f5283a68855250b0c	PPSSPPWindows64.exe		窗口=PPSSPP	默认走 Vulkan
+naps2	https://github.com/cyanfish/naps2/releases/download/v8.6.1/naps2-8.6.1-win-x64.zip	62edd2b2a833dc097a0c8395de37757702ed19be2ade95921749a804a68927ae	NAPS2.exe		窗口=NAPS2	直接开主程序；包里用反斜杠分文件夹
 notepad4	https://github.com/zufuliu/notepad4/releases/download/v26.12r6496/Notepad4_de_x64_v26.12r6496.zip	5a3ccc011f4ae823c6271616b1adaca5912ba7ab63be5c055d56c0f82d91e428	Notepad4.exe		窗口=Notepad4
 love	https://github.com/love2d/love/releases/download/11.5/love-11.5-win64.zip	ba6e56be2685e53c817749c4a5007f51137136fe5a3ab64920508babc2e74369	love-11.5-win64/love.exe		窗口=LÖVE
 lmms	https://github.com/LMMS/lmms/releases/download/v1.2.2/lmms-1.2.2-win64.exe	5f20af1d782468507417d0785826b1f064fadba88ed1691e2def269922ace56b	lmms.exe		窗口=LMMS	还不行：只看到 Working directory 对话框
@@ -33,7 +33,7 @@ jadx	https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-gui-1.5.1-with
 godot	https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip	a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001	Godot_v4.8-stable_win64.exe	--audio-driver Dummy --project-manager	字=Import	开项目管理器，用引擎自己画的控件。
 sqlite	https://www.sqlite.org/2025/sqlite-tools-win-x64-3490100.zip	07896d0a9711df762b9b69bc3a43f6fb487f29dc749ebf1ba5e3b2267fe60dbc	sqlite3.exe	-version	输出=3.49.1	查数据库工具的版本，用 C 命令行。
 dbeaver	https://github.com/dbeaver/dbeaver/releases/download/24.3.3/dbeaver-ce-24.3.3-win32.win32.x86_64.zip	f54a463bf39fbd15c69ee51926e676d16a12f591162b751420b3ddaa0ee09362	dbeaver.exe		窗口=DBeaver	管理数据库，用 Eclipse SWT 的表格和树。
-lanmessenger	https://downloads.sourceforge.net/project/lanmsngr/1.2.35/lmc-1.2.35-win32.zip	7eb9c3819fb316824ad62ab5b23fb1669cee9828db402707b78bc67431e8b98a	lmc.exe		窗口=LAN Messenger	局域网聊天，用老版 Qt，只看联系人窗口。
+lanmessenger	https://downloads.sourceforge.net/project/lanmsngr/1.2.35/lmc-1.2.35-win32.zip	7eb9c3819fb316824ad62ab5b23fb1669cee9828db402707b78bc67431e8b98a	lmc.exe		托盘=LAN Messenger	只进托盘；双击出联系人窗口
 gopeed	https://github.com/GopeedLab/gopeed/releases/download/v1.6.3/Gopeed-v1.6.3-windows-amd64-portable.zip	403f6190d0c64da36ec18e2fff003ea362434fd31cb333a5657691659798f181	gopeed.exe		窗口=gopeed	开下载管理器，用 Flutter 界面和 Go 后端。
 peazip	https://github.com/peazip/PeaZip/releases/download/10.0.0/peazip_portable-10.0.0.WIN64.zip	35e4f932a6d8740590021385444db7d4cc3eb7d8f507c19fcf9c9356abb6efb7	peazip.exe		窗口=Computer's root	浏览压缩包，用 Lazarus LCL 的文件列表。
 usbdeview	https://www.nirsoft.net/utils/usbdeview-x64.zip	7eb383f7fbdde8b48ecba07cd97adda515e8ffc04839b0427cc89ced893c161b	USBDeview.exe		窗口=USBDeview	列 USB 设备，用 Win32 列表，只读不动设备。

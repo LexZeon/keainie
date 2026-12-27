@@ -362,22 +362,7 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
     let folder = base_folder()?;
     std::fs::create_dir_all(&folder).map_err(|e| Error::File(folder.clone(), e))?;
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
-    let mut vars = base_nt::start::default_environment(&crate::calls::machine(), &crate::calls::vendor(), &computer);
-    // B149：Wine 的 WINEDLLOVERRIDES，Mesa 文档「Environment Variables」的 GALLIUM_DRIVER。
-    // 只给这次启动的程序两个固定值，不把 Mac 的环境整份带进去。
-    if std::env::var_os("KEAINIE_BASE_ZINK").is_some_and(|s| s == "1") {
-        // KosmicKrisp 没有 VK_EXT_transform_feedback，Zink 因此只报 2.1。着色器这些 3.3 要的它都做得到，
-        // 用变换反馈的软件少，先让它照 3.3 报（同一篇文档的 MESA_GL_VERSION_OVERRIDE）。
-        vars.extend(
-            [
-                "WINEDLLOVERRIDES=opengl32=n",
-                "GALLIUM_DRIVER=zink",
-                "MESA_GL_VERSION_OVERRIDE=3.3COMPAT",
-                "MESA_GLSL_VERSION_OVERRIDE=330",
-            ]
-            .map(String::from),
-        );
-    }
+    let vars = base_nt::start::default_environment(&crate::calls::machine(), &crate::calls::vendor(), &computer);
     Ok(vars)
 }
 
@@ -881,6 +866,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
     calls.serve_mac_side();
     calls.set_runtime_folder(&system);
+    crate::opengl::prepare(&system);
     crate::vulkan::prepare(&system, narrow, &calls);
     // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）
     process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);

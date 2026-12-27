@@ -117,7 +117,7 @@ cleanup() {
 # 下一行 wait 开始时，父子进程都答完上一行了。只拿到点时新问的 tree，开头的闪屏不算。
 snapshot() {
     local i
-    printf 'tree\nshot %s/last.bmp\nwait 0\n' "$work" >>"$stage/in"
+    printf 'tree\nshot %s/last.bmp\ntray\nwait 0\n' "$work" >>"$stage/in"
     for ((i=0; i<50; i++)); do
         if cmp -s "$stage/in" "$stage/done"; then
             sed -n '/^> tree$/,$p' "$stage/out" >"$log/final"
