@@ -20,8 +20,8 @@ static void note(const char *format, ...) {
     if (len > 0 && len < (int)sizeof line) WriteFile(report, line, len, &n, NULL);
 }
 static BOOL WINAPI control(DWORD type) {
-    if (type == CTRL_C_EVENT) { note("答 Ctrl-C\t%lu\n", type); return TRUE; }
-    if (type == CTRL_CLOSE_EVENT) { note("答 关闭事件\t%lu\n", type); ExitProcess(42); }
+    if (type == CTRL_C_EVENT) { note("Ctrl-C\t%lu\n", type); return TRUE; }
+    if (type == CTRL_CLOSE_EVENT) { note("关闭事件\t%lu\n", type); ExitProcess(42); }
     return FALSE;
 }
 /* 连同步写、ReadConsoleW、ClosePseudoConsole 卡住也有上限。 */
@@ -32,7 +32,7 @@ static DWORD WINAPI watchdog(void *parent) {
         if (before != step) continue;
         if (parent) {
             if (child) TerminateProcess(child, 98);
-            printf("答 超时步骤\t%ld\nEND\n", before); fflush(stdout);
+            printf("超时步骤\t%ld\nEND\n", before); fflush(stdout);
         }
         TerminateProcess(GetCurrentProcess(), 99);
         return 99;
@@ -41,9 +41,9 @@ static DWORD WINAPI watchdog(void *parent) {
 static void size_of_screen(HANDLE out, const char *when) {
     CONSOLE_SCREEN_BUFFER_INFO b;
     if (GetConsoleScreenBufferInfo(out, &b))
-        note("答 %s\t%dx%d 窗口%dx%d\n", when, b.dwSize.X, b.dwSize.Y,
+        note("%s\t%dx%d 窗口%dx%d\n", when, b.dwSize.X, b.dwSize.Y,
              b.srWindow.Right-b.srWindow.Left+1, b.srWindow.Bottom-b.srWindow.Top+1);
-    else note("答 %s\t错误%lu\n", when, GetLastError());
+    else note("%s\t错误%lu\n", when, GetLastError());
 }
 static int inside(WCHAR *file) {
     report = CreateFileW(file, FILE_APPEND_DATA, 7, NULL, OPEN_EXISTING, 0, NULL);
@@ -52,29 +52,29 @@ static int inside(WCHAR *file) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     WCHAR text[64];
     for (int i=0; i<3; i++) {
-        if (GetConsoleMode(GetStdHandle(which[i]), &mode)) note("答 标准%d\t控制台 0x%lx\n", i, mode);
-        else note("答 标准%d\t错误%lu\n", i, GetLastError());
+        if (GetConsoleMode(GetStdHandle(which[i]), &mode)) note("标准%d\t控制台 0x%lx\n", i, mode);
+        else note("标准%d\t错误%lu\n", i, GetLastError());
     }
-    note("答 代码页\t%u %u\n", GetConsoleCP(), GetConsoleOutputCP());
+    note("代码页\t%u %u\n", GetConsoleCP(), GetConsoleOutputCP());
     size_of_screen(out, "起初");
     BOOL ok = SetConsoleTitleW(L"pty-title");
-    note("答 标题\t%d %d\n", ok, GetConsoleTitleW(text, 64) && !wcscmp(text, L"pty-title"));
+    note("标题\t%d %d\n", ok, GetConsoleTitleW(text, 64) && !wcscmp(text, L"pty-title"));
     SetConsoleCtrlHandler(control, TRUE);
     CONSOLE_SCREEN_BUFFER_INFO b;
     ok = SetConsoleTextAttribute(out, FOREGROUND_GREEN | FOREGROUND_INTENSITY);
-    note("答 颜色\t%d %d\n", ok, GetConsoleScreenBufferInfo(out, &b) ? b.wAttributes : -1);
+    note("颜色\t%d %d\n", ok, GetConsoleScreenBufferInfo(out, &b) ? b.wAttributes : -1);
     const WCHAR msg[] = L"hello console\r\n你好，终端\r\n";
     ok = WriteConsoleW(out, msg, ARRAYSIZE(msg)-1, &n, NULL);
-    note("答 写字\t%d %lu\n", ok, ok ? n : 0);
-    note("答 就绪\t1\n");
+    note("写字\t%d %lu\n", ok, ok ? n : 0);
+    note("就绪\t1\n");
     InterlockedIncrement(&step);
     ok = ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), text, 64, &n, NULL);
-    if (!ok) note("答 读行\t错误%lu\n", GetLastError());
+    if (!ok) note("读行\t错误%lu\n", GetLastError());
     else {
         char hex[321] = "";
         for (DWORD i=0; i<n && i<64; i++) sprintf(hex+5*i, "%04x ", text[i]);
         if (n && n <= 64) hex[5*n-1] = 0;
-        note("答 读行\t%s\n", hex);
+        note("读行\t%s\n", hex);
     }
     size_of_screen(out, "改后");
     InterlockedIncrement(&step);
@@ -142,7 +142,7 @@ int wmain(int argc, WCHAR **argv) {
     report = CreateFileW(path, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
     if (report == INVALID_HANDLE_VALUE || !CreatePipe(&in,&send,NULL,0) || !CreatePipe(&recv,&out,NULL,0)) goto fail;
     HRESULT hr = CreatePseudoConsole((COORD){80,25}, in, out, 0, &pc);
-    printf("答 CreatePseudoConsole\t%08lx\n", (DWORD)hr);
+    printf("CreatePseudoConsole\t%08lx\n", (DWORD)hr);
     if (FAILED(hr)) goto done;
     phase=1;
     reader=CreateThread(NULL,0,drain,recv,0,NULL);
@@ -162,18 +162,18 @@ int wmain(int argc, WCHAR **argv) {
     DeleteProcThreadAttributeList(si.lpAttributeList);
     HeapFree(GetProcessHeap(),0,si.lpAttributeList);
     step=1;
-    if (!until("就绪\t1",5000)) { puts("答 就绪\t超时"); goto done; }
+    if (!until("就绪\t1",5000)) { puts("就绪\t超时"); goto done; }
     step=2;
     hr=ResizePseudoConsole(pc,(COORD){100,32});
-    printf("答 ResizePseudoConsole\t%08lx\n",(DWORD)hr);
+    printf("ResizePseudoConsole\t%08lx\n",(DWORD)hr);
     if (!WriteFile(send,"abc\r",4,&n,NULL)) goto fail;
-    if (!until("改后\t",3000)) puts("答 读行或改后\t超时");
+    if (!until("改后\t",3000)) puts("读行或改后\t超时");
     step=3;
     if (!WriteFile(send,"\x03",1,&n,NULL)) goto fail;
-    if (!until("Ctrl-C\t",2500)) puts("答 Ctrl-C\t超时");
+    if (!until("Ctrl-C\t",2500)) puts("Ctrl-C\t超时");
     goto done;
 fail:
-    printf("答 失败步骤%ld\t%lu\n",step,GetLastError());
+    printf("失败步骤%ld\t%lu\n",step,GetLastError());
 done:
     step=4;
     if (in) CloseHandle(in);
@@ -181,15 +181,15 @@ done:
     if (pc) { phase=2; ClosePseudoConsole(pc); phase=3; }
     if (child) {
         DWORD wait=WaitForSingleObject(child,6000);
-        if (GetExitCodeProcess(child,&exitcode)) printf("答 关闭后等待和退出码\t%lu %08lx\n",wait,exitcode);
+        if (GetExitCodeProcess(child,&exitcode)) printf("关闭后等待和退出码\t%lu %08lx\n",wait,exitcode);
         if (wait==WAIT_TIMEOUT) { TerminateProcess(child,98); WaitForSingleObject(child,1000); }
         until("",0); fputs(answers,stdout);
     }
     if (reader && WaitForSingleObject(reader,3000)==WAIT_OBJECT_0) {
         strip();
-        printf("答 英文\t%d\n答 中文\t%d\n",!!strstr(plain,"hello console"),!!strstr(plain,"你好，终端"));
-        printf("答 读断的错误\t%ld\n",error);
-    } else if (reader) puts("答 读断\t超时");
+        printf("英文\t%d\n中文\t%d\n",!!strstr(plain,"hello console"),!!strstr(plain,"你好，终端"));
+        printf("读断的错误\t%ld\n",error);
+    } else if (reader) puts("读断\t超时");
     if (send) CloseHandle(send);
     if (recv) CloseHandle(recv);
     if (report) CloseHandle(report);

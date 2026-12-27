@@ -3542,3 +3542,44 @@ fn turned_text_follows_windows() {
     assert_eq!(draw(SAME, (65, 62), &hill, true), [65, 36, 89, 63]);
     assert!(!probe.calls.told_not_done("NtGdiExtTextOutW", 1) && !probe.calls.told_not_done("NtGdiExtTextOutW", 2));
 }
+
+/// ADR 0325：按 Wine shell32 的 COPYDATASTRUCT 送。试关后藏到托盘，连按也不问结束；
+/// 毁掉主人就找不到图标。短包不能读到末尾的 GUID。
+#[test]
+fn quit_leaves_the_tray_until_its_window_goes() {
+    use base_nt::session::{Reason::Quit, WM_QUERYENDSESSION};
+    use base_nt::window::{SW_HIDE, WS_VISIBLE};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let owner = probe.create(WS_OVERLAPPEDWINDOW | u64::from(WS_VISIBLE), [60, 60, 240, 160], 0);
+    let name = text("Shell_TrayWnd");
+    let tray = probe.ask(FIND_WINDOW, &[0, 0, name.at(), 0, 0]);
+    assert_ne!(tray, 0);
+    let mut data = [0u32; 244];
+    data[0] = owner;
+    data[1] = 42;
+    let send = |op: u64, len: u64| {
+        let cds = [op, len, data.as_ptr() as u64];
+        probe.ask(
+            MESSAGE,
+            &[tray.into(), 0x4a, owner.into(), cds.as_ptr() as u64, 0, wine::MESSAGE_CALL_SEND_MESSAGE.into(), 0],
+        )
+    };
+    assert_eq!(send(0, 975), 0);
+    assert_eq!(send(0, 976), 1);
+    let mut closed = Vec::new();
+    assert_eq!(
+        probe.pump_session(Quit, |w| {
+            closed.push(w);
+            probe.call(probe.show_stub, [w.into(), SW_HIDE.into(), 0, 0]);
+        }),
+        Some(false)
+    );
+    assert_eq!(closed, [owner]);
+    assert!(!probe.messages().iter().any(|m| m.0 == WM_QUERYENDSESSION));
+    assert_eq!(probe.end_session(Quit), Some(false));
+    assert_eq!(send(1, 976), 1);
+    assert_eq!(probe.call(probe.destroy_stub, [owner.into(), 0, 0, 0]), 1);
+    assert_eq!(send(1, 976), 0);
+}

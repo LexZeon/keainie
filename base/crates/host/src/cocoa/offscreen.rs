@@ -116,6 +116,20 @@ pub unsafe fn create(hwnd: u32, device: Id) -> Id {
     })
 }
 
+/// QuartzCore 的 CAMetalLayer.drawableSize：离屏图层没有视图替它设大小。
+/// 安全：layer 是 create 给的，调用者还持有；开始画之前设，台子要拷出来读。
+pub(crate) unsafe fn size_for_vulkan(layer: Id, [w, h]: [u32; 2]) {
+    #[repr(C)]
+    struct Size(f64, f64);
+    let Some(runtime) = runtime() else { return };
+    pooled(runtime, || {
+        let size = Size(w.max(1).into(), h.max(1).into());
+        send::<extern "C" fn(Id, Id, Size)>(runtime)(layer, sel(runtime, c"setDrawableSize:"), size);
+        with_bool(runtime, layer, c"setFramebufferOnly:", false);
+        commit(runtime);
+    });
+}
+
 /// 拆掉 [`create`] 给的
 pub fn release(layer: Id) {
     let Some(runtime) = runtime() else { return };

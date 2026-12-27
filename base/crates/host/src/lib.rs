@@ -130,6 +130,7 @@ mod peer;
 pub mod run;
 #[cfg(target_arch = "x86_64")]
 mod thread;
+mod vulkan;
 
 #[cfg(target_arch = "x86_64")]
 pub use module::Module;

@@ -85,12 +85,13 @@ pub enum Half {
 }
 
 /// 按窗口句柄找它在 Mac 上的那一半（没有就建）：[`serve`] 装上的。不认得的（别的进程的也是）答 None
-type Provider = Box<dyn Fn(u32) -> Option<Half> + Send + Sync>;
-static PROVIDER: RwLock<Option<Provider>> = RwLock::new(None);
+type Provider = dyn Fn(u32) -> Option<Half> + Send + Sync;
+static PROVIDER: RwLock<Option<Arc<Provider>>> = RwLock::new(None);
 
 /// 一个进程一份：DXMT 从它自己的线程上调进来，找不到 `Calls`，经这里找
-pub fn serve(provider: Provider) {
-    *PROVIDER.write().unwrap_or_else(PoisonError::into_inner) = Some(provider);
+pub fn serve(provider: Box<Provider>) {
+    let old = PROVIDER.write().unwrap_or_else(PoisonError::into_inner).replace(provider.into());
+    drop(old);
 }
 
 /// 借出去的窗口记录。前 4 项照 Wine 给 D3DMetal 的兼容记录（d3dmetal.c:69–90），DXMT 只读第 4 项；
@@ -113,7 +114,8 @@ extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
         let none = std::ptr::null_mut();
         return Box::into_raw(Box::new(Record { hwnd, window: none, view: none, client, keep: None }));
     }
-    let keep = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|find| find(hwnd as u32));
+    let find = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).clone();
+    let keep = find.and_then(|find| find(hwnd as u32));
     let (window, client) = match &keep {
         Some(Half::Top(window)) => (window.window(), window.client()),
         // 第 2 项没人读（T-265）
@@ -159,9 +161,14 @@ extern "C" fn release_metal_view(view: cocoa::Id) {
 /// 给底座自己的 OpenGL（[`crate::opengl`]）在窗口的客户区上建图层，和给 DXMT 的是同一条路。答（视图，图层），视图用
 /// [`remove_layer`] 拆。只在顶层窗口上建，子窗口的答 None：OpenGL 画在子窗口里的照旧贴进顶层窗口的画面（[`crate::opengl`]）
 pub fn layer_on(hwnd: u32, device: cocoa::Id) -> Option<(cocoa::Id, cocoa::Id)> {
+    make_layer(hwnd, device, false)
+}
+
+/// Vulkan 和 DXMT 一样，也给子窗口建图层，裁剪交给 Panel（childview.c）。
+pub(crate) fn make_layer(hwnd: u32, device: cocoa::Id, children: bool) -> Option<(cocoa::Id, cocoa::Id)> {
     let record = get_win_data(hwnd.into());
     // 安全：刚借的记录
-    if matches!(unsafe { &(*record).keep }, Some(Half::Child(_))) {
+    if !children && matches!(unsafe { &(*record).keep }, Some(Half::Child(_))) {
         release_win_data(record);
         return None;
     }

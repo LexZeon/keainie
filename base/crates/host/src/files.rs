@@ -2909,7 +2909,6 @@ impl MacFile {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(crate) fn duplicate_fd(&self) -> Result<OwnedFd, Status> {
         self.fd.try_clone().map_err(mac_error)
     }

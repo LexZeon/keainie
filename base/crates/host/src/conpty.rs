@@ -32,6 +32,7 @@ pub(crate) enum Port {
     Server(UnixStream, Arc<UnixStream>),
     Reference(Arc<UnixStream>),
     Terminal(End),
+    Buffer(u32, UnixStream),
     Connection,
 }
 
@@ -39,11 +40,33 @@ fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Status> {
     let mut mac = files::open_nul(how)?.into_storage();
     let stream = match &port {
         Port::Terminal(end) => Stream::Console(*end),
+        Port::Buffer(..) => Stream::Console(End::Output),
         Port::Connection => Stream::Console(End::Input),
         _ => Stream::Network,
     };
     mac.device = Some(Box::new(files::Device::Console(port)));
-    Ok(File::new(mac, Kind::Stream(stream)).with_mode(how.mode))
+    let file = File::new(mac, Kind::Stream(stream)).with_mode(how.mode);
+    Ok(if matches!(stream, Stream::Console(End::Input)) { file.with_signal(ready().clone()) } else { file })
+}
+
+fn ready() -> &'static Arc<base_nt::Event> {
+    static READY: OnceLock<Arc<base_nt::Event>> = OnceLock::new();
+    READY.get_or_init(|| Arc::new(base_nt::Event::new(false, false)))
+}
+
+// 文档「CreateConsoleScreenBuffer」：独立句柄，最后一次关闭随连接断开，不在 Drop 里等服务端。
+pub fn buffer(how: file::Open) -> Result<File<MacFile>, Status> {
+    screen_handle(how, 1)
+}
+
+fn screen_handle(how: file::Open, request: u8) -> Result<File<MacFile>, Status> {
+    let mut lease = connect(&[request]).map_err(|_| Status::PIPE_BROKEN)?;
+    let mut id = [0; 4];
+    lease.read_exact(&mut id).map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+    if id == [0; 4] {
+        return device(how, Port::Terminal(End::Output));
+    }
+    device(how, Port::Buffer(u32::from_le_bytes(id), lease))
 }
 
 pub fn server(how: file::Open) -> Result<File<MacFile>, Status> {
@@ -69,6 +92,10 @@ pub fn reference(how: file::Open, client: Arc<UnixStream>) -> Result<File<MacFil
 }
 
 pub fn open(how: file::Open, end: End) -> Result<File<MacFile>, Status> {
+    // 文档「Console Screen Buffers」：打开 CONOUT$ 的当下选中活动屏，之后切屏不会改变已有句柄。
+    if end == End::Output {
+        return screen_handle(how, 2);
+    }
     device(how, Port::Terminal(end))
 }
 
@@ -159,12 +186,16 @@ pub fn prepare(
         }
         extra.push(f.storage().duplicate_fd()?);
     }
-    launch.pseudo = size("--width")? | (size("--height")? << 16);
+    let (w, h) = (size("--width")?, size("--height")?);
+    if w * h > service::MAX_CELLS {
+        return Err(Status::INSUFFICIENT_RESOURCES);
+    }
+    launch.pseudo = w | (h << 16);
     inherited.clear();
     Ok(extra)
 }
 
-pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>) -> io::Result<()> {
+pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>, ntdll: &std::path::Path, oem: u32) -> io::Result<()> {
     match pseudo {
         0 => Ok(()),
         1 => {
@@ -176,7 +207,8 @@ pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>) -> io::Result<()> {
                 std::mem::take(fds).try_into().map_err(|_| io::ErrorKind::InvalidData)?;
             let main = base_nt::thread::Thread::new(0);
             child::ready_and_wait(base_nt::process::this_id(), main.id(), 0);
-            let result = service::run(channel.into(), signal, input, output, (size as u16, (size >> 16) as u16));
+            let result =
+                service::run(channel.into(), signal, input, output, (size as u16, (size >> 16) as u16), ntdll, oem);
             if crate::verbose() {
                 eprintln!("底座：伪控制台收尾 {result:?}");
             }
@@ -188,19 +220,44 @@ pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>) -> io::Result<()> {
 }
 
 /// 共用通道只递一只 fd（peer 的空消息）。每次用自己的连接收回答，等输入时别的线程照样能写。
-fn connect() -> io::Result<UnixStream> {
-    let (a, b) = UnixStream::pair()?;
-    peer::send(CLIENT.get().ok_or(io::ErrorKind::NotConnected)?, &[], Some(b.as_fd()))?;
+fn connect(first: &[u8]) -> io::Result<UnixStream> {
+    handoff(CLIENT.get().ok_or(io::ErrorKind::NotConnected)?, first)
+}
+
+// 本机交替查一万次模式和尺寸，递完 fd 立刻关时服务端偶尔没读到请求头。
+// 等服务端确认接手再关。确认有时限，真正的读键仍可以一直等。
+fn handoff(channel: &UnixStream, first: &[u8]) -> io::Result<UnixStream> {
+    let (mut a, b) = UnixStream::pair()?;
+
+    peer::send(channel, &[], Some(b.as_fd()))?;
+    a.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+    let mut ack = [0];
+    a.read_exact(&mut ack)?;
+    if ack != [1] {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    a.set_read_timeout(None)?;
+    drop(b);
+    peer::send(&a, first, None)?;
     Ok(a)
 }
 
 pub fn listen(notify: impl Fn(u64) + Send + 'static) -> io::Result<()> {
-    let mut stream = connect()?;
-    peer::send(&stream, &[], None)?;
+    let mut stream = connect(&[])?;
     std::thread::Builder::new().name("keainie-console".into()).spawn(move || {
         let mut event = [0];
         while stream.read_exact(&mut event).is_ok() {
-            notify(event[0].into());
+            match event[0] {
+                3 => {
+                    ready().reset();
+                    continue;
+                }
+                4 => {
+                    ready().set();
+                    continue;
+                }
+                _ => notify(event[0].into()),
+            }
             if event[0] == 2 {
                 return;
             }
@@ -211,38 +268,42 @@ pub fn listen(notify: impl Fn(u64) + Send + 'static) -> io::Result<()> {
     Ok(())
 }
 
-pub fn ask(end: End, code: u32, room: usize, input: &[u8]) -> Result<Vec<u8>, Status> {
-    if input.len() > (1 << 20) - 9 {
-        return Err(Status::INVALID_PARAMETER);
-    }
-    let broken = |_| Status::PIPE_BROKEN;
-    let stream = connect().map_err(broken)?;
-    let mut data = code.to_le_bytes().to_vec();
-    data.extend((room as u32).to_le_bytes());
-    data.push(u8::from(end == End::Output));
-    data.extend(input);
-    peer::send(&stream, &data, None).map_err(broken)?;
-    let (answer, _) = peer::receive(&stream).map_err(broken)?.ok_or(Status::PIPE_BROKEN)?;
-    let (status, bytes) = answer.split_first_chunk().ok_or(Status::PIPE_BROKEN)?;
-    match Status(u32::from_le_bytes(*status)) {
-        Status::SUCCESS => Ok(bytes.to_vec()),
-        status => Err(status),
-    }
-}
-
 impl Port {
+    pub fn ask(&self, end: End, code: u32, room: usize, input: &[u8]) -> Result<Vec<u8>, Status> {
+        if input.len() > (1 << 20) - 13 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let broken = |_| Status::PIPE_BROKEN;
+        let mut data = code.to_le_bytes().to_vec();
+        data.extend((room as u32).to_le_bytes());
+        data.push(u8::from(end == End::Output));
+        let id = match self {
+            Port::Buffer(id, _lease) => *id,
+            _ => 0,
+        };
+        data.extend(id.to_le_bytes());
+        data.extend(input);
+        let stream = connect(&data).map_err(broken)?;
+        let (answer, _) = peer::receive(&stream).map_err(broken)?.ok_or(Status::PIPE_BROKEN)?;
+        let (status, bytes) = answer.split_first_chunk().ok_or(Status::PIPE_BROKEN)?;
+        match Status(u32::from_le_bytes(*status)) {
+            Status::SUCCESS => Ok(bytes.to_vec()),
+            status => Err(status),
+        }
+    }
+
     pub fn read(&self, into: u64, len: u32) -> Result<u32, Status> {
         if !matches!(self, Self::Terminal(End::Input)) {
             return Err(Status::INVALID_HANDLE);
         }
-        let bytes = ask(End::Input, console::READ_FILE, len as usize, &[])?;
+        let bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
         if bytes.len() > len as usize || !ProgramMemory::new().write(into, &bytes) {
             return Err(Status::ACCESS_VIOLATION);
         }
         Ok(bytes.len() as u32)
     }
     pub fn write(&self, mut data: u64, mut len: u32) -> Result<(), Status> {
-        if !matches!(self, Self::Terminal(End::Output)) {
+        if !matches!(self, Self::Terminal(End::Output) | Self::Buffer(..)) {
             return Err(Status::INVALID_HANDLE);
         }
         while len > 0 {
@@ -251,10 +312,20 @@ impl Port {
             if !ProgramMemory::new().read(data, &mut part) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            ask(End::Output, console::WRITE_FILE, 0, &part)?;
+            self.ask(End::Output, console::WRITE_FILE, 0, &part)?;
             data = data.wrapping_add(count.into());
             len -= count;
         }
         Ok(())
     }
+}
+
+// 文档「Console Input Buffer」：客户只剩主线程，外面仍能送键把它唤醒。
+#[test]
+fn external_input_can_signal() -> Result<(), Status> {
+    let handles = Handles::<Object<Mac>>::default();
+    let (file, access) = standard(End::Input)?;
+    let input = handles.insert(Object::File(Arc::new(file)), access);
+    assert!(base_nt::wait::from_elsewhere(&handles, input));
+    Ok(())
 }

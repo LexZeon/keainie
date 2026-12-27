@@ -404,6 +404,7 @@ unsafe fn application_delegate(runtime: &Runtime) -> Option<Id> {
         if ours.is_null() {
             return 0;
         }
+        (runtime.add_method)(ours, sel(runtime, c"keainieTray:"), tray::clicked as *const c_void, c"v@:@".as_ptr());
         // NSApplicationTerminateReply 是 NSUInteger（Q）
         let should_terminate: extern "C" fn(Id, Id, Id) -> u64 = should_terminate;
         (runtime.add_method)(
@@ -811,6 +812,35 @@ unsafe fn ours_at(runtime: &Runtime, at: Point) -> bool {
     !window.is_null()
 }
 
+/// AppKit「NSApplication」：托盘也要转事件循环，但等到真有窗口才在程序坞占位置。
+/// 先有托盘再开窗口只换 activationPolicy，不再 finishLaunching（ADR 0325）。
+///
+/// 安全：在主线程上
+unsafe fn launch(runtime: &Runtime, regular: bool) -> Id {
+    use std::cell::Cell;
+    thread_local! {
+        static STARTED: Cell<bool> = const { Cell::new(false) };
+        static REGULAR: Cell<bool> = const { Cell::new(false) };
+    }
+    let app = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+    let first = !STARTED.replace(true);
+    if regular && !REGULAR.replace(true) {
+        with_integer(runtime, app, c"setActivationPolicy:", 0);
+        crate::shells::shown();
+    } else if first {
+        // NSApplicationActivationPolicyAccessory
+        with_integer(runtime, app, c"setActivationPolicy:", 1);
+    }
+    if first {
+        object(runtime, app, c"finishLaunching");
+        crate::main_thread::use_event_pump(pump, wake);
+        if let Some(script) = std::env::var_os("KEAINIE_BASE_FAKE_INPUT") {
+            play_fake_input(script.into());
+        }
+    }
+    app
+}
+
 impl Window {
     /// 建一个还看不见的窗口：内容区（Windows 窗口去掉边框、标题栏的那块，菜单栏、客户区都在里面）在 Windows 的屏幕坐标
     /// (`left`, `top`)，宽 `width` 高 `height`（像素当点），客户区在里面的 `client`。
@@ -919,22 +949,15 @@ impl Window {
     /// （[`activate_app`]，协作式），不激活的（SW_SHOWNOACTIVATE、SWP_NOACTIVATE）只摆到这个程序的窗口最前（`orderFront:`）。
     /// 头一回时这个程序才算一个有 Dock 图标的普通程序
     pub fn show(&self, activate: bool) {
-        static LAUNCHED: OnceLock<()> = OnceLock::new();
+        self.show_as(activate, true);
+    }
+
+    pub(crate) fn show_as(&self, activate: bool, regular: bool) {
         let window = self.window;
         on_main(move |runtime| {
-            // 安全：在主线程上；窗口我们持有。NSApplicationActivationPolicyRegular 是 0
+            // 安全：在主线程上，窗口我们持有
             unsafe {
-                let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
-                LAUNCHED.get_or_init(|| {
-                    with_integer(runtime, application, c"setActivationPolicy:", 0);
-                    object(runtime, application, c"finishLaunching");
-                    crate::shells::shown();
-                    // 从此主线程转 AppKit 的事件循环，键盘鼠标才进得来（ADR 0272）
-                    crate::main_thread::use_event_pump(pump, wake);
-                    if let Some(script) = std::env::var_os("KEAINIE_BASE_FAKE_INPUT") {
-                        play_fake_input(script.into());
-                    }
-                });
+                let application = launch(runtime, regular);
                 if activate {
                     with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
                     activate_app(runtime, application);
@@ -1431,6 +1454,7 @@ pub mod offscreen;
 pub mod panel;
 pub mod pasteboard;
 pub mod surfaces;
+pub(crate) mod tray;
 
 /// `NSEvent.h` 的 NSEventType
 mod event_type {
@@ -1554,6 +1578,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             false
         }
         1..=7 | 25..=27 => {
+            // 菜单栏按钮交给 AppKit，只走一次 action，不再点穿到底下的 Windows 窗口。
+            if tray::owns(object(runtime, event, c"window")) {
+                return true;
+            }
             let locked = cursor::locked();
             let (x, y) = screen_point(runtime, event);
             let button = match kind {

@@ -58,7 +58,7 @@ static void ask(const char *name, int say, int inherit)
     GetTempFileNameW(dir, L"pty", 0, path);
     CreatePipe(&in, &send, NULL, 0);
     CreatePipe(&recv, &out, NULL, 0);
-    if (FAILED(CreatePseudoConsole((COORD){81, 26}, in, out, 0, &pc))) { printf("答 PtyStd/%s\t建不了\n", name); return; }
+    if (FAILED(CreatePseudoConsole((COORD){81, 26}, in, out, 0, &pc))) { printf("PtyStd/%s\t建不了\n", name); return; }
     HANDLE reader = CreateThread(NULL, 0, drain, recv, 0, NULL);
     InitializeProcThreadAttributeList(NULL, 1, 0, &len);
     si.lpAttributeList = malloc(len);
@@ -76,7 +76,7 @@ static void ask(const char *name, int say, int inherit)
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     } else snprintf(got, sizeof(got), "开不了 %lu", GetLastError());
-    printf("答 PtyStd/%s\t%s\n", name, got);
+    printf("PtyStd/%s\t%s\n", name, got);
     CloseHandle(in);
     CloseHandle(out);
     ClosePseudoConsole(pc);

@@ -157,16 +157,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(bytes)
         };
         #[cfg(target_arch = "x86_64")]
-        if file.storage().pty().is_some() {
+        if let Some(port) = file.storage().pty() {
+            // 文档「GetConsoleWindow」：伪控制台只用来收消息。进程内登记，不在 Mac 桌面建窗口。
+            if code == console::GET_WINDOW && matches!(port, crate::conpty::Port::Connection) {
+                static WINDOW: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+                let hwnd = WINDOW.get_or_init(|| {
+                    self.windows.add(base_nt::window::Window {
+                        thread: Self::thread_id(),
+                        desktop: self.desktop_id(),
+                        message: true,
+                        ..Default::default()
+                    })
+                });
+                let answer = hwnd.ok_or(Status::INSUFFICIENT_RESOURCES).map(|h| h.to_le_bytes().to_vec());
+                return self.console_answer(io_status_block, output, output_length, answer);
+            }
             if input_length > 1 << 20 {
                 return Status::INVALID_PARAMETER;
             }
-            let answer =
-                read_input(input_length).and_then(|bytes| crate::conpty::ask(end, code, output_length, &bytes));
+            let answer = read_input(input_length).and_then(|bytes| port.ask(end, code, output_length, &bytes));
             return self.console_answer(io_status_block, output, output_length, answer);
         }
+        // Console/mode_*：普通控制台只答一个 DWORD，不另分配堆内存。
+        if code == console::GET_MODE {
+            return self.console_answer(io_status_block, output, output_length, Ok(the.mode(end).to_le_bytes()));
+        }
         let answer: Result<Vec<u8>, Status> = match (code, end) {
-            (console::GET_MODE, _) => Ok(the.mode(end).to_le_bytes().to_vec()),
             (console::SET_MODE, _) => read_input(input_length.min(4)).and_then(|b| {
                 let mode = u32::from_le_bytes(b.try_into().map_err(|_| Status::INVALID_PARAMETER)?);
                 the.set_mode(end, mode).map(|()| Vec::new())
@@ -217,12 +233,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         io_status_block: u64,
         output: u64,
         output_length: usize,
-        answer: Result<Vec<u8>, Status>,
+        answer: Result<impl AsRef<[u8]>, Status>,
     ) -> Status {
         let (status, information) = match answer {
-            Ok(bytes) if bytes.len() > output_length => (Status::BUFFER_TOO_SMALL, 0),
+            Ok(bytes) if bytes.as_ref().len() > output_length => (Status::BUFFER_TOO_SMALL, 0),
             Ok(bytes) => {
-                if !bytes.is_empty() && !self.memory.write(output, &bytes) {
+                let bytes = bytes.as_ref();
+                if !bytes.is_empty() && !self.memory.write(output, bytes) {
                     return Status::ACCESS_VIOLATION;
                 }
                 (Status::SUCCESS, bytes.len() as u64)

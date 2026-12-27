@@ -113,6 +113,19 @@ impl<T: Clone> Handles<T> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// conptystd.c 的 quiet/inherit：号码照给、对象没来。启动时分配的其他对象不能占上这个号。
+    pub fn leave_empty(&self, handle: Handle) {
+        let Some(i) = index(handle).filter(|&i| i < 1 << 16) else { return };
+        let mut slots = self.lock();
+        while slots.entries.len() <= i {
+            let n = slots.entries.len();
+            slots.entries.push(None);
+            slots.free.push(n);
+        }
+        slots.free.retain(|&n| n != i);
+        slots.free.sort_unstable_by(|a, b| b.cmp(a));
+    }
+
     pub fn insert(&self, object: T, access: u32) -> Handle {
         self.insert_named(object, access, None)
     }

@@ -218,6 +218,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
+    /// AppKit 的 applicationDidResignActive：点了别的程序，鼠标不会交来。
+    /// 和 EndMenu 一样让主人线程自己收。投 WM_NULL 唤醒正要睡的菜单循环（TrackPopupMenu 文档）。
+    pub(super) fn dismiss_menus(&self) {
+        let owners: Vec<_> = self
+            .shown()
+            .tracking
+            .values_mut()
+            .map(|m| {
+                m.end = Some(0);
+                m.hwnd
+            })
+            .collect();
+        for hwnd in owners {
+            self.post(hwnd.into(), 0, 0, 0);
+        }
+    }
+
     /// `NtUserEndMenu()`（文档「EndMenu」）：关掉这条线程开着的菜单，答 TRUE。菜单循环回到自己手上才关
     /// （`Window/ended_again`：紧接着再弹一个，那时还开着）
     pub(super) fn end_menu(&self, _: &Arguments) -> Status {

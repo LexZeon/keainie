@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // 文档「Shell_NotifyIconW」「Shell_NotifyIconGetRect」「Taskbar Creation Notification」：
 // 隐藏顶层窗口收消息。可选参数为观察秒数，期间可点图标或等任务栏自己重建。
+// 第二个参数是点击时用的版本（0 不设版本，3 或 4），不带参数时仍问原来那几题。
 // x86_64-w64-mingw32-gcc -O1 -static tray.c -o tray.exe -lshell32
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
@@ -27,7 +28,7 @@ static LRESULT CALLBACK receive(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                (unsigned long long)wp, (long long)lp);
         rect("重建后");
         notify("补登", NIM_ADD);
-        notify("补版本", NIM_SETVERSION);
+        if (icon.uVersion) notify("补版本", NIM_SETVERSION);
     }
     if (msg == WM_APP + 1)
         printf("Tray/通知\t%04x %04x %04x %04x\n", LOWORD(wp), HIWORD(wp), LOWORD(lp), HIWORD(lp));
@@ -53,8 +54,8 @@ int main(int argc, char **argv) {
         notify("先改", NIM_MODIFY);
         notify("加", NIM_ADD);
         notify("再加", NIM_ADD);
-        icon.uVersion = NOTIFYICON_VERSION_4;
-        notify("版本", NIM_SETVERSION);
+        icon.uVersion = argc > 2 ? strtoul(argv[2], NULL, 10) : NOTIFYICON_VERSION_4;
+        if (icon.uVersion) notify("版本", NIM_SETVERSION);
         notify("改", NIM_MODIFY);
         rect("位置");
         unsigned long seconds = argc > 1 ? strtoul(argv[1], NULL, 10) : 0;

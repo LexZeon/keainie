@@ -209,6 +209,7 @@ mod shape;
 mod socket;
 pub(crate) mod stage;
 mod track;
+mod tray;
 mod tuning;
 mod zoom;
 
@@ -400,6 +401,7 @@ pub struct Calls<H: Host, P> {
     classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
     /// 窗口（ADR 0230）
     windows: base_nt::window::Windows,
+    tray: tray::Tray,
     /// 顶层窗口在 Mac 上的那一半（ADR 0238）：顶层窗口显示时建（ADR 0275），DXMT 借窗口记录时没有也建
     cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
     /// 画着 D3D 的窗口（`paint/panels.rs`）
@@ -719,6 +721,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
+            tray: tray::Tray::default(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
             drawn: std::sync::Mutex::default(),
             has_drawn: AtomicBool::new(false),
@@ -1554,6 +1557,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口可能是别的进程的（[`abroad::looks_abroad`]）：是就到那边去做，不是就在这里做
     #[inline(never)]
     fn here_or_abroad(&self, name: &str, handler: Handler<H, P>, arguments: &Arguments) -> Status {
+        // Wine 的 shell32/systray.c：32 位的 COPYDATASTRUCT 到这里也已换宽。
+        if name == abroad::MESSAGE_CALL
+            && arguments.u32(1) == 0x4a
+            && arguments.u32(5) == crate::wine::MESSAGE_CALL_SEND_MESSAGE
+            && self.tray.receives(arguments.get(0) as u32)
+        {
+            return Status(self.notify_icon(arguments).into());
+        }
         self.on_anothers_window(name, arguments).unwrap_or_else(|| handler(self, arguments))
     }
 
@@ -3382,6 +3393,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
             #[cfg(target_arch = "x86_64")]
+            Target::ConsoleBuffer if crate::conpty::attached() => (crate::conpty::buffer(how)?, file::FILE_OPENED),
+            Target::ConsoleBuffer => return Err(Status::OBJECT_PATH_NOT_FOUND),
+            #[cfg(target_arch = "x86_64")]
             Target::ConsoleServer => (crate::conpty::server(how)?, file::FILE_OPENED),
             #[cfg(not(target_arch = "x86_64"))]
             Target::ConsoleServer => return Err(Status::NOT_IMPLEMENTED),
@@ -3526,6 +3540,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul
                 | base_nt::dos::Target::Console(_)
+                | base_nt::dos::Target::ConsoleBuffer
                 | base_nt::dos::Target::ConsoleServer
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
@@ -4179,6 +4194,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let room = usize::try_from(a.get(2) as u32 as i32).unwrap_or(0).saturating_mul(2);
         self.put_atom_name(&name.name, a.get(1), room)
+    }
+
+    /// 控制台用的 OEM 代码页（文档「GetOEMCP」和 conpty.c）：Wine 的 PEB 里 OemCodePageData 紧跟 ANSI 表。
+    /// 清单里说自己用 UTF-8 的程序（文档「activeCodePage」）那格是空的。控制台是另一个进程，不看这份清单，
+    /// 用系统的（注册表 `Nls\CodePage` 的 OEMCP），WezTerm 这样的终端才开得了伪控制台
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn oem_page(&self) -> u32 {
+        let own = || {
+            let table = self.memory.read_i64(self.peb.load(Ordering::Relaxed) + 0xa8).filter(|&at| at != 0)? as u64;
+            let mut id = [0; 2];
+            self.memory.read(table.checked_add(2)?, &mut id).then(|| u32::from(u16::from_le_bytes(id)))
+        };
+        let system = || {
+            let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+            let path = r"\Registry\Machine\System\CurrentControlSet\Control\Nls\CodePage";
+            let page = self.registry.open(None, &wide(path), 0).ok()?.text(&wide("OEMCP"))?.parse().ok()?;
+            // 头一个写下它的程序自己就是 UTF-8 的，写的也是 65001
+            (page != 65001).then_some(page)
+        };
+        own().or_else(system).unwrap_or(437)
     }
 
     /// 程序的 ANSI 代码页（文档「GetACP」）：PEB 的 AnsiCodePageData（Wine 的 winternl.h）指着 ntdll 挑好的那张表，第 1 个字是代码页；
@@ -5229,6 +5264,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         match input {
+            MacInput::Tray { token, button, x, y } => self.tray_click(token, button, x, y),
             MacInput::Active { held } => {
                 self.keyboard_here(held);
                 self.shown_by_mac();
@@ -5262,6 +5298,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.hover_gone();
             }
             MacInput::Inactive => {
+                self.dismiss_menus();
                 self.desk().keyboard_leaves(base_nt::process::this_id(), false);
                 self.release_clip();
                 self.clipboard_give_files();
@@ -5341,6 +5378,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let force = quit && refused().is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
         if quit && !force && self.keeps_window() {
             *refused() = Some(counter());
+            return Some(false);
+        }
+        // ADR 0325：原本就只有托盘、试关后只剩托盘的，都不接着问结束会话。
+        // 不把它算作拒绝，下次 Cmd-Q 也不会强制收走。
+        if quit && self.tray.any() && !self.windows.has_quit_window(&[]) {
+            *refused() = None;
             return Some(false);
         }
         // 停环境说过「结束」、还在存盘的：现在不行，等它存完。卡住了的不等
@@ -7465,6 +7508,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 建到一半不建了的都走这里
     fn remove_window(&self, hwnd: u32) {
         let Some(gone) = self.windows.remove(u64::from(hwnd)) else { return };
+        self.tray.forget(hwnd);
         crate::opengl::window_gone(hwnd);
         self.settle_drawn(Some(hwnd));
         if gone.joined != 0 {
@@ -7687,6 +7731,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(done.into())
     }
 
+    /// ADR 0325：托盘弹出的菜单不算第一扇正式的窗口，程序坞不跟着多一个图标。
+    fn show_mac(&self, window: &crate::cocoa::Window, hwnd: u32) {
+        let popup = self.tray.any()
+            && self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).popups.contains_key(&hwnd);
+        window.show_as(self.input.foreground() == hwnd, !popup);
+    }
+
     /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
     /// 已经看得见的摆到屏幕上（是前台窗口的同时成为 key 窗口）。顶层窗口刚显示时 [`Calls::place`] 叫它（ADR 0275：普通窗口也有），
     /// D3D 要画的窗口 DXMT 经 Mac 驱动的表叫它（[`Calls::mac_half`]）。子窗口、不认得的、不开 Mac 窗口时
@@ -7711,7 +7762,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             window.set_shared(false);
         }
         if style & WS_VISIBLE != 0 {
-            window.show(self.input.foreground() == hwnd);
+            self.show_mac(&window, hwnd);
         }
         if self.windows.with(u64::from(hwnd), |w| w.ex_style & WS_EX_TOPMOST != 0) == Some(true) {
             window.set_topmost(true);
@@ -8398,7 +8449,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 mac.minimize(p.to == Some(base_nt::zoom::State::Minimized));
             }
             if done.shown && !iconic {
-                mac.show(self.input.foreground() == hwnd);
+                self.show_mac(mac, hwnd);
             } else if done.hidden {
                 mac.hide();
             }
@@ -9602,7 +9653,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 没触发就睡，等到有东西变了（事件触发、线程结束，[`wait::changed`]）再看一遍，到了时间答超时（ADR 0194）。
     /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
     fn wait_for_single_object(&self, a: &Arguments) -> Status {
-        self.wait_for_one(a.handle(0), a.boolean(1), a.get(2))
+        let (handle, alertable, timeout) = (a.handle(0), a.boolean(1), a.get(2));
+        // q_wait.h、ADR 0194：不用先看 APC、也不用读超时的，已经触发就能直接拿走。
+        // 没拿到再按原顺序记变化代数、复查、睡下，不能漏掉两次检查之间的通知。
+        if !alertable && timeout == 0 {
+            if let Wait::Done(status) = wait::wait_for_single(&self.handles, &self.memory, handle, 0, now) {
+                if status == Status::NOT_IMPLEMENTED && crate::verbose() {
+                    eprintln!("底座：NtWaitForSingleObject 还不会等这种东西");
+                }
+                return status;
+            }
+        }
+        self.wait_for_one(handle, alertable, timeout)
     }
 
     /// 文档「SignalObjectAndWait」：触发第一个（事件、信号量放一个、互斥体放开），再等第二个；能不能被叫醒、放超时的地方。
@@ -10172,16 +10234,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         use base_nt::console::{Given, Standards, ITS_CONSOLE};
         let told = launch.startup.told_standard_handles();
-        // 文档「Creating a Pseudoconsole session」：指定了会话，未指定标准句柄的客户
-        // 用会话的三端。不能把开终端时转去记日志的文件交给它。子孙照原来的继承规则。
+        // 真 Windows Server 2025，conptystd.c。只在明确指定 HPCON 时补空位，子孙照 stdgui.c。
         #[cfg(target_arch = "x86_64")]
-        if !told
-            && matches!(self.handles.get(launch.console as Handle), Ok(Opened {object:Object::File(f),..})
-            if matches!(f.storage().pty(),Some(crate::conpty::Port::Reference(_))))
-        {
-            launch.standard = [ITS_CONSOLE; 3];
-            return;
-        }
+        let pseudo = matches!(self.handles.get(launch.console as Handle), Ok(Opened {object:Object::File(f),..})
+            if matches!(f.storage().pty(),Some(crate::conpty::Port::Reference(_))));
+        #[cfg(not(target_arch = "x86_64"))]
+        let pseudo = false;
         let rule = Standards { told, inherit, subsystem, console: launch.console };
         for place in &mut launch.standard {
             let (number, handle) = (*place, *place as Handle);
@@ -10189,7 +10247,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let is_console = lent
                 .as_ref()
                 .is_ok_and(|lent| matches!(&lent.opened.object, Object::File(file) if crate::files::is_console(file)));
-            *place = match (rule.give(number, is_console), lent) {
+            let give = if pseudo {
+                if number == 0
+                    || number == ITS_CONSOLE
+                    || is_console
+                    || (told && (!inherit || !inherited.iter().any(|(h, _)| *h == handle)))
+                {
+                    Given::Console
+                } else if inherit {
+                    Given::Number
+                } else {
+                    Given::Copy
+                }
+            } else {
+                rule.give(number, is_console)
+            };
+            *place = match (give, lent) {
                 (Given::Nothing, _) | (Given::Copy, Err(_)) => 0,
                 (Given::Console, _) => ITS_CONSOLE,
                 (Given::Number, _) => number,
@@ -10312,6 +10385,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             console: u64_at(CONSOLE),
             pseudo: 0,
+            oem: 0,
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),

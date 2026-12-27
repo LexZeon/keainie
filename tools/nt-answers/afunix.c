@@ -11,13 +11,13 @@
 static DWORD WINAPI timeout(void *unused) {
     (void)unused;
     Sleep(12000);
-    puts("答 超时\t1\nEND");
+    puts("超时\t1\nEND");
     TerminateProcess(GetCurrentProcess(), 99);
     return 99;
 }
 static int result(const char *key, int ok) {
     int err = ok ? 0 : WSAGetLastError();
-    printf("答 %s\t%d %d\n", key, ok, err);
+    printf("%s\t%d %d\n", key, ok, err);
     return ok;
 }
 static SOCKET stream(void) { return socket(AF_UNIX, SOCK_STREAM, 0); }
@@ -25,7 +25,7 @@ static void peer(const char *key, SOCKET s) {
     DWORD pid=0, got=0;
     int ok=WSAIoctl(s,SIO_AF_UNIX_GETPEERPID,NULL,0,&pid,sizeof pid,&got,NULL,NULL)==0;
     int err=ok ? 0 : WSAGetLastError();
-    printf("答 %s\t%d %d 字节%lu 本进程%d\n",key,ok,err,got,pid==GetCurrentProcessId());
+    printf("%s\t%d %d 字节%lu 本进程%d\n",key,ok,err,got,pid==GetCurrentProcessId());
 }
 static void try_address(const char *name, SOCKADDR_UN *addr, int connect_it) {
     SOCKET s=stream();
@@ -41,10 +41,10 @@ int main(void) {
     char dir[48];
     setbuf(stdout,NULL);
     if (!CreateThread(NULL,0,timeout,NULL,0,NULL) || WSAStartup(MAKEWORD(2,2),&w)) {
-        puts("答 初始化\t失败\nEND"); return 1;
+        puts("初始化\t失败\nEND"); return 1;
     }
     sprintf(dir,"afunix-%lu-%lu",GetCurrentProcessId(),GetTickCount());
-    if (!CreateDirectoryA(dir,NULL)) { printf("答 建目录\t%lu\nEND\n",GetLastError()); return 1; }
+    if (!CreateDirectoryA(dir,NULL)) { printf("建目录\t%lu\nEND\n",GetLastError()); return 1; }
     sprintf(addr.sun_path,"%s\\s",dir);
     server=stream();
     if (!result("socket",server!=INVALID_SOCKET)) goto done;
@@ -59,7 +59,7 @@ int main(void) {
     fd_set set;
     FD_ZERO(&set); FD_SET(server,&set);
     struct timeval limit={2,0};
-    if (select(0,&set,NULL,NULL,&limit)!=1) { puts("答 accept\t未就绪"); goto done; }
+    if (select(0,&set,NULL,NULL,&limit)!=1) { puts("accept\t未就绪"); goto done; }
     accepted=accept(server,NULL,NULL);
     if (!result("accept",accepted!=INVALID_SOCKET)) goto done;
     peer("客户查进程",client);
@@ -74,7 +74,7 @@ done:
     if (client!=INVALID_SOCKET) closesocket(client);
     if (server!=INVALID_SOCKET) {
         closesocket(server);
-        printf("答 关闭后文件在\t%d\n",GetFileAttributesA(addr.sun_path)!=INVALID_FILE_ATTRIBUTES);
+        printf("关闭后文件在\t%d\n",GetFileAttributesA(addr.sun_path)!=INVALID_FILE_ATTRIBUTES);
         try_address("关闭后连接",&addr,1);
         DeleteFileA(addr.sun_path);
         HANDLE f=CreateFileA(addr.sun_path,GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);

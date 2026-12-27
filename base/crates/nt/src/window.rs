@@ -724,6 +724,8 @@ const CHILD_Z: u64 = u64::MAX / 2;
 pub const DESKTOP: u32 = 0x1_0010;
 /// 外壳的窗口（文档「GetShellWindow」：Progman，铺满整个屏幕，在所有窗口下面）。和桌面窗口一样不在窗口表里，牌由宿主给（[`Others::shell`]）
 pub const SHELL: u32 = 0x1_0012;
+/// ADR 0325：没开任务栏时按类名找得到的隐藏窗口，和 Progman 一样由外壳持有。
+pub const TRAY: u32 = 0x1_0014;
 
 /// GetWindow 的几种关系（文档「GetWindow」）
 pub const GW_HWNDFIRST: u32 = 0;
@@ -1051,6 +1053,16 @@ impl Windows {
 
     /// 别的进程的窗口 `handle` 的牌；这个进程自己的、没有的、那个进程已经没了的答 None
     pub fn card(&self, handle: u64) -> Option<Card> {
+        if handle as u32 == TRAY {
+            let shell = self.others.get()?.shell()?;
+            return Some(Card {
+                hwnd: TRAY,
+                thread: shell.thread,
+                desktop: shell.desktop,
+                last_popup: TRAY,
+                ..Card::default()
+            });
+        }
         if handle as u32 == SHELL {
             return self.others.get()?.shell();
         }

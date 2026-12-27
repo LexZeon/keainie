@@ -1,5 +1,7 @@
 # 伪控制台和本地套接字
 
+下面保留第一轮的结果。[第二轮实测](conpty2.md) 已按 Windows Server 2025 答案更新标准句柄、模式和代码页，增加屏幕和按键。本地套接字已能创建，绑定被沙盒拒绝。
+
 依据微软的 [Creating a Pseudoconsole session](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session)，外面用两条同步管道，里面的程序用控制台。底座在这两头之间收发 UTF-8 和 VT。实测能从管道用命令解释器、跑 32 位程序。两个图形终端的窗口还没验通。AF_UNIX 做到了考题和 Wine 接口，底座仍答 10047。
 
 ## 怎么接

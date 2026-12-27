@@ -465,6 +465,12 @@ impl<S> File<S> {
         self.mode = mode & MODE_BITS;
         self
     }
+    /// 文档「Console Input Buffer」：同一队列的输入句柄等同一个事件。
+    pub fn with_signal(mut self, signal: std::sync::Arc<crate::Event>) -> Self {
+        self.signal = signal;
+        self
+    }
+
     /// 关联的 IO 完成端口（v5-22）
     pub fn completion(&self) -> &std::sync::Arc<crate::completion::Completion> {
         &self.completion

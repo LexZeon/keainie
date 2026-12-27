@@ -28,7 +28,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 /// 底座的替身，install name 和 Wine 的一样
 const STAND_INS: [(&str, &str); 3] =
@@ -435,17 +435,19 @@ fn stand_in_path(file: &str, beside: Option<&Path>) -> PathBuf {
 }
 
 /// 替身调回来时找谁：[`serve`] 装上的。参数是 [`STAND_IN_CALLS`] 接着 [`WINDOW_CALLS`] 里的编号、排成一列的参数
-pub type MacSide = Box<dyn Fn(usize, *const u64) -> u64 + Send + Sync>;
-static MAC_SIDE: RwLock<Option<MacSide>> = RwLock::new(None);
+pub type MacSide = dyn Fn(usize, *const u64) -> u64 + Send + Sync;
+static MAC_SIDE: RwLock<Option<Arc<MacSide>>> = RwLock::new(None);
 
 /// 装上替身调回底座时找的那一个。一个进程只有一份替身，所以放在全局。
-pub fn serve(side: MacSide) {
-    *MAC_SIDE.write().unwrap_or_else(PoisonError::into_inner) = Some(side);
+pub fn serve(side: Box<MacSide>) {
+    let old = MAC_SIDE.write().unwrap_or_else(PoisonError::into_inner).replace(side.into());
+    drop(old);
 }
 
 /// 替身 ntdll.so 的函数都调到这里：可能在任何一条 Mac 线程上（DXMT 从 Metal 的线程上、声音驱动从 CoreAudio 的线程上）
 extern "C" fn call_from_mac(index: u32, arguments: *const u64) -> u64 {
-    let side = MAC_SIDE.read().unwrap_or_else(PoisonError::into_inner);
+    // 拿 Vulkan 表时会装库、调驱动。先放锁，让回调也能进来。
+    let side = MAC_SIDE.read().unwrap_or_else(PoisonError::into_inner).clone();
     side.as_ref().map_or(u64::from(Status::NOT_IMPLEMENTED.0), |side| side(index as usize, arguments))
 }
 
