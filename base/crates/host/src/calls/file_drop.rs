@@ -117,6 +117,16 @@ const LEAVE: u32 = 21;
 const DRAG: u32 = 22;
 const DROP: u32 = 23;
 const POST: u32 = 24;
+pub(super) const WM_DROPFILES: u32 = 0x0233;
+
+/// Wine 的 User32DragDropPost（0070）：在收件线程 GlobalAlloc、PostMessageW，句柄由 DragFinish 放。
+pub(super) fn post_files(hwnd: u64, data: &[u8]) -> bool {
+    let Ok(size) = u32::try_from(data.len()) else { return false };
+    let mut block = hwnd.to_le_bytes().to_vec();
+    block.extend(size.to_le_bytes());
+    block.extend(data);
+    matches!(user_callback(POST, &block), Ok((0, _)))
+}
 
 fn effect(id: u32, block: &[u8]) -> u32 {
     match user_callback(id, block) {
@@ -126,6 +136,30 @@ fn effect(id: u32, block: &[u8]) -> u32 {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 文档「WM_DROPFILES」「DROPFILES」：进程间通道的线程不能回调，先验完整块，
+    /// 只把字节排给目标线程。这里没有 Mac 路径，不改盘符，也不碰正在进行的访达拖放。
+    pub(super) fn receive_files(&self, a: &Arguments) -> Status {
+        let Some(hwnd) = self.windows.full(a.get(0)) else { return Status(0) };
+        let Some(thread) = self.windows.with(hwnd.into(), |w| w.thread) else { return Status(0) };
+        if !(20..=base_nt::remote::LARGEST).contains(&a.get(3)) {
+            return Status(0);
+        }
+        let mut data = vec![0; a.get(3) as usize];
+        if !self.memory.read(a.get(2), &mut data) {
+            return Status(0);
+        }
+        let queued = self
+            .queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&thread)
+            .is_some_and(|q| q.queue_drop(hwnd, data));
+        if queued {
+            self.notify_queues();
+        }
+        Status(queued.into())
+    }
+
     // Wine 的 RegisterDragDrop 把封送后的接口放在这个属性里。只查有没有，不碰程序的指针。
     // 文档「DragAcceptFiles」：WS_EX_ACCEPTFILES 是 0x10，沿途先记住最近的一扇。
     fn target(&self, files: &Files) -> Option<Target> {
@@ -246,11 +280,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if Instant::now() >= until || !plan.commit(&self.drives) {
                 return 0;
             }
-            // User32DragDropPost 在目标进程里 GlobalAlloc、PostMessageW，句柄由收件人的 DragFinish 放。
-            let mut block = hwnd.to_le_bytes().to_vec();
-            block.extend(size.to_le_bytes());
-            block.extend(data);
-            return u32::from(matches!(user_callback(POST, &block), Ok((0, _))));
+            return u32::from(post_files(hwnd, &data));
         }
         if first {
             // Wine 的 format_entry：格式号、字节数、内容，下一项排到 8 的倍数。

@@ -4696,6 +4696,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         let hwnd = a.get(0);
         let message = a.get(1) as u32;
+        if message == file_drop::WM_DROPFILES && abroad::is_for_another() {
+            return self.receive_files(a);
+        }
         // 自己的窗口也不收（文档「PostMessageW」；xctl.c 的 `own_post_sync_only`）
         if base_nt::remote::carries_pointers(message) {
             self.set_last_error(abroad::ERROR_MESSAGE_SYNC_ONLY);
@@ -9184,6 +9187,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             match event {
                 Some(Event::Drag(id)) => self.drag_here(id),
+                Some(Event::DropFiles { hwnd, data }) => {
+                    if self.owns(hwnd) {
+                        file_drop::post_files(hwnd.into(), &data);
+                    }
+                }
                 Some(Event::Activate { hwnd, from }) => {
                     self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE, false);
                 }

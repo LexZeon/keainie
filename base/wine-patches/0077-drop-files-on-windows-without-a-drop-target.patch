@@ -1,0 +1,208 @@
+From: Keainie contributors
+Subject: [PATCH] ole32, user32: OLE 拖过去，只收 WM_DROPFILES 的窗口也收得到
+
+DoDragDrop 只找登记过 IDropTarget 的窗口。真 Windows 上，没登记、但用 DragAcceptFiles 说过收文件的
+窗口当「复制」给鼠标的样子，松手时投 WM_DROPFILES；登记了、但不要（效果 0）或者 Drop 答失败的，也再
+这样投一次。目标在自己的回调里撤了登记，往后不再叫它。
+WM_DROPFILES 带的是全局内存句柄，别的进程用不了：PostMessage 把锁住的块和长度交给底座，由那边的进程
+自己建一块，这边的照真 Windows 放掉。SendMessage 照真 Windows，过去的只有那个数。
+文档「WM_DROPFILES」「DROPFILES」「DragAcceptFiles」「DoDragDrop」。
+题：tools/nt-answers/dragreal.c、postdrop.c。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/ole32/ole2.c
++++ b/dlls/ole32/ole2.c
+@@ -40,6 +40,7 @@
+ #include "winreg.h"
+ #include "ole2.h"
+ #include "ole2ver.h"
++#include "shlobj.h"
+ 
+ #include "compobj_private.h"
+ #include "olestd.h"
+@@ -60,6 +61,7 @@
+   IDropSource* dropSource;
+   DWORD        dwOKEffect;
+   DWORD*       pdwEffect;
++  DWORD        oleEffect;	/* what the IDropTarget itself answered */
+   BOOL       trackingDone;
+   BOOL         inTrackCall;
+   HRESULT      returnValue;
+@@ -67,6 +69,8 @@
+   BOOL       escPressed;
+   HWND       curTargetHWND;	/* window the mouse is hovering over */
+   IDropTarget* curDragTarget;
++  HWND       curOleHWND;	/* window curDragTarget was registered for */
++  HWND       curFileHWND;	/* window that takes WM_DROPFILES when no IDropTarget wants the data */
+   POINTL     curMousePos;       /* current position of the mouse in screen coordinates */
+   DWORD      dwKeyState;        /* current state of the shift and ctrl keys and the mouse buttons */
+ } TrackerWindowInfo;
+@@ -753,6 +757,9 @@
+   trackerInfo.escPressed        = FALSE;
+   trackerInfo.curTargetHWND     = 0;
+   trackerInfo.curDragTarget     = 0;
++  trackerInfo.curOleHWND        = 0;
++  trackerInfo.curFileHWND       = 0;
++  trackerInfo.oleEffect         = DROPEFFECT_NONE;
+ 
+   hwndTrackWindow = CreateWindowW(OLEDD_DRAGTRACKERCLASS, L"TrackerWindow",
+                                   WS_POPUP, CW_USEDEFAULT, CW_USEDEFAULT,
+@@ -2168,16 +2175,73 @@
+   return DefWindowProcW (hwnd, uMsg, wParam, lParam);
+ }
+ 
++/* The window under the mouse, or the nearest parent, that asked for WM_DROPFILES */
++static HWND find_file_target( TrackerWindowInfo *info, HWND hwnd )
++{
++    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++
++    if (!(info->dwOKEffect & DROPEFFECT_COPY)) return NULL;
++    while (hwnd && !(GetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_ACCEPTFILES))
++        hwnd = GetAncestor( hwnd, GA_PARENT );
++    if (!hwnd || IDataObject_QueryGetData( info->dataObject, &format ) != S_OK) return NULL;
++    return hwnd;
++}
++
++/* Hand the files over the old way. The point is in client coordinates of the receiver. */
++static BOOL post_files( TrackerWindowInfo *info )
++{
++    FORMATETC format = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
++    STGMEDIUM medium;
++    const DROPFILES *src;
++    DROPFILES *dst = NULL;
++    HGLOBAL copy = NULL;
++    BOOL ret = FALSE;
++    RECT rect;
++    SIZE_T size;
++
++    if (IDataObject_GetData( info->dataObject, &format, &medium ) != S_OK) return FALSE;
++    if (medium.tymed == TYMED_HGLOBAL && (size = GlobalSize( medium.hGlobal )) >= sizeof(*src) &&
++        (src = GlobalLock( medium.hGlobal )))
++    {
++        if ((copy = GlobalAlloc( GMEM_MOVEABLE, size )) && (dst = GlobalLock( copy )))
++        {
++            memcpy( dst, src, size );
++            dst->pt.x = info->curMousePos.x;
++            dst->pt.y = info->curMousePos.y;
++            GetClientRect( info->curFileHWND, &rect );
++            ScreenToClient( info->curFileHWND, &dst->pt );
++            dst->fNC = !PtInRect( &rect, dst->pt );
++            if (dst->fNC) ClientToScreen( info->curFileHWND, &dst->pt );
++            GlobalUnlock( copy );
++            ret = PostMessageW( info->curFileHWND, WM_DROPFILES, (WPARAM)copy, 0 );
++        }
++        if (copy && !ret) GlobalFree( copy );
++        GlobalUnlock( medium.hGlobal );
++    }
++    ReleaseStgMedium( &medium );
++    return ret;
++}
++
++/* A target may revoke itself from inside its own callback; nobody calls it after that */
++static void drop_revoked_target( TrackerWindowInfo *info )
++{
++    if (!info->curDragTarget || is_droptarget( info->curOleHWND )) return;
++    IDropTarget_Release( info->curDragTarget );
++    info->curDragTarget = NULL;
++}
++
+ static void drag_enter( TrackerWindowInfo *info, HWND new_target )
+ {
+     HRESULT hr;
+ 
+     info->curTargetHWND = new_target;
++    info->curFileHWND = find_file_target( info, new_target );
+ 
+     while (new_target && !is_droptarget( new_target ))
+         new_target = GetParent( new_target );
+ 
+     info->curDragTarget = get_droptarget_pointer( new_target );
++    info->curOleHWND = new_target;
+ 
+     if (info->curDragTarget)
+     {
+@@ -2203,18 +2267,20 @@
+ 
+     info->trackingDone = TRUE;
+     ReleaseCapture();
++    drop_revoked_target( info );
+ 
+     if (info->curDragTarget)
+     {
+-        if (info->returnValue == DRAGDROP_S_DROP &&
+-            *info->pdwEffect != DROPEFFECT_NONE)
++        if (info->returnValue == DRAGDROP_S_DROP && info->oleEffect != DROPEFFECT_NONE)
+         {
+             *info->pdwEffect = info->dwOKEffect;
+             hr = IDropTarget_Drop( info->curDragTarget, info->dataObject, info->dwKeyState,
+                                    info->curMousePos, info->pdwEffect );
+             *info->pdwEffect &= info->dwOKEffect;
+ 
+-            if (FAILED( hr ))
++            if (SUCCEEDED( hr ))
++                info->curFileHWND = NULL;
++            else if (!info->curFileHWND)
+                 info->returnValue = hr;
+         }
+         else
+@@ -2227,6 +2293,9 @@
+     }
+     else
+         *info->pdwEffect = DROPEFFECT_NONE;
++
++    if (info->returnValue == DRAGDROP_S_DROP && info->curFileHWND)
++        *info->pdwEffect = post_files( info ) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+ }
+ 
+ static HRESULT give_feedback( TrackerWindowInfo *info )
+@@ -2235,8 +2304,12 @@
+     int res;
+     HCURSOR cur;
+ 
++    drop_revoked_target( info );
+     if (info->curDragTarget == NULL)
+         *info->pdwEffect = DROPEFFECT_NONE;
++    info->oleEffect = *info->pdwEffect;
++    if (!*info->pdwEffect && info->curFileHWND)
++        *info->pdwEffect = DROPEFFECT_COPY;
+ 
+     hr = IDropSource_GiveFeedback( info->dropSource, *info->pdwEffect );
+ 
+@@ -2302,6 +2375,7 @@
+       trackerInfo->curDragTarget = NULL;
+       trackerInfo->curTargetHWND = NULL;
+     }
++    trackerInfo->curFileHWND = NULL;
+ 
+     if (hwndNewTarget)
+       drag_enter( trackerInfo, hwndNewTarget );
+@@ -2312,6 +2386,7 @@
+ 
+   if (trackerInfo->returnValue == S_OK)
+   {
++    drop_revoked_target( trackerInfo );
+     if (trackerInfo->curDragTarget)
+     {
+       *trackerInfo->pdwEffect = trackerInfo->dwOKEffect;
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -696,6 +696,19 @@
+  */
+ BOOL WINAPI PostMessageW( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+ {
++    DWORD pid = 0;
++
++    /* The handle means nothing in another process: give the base the block itself, it makes a new one there.
++     * Windows then frees the one here. */
++    if (msg == WM_DROPFILES && wparam && GetWindowThreadProcessId( hwnd, &pid ) && pid != GetCurrentProcessId())
++    {
++        void *data = GlobalLock( (HGLOBAL)wparam );
++        BOOL ret = data && NtUserPostMessage( hwnd, msg, (WPARAM)data, GlobalSize( (HGLOBAL)wparam ) );
++
++        if (data) GlobalUnlock( (HGLOBAL)wparam );
++        if (ret) GlobalFree( (HGLOBAL)wparam );
++        return ret;
++    }
+     return NtUserPostMessage( hwnd, msg, wparam, lparam );
+ }
+ 

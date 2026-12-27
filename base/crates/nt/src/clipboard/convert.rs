@@ -373,11 +373,37 @@ pub enum Dropped {
     Ansi(Vec<Vec<u8>>),
 }
 
-/// 读 CF_HDROP（文档「DROPFILES」：路径从哪个字节起、POINT、fNC、fWide，后面一个个以 0 结尾、最后多一个 0）
-pub fn from_drop(data: &[u8]) -> Option<Dropped> {
+/// 文档「DROPFILES」：偏移按字节算，fWide 是四字节的 BOOL。
+fn drop_list(data: &[u8]) -> Option<(usize, bool, &[u8])> {
     let word = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     let (from, wide) = (word(0)? as usize, word(16)? != 0);
-    let list = data.get(from..)?;
+    Some((from, wide, data.get(from..)?))
+}
+
+/// 别的程序投来的名单，交给 DragQueryFile 以前补齐结尾。
+///
+/// 真 Windows（postdrop.c）不看名单完不完整，照样投到，DragQueryFile 就读过了界；这里在后面补上零，
+/// 消息照到，读不出界。头不对的（文档「DROPFILES」：pFiles 是从块头数的字节）不收。
+pub fn closed_drop(mut data: Vec<u8>) -> Option<Vec<u8>> {
+    let (from, wide, list) = drop_list(&data)?;
+    if from < 20 || data.len() as u64 > crate::remote::LARGEST {
+        return None;
+    }
+    let closed = if wide {
+        list.as_chunks::<2>().0.windows(2).any(|pair| pair == [[0; 2]; 2])
+    } else {
+        list.windows(2).any(|pair| pair == [0, 0])
+    };
+    if !closed {
+        // 宽字符的块可能停在半个字上，多补一个
+        data.extend([0; 5]);
+    }
+    Some(data)
+}
+
+/// 读 CF_HDROP（文档「DROPFILES」：路径从哪个字节起、POINT、fNC、fWide，后面一个个以 0 结尾、最后多一个 0）
+pub fn from_drop(data: &[u8]) -> Option<Dropped> {
+    let (_, wide, list) = drop_list(data)?;
     fn split<T: Copy + PartialEq + Default>(list: &[T]) -> Vec<Vec<T>> {
         list.split(|&c| c == T::default()).take_while(|name| !name.is_empty()).map(<[T]>::to_vec).collect()
     }
@@ -649,6 +675,26 @@ mod tests {
         assert_eq!(from_drop(&ansi), None);
         assert_eq!(from_drop(&made[..19]), None);
         assert_eq!(from_drop(&made[..24]), Some(Dropped::Wide(vec!["Z:".encode_utf16().collect()])));
+    }
+
+    #[test]
+    fn a_list_from_elsewhere_is_closed_before_anyone_reads_it() {
+        let names = [r"C:\一".to_string(), r"D:\b".to_string()];
+        let wide = to_drop(&names);
+        assert_eq!(closed_drop(wide.clone()).as_deref(), Some(&wide[..]));
+        for end in 0..wide.len() {
+            let Some(closed) = closed_drop(wide[..end].to_vec()) else {
+                assert!(end < 20, "{end}");
+                continue;
+            };
+            assert_eq!(closed_drop(closed.clone()).as_deref(), Some(&closed[..]), "{end}");
+        }
+        for offset in [0, 19, wide.len() as u32 + 1, u32::MAX] {
+            let mut bad = wide.clone();
+            bad[..4].copy_from_slice(&offset.to_le_bytes());
+            assert_eq!(closed_drop(bad), None, "{offset}");
+        }
+        assert_eq!(closed_drop(vec![0; crate::remote::LARGEST as usize + 1]), None);
     }
 
     #[test]

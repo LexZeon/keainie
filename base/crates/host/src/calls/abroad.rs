@@ -122,6 +122,15 @@ fn way(name: &str, a: &Arguments) -> Option<Way> {
         "NtUserRedrawWindow" if a.get(2) == 0 => Way::Wait(&[Value, Look(16), Value, Value]),
         "NtUserDestroyWindow" | "NtUserSetFocus" | "NtUserSetTimer" => Way::Refuse(ERROR_ACCESS_DENIED),
         "NtUserSetCapture" => Way::Refuse(0),
+        // 文档「WM_DROPFILES」：0077 把锁住的块和长度交给 NtUserPostMessage。
+        // peer 两端用同一张表，Parcel::fits 还要核对收到的块和长度。旧 user32 只给句柄，不收。
+        POST if a.u32(1) == file_drop::WM_DROPFILES => {
+            if a.get(2) == 0 || !(20..=LARGEST).contains(&a.get(3)) {
+                Way::Refuse(ERROR_INVALID_PARAMETER)
+            } else {
+                Way::Ask(&[Value, Value, InWide(3), Value])
+            }
+        }
         MESSAGE_CALL => match a.get(5) as u32 {
             MESSAGE_CALL_SEND_MESSAGE | MESSAGE_CALL_SEND_MESSAGE_TIMEOUT | MESSAGE_CALL_SEND_NOTIFY => Way::Send,
             _ => return None,
@@ -631,6 +640,14 @@ mod tests {
         assert_eq!(give(WM_GESTURENOTIFY, MESSAGE_CALL_SEND_MESSAGE, 0, 0x5000), sent(Value, Value));
         // 不许跨进程发的（WM_CREATE），这边不交
         assert_eq!(send(1, MESSAGE_CALL_SEND_MESSAGE, 0), None);
+        let drop = u64::from(file_drop::WM_DROPFILES);
+        assert_eq!(arrives(POST, &[9, drop, 0x1000, 32]), Some(vec![Value, Value, InWide(3), Value]));
+        for size in [0, 19, LARGEST + 1, (1 << 32) + 32] {
+            assert_eq!(arrives(POST, &[9, drop, 0x1000, size]), None);
+        }
+        assert_eq!(arrives(POST, &[9, drop, 0, 32]), None);
+        // 真 Windows（postdrop.c）：发过去的只有句柄那个数，对方照样收到消息，读不出文件
+        assert_eq!(send(drop, MESSAGE_CALL_SEND_MESSAGE, 0), send(0x400, MESSAGE_CALL_SEND_MESSAGE, 0));
         assert_eq!(arrives(REGISTER, &[]).as_deref(), Some(NAMED_SHAPE));
         assert_eq!(
             (arrives(POST, &[]).as_deref(), arrives(POST_THREAD, &[]).as_deref()),

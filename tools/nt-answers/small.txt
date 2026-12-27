@@ -473,3 +473,5 @@ ptyvt2.c	ptyvt2/windows-2025.tsv	15	-municode
 ptyvt2.c	ptyvt2/windows-2025.tsv	15	-m32 -municode
 stacall.c	stacall/windows-2025.tsv	4	-lole32 -luuid
 stacall.c	stacall/windows-2025.tsv	4	-m32 -lole32 -luuid
+postdrop.c	postdrop/windows-2025.tsv	17	-lshell32
+postdrop.c	postdrop/windows-2025.tsv	17	-m32 -lshell32

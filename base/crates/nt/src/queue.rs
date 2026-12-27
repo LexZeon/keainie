@@ -75,6 +75,8 @@ pub struct Now {
 pub enum Event {
     /// 文档「RegisterDragDrop」：在登记窗口的线程取消息时问拖放目标。只排编号，过时的不用做。
     Drag(u64),
+    /// 文档「WM_DROPFILES」：跨进程和访达一样，到收件线程才建全局内存句柄。
+    DropFiles { hwnd: u32, data: Vec<u8> },
     /// 激活这条线程的顶层窗口 `hwnd`；原来的前台窗口是 `from` 那条线程的（WM_ACTIVATEAPP 的 lParam，不知道是 0）
     Activate { hwnd: u32, from: u64 },
     /// 前台换到 `to` 那条线程去了：这条线程失去激活
@@ -104,7 +106,14 @@ impl Event {
     /// QS_SENDMESSAGE。换前台、不等的挪窗口和显示不是：投递的取完了才做，GetQueueStatus 看不见，但 MsgWaitForMultipleObjects
     /// 等 QS_SENDMESSAGE 的一样叫醒（真 Windows 2025，tools/ask-windows 问的；`Window/xsend_late`）
     fn sent(&self) -> bool {
-        matches!(self, Event::Drag(_) | Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
+        matches!(
+            self,
+            Event::Drag(_)
+                | Event::DropFiles { .. }
+                | Event::Sent(_)
+                | Event::Replied { .. }
+                | Event::EndSession { .. }
+        )
     }
     /// 是窗口事件：和别的线程发来的一样，GetQueueStatus、MsgWaitForMultipleObjects 看得见 QS_SENDMESSAGE，可是投递的取完了才做，
     /// 只看几种消息的 PeekMessage 也不做（真 Windows 2025 的 `Events/when`）
@@ -521,6 +530,27 @@ impl Queue {
             }
         }
         self.input.push_back((message, key, origin));
+    }
+
+    /// 别的进程可以一直投，限制每条线程等待建句柄的总字节数。
+    pub fn queue_drop(&mut self, hwnd: u32, data: Vec<u8>) -> bool {
+        if self.events.len() >= MOST_HAPPENED {
+            return false;
+        }
+        let Some(data) = crate::clipboard::convert::closed_drop(data) else { return false };
+        let waiting = self
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::DropFiles { data, .. } => Some(data.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        if waiting + data.len() > 4 * crate::remote::LARGEST as usize {
+            return false;
+        }
+        self.push_event(Event::DropFiles { hwnd, data });
+        true
     }
 
     /// 放一件系统给的事（[`Event`]）
@@ -1046,7 +1076,10 @@ impl Queue {
             }
             Event::Place(pos) => pos.hwnd != u64::from(hwnd),
             // 要激活的没了还留着，前面那件「前台换到别的线程去了」就当真做了，把还激活着的窗口摘掉（`Window/thr_front_late_kept*`）
-            Event::Activate { hwnd: h, .. } | Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
+            Event::DropFiles { hwnd: h, .. }
+            | Event::Activate { hwnd: h, .. }
+            | Event::Show { hwnd: h, .. }
+            | Event::Reframe(h) => *h != hwnd,
             _ => true,
         });
         self.posted.retain(|(m, _)| m.hwnd != hwnd);
@@ -1078,6 +1111,22 @@ mod tests {
 
     fn letter(hwnd: u32) -> Arc<Letter> {
         Arc::new(Letter::new(hwnd, MID, 0, 0, &[], false, crate::letter::How::Wait, 7))
+    }
+
+    #[test]
+    fn file_drop_waits_for_its_window_and_has_a_limit() {
+        let mut q = Queue::default();
+        let mut data = crate::clipboard::convert::to_drop(&["C:/a".into()]);
+        assert!(!q.queue_drop(W, data[..19].to_vec()));
+        assert!(q.queue_drop(W, data.clone()));
+        assert_eq!(q.pop_event(Some(&only(0x233, 0x233))), Some(Event::DropFiles { hwnd: W, data: data.clone() }));
+        data.resize(crate::remote::LARGEST as usize, 0);
+        for _ in 0..4 {
+            assert!(q.queue_drop(W, data.clone()));
+        }
+        assert!(!q.queue_drop(W, data));
+        q.forget_window(W);
+        assert_eq!(q.pop_event(None), None);
     }
 
     /// 前台直接交了回来（真 Windows 的 `Window/thr_front_left_owned`）：还没轮到做的「失去激活」不做了，别的事照旧

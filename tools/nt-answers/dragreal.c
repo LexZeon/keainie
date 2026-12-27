@@ -427,11 +427,13 @@ int main(int argc,char **argv) {
         return destination(NULL);
     }
     setbuf(stdout,NULL);
-    stage=argc==2 && !strcmp(argv[1],"--stage");
+    // 台子没有进程间通道时单跑 thread 这组，真 Windows 仍然两组都问。
+    BOOL threads_only=argc==2 && !strcmp(argv[1],"--stage-thread");
+    stage=threads_only || (argc==2 && !strcmp(argv[1],"--stage"));
     WNDCLASSW wc={.lpfnWndProc=send_proc,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"DragSource"};
     BOOL ok=SUCCEEDED(OleInitialize(NULL)) && RegisterClassW(&wc);
     if (ok) source=CreateWindowExW(WS_EX_TOPMOST,wc.lpszClassName,L"Source",WS_POPUP|WS_VISIBLE,20,20,90,65,NULL,NULL,wc.hInstance,NULL);
-    ok=source && group(FALSE) && group(TRUE);
+    ok=source && group(FALSE) && (threads_only || group(TRUE));
     if (source) { DestroyWindow(source); OleUninitialize(); }
     if (!ok) puts("incomplete");
     puts("END");
