@@ -1,0 +1,433 @@
+From: Keainie contributors
+Subject: [PATCH] d3dcompiler：按签名顺序拆段，分开处理调试信息和私有数据
+
+依据 tools/nt-answers/d3dparts、d3drefl 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d3dcompiler_43/blob.c
++++ b/dlls/d3dcompiler_43/blob.c
+@@ -162,161 +162,94 @@
+     return S_OK;
+ }
+ 
+-static BOOL check_blob_part(DWORD tag, D3D_BLOB_PART part)
+-{
+-    BOOL add = FALSE;
+-
+-    switch(part)
+-    {
+-        case D3D_BLOB_INPUT_SIGNATURE_BLOB:
+-            if (tag == TAG_ISGN) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_OUTPUT_SIGNATURE_BLOB:
+-            if (tag == TAG_OSGN || tag == TAG_OSG5) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_INPUT_AND_OUTPUT_SIGNATURE_BLOB:
+-            if (tag == TAG_ISGN || tag == TAG_OSGN || tag == TAG_OSG5) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_PATCH_CONSTANT_SIGNATURE_BLOB:
+-            if (tag == TAG_PCSG) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_ALL_SIGNATURE_BLOB:
+-            if (tag == TAG_ISGN || tag == TAG_OSGN || tag == TAG_OSG5 || tag == TAG_PCSG) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_DEBUG_INFO:
+-            if (tag == TAG_SDBG) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_LEGACY_SHADER:
+-            if (tag == TAG_Aon9) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_XNA_PREPASS_SHADER:
+-            if (tag == TAG_XNAP) add = TRUE;
+-            break;
+-
+-        case D3D_BLOB_XNA_SHADER:
+-            if (tag == TAG_XNAS) add = TRUE;
+-            break;
+-
+-        default:
+-            FIXME("Unhandled D3D_BLOB_PART %s.\n", debug_d3dcompiler_d3d_blob_part(part));
+-            break;
+-    }
+-
+-    TRACE("%s tag %s\n", add ? "Add" : "Skip", debugstr_fourcc(tag));
+-
+-    return add;
++#define TAG_ISG1 MAKE_TAG('I', 'S', 'G', '1')
++#define TAG_OSG1 MAKE_TAG('O', 'S', 'G', '1')
++#define TAG_PSG1 MAKE_TAG('P', 'S', 'G', '1')
++#define TAG_SPDB MAKE_TAG('S', 'P', 'D', 'B')
++#define TAG_PRIV MAKE_TAG('P', 'R', 'I', 'V')
++#define TAG_RTS0 MAKE_TAG('R', 'T', 'S', '0')
++
++/* d3dparts 的 min、gs、ds：签名有多种版本。组合按输入、输出、面片排，缺一个也失败。 */
++static unsigned int part_mask(DWORD tag)
++{
++    switch (tag)
++    {
++        case TAG_ISGN: case TAG_ISG1: return 1;
++        case TAG_OSGN: case TAG_OSG5: case TAG_OSG1: return 2;
++        case TAG_PCSG: case TAG_PSG1: return 4;
++        default: return 0;
++    }
++}
++
++static HRESULT copy_part(const struct vkd3d_shader_code *code, ID3DBlob **blob)
++{
++    HRESULT hr = D3DCreateBlob(code->size, blob);
++    if (SUCCEEDED(hr) && code->size)
++        memcpy(ID3D10Blob_GetBufferPointer(*blob), code->code, code->size);
++    return hr;
++}
++
++/* vkd3d 的序列化器在定下偏移和总长以后重算校验码。所有生成容器的路径共用它。 */
++static HRESULT pack_parts(unsigned int count, const struct vkd3d_shader_dxbc_section_desc *sections, ID3DBlob **blob)
++{
++    struct vkd3d_shader_code code;
++    HRESULT hr;
++
++    if (vkd3d_shader_serialize_dxbc(count, sections, &code, NULL) < 0)
++        return E_FAIL;
++    hr = copy_part(&code, blob);
++    vkd3d_shader_free_shader_code(&code);
++    return hr;
+ }
+ 
+ static HRESULT d3dcompiler_get_blob_part(const void *data, SIZE_T data_size, UINT part, UINT flags, ID3DBlob **blob)
+ {
+-    const struct vkd3d_shader_code src_dxbc = {.code = data, .size = data_size};
+-    struct vkd3d_shader_dxbc_section_desc *sections;
+-    struct vkd3d_shader_dxbc_desc src_dxbc_desc;
+-    struct vkd3d_shader_code dst_dxbc;
+-    unsigned int section_count, i;
+-    HRESULT hr;
+-    int ret;
+-
+-    if (!data || data_size < DXBC_HEADER_SIZE || flags || !blob)
+-    {
+-        WARN("Invalid arguments: data %p, data_size %Iu, flags %#x, blob %p.\n", data, data_size, flags, blob);
++    static const unsigned int masks[] = {1, 2, 3, 4, 7};
++    const struct vkd3d_shader_code src = {.code = data, .size = data_size};
++    struct vkd3d_shader_dxbc_section_desc sections[3];
++    struct vkd3d_shader_dxbc_desc desc;
++    unsigned int bit, count = 0, i;
++    DWORD tag = 0;
++    HRESULT hr = E_FAIL;
++
++    if (!data || data_size < DXBC_HEADER_SIZE || flags || !blob
++            || part > D3D_BLOB_TEST_COMPILE_REPORT
++            || (part < D3D_BLOB_TEST_ALTERNATE_SHADER && part > D3D_BLOB_DEBUG_NAME))
+         return D3DERR_INVALIDCALL;
+-    }
+-
+-    if (part > D3D_BLOB_TEST_COMPILE_REPORT
+-            || (part < D3D_BLOB_TEST_ALTERNATE_SHADER && part > D3D_BLOB_DEBUG_NAME))
+-    {
+-        WARN("Invalid D3D_BLOB_PART: part %s\n", debug_d3dcompiler_d3d_blob_part(part));
+-        return D3DERR_INVALIDCALL;
+-    }
+-
+-    if ((ret = vkd3d_shader_parse_dxbc(&src_dxbc, 0, &src_dxbc_desc, NULL)) < 0)
+-    {
+-        WARN("Failed to parse source data, ret %d.\n", ret);
++
++    /* d3dparts 的 low/get6、debug/get9、private/get10 都是裸数据，5 和 9 各取各的。 */
++    switch (part)
++    {
++        case D3D_BLOB_DEBUG_INFO: tag = TAG_SDBG; break;
++        case D3D_BLOB_LEGACY_SHADER: tag = TAG_Aon9; break;
++        case D3D_BLOB_XNA_PREPASS_SHADER: tag = TAG_XNAP; break;
++        case D3D_BLOB_XNA_SHADER: tag = TAG_XNAS; break;
++        case D3D_BLOB_PDB: tag = TAG_SPDB; break;
++        case D3D_BLOB_PRIVATE_DATA: tag = TAG_PRIV; break;
++        default: if (part >= ARRAY_SIZE(masks)) return E_FAIL;
++    }
++
++    if (vkd3d_shader_parse_dxbc(&src, 0, &desc, NULL) < 0)
+         return E_FAIL;
+-    }
+-
+-    if (!(sections = calloc(src_dxbc_desc.section_count, sizeof(*sections))))
+-    {
+-        ERR("Failed to allocate sections memory.\n");
+-        vkd3d_shader_free_dxbc(&src_dxbc_desc);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    for (i = 0, section_count = 0; i < src_dxbc_desc.section_count; ++i)
+-    {
+-        const struct vkd3d_shader_dxbc_section_desc *src_section = &src_dxbc_desc.sections[i];
+-
+-        if (check_blob_part(src_section->tag, part))
+-            sections[section_count++] = *src_section;
+-    }
+-
+-    switch(part)
+-    {
+-        case D3D_BLOB_INPUT_SIGNATURE_BLOB:
+-        case D3D_BLOB_OUTPUT_SIGNATURE_BLOB:
+-        case D3D_BLOB_PATCH_CONSTANT_SIGNATURE_BLOB:
+-        case D3D_BLOB_DEBUG_INFO:
+-        case D3D_BLOB_LEGACY_SHADER:
+-        case D3D_BLOB_XNA_PREPASS_SHADER:
+-        case D3D_BLOB_XNA_SHADER:
+-            if (section_count != 1)
+-                section_count = 0;
+-            break;
+-
+-        case D3D_BLOB_INPUT_AND_OUTPUT_SIGNATURE_BLOB:
+-            if (section_count != 2)
+-                section_count = 0;
+-            break;
+-
+-        case D3D_BLOB_ALL_SIGNATURE_BLOB:
+-            if (section_count != 3)
+-                section_count = 0;
+-            break;
+-
+-        default:
+-            FIXME("Unhandled D3D_BLOB_PART %s.\n", debug_d3dcompiler_d3d_blob_part(part));
+-            break;
+-    }
+-
+-    if (!section_count)
+-    {
+-        WARN("Nothing to write into the blob.\n");
+-        hr = E_FAIL;
+-        goto done;
+-    }
+-
+-    /* some parts aren't full DXBCs, they contain only the data */
+-    if (section_count == 1 && (part == D3D_BLOB_DEBUG_INFO || part == D3D_BLOB_LEGACY_SHADER
+-            || part == D3D_BLOB_XNA_PREPASS_SHADER || part == D3D_BLOB_XNA_SHADER))
+-    {
+-        dst_dxbc = sections[0].data;
+-    }
+-    else if ((ret = vkd3d_shader_serialize_dxbc(section_count, sections, &dst_dxbc, NULL) < 0))
+-    {
+-        WARN("Failed to serialise DXBC, ret %d.\n", ret);
+-        hr = E_FAIL;
+-        goto done;
+-    }
+-
+-    if (FAILED(hr = D3DCreateBlob(dst_dxbc.size, blob)))
+-        WARN("Failed to create blob, hr %#lx.\n", hr);
+-    else
+-        memcpy(ID3D10Blob_GetBufferPointer(*blob), dst_dxbc.code, dst_dxbc.size);
+-    if (dst_dxbc.code != sections[0].data.code)
+-        vkd3d_shader_free_shader_code(&dst_dxbc);
++
++    for (bit = 1; bit <= (tag ? 1 : 4); bit <<= 1)
++    {
++        const struct vkd3d_shader_dxbc_section_desc *found = NULL;
++        if (!tag && !(masks[part] & bit)) continue;
++        for (i = 0; i < desc.section_count; ++i)
++        {
++            const struct vkd3d_shader_dxbc_section_desc *section = &desc.sections[i];
++            if (tag ? section->tag != tag : part_mask(section->tag) != bit) continue;
++            if (found) goto done;
++            found = section;
++        }
++        if (!found) goto done;
++        sections[count++] = *found;
++    }
++    hr = tag ? copy_part(&sections[0].data, blob) : pack_parts(count, sections, blob);
+ 
+ done:
+-    free(sections);
+-    vkd3d_shader_free_dxbc(&src_dxbc_desc);
+-
++    vkd3d_shader_free_dxbc(&desc);
+     return hr;
+ }
+ 
+@@ -324,15 +257,24 @@
+ {
+     BOOL add = TRUE;
+ 
+-    if (flags & D3DCOMPILER_STRIP_TEST_BLOBS) FIXME("Unhandled flag D3DCOMPILER_STRIP_TEST_BLOBS.\n");
+-
+-    switch(tag)
++    /* d3dparts 的 private/strip 和 D3DCOMPILER_STRIP_FLAGS：按位独立筛选，保留原顺序。
++     * 4 在本卷不删任何段，测试专用段的名字待真机。 */
++    switch (tag)
+     {
+         case TAG_RDEF:
+         case TAG_STAT:
+             if (flags & D3DCOMPILER_STRIP_REFLECTION_DATA) add = FALSE;
+             break;
+ 
++        case TAG_PRIV:
++            if (flags & D3DCOMPILER_STRIP_PRIVATE_DATA) add = FALSE;
++            break;
++
++        case TAG_RTS0:
++            if (flags & D3DCOMPILER_STRIP_ROOT_SIGNATURE) add = FALSE;
++            break;
++
++        case TAG_SPDB:
+         case TAG_SDBG:
+             if (flags & D3DCOMPILER_STRIP_DEBUG_INFO) add = FALSE;
+             break;
+@@ -346,68 +288,53 @@
+     return add;
+ }
+ 
+-static HRESULT d3dcompiler_strip_shader(const void *data, SIZE_T data_size, UINT flags, ID3DBlob **blob)
+-{
+-    const struct vkd3d_shader_code src_dxbc = {.code = data, .size = data_size};
++static HRESULT edit_parts(const void *data, SIZE_T data_size, UINT flags,
++        const struct vkd3d_shader_dxbc_section_desc *replacement, ID3DBlob **blob)
++{
++    const struct vkd3d_shader_code src = {.code = data, .size = data_size};
+     struct vkd3d_shader_dxbc_section_desc *sections;
+-    struct vkd3d_shader_dxbc_desc src_dxbc_desc;
+-    struct vkd3d_shader_code dst_dxbc;
+-    unsigned int section_count, i;
++    struct vkd3d_shader_dxbc_desc desc;
++    unsigned int count = 0, i;
+     HRESULT hr;
+-    int ret;
+-
+-    if (!blob)
+-    {
+-        WARN("NULL for blob specified\n");
+-        return E_FAIL;
+-    }
+-
+-    if (!data || data_size < DXBC_HEADER_SIZE)
+-    {
+-        WARN("Invalid arguments: data %p, data_size %Iu.\n", data, data_size);
++
++    if (!blob) return E_FAIL;
++    if (!data || data_size < DXBC_HEADER_SIZE) return D3DERR_INVALIDCALL;
++    if (vkd3d_shader_parse_dxbc(&src, 0, &desc, NULL) < 0) return E_FAIL;
++    if (!(sections = calloc(desc.section_count + 1, sizeof(*sections))))
++    {
++        vkd3d_shader_free_dxbc(&desc);
++        return E_OUTOFMEMORY;
++    }
++    for (i = 0; i < desc.section_count; ++i)
++    {
++        const struct vkd3d_shader_dxbc_section_desc *section = &desc.sections[i];
++
++        if (replacement && section->tag == replacement->tag)
++        {
++            sections[count++] = *replacement;
++            replacement = NULL;
++        }
++        else if (check_blob_strip(section->tag, flags))
++            sections[count++] = *section;
++    }
++    if (replacement) sections[count++] = *replacement;
++    hr = pack_parts(count, sections, blob);
++    free(sections);
++    vkd3d_shader_free_dxbc(&desc);
++    return hr;
++}
++
++HRESULT WINAPI D3DSetBlobPart(const void *data, SIZE_T data_size, D3D_BLOB_PART part, UINT flags,
++        const void *part_data, SIZE_T part_size, ID3DBlob **blob)
++{
++    const struct vkd3d_shader_dxbc_section_desc section =
++            {.tag = TAG_PRIV, .data = {.code = part_data, .size = part_size}};
++
++    /* Microsoft Learn 的 D3DSetBlobPart：只支持 D3D_BLOB_PRIVATE_DATA，Flags 保留为零。
++     * 无效参数沿用 Wine 的 Get 处理，具体错误码待真机。 */
++    if (part != D3D_BLOB_PRIVATE_DATA || flags || !blob || !part_data || !part_size || part_size > UINT32_MAX)
+         return D3DERR_INVALIDCALL;
+-    }
+-
+-    if ((ret = vkd3d_shader_parse_dxbc(&src_dxbc, 0, &src_dxbc_desc, NULL)) < 0)
+-    {
+-        WARN("Failed to parse source data, ret %d.\n", ret);
+-        return E_FAIL;
+-    }
+-
+-    /* src_dxbc.count >= dst_dxbc.count */
+-    if (!(sections = calloc(src_dxbc_desc.section_count, sizeof(*sections))))
+-    {
+-        ERR("Failed to allocate sections memory.\n");
+-        vkd3d_shader_free_dxbc(&src_dxbc_desc);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    for (i = 0, section_count = 0; i < src_dxbc_desc.section_count; ++i)
+-    {
+-        const struct vkd3d_shader_dxbc_section_desc *src_section = &src_dxbc_desc.sections[i];
+-
+-        if (check_blob_strip(src_section->tag, flags))
+-            sections[section_count++] = *src_section;
+-    }
+-
+-    if ((ret = vkd3d_shader_serialize_dxbc(section_count, sections, &dst_dxbc, NULL) < 0))
+-    {
+-        WARN("Failed to serialise DXBC, ret %d.\n", ret);
+-        hr = E_FAIL;
+-        goto done;
+-    }
+-
+-    if (FAILED(hr = D3DCreateBlob(dst_dxbc.size, blob)))
+-        WARN("Failed to create blob, hr %#lx.\n", hr);
+-    else
+-        memcpy(ID3D10Blob_GetBufferPointer(*blob), dst_dxbc.code, dst_dxbc.size);
+-    vkd3d_shader_free_shader_code(&dst_dxbc);
+-
+-done:
+-    free(sections);
+-    vkd3d_shader_free_dxbc(&src_dxbc_desc);
+-
+-    return hr;
++    return edit_parts(data, data_size, D3DCOMPILER_STRIP_PRIVATE_DATA, &section, blob);
+ }
+ 
+ HRESULT WINAPI D3DGetBlobPart(const void *data, SIZE_T data_size, D3D_BLOB_PART part, UINT flags, ID3DBlob **blob)
+@@ -450,7 +377,7 @@
+ {
+     TRACE("data %p, data_size %Iu, flags %#x, blob %p.\n", data, data_size, flags, blob);
+ 
+-    return d3dcompiler_strip_shader(data, data_size, flags, blob);
++    return edit_parts(data, data_size, flags, NULL, blob);
+ }
+ 
+ HRESULT WINAPI D3DReadFileToBlob(const WCHAR *filename, ID3DBlob **contents)
+--- a/include/d3dcompiler.h
++++ b/include/d3dcompiler.h
+@@ -135,6 +135,8 @@
+         UINT flags, const char *comments, ID3DBlob **disassembly);
+ HRESULT WINAPI D3DCompileFromFile(const WCHAR *filename, const D3D_SHADER_MACRO *defines, ID3DInclude *includes,
+         const char *entrypoint, const char *target, UINT flags1, UINT flags2, ID3DBlob **code, ID3DBlob **errors);
++HRESULT WINAPI D3DSetBlobPart(const void *data, SIZE_T data_size, D3D_BLOB_PART part, UINT flags,
++        const void *part_data, SIZE_T part_size, ID3DBlob **blob);
+ HRESULT WINAPI D3DGetBlobPart(const void *data, SIZE_T data_size, D3D_BLOB_PART part, UINT flags, ID3DBlob **blob);
+ HRESULT WINAPI D3DGetInputSignatureBlob(const void *data, SIZE_T data_size, ID3DBlob **blob);
+ HRESULT WINAPI D3DGetOutputSignatureBlob(const void *data, SIZE_T data_size, ID3DBlob **blob);
+--- a/dlls/d3dcompiler_46/d3dcompiler_46.spec
++++ b/dlls/d3dcompiler_46/d3dcompiler_46.spec
+@@ -19,7 +19,7 @@
+ @ stdcall D3DReadFileToBlob(wstr ptr)
+ @ stdcall D3DReflect(ptr long ptr ptr)
+ @ stub D3DReturnFailure1
+-@ stub D3DSetBlobPart
++@ stdcall D3DSetBlobPart(ptr long long long ptr long ptr)
+ @ stdcall D3DStripShader(ptr long long ptr)
+ @ stdcall D3DWriteBlobToFile(ptr wstr long)
+ @ stub DebugSetMute
+--- a/dlls/d3dcompiler_47/d3dcompiler_47.spec
++++ b/dlls/d3dcompiler_47/d3dcompiler_47.spec
+@@ -23,7 +23,7 @@
+ @ stdcall D3DReflect(ptr long ptr ptr)
+ @ stub D3DReflectLibrary
+ @ stub D3DReturnFailure1
+-@ stub D3DSetBlobPart
++@ stdcall D3DSetBlobPart(ptr long long long ptr long ptr)
+ @ stdcall D3DStripShader(ptr long long ptr)
+ @ stdcall D3DWriteBlobToFile(ptr wstr long)
+ @ stub DebugSetMute

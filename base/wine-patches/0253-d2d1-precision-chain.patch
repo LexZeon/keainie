@@ -1,0 +1,34 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：RGBA32F 输入的颜色矩阵链保留浮点
+
+依据：tools/nt-answers/d2dcolor2/windows-2025.tsv、ICC.1:2010、
+Learn 的 Color management effect 和 Controlling precision and numerical clamping。
+拟合范围、未决问题与离线验证见 docs/research/d2dcolor2.md。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -25,13 +25,20 @@
+             if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
+             if (e->input_count != j->count || (j->graph && (e->graph != j->graph ||
+                     j->graph->revision != j->graph_version))) return D2DERR_INVALID_GRAPH_CONFIGURATION;
+-            /* Learn「Controlling precision and numerical clamping」：显式精度在
+-             * 该特效输出处生效。设备不支持时不偷偷降低精度。 */
++            /* Learn「Controlling precision and numerical clamping」：先验设备能力。
++             * d2dcolor2 的 precision 两层 ColorMatrix 在 RGBA32F 输入上仍保留
++             * 8192 倍放大的差。让这条链照自动精度合并，分开画也沿用输入精度。 */
+             if ((precision = fx_uint(e,D2D1_PROPERTY_PRECISION)))
+             {
+                 if (!(j->format = d2d_precision_format(precision))) return E_INVALIDARG;
+                 if (!ID2D1DeviceContext6_IsBufferPrecisionSupported(&ctx->ID2D1DeviceContext6_iface,precision))
+                     return D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES;
++                if (e->kind == FX_ColorMatrix && j->count && j->args[0]->image)
++                {
++                    struct d2d_bitmap *b = d2d_graph_bitmap((ID2D1Bitmap *)j->args[0]->image);
++                    if (b && b->format.format == DXGI_FORMAT_R32G32B32A32_FLOAT)
++                        j->format = DXGI_FORMAT_UNKNOWN;
++                }
+             }
+             j->revision = max(e->revision,j->graph_version);
+             if (e->kind == FX_BitmapSource || e->kind == FX_DpiCompensation)

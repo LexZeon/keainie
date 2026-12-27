@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Learn「Color management effect」「Controlling precision and numerical clamping」。
-// 每次只问一个来源或一对。批处理另起进程，异常时保留出事前的题名。
+// 不带参数问短题，带参数仍可问一段或一对。每行先印题名。
 #include "d2dprobe.h"
 #include <d2d1_3.h>
 #include <wincodec.h>
 #include "d2dicc.h"
+#include "d2dcolor2-points.h"
 #define SLOT(o,n,r,...) ((r (WINAPI *)(void *, ##__VA_ARGS__))(*(void ***)(o))[n])
 #define SET(e,k,v) CALL(e,SetValue,k,D2D1_PROPERTY_TYPE_UNKNOWN,(const BYTE *)&(v),sizeof(v))
 static ID2D1Bitmap1 *src[2],*out,*cpu;
@@ -63,11 +64,6 @@ static ID2D1ColorContext *context(unsigned i)
 
 static HRESULT surfaces(void)
 {
-    static const float colors[16][4]={
-        {0,0,0,0},{1,.2f,.1f,.5f},{.1f,.7f,1,.25f},{0,0,0,1},
-        {1,0,0,1},{0,1,0,1},{0,0,1,1},{1,1,1,1},
-        {.001f,.003f,.008f,1},{.04f,.04045f,.05f,1},{.18f,.18f,.18f,1},{.5f,.5f,.5f,1},
-        {.12345f,.54321f,.98765f,1},{1.5f,-.25f,.25f,1},{-.1f,2,1.2f,.5f},{.9f,.5f,.1f,.001f}};
     D2D1_BITMAP_PROPERTIES1 p={{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96,0,NULL};
     D2D1_SIZE_U size={16,1};
     HRESULT hr;
@@ -112,12 +108,12 @@ static void render(ID2D1Effect *e)
     printf(" unmap=%08lx",CALL(cpu,Unmap));
 }
 
-static void pair(unsigned x, unsigned y, ID2D1ColorContext *a, ID2D1ColorContext *b)
+static void pair(unsigned x, unsigned y, ID2D1ColorContext *a, ID2D1ColorContext *b, int intents)
 {
     // d2dprops 的六个序号。两端的意图分别设，另问不同意图的黑点。
     for (UINT i=0;i<4;i++) for (UINT j=0;j<4;j++) for (UINT mode=1;mode<=2;mode++) for (UINT q=0;q<3;q++) {
         ID2D1Effect *e=NULL;
-        if (i!=j && x!=BLACK && y!=BLACK && x!=LUT && y!=LUT && x!=AB && y!=AB) continue;
+        if (intents>=0 ? (unsigned)intents!=4*i+j : i!=j && x!=BLACK && y!=BLACK && x!=LUT && y!=LUT && x!=AB && y!=AB) continue;
         printf("%s/%s/%u/%u/%u/%u/%u\t",label(x),label(y),half,i,j,mode,q);
         HRESULT hr=CALL(dc,CreateEffect,&CLSID_D2D1ColorManagement,&e);
         printf("%08lx",hr);
@@ -166,54 +162,64 @@ static void precision(void)
     }
 }
 
-// 不带参数：每段另起一个进程，崩一段不影响别段。
-static int all(void)
+// d2dcolor2 的长题按分支各留一对。意图先源后目标，每对仍问两格式、两种 alpha 和三种质量。
+static const struct { const char *a,*b; unsigned i,j; } cases[]={
+    {"srgb","display",0,0}, {"scrgb","display",0,0}, {"display","scrgb",1,1},
+    {"srgb","scrgb",0,0}, {"scrgb","srgb",3,3}, {"srgb","srgb",1,1},
+    {"unset","adobe",1,1}, {"display","unset",3,3}, {"wic","exif1",1,1},
+    {"exif2","lut",3,3}, {"srgb","exif2",3,3}, {"exif2","simple2",1,1},
+    // 长题中半浮点差约 .00403 或八位差 2的两类也留在回归里。
+    {"g22","srgb",3,3}, {"p0","exif2",3,3},
+    {"g18","g22",3,3}, {"g22","g18",1,1}, {"g22","g22",0,0},
+    {"p1","p0",1,1}, {"p0","p1",2,2}, {"p2","p2",1,1},
+    {"p3","p4",0,0}, {"p4","p3",3,3}, {"t256","t4096",1,1}, {"t4096","t256",0,0},
+    {"gray","g22",0,0}, {"display","gray",2,2}, {"gray","lut",1,1},
+    {"lut","display",1,0}, {"lut","display",0,1}, {"lut","lut",2,3}, {"ab","adobe",3,3},
+    {"display","ab",0,1}, {"black","black",0,1}, {"black","black",1,0},
+    {"black","srgb",3,2}, {"black","g22",0,0}, {"scrgb","black",0,3},
+    {"srgb","dx0",0,0}, {"srgb","dx1",1,1}, {"g22","dx2",1,1}, {"scrgb","dx3",1,1},
+    {"scrgb","dx12",1,1}, {"scrgb","dx14",0,0}, {"display","dx17",3,3},
+    {"scrgb","simple0",1,1}, {"lut","simple1",1,1}, {"scrgb","simple2",1,1}
+};
+
+static unsigned find_label(const char *name)
 {
-    static const char *names[]={"precision","srgb","scrgb","display","adobe","gray","lut","ab","unset","black","g18","g22","p0","p1","p2","p3","p4",
-        "t256","t4096","wic","exif1","exif2","dx0","dx1","dx2","dx3","dx12","dx14","dx17","simple0","simple1","simple2",
-        "short srgb","offset srgb","missing srgb","srgb short","srgb offset","srgb missing"};
-    char me[MAX_PATH],line[600];
-    GetModuleFileNameA(NULL,me,MAX_PATH);
-    for (unsigned i=0;i<ARRAYSIZE(names);++i)
-    {
-        STARTUPINFOA si={sizeof si};
-        PROCESS_INFORMATION pi;
-        DWORD code=~0u;
-        printf("[%s]\n",names[i]);
-        snprintf(line,sizeof line,"\"%s\" %s",me,names[i]);
-        if (CreateProcessA(me,line,NULL,NULL,TRUE,0,NULL,NULL,&si,&pi))
-        {
-            if (WaitForSingleObject(pi.hProcess,60000)) TerminateProcess(pi.hProcess,258);
-            WaitForSingleObject(pi.hProcess,5000);
-            GetExitCodeProcess(pi.hProcess,&code);
-        }
-        printf("exit/%s %lx\n",names[i],code);
-    }
-    return 0;
+    for (unsigned i=0;i<COUNT;i++) if (!strcmp(label(i),name)) return i;
+    return COUNT;
+}
+
+static int ready(ID2D1ColorContext **c,unsigned i)
+{
+    return i<COUNT && (c[i] || i==COUNT-1);
 }
 
 int main(int argc,char **argv)
 {
     unsigned x=COUNT,y=COUNT;
     setvbuf(stdout,NULL,_IONBF,0);
-    if (argc==1) return all();
+    int brief=argc==1;
     if (argc>3) return 2;
-    for (unsigned i=0;i<COUNT;i++) {
-        if (!strcmp(argv[1],label(i))) x=i;
-        if (argc==3 && !strcmp(argv[2],label(i))) y=i;
-    }
-    if ((x==COUNT && strcmp(argv[1],"precision")) || (argc==3 && y==COUNT)) return 2;
+    if (!brief) x=find_label(argv[1]);
+    if (argc==3) y=find_label(argv[2]);
+    if ((!brief && x==COUNT && strcmp(argv[1],"precision")) || (argc==3 && y==COUNT)) return 2;
     if (!start()) return finish();
     ID2D1ColorContext *c[COUNT]={0};
-    if (x<COUNT) for (unsigned i=0;i<COUNT;i++)
+    if (brief || x<COUNT) for (unsigned i=0;i<COUNT;i++)
         if (i==x || i==y || (y==COUNT && (i<SHORT_ICC || i>=SPECIMENS))) c[i]=context(i);
     for (half=0;half<2;half++) {
         HRESULT hr=surfaces();
         printf("bitmaps/%u\t%08lx\n",half,hr);
         if (SUCCEEDED(hr)) {
-            if (x==COUNT) precision();
+            if (brief) {
+                precision();
+                for (unsigned k=0;k<ARRAYSIZE(cases);k++) {
+                    unsigned a=find_label(cases[k].a), b=find_label(cases[k].b);
+                    if (ready(c,a) && ready(c,b)) pair(a,b,c[a],c[b],4*cases[k].i+cases[k].j);
+                }
+            }
+            else if (x==COUNT) precision();
             else if (c[x] || x==COUNT-1) for (unsigned i=0;i<COUNT;i++)
-                if ((c[i] || i==COUNT-1) && (i==y || y==COUNT)) pair(x,i,c[x],c[i]);
+                if ((c[i] || i==COUNT-1) && (i==y || y==COUNT)) pair(x,i,c[x],c[i],-1);
         }
         DROP(src[0]); DROP(src[1]); DROP(cpu); DROP(out);
         src[0]=src[1]=cpu=out=NULL;

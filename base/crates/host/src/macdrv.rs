@@ -98,6 +98,19 @@ pub fn serve(provider: Box<Provider>) {
     drop(old);
 }
 
+type Side = dyn Fn(u32) -> Option<bool> + Send + Sync;
+static SIDE: RwLock<Option<Arc<Side>>> = RwLock::new(None);
+
+pub(crate) fn serve_composition(find: Box<Side>) {
+    let old = SIDE.write().unwrap_or_else(PoisonError::into_inner).replace(find.into());
+    drop(old);
+}
+
+thread_local! {
+    // DXMT 的 CreateMetalViewFromHWND 同一线程先借记录，紧接着用记录里的客户区建图层。
+    static CREATING: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
 /// 借出去的窗口记录。前 4 项照 Wine 给 D3DMetal 的兼容记录（d3dmetal.c:69–90），DXMT 只读第 4 项；
 /// 后面是底座自己的：借着的时候窗口在 Mac 上的那一半不会没了（窗口销毁了也等还了才放）
 #[repr(C)]
@@ -112,6 +125,9 @@ struct Record {
 
 /// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
 extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
+    let find = SIDE.read().unwrap_or_else(PoisonError::into_inner).clone();
+    let side = find.and_then(|find| find(hwnd as u32));
+    CREATING.set(side.map(|top| (hwnd as u32, top)));
     if cocoa::headless() {
         // 没有 Mac 窗口：客户区视图那一格放窗口句柄，建图层时（[`create_metal_view`]）拿它记住是谁的
         let client = hwnd as u32 as usize as cocoa::Id;
@@ -121,6 +137,7 @@ extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
     let find = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).clone();
     let keep = find.and_then(|find| find(hwnd as u32));
     let (window, client) = match &keep {
+        Some(Half::Top(window)) if side == Some(true) => (window.window(), window.above_panels()),
         Some(Half::Top(window)) => (window.window(), window.client()),
         // 第 2 项没人读（T-265）
         Some(Half::Child(panel)) => (std::ptr::null_mut(), panel.client()),
@@ -139,11 +156,14 @@ extern "C" fn release_win_data(record: *mut Record) {
 
 /// 第 7 项。不开窗口时答的「视图」就是图层自己（[`cocoa::offscreen`]），DXMT 只拿它换图层、拆的时候还回来
 extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
+    let composition = CREATING.take();
     if cocoa::headless() {
         // 安全：device 是调用方（DXMT、OpenGL 的上屏）手里还活着的 Metal 设备
-        return unsafe { cocoa::offscreen::create(parent as usize as u32, device) };
+        return unsafe {
+            cocoa::offscreen::create_for(parent as usize as u32, device, composition.map(|(_, top)| top))
+        };
     }
-    cocoa::create_metal_view(parent, device)
+    cocoa::create_view(parent, device, composition)
 }
 
 /// 第 8 项

@@ -230,6 +230,7 @@ pub fn exit_now(code: u32) -> ! {
 
 /// 进程要没了：该告诉别人的都告诉，该收拾的收拾掉
 pub(crate) fn finish(code: u32) {
+    crate::calls::stage::stamp("程序退出");
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
     // 前台交给别的进程，自己的窗口从桌面上收掉
@@ -242,6 +243,7 @@ pub(crate) fn finish(code: u32) {
     crate::runtime_registry::finish(code);
     crate::peer::report_exit(code);
     crate::net::finish();
+    crate::calls::stage::stamp("收尾完毕");
 }
 
 /// 执行 `exe`。`start` 里的三个句柄不用填：是这个 Mac 进程自己的标准输入、输出、错误。
@@ -563,9 +565,11 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
     // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
     make_folders(&c, &base_nt::start::default_folders())?;
     let fonts = c.join("windows").join("Fonts");
+    crate::calls::stage::stamp("查程序集");
     if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
         drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
     }
+    crate::calls::stage::stamp("挂附件");
     crate::nls::keep_language_in(base.join("language.stamp"));
     // 运行时的数据文件夹在 dll 文件夹往上三层（和 NLS 表一样，[`crate::nls::folder_next_to`]）
     let mut bundled = Bundled::default();
@@ -581,12 +585,14 @@ fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Res
             drives.mount_read_only(b'C', r"windows\Globalization\ICU", icu);
         }
     }
+    crate::calls::stage::stamp("摆框架");
     // 有 Mono 的，把装软件时要找的 `C:\windows\Microsoft.NET\Framework{,64}` 也摆上
     if let Some(print) = print {
         let narrow = crate::runtime_registry::narrow_folder(system);
         let from = bundled.mono.as_ref().map(|mono| crate::dotnet::From { mono, wide: system, narrow: &narrow, print });
         crate::dotnet::place(from.as_ref(), &base, &c, crate::verbose());
     }
+    crate::calls::stage::stamp("摆字体");
     crate::fonts::place_links(&fonts, &base.join("fonts.stamp"));
     drives.guard_links(b'C', r"windows\Fonts", fonts);
     Ok(bundled)
@@ -760,6 +766,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     crate::calls::file_drop::start(&calls);
     crate::calls::stage::start(&calls);
     place_inherited(&calls, parent.inherited, parent.fds)?;
+    let console_view = parent.view.is_some();
     if let Some([input, output]) = parent.view {
         let insert = |fd, rights| {
             let file =
@@ -783,6 +790,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let runtime = crate::runtime_registry::fingerprint(&system);
     crate::calls::stage::stamp("开始摆盘");
     let bundled = set_drives(&calls.drives, &system, runtime.as_deref())?;
+    crate::calls::stage::stamp("取机器信息");
     // 没有 Mono 时借来的 mscoree 只往调试输出里写一句，程序拿着 255 就退了。在这里拦下：底座说的话 App 看得到，
     // 开它的程序也马上知道没开成，不用等它自己退
     if image.is_managed() && bundled.mono.is_none() {
@@ -822,14 +830,17 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         different: &|| base_nt::system_keys::own_steps(&facts),
     };
     crate::calls::stage::stamp("开始取种子");
+    // 目录和种子一起，一个环境建一次。程序删掉的不替它再建。
+    let place = |extra: &[String]| {
+        crate::calls::stage::stamp("建登记目录");
+        let c = folder.join("drive_c");
+        make_folders(&c, extra)?;
+        make_folders(&c, &base_nt::system_keys::folders(&keys()))
+    };
     let (seed, built) =
-        crate::runtime_registry::seed_known(&system, runtime.as_deref(), &own, &cache, crate::verbose());
+        crate::runtime_registry::seed_and_place(&system, runtime.as_deref(), &own, &cache, crate::verbose(), place)?;
     crate::calls::stage::stamp("取到种子");
-    // 登记着的那些文件夹和种子一起，一个环境建一次：程序删掉的不替它再建
-    if let Some(count) = &built {
-        make_folders(&folder.join("drive_c"), &count.folders)?;
-        make_folders(&folder.join("drive_c"), &base_nt::system_keys::folders(&keys()))?;
-    }
+    crate::calls::stage::stamp("接上注册表");
     // 种子里的键都说是种子建好时写的：每个进程答的一样
     let made = std::fs::metadata(&cache).and_then(|m| m.modified()).map_or(0, base_nt::info::system_time);
     calls.registry.attach_seed(Arc::clone(&seed), made);
@@ -867,6 +878,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             }
         }
     }
+    // keainie-wine 的 add_modifier_keys 写在 HKCU，账本接上以后才看得到。
+    crate::mac_input::command::configure(&calls.registry, &user, console_view);
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
     }

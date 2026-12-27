@@ -7,14 +7,63 @@
 //! 读它走 Metal 文档里的办法：从贴图拷进共享的缓冲，等做完再读。正画到一半时读到的可能是半张，拿来看画面够用。
 
 use super::*;
-use std::sync::{Mutex, PoisonError};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// 建着的图层
 struct Layer {
     layer: usize,
     hwnd: u32,
-    /// 最后给出去的那一张的贴图，我们持有一份引用；还没画过是 0
-    drawn: usize,
+    /// None 是普通画面，Some 是子窗口下面或上面的合成层。
+    above: Option<bool>,
+    drawn: Option<Arc<Texture>>,
+    /// 每张是什么时候给出去的（台子的 `frames`），只留最近 [`KEPT_FRAMES`] 张
+    times: VecDeque<Instant>,
+}
+
+struct Texture(usize);
+
+impl Drop for Texture {
+    fn drop(&mut self) {
+        if let Some(runtime) = runtime() {
+            // 安全：next_drawable 多留的一份。读者和图层都放手后在锁外还。
+            unsafe { object(runtime, self.0 as Id, c"release") };
+        }
+    }
+}
+
+/// 每秒 120 张也够看半分钟
+const KEPT_FRAMES: usize = 4096;
+
+/// 一个窗口这一段画得多快
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    pub frames: usize,
+    pub per_second: f64,
+    /// 隔得最久的两张差几毫秒，和一百次里最慢的那一次
+    pub longest: f64,
+    pub slow: f64,
+}
+
+/// 照给出去的时刻算；不到三张算不出
+fn pace(times: &[Instant]) -> Option<Pace> {
+    let mut gaps: Vec<f64> = times.windows(2).map(|w| (w[1] - w[0]).as_secs_f64() * 1000.0).collect();
+    if gaps.len() < 2 {
+        return None;
+    }
+    let per_second = gaps.len() as f64 * 1000.0 / gaps.iter().sum::<f64>().max(0.001);
+    gaps.sort_by(f64::total_cmp);
+    let (longest, slow) = (gaps[gaps.len() - 1], gaps[(gaps.len() * 99 / 100).min(gaps.len() - 1)]);
+    Some(Pace { frames: times.len(), per_second, longest, slow })
+}
+
+/// 有 Metal 图层的窗口在最近 `last` 里画得多快
+pub fn paces(last: Duration) -> Vec<(u32, Pace)> {
+    let now = Instant::now();
+    let all = layers();
+    let recent = |l: &Layer| -> Vec<Instant> { l.times.iter().copied().filter(|t| now - *t <= last).collect() };
+    all.iter().filter_map(|l| Some((l.hwnd, pace(&recent(l))?))).collect()
 }
 
 static LAYERS: Mutex<Vec<Layer>> = Mutex::new(Vec::new());
@@ -47,14 +96,22 @@ extern "C" fn next_drawable(layer: Id, selector: Id) -> Id {
     }
     // 安全：CAMetalDrawable 的 texture 答它的贴图；多留一份引用，换下一张、拆图层时放掉
     let texture = unsafe { object(runtime, object(runtime, drawable, c"texture"), c"retain") } as usize;
+    let texture = Arc::new(Texture(texture));
     let mut all = layers();
-    let old = match all.iter_mut().find(|l| l.layer == layer as usize) {
-        Some(l) => std::mem::replace(&mut l.drawn, texture),
-        None => texture,
-    };
-    drop(all);
-    // 安全：上一回留的那份引用；给空的发消息什么也不做
-    unsafe { object(runtime, old as Id, c"release") };
+    if let Some(entry) = all.iter_mut().find(|l| l.layer == layer as usize) {
+        let transparent = entry.above.is_some();
+        if entry.times.len() == KEPT_FRAMES {
+            entry.times.pop_front();
+        }
+        entry.times.push_back(Instant::now());
+        let old = entry.drawn.replace(texture);
+        drop(all);
+        drop(old);
+        if transparent {
+            // 安全：DXMT 的呈现器设过 opaque，取到 drawable 时按 CALayer 文档恢复透明。
+            unsafe { with_bool(runtime, layer, c"setOpaque:", false) };
+        }
+    }
     drawable
 }
 
@@ -98,6 +155,11 @@ unsafe fn commit(runtime: &'static Runtime) {
 /// # Safety
 /// `device` 是还活着的 Metal 设备（`id<MTLDevice>`）
 pub unsafe fn create(hwnd: u32, device: Id) -> Id {
+    create_for(hwnd, device, None)
+}
+
+/// 同 create。DirectComposition 两个图层显示时也留最后的纹理，读屏幕、打印时才拷。
+pub(crate) unsafe fn create_for(hwnd: u32, device: Id, above: Option<bool>) -> Id {
     let Some(runtime) = runtime() else { return std::ptr::null_mut() };
     let ours = layer_class(runtime);
     if ours.is_null() || hwnd == 0 {
@@ -108,10 +170,16 @@ pub unsafe fn create(hwnd: u32, device: Id) -> Id {
         let layer = unsafe {
             let layer = object(runtime, ours, c"new");
             with_object(runtime, layer, c"setDevice:", device);
+            if above.is_some() {
+                with_bool(runtime, layer, c"setOpaque:", false);
+                with_bool(runtime, layer, c"setFramebufferOnly:", false);
+            }
             commit(runtime);
             layer
         };
-        layers().push(Layer { layer: layer as usize, hwnd, drawn: 0 });
+        if !layer.is_null() {
+            layers().push(Layer { layer: layer as usize, hwnd, above, drawn: None, times: VecDeque::new() });
+        }
         layer
     })
 }
@@ -137,9 +205,9 @@ pub fn release(layer: Id) {
     let Some(at) = all.iter().position(|l| l.layer == layer as usize) else { return };
     let gone = all.remove(at);
     drop(all);
-    // 安全：两份都是我们留的引用
+    drop(gone.drawn);
+    // 安全：create_for 给的那一份。
     unsafe {
-        object(runtime, gone.drawn as Id, c"release");
         object(runtime, gone.layer as Id, c"release");
         // 建和拆可能不在一条线程上，上屏时改过大小的又是一条
         commit(runtime);
@@ -149,19 +217,20 @@ pub fn release(layer: Id) {
 /// 窗口 `hwnd` 最后画出来的那一张：宽、高、一行行从上往下的 0xFFRRGGBB（图层不透明，DXMT 就这么设，
 /// 存的透明度不算数）。没有 Metal 图层的、还没画过的、格式不认得的答 None
 pub fn picture(hwnd: u32) -> Option<(usize, usize, Vec<u32>)> {
+    picture_of(hwnd, None)
+}
+
+pub(crate) fn has_picture() -> bool {
+    layers().iter().any(|l| l.drawn.is_some())
+}
+
+pub(crate) fn picture_of(hwnd: u32, above: Option<bool>) -> Option<(usize, usize, Vec<u32>)> {
+    let texture =
+        layers().iter().rev().find(|l| l.hwnd == hwnd && l.above == above && l.drawn.is_some())?.drawn.clone()?;
     let runtime = runtime()?;
-    let texture = {
-        let all = layers();
-        let drawn = all.iter().rev().find(|l| l.hwnd == hwnd && l.drawn != 0)?.drawn;
-        // 安全：表里的引用还在（锁着表），再留一份读的时候用
-        unsafe { object(runtime, drawn as Id, c"retain") }
-    };
     pooled(runtime, || {
-        // 安全：贴图我们留着一份引用
-        let answer = unsafe { read(runtime, texture) };
-        // 安全：上面留的那一份
-        unsafe { object(runtime, texture, c"release") };
-        answer
+        // 安全：Arc 在读回完成前持有纹理，不拿图层表的锁等 GPU。
+        unsafe { read(runtime, texture.0 as Id, above.is_some()) }
     })
 }
 
@@ -173,7 +242,7 @@ struct Three(u64, u64, u64);
 /// 从贴图拷进共享的缓冲，等显卡做完，换成 0xFFRRGGBB
 ///
 /// 安全：`texture` 是还在的二维 Metal 贴图
-unsafe fn read(runtime: &'static Runtime, texture: Id) -> Option<(usize, usize, Vec<u32>)> {
+unsafe fn read(runtime: &'static Runtime, texture: Id, transparent: bool) -> Option<(usize, usize, Vec<u32>)> {
     /// 图层最大能有多大一边（Metal 的功能表：贴图最大 16384）
     const MOST: u64 = 16384;
     let number = |target: Id, name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(target, sel(runtime, name));
@@ -214,9 +283,9 @@ unsafe fn read(runtime: &'static Runtime, texture: Id) -> Option<(usize, usize, 
         object(runtime, commands, c"commit");
         object(runtime, commands, c"waitUntilCompleted");
         let contents = object(runtime, buffer, c"contents") as *const u8;
-        if !contents.is_null() {
+        if !contents.is_null() && number(commands, c"status") == 4 {
             let bytes = std::slice::from_raw_parts(contents, (row * height) as usize);
-            let pixels = bytes.chunks_exact(size as usize).map(|p| rgb(format, p)).collect();
+            let pixels = bytes.chunks_exact(size as usize).map(|p| pixel(format, p, transparent)).collect();
             answer = Some((width as usize, height as usize, pixels));
         }
     }
@@ -238,6 +307,16 @@ fn pixel_size(format: u64) -> Option<usize> {
         RGBA8 | 71 | BGRA8 | 81 | RGB10A2 | BGR10A2 => Some(4),
         RGBA16_FLOAT => Some(8),
         _ => None,
+    }
+}
+
+/// dcomp 的窗口交换链用预乘 BGRA8，普通链的高字节仍然忽略。
+fn pixel(format: u64, p: &[u8], transparent: bool) -> u32 {
+    let color = rgb(format, p);
+    if transparent && matches!(format, BGRA8 | 81 | RGBA8 | 71) {
+        (color & 0x00ff_ffff) | (u32::from(p[3]) << 24)
+    } else {
+        color
     }
 }
 
@@ -283,6 +362,25 @@ fn to_srgb(linear: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pace_of_a_window_counts_gaps() {
+        let start = Instant::now();
+        // 每 10 毫秒一张，第 50 张以后停了 200 毫秒
+        let at = |i: u64| start + Duration::from_millis(i * 10 + if i > 50 { 200 } else { 0 });
+        let times: Vec<Instant> = (0..=200).map(at).collect();
+        let p = pace(&times).unwrap();
+        assert_eq!((p.frames, p.longest.round(), p.slow.round()), (201, 210.0, 10.0));
+        assert!((p.per_second - 200.0 / 2.2).abs() < 0.1, "{p:?}");
+        assert_eq!(pace(&times[..2]), None);
+    }
+
+    #[test]
+    fn composition_keeps_premultiplied_alpha() {
+        assert_eq!(pixel(BGRA8, &[0, 0, 128, 128], true), 0x8080_0000);
+        assert_eq!(pixel(BGRA8, &[0, 0, 128, 128], false), 0xff80_0000);
+        assert_eq!(pixel(RGBA8, &[0, 0, 0, 0], true), 0);
+    }
 
     #[test]
     fn pixels_of_every_layer_format_become_solid_rgb() {

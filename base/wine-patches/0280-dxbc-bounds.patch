@@ -1,0 +1,194 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d、wined3d：读段表和签名前按实际宽度验长度，写回前核对总长
+
+依据 tools/nt-answers/d3dparts、d3drefl 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/dxbc.c
++++ b/libs/vkd3d/libs/vkd3d-shader/dxbc.c
+@@ -56,11 +56,24 @@
+     size_t size_position, offsets_position, checksum_position, i;
+     struct vkd3d_bytecode_buffer buffer = {0};
+     uint32_t checksum[4];
++    uint64_t size = VKD3D_DXBC_HEADER_SIZE;
+ 
+     TRACE("section_count %zu, sections %p, dxbc %p, messages %p.\n", section_count, sections, dxbc, messages);
+ 
+     if (messages)
+         *messages = NULL;
++
++    /* DXBC 的总长和偏移只有 32 位。先算上段表、段头和对齐，防止改段时回绕。 */
++    if (section_count > (UINT32_MAX - size) / 12)
++        return VKD3D_ERROR_INVALID_ARGUMENT;
++    size += section_count * 4;
++    for (i = 0; i < section_count; ++i)
++    {
++        size = ((size + 3) & ~(uint64_t)3) + 8;
++        if (size > UINT32_MAX || sections[i].data.size > UINT32_MAX - size)
++            return VKD3D_ERROR_INVALID_ARGUMENT;
++        size += sections[i].data.size;
++    }
+ 
+     put_u32(&buffer, TAG_DXBC);
+ 
+@@ -85,6 +98,11 @@
+     }
+     set_u32(&buffer, size_position, bytecode_get_size(&buffer));
+ 
++    if (buffer.status)
++    {
++        vkd3d_free(buffer.data);
++        return buffer.status;
++    }
+     compute_dxbc_checksum(buffer.data, buffer.size, checksum);
+     for (i = 0; i < 4; ++i)
+         set_u32(&buffer, checksum_position + i * sizeof(uint32_t), checksum[i]);
+@@ -104,7 +122,7 @@
+ 
+ static bool require_space(size_t offset, size_t count, size_t size, size_t data_size)
+ {
+-    return !count || (data_size - offset) / count >= size;
++    return offset <= data_size && (!count || (data_size - offset) / count >= size);
+ }
+ 
+ static uint32_t read_u32(const char **ptr)
+@@ -179,12 +197,13 @@
+     const char *data = dxbc->code;
+     size_t data_size = dxbc->size;
+     const char *ptr = data;
+-    uint32_t chunk_count;
++    uint32_t chunk_count, remaining;
+     uint32_t total_size;
+     uint32_t version;
+     unsigned int i;
+     uint32_t tag;
+ 
++    if (data_size > UINT32_MAX) return VKD3D_ERROR_INVALID_ARGUMENT;
+     if (data_size < VKD3D_DXBC_HEADER_SIZE)
+     {
+         WARN("Invalid data size %zu.\n", data_size);
+@@ -239,6 +258,12 @@
+     chunk_count = read_u32(&ptr);
+     TRACE("chunk count: %#x\n", chunk_count);
+ 
++    /* 和 serialize_dxbc 的布局相同。外来段数不能越过表尾，也不能靠重复引用放大输出。 */
++    if (total_size != data_size || chunk_count > (data_size - VKD3D_DXBC_HEADER_SIZE) / 12
++            || (uint64_t)chunk_count * sizeof(*sections) > SIZE_MAX)
++        return VKD3D_ERROR_INVALID_ARGUMENT;
++    remaining = total_size - VKD3D_DXBC_HEADER_SIZE - 12 * chunk_count;
++
+     if (!(sections = vkd3d_calloc(chunk_count, sizeof(*sections))))
+     {
+         vkd3d_shader_error(message_context, &location, VKD3D_SHADER_ERROR_DXBC_OUT_OF_MEMORY, "Out of memory.");
+@@ -254,7 +279,8 @@
+         chunk_offset = read_u32(&ptr);
+         TRACE("chunk %u at offset %#x\n", i, chunk_offset);
+ 
+-        if (chunk_offset >= data_size || !require_space(chunk_offset, 2, sizeof(uint32_t), data_size))
++        if (chunk_offset < VKD3D_DXBC_HEADER_SIZE + 4 * chunk_count
++                || chunk_offset >= data_size || !require_space(chunk_offset, 2, sizeof(uint32_t), data_size))
+         {
+             WARN("Invalid chunk offset %#x (data size %zu).\n", chunk_offset, data_size);
+             vkd3d_shader_error(message_context, &location, VKD3D_SHADER_ERROR_DXBC_INVALID_CHUNK_OFFSET,
+@@ -268,7 +294,7 @@
+         chunk_tag = read_u32(&chunk_ptr);
+         chunk_size = read_u32(&chunk_ptr);
+ 
+-        if (!require_space(chunk_ptr - data, 1, chunk_size, data_size))
++        if (chunk_size > remaining || !require_space(chunk_ptr - data, 1, chunk_size, data_size))
+         {
+             WARN("Invalid chunk size %#x (data size %zu, chunk offset %#x).\n",
+                     chunk_size, data_size, chunk_offset);
+@@ -279,6 +305,7 @@
+             return VKD3D_ERROR_INVALID_ARGUMENT;
+         }
+ 
++        remaining -= chunk_size;
+         section = &sections[i];
+         section->tag = chunk_tag;
+         section->data.code = chunk_ptr;
+@@ -398,7 +425,7 @@
+     header_size = read_u32(&ptr);
+     i = header_size / sizeof(uint32_t);
+     if (align(header_size, sizeof(uint32_t)) != header_size || i < 2
+-            || !require_space(2, i - 2, sizeof(uint32_t), section->data.size))
++            || header_size > section->data.size)
+     {
+         WARN("Invalid header size %#x.\n", header_size);
+         vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_DXBC_INVALID_SIGNATURE,
+@@ -407,7 +434,10 @@
+     }
+     skip_dword_unknown(&ptr, i - 2);
+ 
+-    if (!require_space(ptr - data, count, 6 * sizeof(uint32_t), section->data.size))
++    /* d3drefl 的 gs50、minprec：按实际的六、七或八格检查，再读扩展签名。 */
++    has_min_precision = section->tag == TAG_OSG1 || section->tag == TAG_PSG1 || section->tag == TAG_ISG1;
++    has_stream_index = section->tag == TAG_OSG5 || has_min_precision;
++    if (!require_space(ptr - data, count, (6 + has_stream_index + has_min_precision) * sizeof(uint32_t), section->data.size))
+     {
+         WARN("Invalid count %#x (data size %#zx).\n", count, section->data.size);
+         return VKD3D_ERROR_INVALID_ARGUMENT;
+@@ -418,9 +448,6 @@
+         ERR("Failed to allocate input signature memory.\n");
+         return VKD3D_ERROR_OUT_OF_MEMORY;
+     }
+-
+-    has_min_precision = section->tag == TAG_OSG1 || section->tag == TAG_PSG1 || section->tag == TAG_ISG1;
+-    has_stream_index = section->tag == TAG_OSG5 || has_min_precision;
+ 
+     for (i = 0; i < count; ++i)
+     {
+@@ -461,7 +488,7 @@
+             case TAG_OSGN:
+             case TAG_OSG1:
+             case TAG_OSG5:
+-                if (e[i].sysval_semantic == VKD3D_SHADER_SV_NONE)
++                if (e[i].semantic_name && e[i].sysval_semantic == VKD3D_SHADER_SV_NONE)
+                     e[i].sysval_semantic = map_fragment_output_sysval(e[i].semantic_name);
+                 break;
+         }
+--- a/dlls/wined3d/shader_sm4.c
++++ b/dlls/wined3d/shader_sm4.c
+@@ -1922,7 +1922,10 @@
+ 
+     skip_dword_unknown(&ptr, 1); /* It seems to always be 0x00000008. */
+ 
+-    if (!require_space(ptr - data, count, 6 * sizeof(DWORD), data_size))
++    /* d3drefl 的 gs50、minprec：按实际的六、七或八格检查，再读扩展签名。 */
++    has_min_precision = tag == TAG_OSG1 || tag == TAG_PSG1 || tag == TAG_ISG1;
++    has_stream_index = tag == TAG_OSG5 || has_min_precision;
++    if (!require_space(ptr - data, count, (6 + has_stream_index + has_min_precision) * sizeof(DWORD), data_size))
+     {
+         WARN("Invalid count %#x (data size %#x).\n", count, data_size);
+         return E_INVALIDARG;
+@@ -1933,9 +1936,6 @@
+         ERR("Failed to allocate input signature memory.\n");
+         return E_OUTOFMEMORY;
+     }
+-
+-    has_min_precision = tag == TAG_OSG1 || tag == TAG_PSG1 || tag == TAG_ISG1;
+-    has_stream_index = tag == TAG_OSG5 || has_min_precision;
+ 
+     for (i = 0; i < count; ++i)
+     {
+@@ -2055,15 +2055,15 @@
+                     WARN("Invalid Aon9 data size %#x.\n", data_size);
+                     return E_FAIL;
+                 }
+-                byte_code = data;
+-                byte_code += header->byte_code_offset;
+-                unknown_dword_count = (header->byte_code_offset - sizeof(*header)) / sizeof(DWORD);
+-
+-                if (data_size - 2 * sizeof(DWORD) < header->byte_code_offset)
++                /* d3drefl 的 Aon9：第 3 格从段头算。先检查，再加到指针上。 */
++                if (header->byte_code_offset < sizeof(*header)
++                        || data_size - 2 * sizeof(DWORD) < header->byte_code_offset)
+                 {
+                     WARN("Invalid byte code offset %#x (size %#x).\n", header->byte_code_offset, data_size);
+                     return E_FAIL;
+                 }
++                byte_code = (const char *)data + header->byte_code_offset;
++                unknown_dword_count = (header->byte_code_offset - sizeof(*header)) / sizeof(DWORD);
+                 FIXME("Skipping %u unknown DWORDs.\n", unknown_dword_count);
+ 
+                 if (shader->function)

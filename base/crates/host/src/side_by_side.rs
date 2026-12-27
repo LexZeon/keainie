@@ -42,8 +42,12 @@ pub fn folder(system: &Path, print: &str, base: &Path, verbose: bool) -> Option<
     let building = home.join(format!("{hash:016x}.{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&building);
     let both = || {
-        let wide = build(system, "amd64", &building)?;
-        narrow.map_or(Ok(wide), |narrow| Ok(wide + build(&narrow, "x86", &building)?))
+        // ADR 0320。拼包时只记有清单的文件名，清单仍由同一段代码读取和摆放。
+        let index = crate::runtime_registry::packed::read(system, print);
+        let wide = build(system, "amd64", &building, index.as_ref().map(|i| i.wide.as_slice()))?;
+        narrow.map_or(Ok(wide), |narrow| {
+            Ok(wide + build(&narrow, "x86", &building, index.as_ref().map(|i| i.narrow.as_slice()))?)
+        })
     };
     let placed = both().and_then(|count| std::fs::rename(&building, &done).map(|()| count));
     match placed {
@@ -144,14 +148,18 @@ fn sweep(old: &[PathBuf]) {
 }
 
 /// 把 `system` 里每个 dll 带的清单摆进 `into`（`manifests\<名>.manifest`、`<名>\<文件>`），答摆了几个程序集
-fn build(system: &Path, arch: &str, into: &Path) -> std::io::Result<usize> {
+fn build(system: &Path, arch: &str, into: &Path, names: Option<&[String]>) -> std::io::Result<usize> {
     std::fs::create_dir_all(into.join("manifests"))?;
-    let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(system)?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name())
-        .collect();
+    let mut names: Vec<std::ffi::OsString> = match names {
+        Some(list) => list.iter().map(Into::into).collect(),
+        None => std::fs::read_dir(system)?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.file_name())
+            .collect(),
+    };
     names.sort();
+    let mut sources = Vec::new();
     let mut count = 0;
     for name in names {
         let source = system.join(&name);
@@ -159,6 +167,9 @@ fn build(system: &Path, arch: &str, into: &Path) -> std::io::Result<usize> {
         let Some(map) = crate::runtime_registry::Mapped::new(&file) else { continue };
         let Ok(image) = base_pe::Image::parse(map.bytes()) else { continue };
         let Ok(manifests) = image.named_resources(RT_MANIFEST, "WINE_MANIFEST") else { continue };
+        if !manifests.is_empty() {
+            sources.push(name.to_string_lossy().into_owned());
+        }
         for manifest in manifests {
             let Some(placed) = side_by_side::place(manifest, arch) else { continue };
             let folder = into.join(&placed.folder);
@@ -177,6 +188,9 @@ fn build(system: &Path, arch: &str, into: &Path) -> std::io::Result<usize> {
             }
             count += 1;
         }
+    }
+    if let Some(home) = crate::runtime_registry::packing() {
+        std::fs::write(home.join(format!("{arch}.list")), sources.join("\n"))?;
     }
     Ok(count)
 }

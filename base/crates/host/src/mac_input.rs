@@ -8,7 +8,10 @@
 //!
 //! 键：Mac 的键码（苹果 SDK 公开的 `HIToolbox/Events.h` 的 `kVK_*`，按键的位置，不看键盘布局）先按美式键盘的位置换成
 //! Windows 的虚拟键，扫描码照 [`base_nt::input::scan_code`]（文档的扫描码表）。键盘布局（法式、德式这些）以后照布局换虚拟键。
-//! Option 当 Alt；Command 留给 Mac（Command 组合键不交给程序），以后可以设成 Windows 键或 Ctrl。
+//! Option 当 Alt；Command 组合键由 [`command`] 分给 Mac 或程序。
+
+pub(crate) mod command;
+pub use crate::calls::stage::stage_keys;
 
 use base_nt::input::{scan_code, Button};
 use std::sync::mpsc::{channel, Sender};
@@ -40,6 +43,10 @@ pub enum MacInput {
         button: TrayButton,
         x: i32,
         y: i32,
+    },
+    /// 文档「WM_COPY」「WM_PASTE」：控制台的编辑命令，绝不送 Ctrl+C
+    ConsoleEdit {
+        paste: bool,
     },
     /// 一个键按下、松开：Mac 的键码
     Key {
@@ -96,13 +103,13 @@ pub enum MacInput {
 
 impl MacInput {
     /// 用户新按了一下：一个原来没按着的键（`keys` 是来这一次以前的）、一个字、一个鼠标键。松开的、按住不放重复来的不算，
-    /// 它们是上一下的后一半：用键盘答「存不存」，框在按下时就关了。修饰键也不算：Cmd-Tab 切走也有（Command 本来就不给程序）
+    /// 它们是上一下的后一半：用键盘答「存不存」，框在按下时就关了。修饰键也不算：Cmd-Tab 切走也有
     pub fn is_a_new_press(&self, keys: &base_nt::input::KeyBits) -> bool {
         use base_nt::input::{VK_LSHIFT, VK_RMENU};
         const VK_CAPITAL: u8 = 0x14;
-        let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || vk == VK_CAPITAL;
+        let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || matches!(vk, VK_CAPITAL | 0x5b | 0x5c);
         match *self {
-            MacInput::Tray { .. } | MacInput::Hotkey { held: false, .. } => true,
+            MacInput::ConsoleEdit { .. } | MacInput::Tray { .. } | MacInput::Hotkey { held: false, .. } => true,
             MacInput::Key { code, up: false } => key(code).is_some_and(|(vk, ..)| !modifier(vk) && !keys.down(vk)),
             MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
             _ => false,
@@ -127,7 +134,7 @@ impl Held {
     }
 }
 
-/// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None
+/// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Fn、音量、JIS 的几个）答 None
 pub fn key(code: u16) -> Option<(u8, u16, bool)> {
     // 键码按 kVK_ 的值排，一个位置一个虚拟键（美式键盘）；0 是没有
     #[rustfmt::skip]
@@ -139,7 +146,7 @@ pub fn key(code: u16) -> Option<(u8, u16, bool)> {
         // 0x20 U [ I P Return L J ' K ; \ , / N M .
         b'U', 0xDB, b'I', b'P', 0x0D, b'L', b'J', 0xDE, b'K', 0xBA, 0xDC, 0xBC, 0xBF, b'N', b'M', 0xBE,
         // 0x30 Tab Space ` Delete(退格) - Escape 右Command Command Shift CapsLock Option Control 右Shift 右Option 右Control Fn
-        0x09, 0x20, 0xC0, 0x08, 0, 0x1B, 0, 0, 0xA0, 0x14, 0xA4, 0xA2, 0xA1, 0xA5, 0xA3, 0,
+        0x09, 0x20, 0xC0, 0x08, 0, 0x1B, 0x5C, 0x5B, 0xA0, 0x14, 0xA4, 0xA2, 0xA1, 0xA5, 0xA3, 0,
         // 0x40 F17 小键盘. - 小键盘* - 小键盘+ - Clear 音量+ 音量- 静音 小键盘/ 小键盘Enter - 小键盘- F18
         0x80, 0x6E, 0, 0x6A, 0, 0x6B, 0, 0, 0, 0, 0, 0x6F, 0x0D, 0, 0x6D, 0x81,
         // 0x50 F19 小键盘= 小键盘0-7 F20 小键盘8 9 ¥ _ 小键盘,
@@ -237,10 +244,10 @@ impl Modifiers {
             }
         }
         self.caps = flags & CAPS != 0;
-        Held { down: self.down, buttons, caps: self.caps }
+        Held { down: self.down & !(1 << 0x37 | 1 << 0x36), buttons, caps: self.caps }
     }
 
-    /// Command 按着：这时的按键留给 Mac
+    /// Command 按着
     pub fn command(flags: u64) -> bool {
         flags & COMMAND != 0
     }
@@ -333,8 +340,10 @@ mod tests {
         assert_eq!(key(0x3C), Some((VK_RSHIFT, 0x36, false))); // kVK_RightShift
         assert_eq!(key(0x3A), Some((VK_LMENU, 0x38, false))); // kVK_Option 当 Alt
         assert_eq!(key(0x3E), Some((VK_RCONTROL, 0x1D, true))); // kVK_RightControl
-                                                                // Command、Fn、音量、Clear、JIS 的英数和かな：不交给程序
-        for code in [0x37, 0x36, 0x3F, 0x48, 0x47, 0x66, 0x68, 0x80, 0xFFFF] {
+        assert_eq!(key(0x37), Some((0x5b, 0x5b, true)));
+        assert_eq!(key(0x36), Some((0x5c, 0x5c, true)));
+        // Fn、音量、Clear、JIS 的英数和かな：不交给程序
+        for code in [0x3F, 0x48, 0x47, 0x66, 0x68, 0x80, 0xFFFF] {
             assert_eq!(key(code), None, "{code:#x}");
         }
         // 每个交给程序的键都有扫描码

@@ -1,0 +1,2518 @@
+From: Keainie contributors
+Subject: [PATCH] bcrypt: 补散列、分组模式、认证加密、派生和 RSA，按声明的长度读密钥
+
+依据 crypt/windows-2025.tsv、Learn CNG、FIPS 202、SP 800-185、RFC 8017 等，见 docs/research/crypt.md（B143）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/bcrypt/bcrypt.spec
++++ b/dlls/bcrypt/bcrypt.spec
+@@ -20,7 +20,7 @@
+ @ stub BCryptEnumContextFunctionProviders
+ @ stdcall BCryptEnumContextFunctions(long wstr long ptr ptr)
+ @ stub BCryptEnumContexts
+-@ stub BCryptEnumProviders
++@ stdcall BCryptEnumProviders(wstr ptr ptr long)
+ @ stub BCryptEnumRegisteredProviders
+ @ stdcall BCryptExportKey(ptr ptr wstr ptr long ptr long)
+ @ stdcall BCryptFinalizeKeyPair(ptr long)
+--- a/dlls/bcrypt/bcrypt_internal.h
++++ b/dlls/bcrypt/bcrypt_internal.h
+@@ -80,6 +80,26 @@
+ 
+     /* key derivation */
+     ALG_ID_PBKDF2,
++    ALG_ID_SHA3_256,
++    ALG_ID_SHA3_384,
++    ALG_ID_SHA3_512,
++    ALG_ID_CMAC,
++    ALG_ID_SHAKE128,
++    ALG_ID_SHAKE256,
++    ALG_ID_CSHAKE128,
++    ALG_ID_CSHAKE256,
++    ALG_ID_KMAC128,
++    ALG_ID_KMAC256,
++    ALG_ID_DES,
++    ALG_ID_TDES2,
++    ALG_ID_RC2,
++    ALG_ID_CHACHA,
++    ALG_ID_HKDF,
++    ALG_ID_COUNTER,
++    ALG_ID_XTS,
++    ALG_ID_GMAC,
++
++
+ };
+ 
+ enum chain_mode
+@@ -97,6 +117,7 @@
+     ECC_CURVE_P256R1,
+     ECC_CURVE_P384R1,
+     ECC_CURVE_P521R1,
++    ECC_CURVE_X25519,
+ };
+ 
+ struct algorithm
+@@ -117,6 +138,15 @@
+     UCHAR           *secret;
+     unsigned         secret_len;
+     CRITICAL_SECTION cs;
++    /* 只在 PE 端使用，放在两种位数共用的字段之后。 */
++    void            *stream;
++    ULONG            effective;
++    ULONG            feedback;
++    void            *chain;
++    UCHAR           *context;
++    BOOL             decrypt;
++    struct algorithm *digest;
++    BOOL             finalized;
+ };
+ 
+ #define KEY_FLAG_LEGACY_DSA_V2  0x00000001
+@@ -268,6 +298,14 @@
+     ULONG      *ret_len;
+ };
+ 
++/* 两种位数都传零扩展的地址，布局相同。 */
++struct auth_params
++{
++    UINT64 secret, nonce, aad, input, output, tag;
++    ULONG secret_len, nonce_len, aad_len, input_len;
++    BOOL decrypt, chacha;
++};
++
+ enum key_funcs
+ {
+     unix_process_attach,
+@@ -288,6 +326,7 @@
+     unix_key_asymmetric_export,
+     unix_key_asymmetric_import,
+     unix_key_asymmetric_derive_key,
++    unix_auth_packet,
+     unix_funcs_count,
+ };
+ 
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -91,7 +91,7 @@
+ }
+ 
+ #define MAX_HASH_OUTPUT_BYTES 64
+-#define MAX_HASH_BLOCK_BITS 1024
++#define MAX_HASH_BLOCK_BITS 1344
+ 
+ /* ordered by class, keep in sync with enum alg_id */
+ static const struct
+@@ -128,6 +128,26 @@
+     {  BCRYPT_DSA_ALGORITHM,        BCRYPT_SIGNATURE_INTERFACE,             0,      0,    0 },
+     {  BCRYPT_RNG_ALGORITHM,        BCRYPT_RNG_INTERFACE,                   0,      0,    0 },
+     {  BCRYPT_PBKDF2_ALGORITHM,     BCRYPT_KEY_DERIVATION_INTERFACE,      618,      0,    0 },
++    /* FIPS 202、SP 800-185、RFC 4493。对象由库分配，未量过的对象大小留空。 */
++    { L"SHA3-256", BCRYPT_HASH_INTERFACE, 0, 32, 1088 },
++    { L"SHA3-384", BCRYPT_HASH_INTERFACE, 0, 48, 832 },
++    { L"SHA3-512", BCRYPT_HASH_INTERFACE, 0, 64, 576 },
++    { L"AES-CMAC", BCRYPT_HASH_INTERFACE, 0, 16, 128 },
++    { L"SHAKE128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
++    { L"SHAKE256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
++    { L"CSHAKE128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
++    { L"CSHAKE256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
++    { L"KMAC128", BCRYPT_HASH_INTERFACE, 0, 32, 1344 },
++    { L"KMAC256", BCRYPT_HASH_INTERFACE, 0, 64, 1088 },
++    { L"DES", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
++    { L"3DES_112", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
++    { L"RC2", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
++    { L"CHACHA20_POLY1305", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
++    { L"HKDF", BCRYPT_KEY_DERIVATION_INTERFACE, 0, 0, 0 },
++    { L"SP800_108_CTR_HMAC", BCRYPT_KEY_DERIVATION_INTERFACE, 0, 0, 0 },
++    { L"XTS-AES", BCRYPT_CIPHER_INTERFACE, 0, 0, 0 },
++    { L"AES-GMAC", BCRYPT_HASH_INTERFACE, 0, 16, 128 },
++
+ };
+ 
+ static inline BOOL is_symmetric_key( const struct key *key )
+@@ -205,6 +225,25 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* Learn BCryptEnumProviders。只列 OpenAlgorithmProvider 实际能打开的内置提供程序。 */
++struct provider_name { WCHAR *name; };
++
++NTSTATUS WINAPI BCryptEnumProviders( const WCHAR *id, ULONG *count, struct provider_name **list, ULONG flags )
++{
++    struct provider_name *entry;
++    ULONG i;
++    if (!id || !count || !list || flags) return STATUS_INVALID_PARAMETER;
++    for (i = 0; i < ARRAY_SIZE(builtin_algorithms); i++)
++        if (!wcscmp( id, builtin_algorithms[i].name )) break;
++    if (i == ARRAY_SIZE(builtin_algorithms)) return STATUS_NOT_FOUND;
++    if (!(entry = malloc( sizeof(*entry) + sizeof(MS_PRIMITIVE_PROVIDER) ))) return STATUS_NO_MEMORY;
++    entry->name = (WCHAR *)(entry + 1);
++    memcpy( entry->name, MS_PRIMITIVE_PROVIDER, sizeof(MS_PRIMITIVE_PROVIDER) );
++    *list = entry;
++    *count = 1;
++    return STATUS_SUCCESS;
++}
++
+ static const struct algorithm pseudo_algorithms[] =
+ {
+     {{ MAGIC_ALG }, ALG_ID_MD2 },
+@@ -223,30 +262,30 @@
+     {{ MAGIC_ALG }, ALG_ID_SHA512, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
+     {{ MAGIC_ALG }, ALG_ID_RSA },
+     {{ MAGIC_ALG }, ALG_ID_ECDSA },
+-    {{ 0 }}, /* AES_CMAC */
+-    {{ 0 }}, /* AES_GMAC */
++    {{ MAGIC_ALG }, ALG_ID_CMAC },
++    {{ MAGIC_ALG }, ALG_ID_GMAC },
+     {{ MAGIC_ALG }, ALG_ID_MD2, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
+     {{ MAGIC_ALG }, ALG_ID_MD4, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
+     {{ MAGIC_ALG }, ALG_ID_3DES, CHAIN_MODE_CBC },
+     {{ MAGIC_ALG }, ALG_ID_3DES, CHAIN_MODE_ECB },
+     {{ MAGIC_ALG }, ALG_ID_3DES, CHAIN_MODE_CFB },
+-    {{ 0 }}, /* 3DES_112_CBC */
+-    {{ 0 }}, /* 3DES_112_ECB */
+-    {{ 0 }}, /* 3DES_112_CFB */
++    {{ MAGIC_ALG }, ALG_ID_TDES2, CHAIN_MODE_CBC },
++    {{ MAGIC_ALG }, ALG_ID_TDES2, CHAIN_MODE_ECB },
++    {{ MAGIC_ALG }, ALG_ID_TDES2, CHAIN_MODE_CFB },
+     {{ MAGIC_ALG }, ALG_ID_AES, CHAIN_MODE_CBC },
+     {{ MAGIC_ALG }, ALG_ID_AES, CHAIN_MODE_ECB },
+     {{ MAGIC_ALG }, ALG_ID_AES, CHAIN_MODE_CFB },
+     {{ MAGIC_ALG }, ALG_ID_AES, CHAIN_MODE_CCM },
+     {{ MAGIC_ALG }, ALG_ID_AES, CHAIN_MODE_GCM },
+-    {{ 0 }}, /* DES_CBC */
+-    {{ 0 }}, /* DES_ECB */
+-    {{ 0 }}, /* DES_CFB */
++    {{ MAGIC_ALG }, ALG_ID_DES, CHAIN_MODE_CBC },
++    {{ MAGIC_ALG }, ALG_ID_DES, CHAIN_MODE_ECB },
++    {{ MAGIC_ALG }, ALG_ID_DES, CHAIN_MODE_CFB },
+     {{ 0 }}, /* DESX_CBC */
+     {{ 0 }}, /* DESX_ECB */
+     {{ 0 }}, /* DESX_CFB */
+-    {{ 0 }}, /* RC2_CBC */
+-    {{ 0 }}, /* RC2_ECB */
+-    {{ 0 }}, /* RC2_CFB */
++    {{ MAGIC_ALG }, ALG_ID_RC2, CHAIN_MODE_CBC },
++    {{ MAGIC_ALG }, ALG_ID_RC2, CHAIN_MODE_ECB },
++    {{ MAGIC_ALG }, ALG_ID_RC2, CHAIN_MODE_CFB },
+     {{ MAGIC_ALG }, ALG_ID_DH },
+     {{ MAGIC_ALG }, ALG_ID_ECDH },
+     {{ MAGIC_ALG }, ALG_ID_ECDH_P256, 0, 0, ECC_CURVE_P256R1 },
+@@ -257,6 +296,21 @@
+     {{ MAGIC_ALG }, ALG_ID_ECDSA_P384, 0, 0, ECC_CURVE_P384R1 },
+     {{ MAGIC_ALG }, ALG_ID_ECDSA_P521, 0, 0, ECC_CURVE_P521R1 },
+     {{ MAGIC_ALG }, ALG_ID_RSA_SIGN },
++    /* Learn，CNG Algorithm Pseudo-Handles。 */
++    [0x33] = {{ MAGIC_ALG }, ALG_ID_PBKDF2 },
++    [0x34] = {{ MAGIC_ALG }, ALG_ID_COUNTER },
++    [0x38] = {{ MAGIC_ALG }, ALG_ID_XTS },
++    [0x39] = {{ MAGIC_ALG }, ALG_ID_HKDF },
++    [0x3b] = {{ MAGIC_ALG }, ALG_ID_SHA3_256 },
++    {{ MAGIC_ALG }, ALG_ID_SHA3_384 },
++    {{ MAGIC_ALG }, ALG_ID_SHA3_512 },
++    {{ MAGIC_ALG }, ALG_ID_SHA3_256, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
++    {{ MAGIC_ALG }, ALG_ID_SHA3_384, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
++    {{ MAGIC_ALG }, ALG_ID_SHA3_512, 0, BCRYPT_ALG_HANDLE_HMAC_FLAG },
++    {{ MAGIC_ALG }, ALG_ID_CSHAKE128 },
++    {{ MAGIC_ALG }, ALG_ID_CSHAKE256 },
++    {{ MAGIC_ALG }, ALG_ID_KMAC128 },
++    {{ MAGIC_ALG }, ALG_ID_KMAC256 },
+ };
+ 
+ /* Algorithm pseudo-handles are denoted by having the lowest bit set.
+@@ -280,8 +334,10 @@
+         return obj;
+     }
+ 
++    if ((magic && magic != MAGIC_ALG) || ((ULONG_PTR)handle & 15) != 1 ||
++        ((ULONG_PTR)handle >> 4) >= ARRAY_SIZE(pseudo_algorithms)) return NULL;
+     idx = (ULONG_PTR)handle >> 4;
+-    if (idx >= ARRAY_SIZE(pseudo_algorithms) || !pseudo_algorithms[idx].hdr.magic)
++    if (!pseudo_algorithms[idx].hdr.magic)
+     {
+         FIXME( "pseudo-handle %p not supported\n", handle );
+         return NULL;
+@@ -436,10 +492,20 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* Wine 内置 LibTomCrypt 使用 LTC_NO_TEST，sha3.c 的描述符仍引用四个自检入口。
++ * 按 LibTomCrypt 的约定明确返回没做自检，向量在 crypt3.c 单独验。 */
++int sha3_224_test(void) { return CRYPT_NOP; }
++int sha3_256_test(void) { return CRYPT_NOP; }
++int sha3_384_test(void) { return CRYPT_NOP; }
++int sha3_512_test(void) { return CRYPT_NOP; }
++
+ static const struct ltc_hash_descriptor *get_hash_descriptor( enum alg_id alg_id )
+ {
+     switch (alg_id)
+     {
++    case ALG_ID_SHA3_256: return &sha3_256_desc;
++    case ALG_ID_SHA3_384: return &sha3_384_desc;
++    case ALG_ID_SHA3_512: return &sha3_512_desc;
+     case ALG_ID_MD2: return &md2_desc;
+     case ALG_ID_MD4: return &md4_desc;
+     case ALG_ID_MD5: return &md5_desc;
+@@ -463,6 +529,9 @@
+     ULONG             flags;
+     UCHAR            *secret;
+     ULONG             secret_len;
++    omac_state       *cmac;
++    gcm_state        *gmac;
++    BOOL              has_iv;
+     hash_state        outer;
+     hash_state        inner;
+ };
+@@ -473,12 +542,20 @@
+ 
+ static NTSTATUS generic_alg_property( enum alg_id id, const WCHAR *prop, UCHAR *buf, ULONG size, ULONG *ret_size )
+ {
++    /* Learn，Cryptography Primitive Property Identifiers，散列块长以字节计。 */
++    if (builtin_algorithms[id].block_bits && !wcscmp( prop, BCRYPT_HASH_BLOCK_LENGTH ))
++    {
++        *ret_size = sizeof(ULONG);
++        if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++        if (buf) *(ULONG *)buf = builtin_algorithms[id].block_bits / 8;
++        return STATUS_SUCCESS;
++    }
+     if (!wcscmp( prop, BCRYPT_OBJECT_LENGTH ))
+     {
+         if (!builtin_algorithms[id].object_length)
+             return STATUS_NOT_SUPPORTED;
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG))
++        if (buf && size < sizeof(ULONG))
+             return STATUS_BUFFER_TOO_SMALL;
+         if (buf)
+             *(ULONG *)buf = builtin_algorithms[id].object_length;
+@@ -490,7 +567,7 @@
+         if (!builtin_algorithms[id].hash_length)
+             return STATUS_NOT_SUPPORTED;
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG))
++        if (buf && size < sizeof(ULONG))
+             return STATUS_BUFFER_TOO_SMALL;
+         if(buf)
+             *(ULONG*)buf = builtin_algorithms[id].hash_length;
+@@ -500,7 +577,7 @@
+     if (!wcscmp( prop, BCRYPT_ALGORITHM_NAME ))
+     {
+         *ret_size = (lstrlenW(builtin_algorithms[id].name) + 1) * sizeof(WCHAR);
+-        if (size < *ret_size)
++        if (buf && size < *ret_size)
+             return STATUS_BUFFER_TOO_SMALL;
+         if(buf)
+             memcpy(buf, builtin_algorithms[id].name, *ret_size);
+@@ -515,7 +592,7 @@
+     if (!wcscmp( prop, BCRYPT_BLOCK_LENGTH ))
+     {
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
++        if (buf && size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+         if (buf) *(ULONG *)buf = BLOCK_LENGTH_3DES;
+         return STATUS_SUCCESS;
+     }
+@@ -524,13 +601,15 @@
+         const WCHAR *str;
+         switch (mode)
+         {
++        case CHAIN_MODE_ECB: str = BCRYPT_CHAIN_MODE_ECB; break;
+         case CHAIN_MODE_CBC: str = BCRYPT_CHAIN_MODE_CBC; break;
++        case CHAIN_MODE_CFB: str = BCRYPT_CHAIN_MODE_CFB; break;
+         default: return STATUS_NOT_IMPLEMENTED;
+         }
+ 
+         *ret_size = 64;
+-        if (size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
+-        memcpy( buf, str, (lstrlenW(str) + 1) * sizeof(WCHAR) );
++        if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++        if (buf) memcpy( buf, str, (lstrlenW(str) + 1) * sizeof(WCHAR) );
+         return STATUS_SUCCESS;
+     }
+     if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ))
+@@ -555,7 +634,7 @@
+     if (!wcscmp( prop, BCRYPT_BLOCK_LENGTH ))
+     {
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
++        if (buf && size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+         if (buf) *(ULONG *)buf = BLOCK_LENGTH_AES;
+         return STATUS_SUCCESS;
+     }
+@@ -566,14 +645,15 @@
+         {
+         case CHAIN_MODE_ECB: str = BCRYPT_CHAIN_MODE_ECB; break;
+         case CHAIN_MODE_CBC: str = BCRYPT_CHAIN_MODE_CBC; break;
++        case CHAIN_MODE_CCM: str = BCRYPT_CHAIN_MODE_CCM; break;
+         case CHAIN_MODE_GCM: str = BCRYPT_CHAIN_MODE_GCM; break;
+         case CHAIN_MODE_CFB: str = BCRYPT_CHAIN_MODE_CFB; break;
+         default: return STATUS_NOT_IMPLEMENTED;
+         }
+ 
+         *ret_size = 64;
+-        if (size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
+-        memcpy( buf, str, (lstrlenW(str) + 1) * sizeof(WCHAR) );
++        if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++        if (buf) memcpy( buf, str, (lstrlenW(str) + 1) * sizeof(WCHAR) );
+         return STATUS_SUCCESS;
+     }
+     if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ))
+@@ -592,14 +672,14 @@
+     if (!wcscmp( prop, BCRYPT_AUTH_TAG_LENGTH ))
+     {
+         BCRYPT_AUTH_TAG_LENGTHS_STRUCT *tag_length = (void *)buf;
+-        if (mode != CHAIN_MODE_GCM) return STATUS_NOT_SUPPORTED;
++        if (mode != CHAIN_MODE_GCM && mode != CHAIN_MODE_CCM) return STATUS_NOT_SUPPORTED;
+         *ret_size = sizeof(*tag_length);
+         if (tag_length && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
+         if (tag_length)
+         {
+-            tag_length->dwMinLength = 12;
++            tag_length->dwMinLength = mode == CHAIN_MODE_CCM ? 4 : 12;
+             tag_length->dwMaxLength = 16;
+-            tag_length->dwIncrement =  1;
++            tag_length->dwIncrement = mode == CHAIN_MODE_CCM ? 2 : 1;
+         }
+         return STATUS_SUCCESS;
+     }
+@@ -613,7 +693,7 @@
+     if (!wcscmp( prop, BCRYPT_BLOCK_LENGTH ))
+     {
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
++        if (buf && size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+         if (buf) *(ULONG *)buf = BLOCK_LENGTH_RC4;
+         return STATUS_SUCCESS;
+     }
+@@ -627,8 +707,10 @@
+     if (!wcscmp( prop, BCRYPT_PADDING_SCHEMES ))
+     {
+         *ret_size = sizeof(ULONG);
+-        if (size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+-        if (buf) *(ULONG *)buf = BCRYPT_SUPPORTED_PAD_PKCS1_SIG | BCRYPT_SUPPORTED_PAD_OAEP;
++        if (buf && size < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
++        /* Learn PaddingSchemes，和 crypt/windows-2025.tsv 的四种操作一致。 */
++        if (buf) *(ULONG *)buf = BCRYPT_SUPPORTED_PAD_PKCS1_SIG | BCRYPT_SUPPORTED_PAD_PKCS1_ENC |
++                                 BCRYPT_SUPPORTED_PAD_PSS | BCRYPT_SUPPORTED_PAD_OAEP;
+         return STATUS_SUCCESS;
+     }
+ 
+@@ -674,6 +756,42 @@
+ 
+     switch (alg->id)
+     {
++    case ALG_ID_XTS:
++        if (!wcscmp( prop, BCRYPT_BLOCK_LENGTH ))
++            return get_aes_property( alg->mode, prop, buf, size, ret_size );
++        if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ))
++        {
++            BCRYPT_KEY_LENGTHS_STRUCT lengths = {256,512,256};
++            *ret_size = sizeof(lengths);
++            if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++            if (buf) memcpy( buf, &lengths, sizeof(lengths) );
++            return STATUS_SUCCESS;
++        }
++        return STATUS_NOT_SUPPORTED;
++    case ALG_ID_CHACHA:
++        if (!wcscmp( prop, BCRYPT_AUTH_TAG_LENGTH ))
++        {
++            BCRYPT_AUTH_TAG_LENGTHS_STRUCT tag = {16,16,0};
++            *ret_size = sizeof(tag);
++            if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++            if (buf) memcpy( buf, &tag, sizeof(tag) );
++            return STATUS_SUCCESS;
++        }
++        return get_rc4_property( alg->mode, prop, buf, size, ret_size );
++    case ALG_ID_DES:
++    case ALG_ID_TDES2:
++    case ALG_ID_RC2:
++        if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ))
++        {
++            BCRYPT_KEY_LENGTHS_STRUCT lengths = {64,64,0};
++            if (alg->id == ALG_ID_TDES2) lengths.dwMinLength = lengths.dwMaxLength = 128;
++            if (alg->id == ALG_ID_RC2) return STATUS_NOT_SUPPORTED;
++            *ret_size = sizeof(lengths);
++            if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++            if (buf) memcpy( buf, &lengths, sizeof(lengths) );
++            return STATUS_SUCCESS;
++        }
++        return get_3des_property( alg->mode, prop, buf, size, ret_size );
+     case ALG_ID_3DES:
+         return get_3des_property( alg->mode, prop, buf, size, ret_size );
+ 
+@@ -704,14 +822,27 @@
+ {
+     switch (alg->id)
+     {
++    case ALG_ID_DES:
++    case ALG_ID_TDES2:
++    case ALG_ID_RC2:
+     case ALG_ID_3DES:
+         if (!wcscmp( prop, BCRYPT_CHAINING_MODE ))
+         {
++            if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_ECB ))
++            {
++                alg->mode = CHAIN_MODE_ECB;
++                return STATUS_SUCCESS;
++            }
+             if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_CBC ))
+             {
+                 alg->mode = CHAIN_MODE_CBC;
+                 return STATUS_SUCCESS;
+             }
++            else if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_CFB ))
++            {
++                alg->mode = CHAIN_MODE_CFB;
++                return STATUS_SUCCESS;
++            }
+             else
+             {
+                 FIXME( "unsupported mode %s\n", debugstr_w((WCHAR *)value) );
+@@ -734,6 +865,11 @@
+                 alg->mode = CHAIN_MODE_CBC;
+                 return STATUS_SUCCESS;
+             }
++            else if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_CCM ))
++            {
++                alg->mode = CHAIN_MODE_CCM;
++                return STATUS_SUCCESS;
++            }
+             else if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_GCM ))
+             {
+                 alg->mode = CHAIN_MODE_GCM;
+@@ -768,21 +904,26 @@
+     case ALG_ID_ECDSA:
+         if (!wcscmp( prop, BCRYPT_ECC_CURVE_NAME ))
+         {
+-            if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP256R1 ))
++            if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP256R1 ) || !wcscmp( (WCHAR *)value, L"nistP256" ))
+             {
+                 alg->curve_id = ECC_CURVE_P256R1;
+                 return STATUS_SUCCESS;
+             }
+-            else if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP384R1 ))
++            else if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP384R1 ) || !wcscmp( (WCHAR *)value, L"nistP384" ))
+             {
+                 alg->curve_id = ECC_CURVE_P384R1;
+                 return STATUS_SUCCESS;
+             }
+-            else if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP521R1 ))
++            else if (!wcscmp( (WCHAR *)value, BCRYPT_ECC_CURVE_SECP521R1 ) || !wcscmp( (WCHAR *)value, L"nistP521" ))
+             {
+                 alg->curve_id = ECC_CURVE_P521R1;
+                 return STATUS_SUCCESS;
+             }
++            if (alg->id == ALG_ID_ECDH && !wcscmp( (WCHAR *)value, L"curve25519" ))
++            {
++                alg->curve_id = ECC_CURVE_X25519;
++                return STATUS_SUCCESS;
++            }
+             FIXME( "unsupported curve %s\n", debugstr_w((WCHAR *)value) );
+             return STATUS_NOT_IMPLEMENTED;
+         }
+@@ -795,8 +936,35 @@
+     }
+ }
+ 
++static NTSTATUS set_hkdf( struct key_symmetric *, const WCHAR *, UCHAR *, ULONG );
++
+ static NTSTATUS set_key_property( struct key *key, const WCHAR *prop, UCHAR *value, ULONG size, ULONG flags )
+ {
++    /* Learn ChainingMode，算法句柄和钥匙句柄都能设。 */
++    if (!wcscmp( prop, BCRYPT_CHAINING_MODE ) && key->alg_id != ALG_ID_AES)
++    {
++        struct algorithm alg = {{ MAGIC_ALG }, key->alg_id};
++        NTSTATUS status;
++        if (key->alg_id != ALG_ID_DES && key->alg_id != ALG_ID_3DES &&
++            key->alg_id != ALG_ID_TDES2 && key->alg_id != ALG_ID_RC2) return STATUS_NOT_SUPPORTED;
++        status = set_alg_property( &alg, prop, value, size, flags );
++        if (!status) key->u.s.mode = alg.mode;
++        return status;
++    }
++    if (key->alg_id == ALG_ID_HKDF) return set_hkdf( &key->u.s, prop, value, size );
++    /* Learn EffectiveKeyLength、MessageBlockLength，RFC 2268、SP 800-38A。 */
++    if (key->alg_id == ALG_ID_RC2 && !wcscmp( prop, BCRYPT_EFFECTIVE_KEY_LENGTH ))
++    {
++        if (!value || size != 4 || !*(ULONG *)value || *(ULONG *)value > 1024) return STATUS_INVALID_PARAMETER;
++        key->u.s.effective = *(ULONG *)value;
++        return STATUS_SUCCESS;
++    }
++    if (is_symmetric_key( key ) && key->u.s.mode == CHAIN_MODE_CFB && !wcscmp( prop, L"MessageBlockLength" ))
++    {
++        if (!value || size != 4 || !*(ULONG *)value || *(ULONG *)value > key->u.s.block_size) return STATUS_INVALID_PARAMETER;
++        key->u.s.feedback = *(ULONG *)value;
++        return STATUS_SUCCESS;
++    }
+     if (!wcscmp( prop, BCRYPT_CHAINING_MODE ))
+     {
+         if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_ECB ))
+@@ -809,6 +977,11 @@
+             key->u.s.mode = CHAIN_MODE_CBC;
+             return STATUS_SUCCESS;
+         }
++        else if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_CCM ))
++        {
++            key->u.s.mode = CHAIN_MODE_CCM;
++            return STATUS_SUCCESS;
++        }
+         else if (!wcscmp( (WCHAR *)value, BCRYPT_CHAIN_MODE_GCM ))
+         {
+             key->u.s.mode = CHAIN_MODE_GCM;
+@@ -827,7 +1000,8 @@
+     }
+     else if (!wcscmp( prop, BCRYPT_KEY_LENGTH ))
+     {
+-        if (size < sizeof(DWORD)) return STATUS_INVALID_PARAMETER;
++        if (is_symmetric_key( key ) || (key->u.a.flags & KEY_FLAG_FINALIZED) ||
++            !value || size < sizeof(DWORD)) return STATUS_INVALID_PARAMETER;
+         key->u.a.bitlen = *(DWORD*)value;
+         return STATUS_SUCCESS;
+     }
+@@ -838,6 +1012,7 @@
+ 
+         if (key->u.a.flags & KEY_FLAG_FINALIZED) return STATUS_INVALID_HANDLE;
+         if (key->alg_id != ALG_ID_DH || size < sizeof(*hdr) || hdr->cbLength != size ||
++            size != sizeof(*hdr) + 2ull * hdr->cbKeyLength ||
+             hdr->dwMagic != BCRYPT_DH_PARAMETERS_MAGIC || hdr->cbKeyLength != len_from_bitlen( key->u.a.bitlen ))
+             return STATUS_INVALID_PARAMETER;
+ 
+@@ -879,6 +1054,21 @@
+ 
+ static NTSTATUS get_key_property( const struct key *key, const WCHAR *prop, UCHAR *buf, ULONG size, ULONG *ret_size )
+ {
++    /* Learn MessageBlockLength 和 EffectiveKeyLength。 */
++    if (is_symmetric_key( key ) && key->u.s.mode == CHAIN_MODE_CFB && !wcscmp( prop, L"MessageBlockLength" ))
++    {
++        *ret_size = sizeof(ULONG);
++        if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++        if (buf) *(ULONG *)buf = key->u.s.feedback ? key->u.s.feedback : 1;
++        return STATUS_SUCCESS;
++    }
++    if (key->alg_id == ALG_ID_RC2 && !wcscmp( prop, BCRYPT_EFFECTIVE_KEY_LENGTH ))
++    {
++        *ret_size = sizeof(ULONG);
++        if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
++        if (buf) *(ULONG *)buf = key->u.s.effective ? key->u.s.effective : 8 * key->u.s.secret_len;
++        return STATUS_SUCCESS;
++    }
+     if (!wcscmp( prop, BCRYPT_KEY_STRENGTH ))
+     {
+         *ret_size = sizeof(DWORD);
+@@ -942,11 +1132,60 @@
+     }
+ }
+ 
++/* SP 800-185 第 2、3、4 节。编码长度以位计，bytepad 对齐到吸收速率。 */
++static unsigned encode_length( UCHAR *buf, ULONGLONG n, BOOL right )
++{
++    unsigned i, len = 1;
++    ULONGLONG v = n;
++    while ((v >>= 8)) len++;
++    buf[right ? len : 0] = len;
++    for (i = 0; i < len; i++) buf[len - i - right] = n >> (8 * i);
++    return len + 1;
++}
++
++static void kmac_start( struct hash *hash, ULONG rate )
++{
++    UCHAR block[168] = {1,0,1,32,'K','M','A','C',1,0};
++    ULONG len;
++
++    block[1] = rate;
++    sha3_process( &hash->inner, block, rate );
++    memset( block + 2, 0, rate - 2 );
++    len = 2 + encode_length( block + 2, (ULONGLONG)hash->secret_len * 8, FALSE );
++    sha3_process( &hash->inner, block, len );
++    if (hash->secret_len) sha3_process( &hash->inner, hash->secret, hash->secret_len );
++    memset( block, 0, rate );
++    sha3_process( &hash->inner, block, (rate - (hash->secret_len % rate + len) % rate) % rate );
++}
++
++static BOOL xof( enum alg_id id )
++{
++    return id >= ALG_ID_SHAKE128 && id <= ALG_ID_KMAC256;
++}
++
+ static void hash_prepare( struct hash *hash )
+ {
+     UCHAR buffer[MAX_HASH_BLOCK_BITS / 8] = {0};
+     int block_bytes, i;
+ 
++    if (hash->gmac)
++    {
++        hash->has_iv = FALSE;
++        gcm_init( hash->gmac, find_cipher( "aes" ), hash->secret, hash->secret_len );
++        return;
++    }
++    if (hash->cmac)
++    {
++        omac_init( hash->cmac, find_cipher( "aes" ), hash->secret, hash->secret_len );
++        return;
++    }
++    if (xof( hash->alg_id ))
++    {
++        ULONG rate = builtin_algorithms[hash->alg_id].block_bits / 8;
++        sha3_shake_init( &hash->inner, rate == 168 ? 128 : 256 );
++        if (hash->alg_id >= ALG_ID_KMAC128) kmac_start( hash, rate );
++        return;
++    }
+     /* initialize hash */
+     hash->desc->init( &hash->inner );
+     if (!(hash->flags & HASH_FLAG_HMAC)) return;
+@@ -973,9 +1212,18 @@
+                              struct hash **ret_hash )
+ {
+     struct hash *hash;
+-    const struct ltc_hash_descriptor *desc = get_hash_descriptor( alg->id );
++    const struct ltc_hash_descriptor *desc = (xof( alg->id ) || alg->id == ALG_ID_CMAC || alg->id == ALG_ID_GMAC) ? NULL : get_hash_descriptor( alg->id );
+ 
+-    if (!desc) return STATUS_NOT_IMPLEMENTED;
++    if (!secret && secret_len) return STATUS_INVALID_PARAMETER;
++    if (alg->id == ALG_ID_CMAC || alg->id == ALG_ID_GMAC)
++    {
++        /* crypt/windows-2025.tsv，没给钥匙时不能创建 CMAC。 */
++        if (secret_len != 16 && secret_len != 24 && secret_len != 32) return STATUS_INVALID_PARAMETER;
++        if (find_cipher( "aes" ) < 0) return STATUS_NOT_SUPPORTED;
++    }
++    else if (!desc && !xof( alg->id )) return STATUS_NOT_IMPLEMENTED;
++    if (xof( alg->id ) && alg->id < ALG_ID_KMAC128 && (secret_len || (alg->flags & BCRYPT_ALG_HANDLE_HMAC_FLAG)))
++        return STATUS_NOT_SUPPORTED;
+     if (!(hash = calloc( 1, sizeof(*hash) ))) return STATUS_NO_MEMORY;
+     hash->hdr.magic = MAGIC_HASH;
+     hash->alg_id    = alg->id;
+@@ -989,7 +1237,14 @@
+         free( hash );
+         return STATUS_NO_MEMORY;
+     }
+-    memcpy( hash->secret, secret, secret_len );
++    if ((alg->id == ALG_ID_CMAC && !(hash->cmac = malloc( sizeof(*hash->cmac) ))) ||
++        (alg->id == ALG_ID_GMAC && !(hash->gmac = malloc( sizeof(*hash->gmac) ))))
++    {
++        free( hash->secret );
++        free( hash );
++        return STATUS_NO_MEMORY;
++    }
++    if (secret_len) memcpy( hash->secret, secret, secret_len );
+     hash->secret_len = secret_len;
+ 
+     hash_prepare( hash );
+@@ -1041,7 +1296,27 @@
+         free( hash_copy );
+         return STATUS_NO_MEMORY;
+     }
+-    memcpy( hash_copy->secret, hash_orig->secret, hash_orig->secret_len );
++    if (hash_orig->gmac)
++    {
++        if (!(hash_copy->gmac = malloc( sizeof(*hash_copy->gmac) )))
++        {
++            free( hash_copy->secret );
++            free( hash_copy );
++            return STATUS_NO_MEMORY;
++        }
++        *hash_copy->gmac = *hash_orig->gmac;
++    }
++    if (hash_orig->cmac)
++    {
++        if (!(hash_copy->cmac = malloc( sizeof(*hash_copy->cmac) )))
++        {
++            free( hash_copy->secret );
++            free( hash_copy );
++            return STATUS_NO_MEMORY;
++        }
++        *hash_copy->cmac = *hash_orig->cmac;
++    }
++    if (hash_orig->secret_len) memcpy( hash_copy->secret, hash_orig->secret, hash_orig->secret_len );
+ 
+     *handle_copy = hash_copy;
+     TRACE( "returning handle %p\n", *handle_copy );
+@@ -1051,7 +1326,13 @@
+ static void hash_destroy( struct hash *hash )
+ {
+     if (!hash) return;
++    if (hash->gmac) SecureZeroMemory( hash->gmac, sizeof(*hash->gmac) );
++    free( hash->gmac );
++    if (hash->cmac) SecureZeroMemory( hash->cmac, sizeof(*hash->cmac) );
++    free( hash->cmac );
++    if (hash->secret) SecureZeroMemory( hash->secret, hash->secret_len );
+     free( hash->secret );
++    SecureZeroMemory( hash, sizeof(*hash) );
+     destroy_object( &hash->hdr );
+ }
+ 
+@@ -1075,6 +1356,14 @@
+     if (!hash) return STATUS_INVALID_HANDLE;
+     if (!input) return STATUS_SUCCESS;
+ 
++    /* SP 800-38D 6.4，GMAC 把消息作为附加认证数据。 */
++    if (hash->gmac) return !hash->has_iv || gcm_add_aad( hash->gmac, input, size ) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
++    if (hash->cmac) return omac_process( hash->cmac, input, size ) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
++    if (xof( hash->alg_id ))
++    {
++        if (hash->inner.sha3.xof_flag) return STATUS_INVALID_PARAMETER;
++        return sha3_process( &hash->inner, input, size ) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
++    }
+     if (hash->desc->process( &hash->inner, input, size )) return STATUS_INVALID_PARAMETER;
+     return STATUS_SUCCESS;
+ }
+@@ -1104,7 +1393,35 @@
+     TRACE( "%p, %p, %lu, %#lx\n", handle, output, size, flags );
+ 
+     if (!hash) return STATUS_INVALID_HANDLE;
+-    if (!output || size != hash->desc->hashsize) return STATUS_INVALID_PARAMETER;
++    if (!output || !size) return STATUS_INVALID_PARAMETER;
++    if (hash->gmac)
++    {
++        if (!hash->has_iv || size != 16 || gcm_done( hash->gmac, output, &size )) return STATUS_INVALID_PARAMETER;
++        hash_prepare( hash );
++        return STATUS_SUCCESS;
++    }
++    if (hash->cmac)
++    {
++        if (size != 16 || omac_done( hash->cmac, output, &size )) return STATUS_INVALID_PARAMETER;
++        if (hash->flags & HASH_FLAG_REUSABLE) hash_prepare( hash );
++        return STATUS_SUCCESS;
++    }
++    if (xof( hash->alg_id ))
++    {
++        /* Learn BCryptFinishHash。空 N、S 的 cSHAKE 等于 SHAKE。
++         * SP 800-185 KMAC 用 04 代替 SHAKE 的 1f，再由库吸收末块。 */
++        if (hash->alg_id >= ALG_ID_KMAC128 && !hash->inner.sha3.xof_flag)
++        {
++            UCHAR buf[9];
++            unsigned len = encode_length( buf, (ULONGLONG)size * 8, TRUE );
++            sha3_process( &hash->inner, buf, len );
++            hash->inner.sha3.saved ^= (ULONGLONG)(0x04 ^ 0x1f) << (hash->inner.sha3.byte_index * 8);
++        }
++        if (sha3_shake_done( &hash->inner, output, size )) return STATUS_INVALID_PARAMETER;
++        if (!flags) hash_prepare( hash );
++        return STATUS_SUCCESS;
++    }
++    if (size != hash->desc->hashsize) return STATUS_INVALID_PARAMETER;
+ 
+     hash_finalize( hash, output );
+     return STATUS_SUCCESS;
+@@ -1117,14 +1434,10 @@
+     NTSTATUS status;
+ 
+     if ((status = hash_create( alg, secret, secret_len, 0, &hash ))) return status;
+-    if (input_len && hash->desc->process( &hash->inner, input, input_len ))
+-    {
+-        hash_destroy( hash );
+-        return STATUS_INVALID_PARAMETER;
+-    }
+-    hash_finalize( hash, output );
++    status = BCryptHashData( hash, input, input_len, 0 );
++    if (!status) status = BCryptFinishHash( hash, output, output_len, 0 );
+     hash_destroy( hash );
+-    return STATUS_SUCCESS;
++    return status;
+ }
+ 
+ NTSTATUS WINAPI BCryptHash( BCRYPT_ALG_HANDLE handle, UCHAR *secret, ULONG secret_len, UCHAR *input, ULONG input_len,
+@@ -1135,9 +1448,21 @@
+     TRACE( "%p, %p, %lu, %p, %lu, %p, %lu\n", handle, secret, secret_len, input, input_len, output, output_len );
+ 
+     if (!alg) return STATUS_INVALID_HANDLE;
+-    if (!output || output_len != builtin_algorithms[alg->id].hash_length) return STATUS_INVALID_PARAMETER;
++    if (!output || (!xof( alg->id ) && output_len != builtin_algorithms[alg->id].hash_length)) return STATUS_INVALID_PARAMETER;
+ 
+-    return hash_single(alg, secret, secret_len, input, input_len, output, output_len );
++    /* Learn BCryptHash 等价于创建、喂入、取结果和销毁。单次 SHA256 不需要分配句柄。 */
++    if (alg->id == ALG_ID_SHA256 && !(alg->flags & BCRYPT_ALG_HANDLE_HMAC_FLAG) && !secret_len)
++    {
++        hash_state state;
++        int err;
++        if (!input && input_len) return STATUS_INVALID_PARAMETER;
++        err = sha256_init( &state );
++        if (!err && input_len) err = sha256_process( &state, input, input_len );
++        if (!err) err = sha256_done( &state, output );
++        SecureZeroMemory( &state.sha256, sizeof(state.sha256) );
++        return err ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
++    }
++    return hash_single( alg, secret, secret_len, input, input_len, output, output_len );
+ }
+ 
+ static ULONG curve_strength( enum ecc_curve_id curve_id )
+@@ -1147,6 +1472,7 @@
+     case ECC_CURVE_P256R1: return 256;
+     case ECC_CURVE_P384R1: return 384;
+     case ECC_CURVE_P521R1: return 521;
++    case ECC_CURVE_X25519: return 255;
+     default:
+         FIXME( "unsupported curve %u\n", curve_id );
+         return 0;
+@@ -1217,7 +1543,7 @@
+         free( ret );
+         return NULL;
+     }
+-    memcpy( ret->u.s.secret, secret, secret_len );
++    if (secret_len) memcpy( ret->u.s.secret, secret, secret_len );
+     ret->u.s.secret_len = secret_len;
+ 
+     return ret;
+@@ -1229,6 +1555,11 @@
+     {
+         UNIX_CALL( key_symmetric_destroy, key );
+         free( key->u.s.vector );
++        if (key->u.s.stream) SecureZeroMemory( key->u.s.stream, sizeof(rc4_state) );
++        free( key->u.s.stream );
++        if (key->u.s.chain) SecureZeroMemory( key->u.s.chain, sizeof(gcm_state) );
++        free( key->u.s.chain );
++        SecureZeroMemory( key->u.s.secret, key->u.s.secret_len );
+         free( key->u.s.secret );
+         DeleteCriticalSection( &key->u.s.cs );
+     }
+@@ -1253,7 +1584,19 @@
+     struct key *key;
+     NTSTATUS status;
+ 
+-    if (alg->id == ALG_ID_PBKDF2 &&
++    if (!ret_handle || (secret_len && !secret)) return STATUS_INVALID_PARAMETER;
++    if (builtin_algorithms[alg->id].class != BCRYPT_CIPHER_INTERFACE &&
++        builtin_algorithms[alg->id].class != BCRYPT_KEY_DERIVATION_INTERFACE) return STATUS_NOT_SUPPORTED;
++    if (alg->id == ALG_ID_CHACHA && secret_len != 32) return STATUS_INVALID_PARAMETER;
++    if (alg->id == ALG_ID_RC4 && (secret_len < 5 || secret_len > 256)) return STATUS_INVALID_PARAMETER;
++    if (alg->id == ALG_ID_RC2 && (!secret_len || secret_len > 128)) return STATUS_INVALID_PARAMETER;
++    if (alg->id == ALG_ID_HKDF || alg->id == ALG_ID_COUNTER) block_size = secret_len;
++    else if (alg->id == ALG_ID_XTS)
++    {
++        if (secret_len != 32 && secret_len != 64) return STATUS_INVALID_PARAMETER;
++        block_size = 16;
++    }
++    else if (alg->id == ALG_ID_PBKDF2 &&
+             !get_alg_property( alg, BCRYPT_KEY_LENGTHS, (UCHAR *)&key_lengths, sizeof(key_lengths), &size ))
+     {
+         if (secret_len > key_lengths.dwMaxLength / 8 || secret_len < key_lengths.dwMinLength / 8)
+@@ -1290,61 +1633,251 @@
+     return status;
+ }
+ 
+-static NTSTATUS key_symmetric_decrypt( struct key *key, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
+-                                       ULONG iv_len, UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
++/* RFC 5652 6.3。查看完整末块，不因某个填充字节不同提前结束。 */
++static BOOL padding_valid( const UCHAR *buf, ULONG block )
+ {
+-    struct key_symmetric_set_auth_data_params auth_params;
+-    struct key_symmetric_decrypt_params decrypt_params;
+-    struct key_symmetric_get_tag_params tag_params;
+-    ULONG bytes_left = input_len;
+-    NTSTATUS status;
++    ULONG i, n = buf[block - 1], bad = (!n) | (n > block);
++    for (i = 0; i < block; i++) bad |= (buf[block - 1 - i] ^ n) & (0u - (i < n));
++    return !bad;
++}
+ 
+-    if (key->u.s.mode == CHAIN_MODE_GCM)
+-    {
+-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO *auth_info = padding;
+-        UCHAR tag[16];
++/* crypt/windows-2025.tsv 和 RFC 2268、SP 800-38A。沿用 Wine 已链接的
++ * LibTomCrypt，RC4 的位置跟着钥匙，CBC 解密先保存原地输入。 */
++static NTSTATUS local_cipher( struct key *key, UCHAR *input, ULONG len, UCHAR *iv, ULONG iv_len,
++                              UCHAR *output, ULONG capacity, ULONG *result, ULONG flags, BOOL decrypt )
++{
++    struct key_symmetric *s = &key->u.s;
++    const struct ltc_cipher_descriptor *desc = &des3_desc;
++    symmetric_key schedule;
++    UCHAR block[16], prev[16] = {0}, tmp[16];
++    ULONG i, j, step, total = len, bs = s->block_size;
++    BOOL pad = flags & BCRYPT_BLOCK_PADDING;
++    NTSTATUS status = STATUS_SUCCESS;
++    int err;
+ 
+-        if (!auth_info) return STATUS_INVALID_PARAMETER;
+-        if (!auth_info->pbNonce) return STATUS_INVALID_PARAMETER;
+-        if (!auth_info->pbTag) return STATUS_INVALID_PARAMETER;
+-        if (auth_info->cbTag < 12 || auth_info->cbTag > 16) return STATUS_INVALID_PARAMETER;
+-
+-        if ((status = key_symmetric_set_vector( key, auth_info->pbNonce, auth_info->cbNonce, TRUE )))
+-            return status;
+-
+-        *ret_len = input_len;
+-        if (flags & BCRYPT_BLOCK_PADDING) return STATUS_INVALID_PARAMETER;
++    /* SP 800-38E，一个数据单元用一个 128 位调整值。 */
++    if (key->alg_id == ALG_ID_XTS)
++    {
++        symmetric_xts xts;
++        ULONG half = s->secret_len / 2;
++        if (pad || !iv || iv_len != 16 || len < 16 || len > (1u << 24)) return STATUS_INVALID_PARAMETER;
++        *result = len;
+         if (!output) return STATUS_SUCCESS;
+-        if (output_len < *ret_len) return STATUS_BUFFER_TOO_SMALL;
+-
+-        auth_params.key = key;
+-        auth_params.auth_data = auth_info->pbAuthData;
+-        auth_params.len = auth_info->cbAuthData;
+-        if ((status = UNIX_CALL( key_symmetric_set_auth_data, &auth_params ))) return status;
+-
+-        decrypt_params.key = key;
+-        decrypt_params.input = input;
+-        decrypt_params.input_len = input_len;
+-        decrypt_params.output = output;
+-        decrypt_params.output_len = output_len;
+-        if ((status = UNIX_CALL( key_symmetric_decrypt, &decrypt_params ))) return status;
++        if (capacity < len) return STATUS_BUFFER_TOO_SMALL;
++        if (!mem_neq( s->secret, s->secret + half, half )) return STATUS_INVALID_PARAMETER;
++        memcpy( prev, iv, 16 );
++        err = xts_start( find_cipher( "aes" ), s->secret, s->secret + half, half, 0, &xts );
++        if (!err)
++        {
++            err = (decrypt ? xts_decrypt : xts_encrypt)( input, len, output, prev, &xts );
++            xts_done( &xts );
++        }
++        SecureZeroMemory( &xts, sizeof(xts) );
++        return err ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
++    }
++    if (key->alg_id == ALG_ID_RC4)
++    {
++        *result = len;
++        if (iv || pad) return STATUS_INVALID_PARAMETER;
++        if (!output || !len) return STATUS_SUCCESS;
++        if (capacity < len) return STATUS_BUFFER_TOO_SMALL;
++        if (!s->stream)
++        {
++            if (!(s->stream = malloc( sizeof(rc4_state) ))) return STATUS_NO_MEMORY;
++            if (rc4_stream_setup( s->stream, s->secret, s->secret_len ))
++            {
++                free( s->stream );
++                s->stream = NULL;
++                return STATUS_INVALID_PARAMETER;
++            }
++        }
++        return rc4_stream_crypt( s->stream, input, len, output ) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
++    }
++    if (s->mode != CHAIN_MODE_ECB && s->mode != CHAIN_MODE_CBC && s->mode != CHAIN_MODE_CFB)
++        return STATUS_NOT_SUPPORTED;
++    /* Learn MessageBlockLength，CFB 默认反馈一个字节。 */
++    step = s->mode == CHAIN_MODE_CFB ? (s->feedback ? s->feedback : 1) : bs;
++    if (!step || step > bs || bs > sizeof(block)) return STATUS_INVALID_PARAMETER;
++    if (pad && !decrypt)
++    {
++        if (len > MAXDWORD - step) return STATUS_INVALID_BUFFER_SIZE;
++        total += step - len % step;
++    }
++    else if (len % step || (pad && !len)) return STATUS_INVALID_BUFFER_SIZE;
++    *result = total;
++    if (!output) return STATUS_SUCCESS;
++    if (iv && (s->mode == CHAIN_MODE_ECB || iv_len != bs)) return STATUS_INVALID_PARAMETER;
++    if (capacity < total - (decrypt && pad ? step : 0)) return STATUS_BUFFER_TOO_SMALL;
++    if (iv) memcpy( prev, iv, bs );
++    if (key->alg_id == ALG_ID_DES) desc = &des_desc;
++    if (key->alg_id == ALG_ID_AES) desc = &aes_desc;
++    if (key->alg_id == ALG_ID_RC2) desc = &rc2_desc;
++    if (key->alg_id == ALG_ID_RC2)
++        err = rc2_setup_ex( s->secret, s->secret_len, s->effective ? s->effective : 8 * s->secret_len, 0, &schedule );
++    else err = desc->setup( s->secret, s->secret_len, 0, &schedule );
++    if (err) return STATUS_INVALID_PARAMETER;
++    for (i = 0; i < total; i += step)
++    {
++        ULONG count = min( len - i, step );
++        if (count) memcpy( block, input + i, count );
++        if (count < step) memset( block + count, step - count, step - count );
++        if (s->mode == CHAIN_MODE_CFB)
++        {
++            err = desc->ecb_encrypt( prev, tmp, &schedule );
++            for (j = 0; j < step; j++) tmp[j] ^= block[j];
++            memmove( prev, prev + step, bs - step );
++            memcpy( prev + bs - step, decrypt ? block : tmp, step );
++        }
++        else if (decrypt)
++        {
++            err = desc->ecb_decrypt( block, tmp, &schedule );
++            if (s->mode == CHAIN_MODE_CBC)
++            {
++                for (j = 0; j < bs; j++) tmp[j] ^= prev[j];
++                memcpy( prev, block, bs );
++            }
++        }
++        else
++        {
++            if (s->mode == CHAIN_MODE_CBC)
++                for (j = 0; j < bs; j++) block[j] ^= prev[j];
++            err = desc->ecb_encrypt( block, tmp, &schedule );
++            memcpy( prev, tmp, bs );
++        }
++        if (err) { status = STATUS_UNSUCCESSFUL; break; }
++        if (decrypt && pad && i + step == total)
++        {
++            if (!padding_valid( tmp, step )) { status = STATUS_UNSUCCESSFUL; break; }
++            *result -= tmp[step - 1];
++            if (capacity < *result) { status = STATUS_BUFFER_TOO_SMALL; break; }
++        }
++        memcpy( output + i, tmp, min( step, *result - i ) );
++    }
++    if (!status && iv) memcpy( iv, prev, bs );
++    SecureZeroMemory( &schedule, sizeof(schedule) );
++    SecureZeroMemory( tmp, sizeof(tmp) );
++    SecureZeroMemory( block, sizeof(block) );
++    return status;
++}
+ 
+-        tag_params.key = key;
+-        tag_params.tag = tag;
+-        tag_params.len = sizeof(tag);
+-        if ((status = UNIX_CALL( key_symmetric_get_tag, &tag_params ))) return status;
+-        if (memcmp( tag, auth_info->pbTag, auth_info->cbTag )) return STATUS_AUTH_TAG_MISMATCH;
++/* Learn BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO、SP 800-38C/38D、RFC 8439。
++ * 一次调用的包只跨一次边界。分段时只留本把钥匙的进行中状态。 */
++static NTSTATUS auth_cipher( struct key *key, UCHAR *input, ULONG len, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO *b,
++                             UCHAR *output, ULONG capacity, ULONG *result, ULONG flags, BOOL decrypt )
++{
++    struct key_symmetric *s = &key->u.s;
++    BOOL chacha = key->alg_id == ALG_ID_CHACHA, ccm = s->mode == CHAIN_MODE_CCM;
++    UCHAR tag[16], dummy = 0;
++    ULONG size;
++    NTSTATUS status = STATUS_SUCCESS;
++    int err;
+ 
+-        return STATUS_SUCCESS;
++    if ((key->alg_id != ALG_ID_AES && !chacha) || flags || !b || b->cbSize != sizeof(*b) || b->dwInfoVersion != BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION ||
++        !b->pbNonce || !b->pbTag || (b->cbAuthData && !b->pbAuthData)) return STATUS_INVALID_PARAMETER;
++    size = b->cbTag;
++    if (size > 16 || (ccm ? size < 4 || (size & 1) : size < (chacha ? 16 : 12))) return STATUS_INVALID_PARAMETER;
++    if (ccm ? b->cbNonce < 7 || b->cbNonce > 13 : b->cbNonce != 12) return STATUS_INVALID_PARAMETER;
++    *result = len;
++    if (input && !output) return STATUS_SUCCESS;
++    if (capacity < len) return STATUS_BUFFER_TOO_SMALL;
++    if (!input) input = &dummy;
++    if (!output) output = &dummy;
++    if (b->dwFlags)
++    {
++        BOOL more = b->dwFlags & BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG;
++        BOOL next = b->dwFlags & BCRYPT_AUTH_MODE_IN_PROGRESS_FLAG;
++        if ((b->dwFlags & ~(BCRYPT_AUTH_MODE_IN_PROGRESS_FLAG | BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG)) ||
++            ccm || chacha || !b->pbMacContext || b->cbMacContext < size || (more && len % 16))
++            return STATUS_INVALID_PARAMETER;
++        if (!next)
++        {
++            if (s->chain) return STATUS_NOT_SUPPORTED;
++            if (!(s->chain = calloc( 1, sizeof(gcm_state) ))) return STATUS_NO_MEMORY;
++            s->context = b->pbMacContext;
++            s->decrypt = decrypt;
++            err = gcm_init( s->chain, find_cipher( "aes" ), s->secret, s->secret_len );
++            if (!err) err = gcm_add_iv( s->chain, b->pbNonce, b->cbNonce );
++            if (!err) err = gcm_add_aad( s->chain, b->pbAuthData, b->cbAuthData );
++            b->cbAAD = b->cbAuthData;
++            b->cbData = 0;
++        }
++        else
++        {
++            if (!s->chain || s->context != b->pbMacContext || s->decrypt != decrypt || b->cbAuthData)
++                return STATUS_INVALID_PARAMETER;
++            err = 0;
++        }
++        if (!err) err = gcm_process( s->chain, decrypt ? output : input, len, decrypt ? input : output,
++                                    decrypt ? GCM_DECRYPT : GCM_ENCRYPT );
++        b->cbData += len;
++        if (!err && more)
++        {
++            b->dwFlags |= BCRYPT_AUTH_MODE_IN_PROGRESS_FLAG;
++            return STATUS_SUCCESS;
++        }
++        if (!err) err = gcm_done( s->chain, tag, &size );
++        SecureZeroMemory( s->chain, sizeof(gcm_state) );
++        free( s->chain );
++        s->chain = NULL;
++        b->dwFlags &= ~BCRYPT_AUTH_MODE_IN_PROGRESS_FLAG;
++        if (err || size != b->cbTag) return STATUS_UNSUCCESSFUL;
+     }
++    else if (ccm)
++    {
++        if ((b->cbNonce == 13 && len >= 65536) || (b->cbNonce == 12 && len >= 16777216))
++            return STATUS_INVALID_BUFFER_SIZE;
++        err = ccm_memory( find_cipher( "aes" ), s->secret, s->secret_len, NULL, b->pbNonce, b->cbNonce,
++                          b->pbAuthData, b->cbAuthData, decrypt ? output : input, len, decrypt ? input : output,
++                          b->pbTag, &size, decrypt ? CCM_DECRYPT : CCM_ENCRYPT );
++        if (err && decrypt) SecureZeroMemory( output, len );
++        if (err == CRYPT_MEM) return STATUS_NO_MEMORY;
++        return err ? (decrypt ? STATUS_AUTH_TAG_MISMATCH : STATUS_UNSUCCESSFUL) : STATUS_SUCCESS;
++    }
++    else
++    {
++        struct auth_params params =
++        {
++            (ULONG_PTR)s->secret, (ULONG_PTR)b->pbNonce, (ULONG_PTR)b->pbAuthData,
++            (ULONG_PTR)input, (ULONG_PTR)output, (ULONG_PTR)tag,
++            s->secret_len, b->cbNonce, b->cbAuthData, len, decrypt, chacha
++        };
++        status = UNIX_CALL( auth_packet, &params );
++        if (status && decrypt) SecureZeroMemory( output, len );
++        if (status) return status;
++    }
++    if (!decrypt) memcpy( b->pbTag, tag, size );
++    else if (mem_neq( tag, b->pbTag, size ))
++    {
++        SecureZeroMemory( output, len );
++        return STATUS_AUTH_TAG_MISMATCH;
++    }
++    return STATUS_SUCCESS;
++}
+ 
++static NTSTATUS key_symmetric_decrypt( struct key *key, UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
++                                       ULONG iv_len, UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
++{
++    struct key_symmetric_decrypt_params decrypt_params;
++    UCHAR last[16];
++    ULONG bytes_left = input_len;
++    NTSTATUS status;
++
++    if (!ret_len || (input_len && !input)) return STATUS_INVALID_PARAMETER;
++    if (key->alg_id == ALG_ID_CHACHA || key->u.s.mode == CHAIN_MODE_CCM || key->u.s.mode == CHAIN_MODE_GCM)
++        return auth_cipher( key, input, input_len, padding, output, output_len, ret_len, flags, TRUE );
++    if (key->alg_id == ALG_ID_XTS || key->alg_id == ALG_ID_RC4 || key->alg_id == ALG_ID_RC2 || key->alg_id == ALG_ID_DES ||
++        key->alg_id == ALG_ID_TDES2 || (key->alg_id == ALG_ID_3DES && key->u.s.mode == CHAIN_MODE_ECB) ||
++        (key->u.s.mode == CHAIN_MODE_CFB && (key->alg_id != ALG_ID_AES || key->u.s.feedback)))
++        return local_cipher( key, input, input_len, iv, iv_len, output, output_len, ret_len, flags, TRUE );
++    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_PARAMETER;
++
+     *ret_len = input_len;
+ 
+     if (input_len & (key->u.s.block_size - 1)) return STATUS_INVALID_BUFFER_SIZE;
+     if (!output) return STATUS_SUCCESS;
+     if (flags & BCRYPT_BLOCK_PADDING)
+     {
+-        if (output_len + key->u.s.block_size < *ret_len) return STATUS_BUFFER_TOO_SMALL;
++        if ((ULONGLONG)output_len + key->u.s.block_size < *ret_len) return STATUS_BUFFER_TOO_SMALL;
+         if (input_len < key->u.s.block_size) return STATUS_BUFFER_TOO_SMALL;
+         bytes_left -= key->u.s.block_size;
+     }
+@@ -1353,6 +1886,9 @@
+     if (key->u.s.mode == CHAIN_MODE_ECB && iv) return STATUS_INVALID_PARAMETER;
+     if ((status = key_symmetric_set_vector( key, iv, iv_len, flags & BCRYPT_BLOCK_PADDING ))) return status;
+ 
++    if (key->u.s.vector_len > sizeof(last)) return STATUS_INVALID_PARAMETER;
++    if (key->u.s.vector_len && input_len >= key->u.s.vector_len)
++        memcpy( last, input + input_len - key->u.s.vector_len, key->u.s.vector_len );
+     decrypt_params.key = key;
+     decrypt_params.input = input;
+     decrypt_params.input_len = key->u.s.block_size;
+@@ -1360,12 +1896,16 @@
+     decrypt_params.output_len = key->u.s.block_size;
+     while (bytes_left >= key->u.s.block_size)
+     {
++        /* SP 800-38A，CBC 整段交给库，末尾的填充块单独处理。 */
++        if (key->u.s.mode == CHAIN_MODE_CBC)
++            decrypt_params.input_len = decrypt_params.output_len = bytes_left - bytes_left % key->u.s.block_size;
+         if ((status = UNIX_CALL( key_symmetric_decrypt, &decrypt_params ))) return status;
+         if (key->u.s.mode == CHAIN_MODE_ECB && (status = key_symmetric_set_vector( key, NULL, 0, TRUE )))
+             return status;
+-        bytes_left -= key->u.s.block_size;
+-        decrypt_params.input += key->u.s.block_size;
+-        decrypt_params.output += key->u.s.block_size;
++        bytes_left -= decrypt_params.input_len;
++        decrypt_params.input += decrypt_params.input_len;
++        decrypt_params.output += decrypt_params.input_len;
++        decrypt_params.input_len = decrypt_params.output_len = key->u.s.block_size;
+     }
+ 
+     if (flags & BCRYPT_BLOCK_PADDING)
+@@ -1374,7 +1914,7 @@
+         if (!(buf = malloc( key->u.s.block_size ))) return STATUS_NO_MEMORY;
+         decrypt_params.output = buf;
+         status = UNIX_CALL( key_symmetric_decrypt, &decrypt_params );
+-        if (!status && buf[ key->u.s.block_size - 1 ] <= key->u.s.block_size)
++        if (!status && padding_valid( buf, key->u.s.block_size ))
+         {
+             *ret_len -= buf[ key->u.s.block_size - 1 ];
+             if (output_len < *ret_len) status = STATUS_BUFFER_TOO_SMALL;
+@@ -1388,7 +1928,7 @@
+     {
+         if (key->u.s.vector && input_len >= key->u.s.vector_len)
+         {
+-            memcpy( key->u.s.vector, input + input_len - key->u.s.vector_len, key->u.s.vector_len );
++            memcpy( key->u.s.vector, last, key->u.s.vector_len );
+             if (iv) memcpy( iv, key->u.s.vector, min( iv_len, key->u.s.vector_len ));
+         }
+         else if (key->u.s.vector)
+@@ -1425,16 +1965,22 @@
+             b[4] ^= t >> 24;
+ 
+             memcpy( b + 8, r, 8 );
+-            key_symmetric_decrypt( key, b, 16, NULL, NULL, 0, b, 16, &len, 0 );
++            if (key_symmetric_decrypt( key, b, 16, NULL, NULL, 0, b, 16, &len, 0 ))
++            {
++                key_destroy( key );
++                return STATUS_UNSUCCESSFUL;
++            }
+             memcpy( a, b, 8 );
+             memcpy( r, b + 8, 8 );
+-            r -= 8;
++            if (i > 1) r -= 8;
+         }
+     }
+ 
+     key_destroy( key );
+ 
+-    for (i = 0; i < 8; i++) if (a[i] != 0xa6) return STATUS_UNSUCCESSFUL;
++    /* RFC 3394 2.2.3.1，完整比较 64 位初始值。 */
++    memset( b, 0xa6, 8 );
++    if (mem_neq( a, b, 8 )) return STATUS_UNSUCCESSFUL;
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -1462,7 +2008,7 @@
+             return STATUS_INVALID_PARAMETER;
+         }
+         len = header->cbKeyData;
+-        if (len + sizeof(BCRYPT_KEY_DATA_BLOB_HEADER) > input_len) return STATUS_INVALID_PARAMETER;
++        if (len > input_len - sizeof(BCRYPT_KEY_DATA_BLOB_HEADER)) return STATUS_INVALID_PARAMETER;
+ 
+         return key_symmetric_generate( alg, key, (UCHAR *)&header[1], len );
+     }
+@@ -1470,7 +2016,7 @@
+     {
+         if (input_len < sizeof(len)) return STATUS_BUFFER_TOO_SMALL;
+         len = *(ULONG *)input;
+-        if (len + sizeof(len) > input_len) return STATUS_INVALID_PARAMETER;
++        if (len > input_len - sizeof(len)) return STATUS_INVALID_PARAMETER;
+ 
+         return key_symmetric_generate( alg, key, input + sizeof(len), len );
+     }
+@@ -1481,7 +2027,7 @@
+         if (!decrypt_key || input_len < 8) return STATUS_INVALID_PARAMETER;
+ 
+         len = input_len - 8;
+-        if (len < BLOCK_LENGTH_AES || len & (BLOCK_LENGTH_AES - 1)) return STATUS_INVALID_PARAMETER;
++        if (decrypt_key->alg_id != ALG_ID_AES || len > sizeof(output) || len < BLOCK_LENGTH_AES || (len & 7)) return STATUS_INVALID_PARAMETER;
+ 
+         if ((status = aes_unwrap( decrypt_key->u.s.secret, decrypt_key->u.s.secret_len, input, len, output )))
+             return status;
+@@ -1496,52 +2042,23 @@
+ static NTSTATUS key_symmetric_encrypt( struct key *key,  UCHAR *input, ULONG input_len, void *padding, UCHAR *iv,
+                                        ULONG iv_len, UCHAR *output, ULONG output_len, ULONG *ret_len, ULONG flags )
+ {
+-    struct key_symmetric_set_auth_data_params auth_params;
+     struct key_symmetric_encrypt_params encrypt_params;
+-    struct key_symmetric_get_tag_params tag_params;
+     ULONG bytes_left = input_len;
+     UCHAR *buf;
+     NTSTATUS status;
+ 
+-    if (key->u.s.mode == CHAIN_MODE_GCM)
+-    {
+-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO *auth_info = padding;
+-
+-        if (!auth_info) return STATUS_INVALID_PARAMETER;
+-        if (!auth_info->pbNonce) return STATUS_INVALID_PARAMETER;
+-        if (!auth_info->pbTag) return STATUS_INVALID_PARAMETER;
+-        if (auth_info->cbTag < 12 || auth_info->cbTag > 16) return STATUS_INVALID_PARAMETER;
+-        if (auth_info->dwFlags & BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG)
+-            FIXME( "call chaining not implemented\n" );
+-
+-        if ((status = key_symmetric_set_vector( key, auth_info->pbNonce, auth_info->cbNonce, TRUE )))
+-            return status;
+-
+-        *ret_len = input_len;
+-        if (flags & BCRYPT_BLOCK_PADDING) return STATUS_INVALID_PARAMETER;
+-        if (input && !output) return STATUS_SUCCESS;
+-        if (output_len < *ret_len) return STATUS_BUFFER_TOO_SMALL;
+-
+-        auth_params.key = key;
+-        auth_params.auth_data = auth_info->pbAuthData;
+-        auth_params.len = auth_info->cbAuthData;
+-        if ((status = UNIX_CALL( key_symmetric_set_auth_data, &auth_params ))) return status;
+-
+-        encrypt_params.key = key;
+-        encrypt_params.input = input;
+-        encrypt_params.input_len = input_len;
+-        encrypt_params.output = output;
+-        encrypt_params.output_len = output_len;
+-        if ((status = UNIX_CALL( key_symmetric_encrypt, &encrypt_params ))) return status;
+-
+-        tag_params.key = key;
+-        tag_params.tag = auth_info->pbTag;
+-        tag_params.len = auth_info->cbTag;
+-        return UNIX_CALL( key_symmetric_get_tag, &tag_params );
+-    }
++    if (!ret_len || (input_len && !input)) return STATUS_INVALID_PARAMETER;
++    if (key->alg_id == ALG_ID_CHACHA || key->u.s.mode == CHAIN_MODE_CCM || key->u.s.mode == CHAIN_MODE_GCM)
++        return auth_cipher( key, input, input_len, padding, output, output_len, ret_len, flags, FALSE );
++    if (key->alg_id == ALG_ID_XTS || key->alg_id == ALG_ID_RC4 || key->alg_id == ALG_ID_RC2 || key->alg_id == ALG_ID_DES ||
++        key->alg_id == ALG_ID_TDES2 || (key->alg_id == ALG_ID_3DES && key->u.s.mode == CHAIN_MODE_ECB) ||
++        (key->u.s.mode == CHAIN_MODE_CFB && (key->alg_id != ALG_ID_AES || key->u.s.feedback)))
++        return local_cipher( key, input, input_len, iv, iv_len, output, output_len, ret_len, flags, FALSE );
++    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_PARAMETER;
+ 
+     *ret_len = input_len;
+ 
++    if ((flags & BCRYPT_BLOCK_PADDING) && input_len > MAXDWORD - key->u.s.block_size) return STATUS_INVALID_BUFFER_SIZE;
+     if (flags & BCRYPT_BLOCK_PADDING)
+         *ret_len = (input_len + key->u.s.block_size) & ~(key->u.s.block_size - 1);
+     else if (input_len & (key->u.s.block_size - 1))
+@@ -1559,13 +2076,17 @@
+     encrypt_params.output_len = key->u.s.block_size;
+     while (bytes_left >= key->u.s.block_size)
+     {
++        /* SP 800-38A，CBC 整段交给库，末尾的填充块单独处理。 */
++        if (key->u.s.mode == CHAIN_MODE_CBC)
++            encrypt_params.input_len = encrypt_params.output_len = bytes_left - bytes_left % key->u.s.block_size;
+         if ((status = UNIX_CALL( key_symmetric_encrypt, &encrypt_params )))
+             return status;
+         if (key->u.s.mode == CHAIN_MODE_ECB && (status = key_symmetric_set_vector( key, NULL, 0, TRUE )))
+             return status;
+-        bytes_left -= key->u.s.block_size;
+-        encrypt_params.input += key->u.s.block_size;
+-        encrypt_params.output += key->u.s.block_size;
++        bytes_left -= encrypt_params.input_len;
++        encrypt_params.input += encrypt_params.input_len;
++        encrypt_params.output += encrypt_params.input_len;
++        encrypt_params.input_len = encrypt_params.output_len = key->u.s.block_size;
+     }
+ 
+     if (flags & BCRYPT_BLOCK_PADDING)
+@@ -1614,7 +2135,11 @@
+         {
+             memcpy( b, a, 8 );
+             memcpy( b + 8, r, 8 );
+-            key_symmetric_encrypt( key, b, 16, NULL, NULL, 0, b, 16, &len, 0 );
++            if (key_symmetric_encrypt( key, b, 16, NULL, NULL, 0, b, 16, &len, 0 ))
++            {
++                key_destroy( key );
++                return STATUS_UNSUCCESSFUL;
++            }
+             memcpy( a, b, 8 );
+             t = n * j + i;
+             a[7] ^= t;
+@@ -1636,6 +2161,10 @@
+     struct key_asymmetric_export_params params;
+     NTSTATUS status;
+ 
++    /* Learn BCryptExportKey。不能把非对称钥匙的联合体当成字节串。 */
++    if (is_symmetric_key( key ) != (!wcscmp( type, BCRYPT_KEY_DATA_BLOB ) ||
++        !wcscmp( type, BCRYPT_OPAQUE_KEY_BLOB ) || !wcscmp( type, BCRYPT_AES_WRAP_KEY_BLOB )))
++        return STATUS_NOT_SUPPORTED;
+     if (encrypt_key && wcscmp( type, BCRYPT_AES_WRAP_KEY_BLOB ))
+     {
+         FIXME( "encryption of key not supported\n" );
+@@ -1705,7 +2234,8 @@
+     {
+         ULONG req_size = key->u.s.secret_len + 8;
+ 
+-        if (!encrypt_key) return STATUS_INVALID_PARAMETER;
++        if (!encrypt_key || encrypt_key->alg_id != ALG_ID_AES || key->alg_id != ALG_ID_AES)
++            return STATUS_INVALID_PARAMETER;
+ 
+         *size = req_size;
+         if (output)
+@@ -1916,8 +2446,11 @@
+         if ((alg->id != ALG_ID_RSA && alg->id != ALG_ID_RSA_SIGN) || rsa_blob->Magic != BCRYPT_RSAPUBLIC_MAGIC)
+             return STATUS_NOT_SUPPORTED;
+ 
+-        size = sizeof(*rsa_blob) + rsa_blob->cbPublicExp + rsa_blob->cbModulus;
+-        if (size != input_len) return NTE_BAD_DATA;
++        /* Learn BCRYPT_RSAKEY_BLOB。先按宽整数核对总长度，再让后端分段。 */
++        if (!rsa_blob->cbPublicExp || !rsa_blob->cbModulus || rsa_blob->cbPublicExp > rsa_blob->cbModulus ||
++            (ULONGLONG)rsa_blob->cbModulus * 8 != rsa_blob->BitLength ||
++            sizeof(*rsa_blob) + (ULONGLONG)rsa_blob->cbPublicExp + rsa_blob->cbModulus != input_len)
++            return NTE_BAD_DATA;
+ 
+         if ((status = key_asymmetric_create( alg->id, 0, rsa_blob->BitLength, &key ))) return status;
+         params.key   = key;
+@@ -1937,6 +2470,17 @@
+         if (input_len < sizeof(*rsa_blob)) return STATUS_INVALID_PARAMETER;
+         if (alg->id != ALG_ID_RSA || (rsa_blob->Magic != BCRYPT_RSAPRIVATE_MAGIC &&
+             rsa_blob->Magic != BCRYPT_RSAFULLPRIVATE_MAGIC)) return STATUS_NOT_SUPPORTED;
++
++        /* RSA2 收到两个素数为止，RSA3 再有两个指数、系数和私指数。 */
++        if (!rsa_blob->cbPublicExp || !rsa_blob->cbPrime1 || !rsa_blob->cbPrime2 || !rsa_blob->cbModulus ||
++            (ULONGLONG)rsa_blob->cbModulus * 8 != rsa_blob->BitLength ||
++            rsa_blob->cbPublicExp > rsa_blob->cbModulus || rsa_blob->cbPrime1 != rsa_blob->cbModulus / 2 ||
++            rsa_blob->cbPrime2 != rsa_blob->cbPrime1 ||
++            (rsa_blob->Magic == BCRYPT_RSAFULLPRIVATE_MAGIC) != !wcscmp( type, BCRYPT_RSAFULLPRIVATE_BLOB ) ||
++            sizeof(*rsa_blob) + (ULONGLONG)rsa_blob->cbPublicExp + rsa_blob->cbModulus +
++            rsa_blob->cbPrime1 + rsa_blob->cbPrime2 + (rsa_blob->Magic == BCRYPT_RSAFULLPRIVATE_MAGIC ?
++            2ull * rsa_blob->cbPrime1 + rsa_blob->cbPrime2 + rsa_blob->cbModulus : 0) != input_len)
++            return NTE_BAD_DATA;
+ 
+         if ((status = key_asymmetric_create( alg->id, 0, rsa_blob->BitLength, &key ))) return status;
+         params.key   = key;
+@@ -1970,6 +2514,9 @@
+         if (alg->id != ALG_ID_DSA || dsa_blob->dwMagic != BCRYPT_DSA_PUBLIC_MAGIC)
+             return STATUS_NOT_SUPPORTED;
+ 
++        /* Learn BCRYPT_DSA_KEY_BLOB，头之后是 P、G、Y。 */
++        if (!dsa_blob->cbKey || (input_len - sizeof(*dsa_blob)) / 3 < dsa_blob->cbKey)
++            return STATUS_INVALID_PARAMETER;
+         if ((status = key_asymmetric_create( alg->id, 0, dsa_blob->cbKey * 8, &key ))) return status;
+         params.key   = key;
+         params.flags = KEY_IMPORT_FLAG_PUBLIC;
+@@ -1988,7 +2535,7 @@
+ 
+         if (input_len < sizeof(*hdr)) return STATUS_INVALID_PARAMETER;
+ 
+-        if (hdr->bType != PRIVATEKEYBLOB && hdr->bVersion != 2 && hdr->aiKeyAlg != CALG_DSS_SIGN)
++        if (hdr->bType != PRIVATEKEYBLOB || hdr->bVersion != 2 || hdr->aiKeyAlg != CALG_DSS_SIGN)
+         {
+             FIXME( "blob type %u version %u alg id %u not supported\n", hdr->bType, hdr->bVersion, hdr->aiKeyAlg );
+             return STATUS_NOT_SUPPORTED;
+@@ -2001,6 +2548,8 @@
+ 
+         if (input_len < sizeof(*hdr) + sizeof(*pubkey)) return STATUS_INVALID_PARAMETER;
+         pubkey = (DSSPUBKEY *)(hdr + 1);
++        /* Learn DSSPUBKEY，旧版 DSS 最多 1024 位。 */
++        if (!pubkey->bitlen || pubkey->bitlen > 1024 || pubkey->bitlen % 8) return STATUS_INVALID_PARAMETER;
+         if (pubkey->magic != MAGIC_DSS2) return STATUS_NOT_SUPPORTED;
+ 
+         if (input_len < sizeof(*hdr) + sizeof(*pubkey) + len_from_bitlen( pubkey->bitlen ) * 2 + 40 + sizeof(DSSSEED))
+@@ -2026,7 +2575,7 @@
+         if (alg->id != ALG_ID_DSA) return STATUS_NOT_SUPPORTED;
+         if (input_len < sizeof(*hdr)) return STATUS_INVALID_PARAMETER;
+ 
+-        if (hdr->bType != PUBLICKEYBLOB && hdr->bVersion != 2 && hdr->aiKeyAlg != CALG_DSS_SIGN)
++        if (hdr->bType != PUBLICKEYBLOB || hdr->bVersion != 2 || hdr->aiKeyAlg != CALG_DSS_SIGN)
+         {
+             FIXME( "blob type %u version %u alg id %u not supported\n", hdr->bType, hdr->bVersion, hdr->aiKeyAlg );
+             return STATUS_NOT_SUPPORTED;
+@@ -2034,6 +2583,8 @@
+ 
+         if (input_len < sizeof(*hdr) + sizeof(*pubkey)) return STATUS_INVALID_PARAMETER;
+         pubkey = (DSSPUBKEY *)(hdr + 1);
++        /* Learn DSSPUBKEY，旧版 DSS 最多 1024 位。 */
++        if (!pubkey->bitlen || pubkey->bitlen > 1024 || pubkey->bitlen % 8) return STATUS_INVALID_PARAMETER;
+         if (pubkey->magic != MAGIC_DSS1) return STATUS_NOT_SUPPORTED;
+ 
+         size = sizeof(*hdr) + sizeof(*pubkey) + len_from_bitlen( pubkey->bitlen ) * 3 + 20 + sizeof(DSSSEED);
+@@ -2055,7 +2606,7 @@
+     {
+         BCRYPT_DH_KEY_BLOB *dh_blob = (BCRYPT_DH_KEY_BLOB *)input;
+ 
+-        if (input_len != sizeof(*dh_blob) + dh_blob->cbKey * 4) return STATUS_INVALID_PARAMETER;
++        if (input_len < sizeof(*dh_blob) || input_len != sizeof(*dh_blob) + (ULONGLONG)dh_blob->cbKey * 4) return STATUS_INVALID_PARAMETER;
+         if (alg->id != ALG_ID_DH || dh_blob->dwMagic != BCRYPT_DH_PRIVATE_MAGIC)
+             return STATUS_NOT_SUPPORTED;
+ 
+@@ -2074,7 +2625,7 @@
+     {
+         BCRYPT_DH_KEY_BLOB *dh_blob = (BCRYPT_DH_KEY_BLOB *)input;
+ 
+-        if (input_len != sizeof(*dh_blob) + dh_blob->cbKey * 3) return STATUS_INVALID_PARAMETER;
++        if (input_len < sizeof(*dh_blob) || input_len != sizeof(*dh_blob) + (ULONGLONG)dh_blob->cbKey * 3) return STATUS_INVALID_PARAMETER;
+         if (alg->id != ALG_ID_DH || dh_blob->dwMagic != BCRYPT_DH_PUBLIC_MAGIC)
+             return STATUS_NOT_SUPPORTED;
+ 
+@@ -2135,8 +2686,18 @@
+ 
+     if (!alg) return STATUS_INVALID_HANDLE;
+     if (!ret_handle) return STATUS_INVALID_PARAMETER;
++    if (builtin_algorithms[alg->id].class == BCRYPT_CIPHER_INTERFACE ||
++        builtin_algorithms[alg->id].class == BCRYPT_KEY_DERIVATION_INTERFACE) return STATUS_NOT_SUPPORTED;
+ 
+-    if ((status = key_asymmetric_create( alg->id, alg->curve_id, key_len, &key ))) return status;
++    /* Learn，CNG named elliptic curves。具名曲线也走对应位数的签名和协商。 */
++    if ((alg->id == ALG_ID_ECDSA || alg->id == ALG_ID_ECDH) && alg->curve_id != ECC_CURVE_X25519)
++    {
++        enum alg_id id = alg->id == ALG_ID_ECDSA ? ALG_ID_ECDSA_P256 : ALG_ID_ECDH_P256;
++        if (!alg->curve_id) return STATUS_NOT_SUPPORTED;
++        if ((status = key_asymmetric_create( id + alg->curve_id - ECC_CURVE_P256R1, alg->curve_id, key_len, &key )))
++            return status;
++    }
++    else if ((status = key_asymmetric_create( alg->id, alg->curve_id, key_len, &key ))) return status;
+     *ret_handle = key;
+     TRACE( "returning handle %p\n", *ret_handle );
+     return STATUS_SUCCESS;
+@@ -2211,6 +2772,20 @@
+         }
+         memcpy( buffer, key_orig->u.s.secret, key_orig->u.s.secret_len );
+ 
++        key_copy->u.s.digest = key_orig->u.s.digest;
++        key_copy->u.s.finalized = key_orig->u.s.finalized;
++        key_copy->u.s.effective = key_orig->u.s.effective;
++        key_copy->u.s.feedback = key_orig->u.s.feedback;
++        if (key_orig->u.s.stream)
++        {
++            if (!(key_copy->u.s.stream = malloc( sizeof(rc4_state) )))
++            {
++                free( buffer );
++                free( key_copy );
++                return STATUS_NO_MEMORY;
++            }
++            memcpy( key_copy->u.s.stream, key_orig->u.s.stream, sizeof(rc4_state) );
++        }
+         key_copy->u.s.mode       = key_orig->u.s.mode;
+         key_copy->u.s.block_size = key_orig->u.s.block_size;
+         key_copy->u.s.secret     = buffer;
+@@ -2220,6 +2795,7 @@
+         return STATUS_SUCCESS;
+     }
+ 
++    key_copy->u.a.curve_id = key_orig->u.a.curve_id;
+     key_copy->u.a.bitlen   = key_orig->u.a.bitlen;
+     key_copy->u.a.flags    = key_orig->u.a.flags;
+     key_copy->u.a.dss_seed = key_orig->u.a.dss_seed;
+@@ -2302,6 +2878,145 @@
+     if ((status = key_import_pair( alg, type, ret_handle, input, input_len ))) return status;
+     TRACE( "returning handle %p\n", *ret_handle );
+     return STATUS_SUCCESS;
++}
++
++/* Wine 的 LibTomCrypt 未编入 hash_memory。RFC 8017 的 OAEP 用它散列标签。 */
++int hash_memory( int idx, const UCHAR *input, ULONG len, UCHAR *out, ULONG *outlen )
++{
++    hash_state state;
++    int err;
++    if (hash_is_valid( idx ) || !input || !out || !outlen) return CRYPT_INVALID_ARG;
++    if (*outlen < hash_descriptor[idx].hashsize) return CRYPT_BUFFER_OVERFLOW;
++    err = hash_descriptor[idx].init( &state );
++    if (!err) err = hash_descriptor[idx].process( &state, input, len );
++    if (!err) err = hash_descriptor[idx].done( &state, out );
++    if (!err) *outlen = hash_descriptor[idx].hashsize;
++    SecureZeroMemory( &state, sizeof(state) );
++    return err;
++}
++
++/* RFC 8017 第 7.1、8.1 节。GnuTLS 3.8.14 不接 OAEP-SHA1，也不能按指定的
++ * 短盐长签 PSS。用 Wine 已链接的 LibTomCrypt 的带填充接口。随机源沿用 BCryptGenRandom
++ * 的系统后端，失败就不给出签名或密文。钥匙只在本次调用期间转换。 */
++static unsigned long system_random( unsigned char *out, unsigned long len, prng_state *state )
++{
++    return RtlGenRandom( out, len ) ? len : 0;
++}
++
++static const struct ltc_prng_descriptor system_rng = { .name = "system", .read = system_random };
++static int rng_index;
++
++static NTSTATUS rsa_material( struct key *key, BOOL priv, rsa_key *rsa )
++{
++    const WCHAR *type = priv ? BCRYPT_RSAFULLPRIVATE_BLOB : BCRYPT_RSAPUBLIC_BLOB;
++    BCRYPT_RSAKEY_BLOB *blob;
++    UCHAR *e, *m, *p, *q, *dp, *dq, *coef, *d;
++    ULONG len, got;
++    NTSTATUS status;
++    int err;
++
++    status = key_export( key, NULL, type, NULL, 0, &len );
++    if (status && status != STATUS_BUFFER_TOO_SMALL) return status;
++    if (len < sizeof(*blob)) return STATUS_INVALID_PARAMETER;
++    if (!(blob = malloc( len ))) return STATUS_NO_MEMORY;
++    status = key_export( key, NULL, type, (UCHAR *)blob, len, &got );
++    if (status) goto done;
++    status = STATUS_INVALID_PARAMETER;
++    if (got != len || !blob->cbModulus || !blob->cbPublicExp ||
++        sizeof(*blob) + (ULONGLONG)blob->cbPublicExp + blob->cbModulus +
++        (priv ? 3ull * blob->cbPrime1 + 2ull * blob->cbPrime2 + blob->cbModulus : 0) != len) goto done;
++    e = (UCHAR *)(blob + 1);
++    m = e + blob->cbPublicExp;
++    d = priv ? (UCHAR *)blob + len - blob->cbModulus : NULL;
++    err = rsa_set_key( m, blob->cbModulus, e, blob->cbPublicExp, d, priv ? blob->cbModulus : 0, rsa );
++    if (!err && priv)
++    {
++        p = m + blob->cbModulus;
++        q = p + blob->cbPrime1;
++        dp = q + blob->cbPrime2;
++        dq = dp + blob->cbPrime1;
++        coef = dq + blob->cbPrime2;
++        err = rsa_set_factors( p, blob->cbPrime1, q, blob->cbPrime2, rsa );
++        if (!err) err = rsa_set_crt_params( dp, blob->cbPrime1, dq, blob->cbPrime2, coef, blob->cbPrime1, rsa );
++    }
++    if (!err) status = STATUS_SUCCESS;
++done:
++    SecureZeroMemory( blob, len );
++    free( blob );
++    return status;
++}
++
++static NTSTATUS rsa_pss( struct key *key, BCRYPT_PSS_PADDING_INFO *pad, UCHAR *digest, ULONG len,
++                         UCHAR *signature, ULONG size, ULONG *written )
++{
++    ULONG mod = len_from_bitlen( key->u.a.bitlen );
++    NTSTATUS status;
++    rsa_key rsa;
++    int idx, err, valid = 0;
++
++    if (!pad || !pad->pszAlgId || !digest || !(key->u.a.flags & KEY_FLAG_FINALIZED)) return STATUS_INVALID_PARAMETER;
++    if (!wcscmp( pad->pszAlgId, BCRYPT_SHA1_ALGORITHM )) idx = find_hash( "sha1" );
++    else if (!wcscmp( pad->pszAlgId, BCRYPT_SHA256_ALGORITHM )) idx = find_hash( "sha256" );
++    else if (!wcscmp( pad->pszAlgId, BCRYPT_SHA384_ALGORITHM )) idx = find_hash( "sha384" );
++    else if (!wcscmp( pad->pszAlgId, BCRYPT_SHA512_ALGORITHM )) idx = find_hash( "sha512" );
++    else return STATUS_NOT_SUPPORTED;
++    if (idx < 0 || rng_index < 0) return STATUS_NOT_SUPPORTED;
++    if (len != hash_descriptor[idx].hashsize || mod < len + 2 || pad->cbSalt > mod - len - 2)
++        return STATUS_INVALID_PARAMETER;
++    if (written)
++    {
++        *written = mod;
++        if (!signature) return STATUS_SUCCESS;
++        if (size < mod) return STATUS_BUFFER_TOO_SMALL;
++    }
++    else if (size != mod) return STATUS_INVALID_SIGNATURE;
++    if ((status = rsa_material( key, !!written, &rsa ))) return status;
++    if (written)
++        err = rsa_sign_hash( digest, len, signature, written, NULL, rng_index, idx, pad->cbSalt, &rsa );
++    else
++        err = rsa_verify_hash( signature, size, digest, len, idx, pad->cbSalt, &valid, &rsa );
++    rsa_free( &rsa );
++    if (!written && (err || !valid)) return STATUS_INVALID_SIGNATURE;
++    return err ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
++}
++
++static NTSTATUS rsa_oaep_sha1( struct key *key, BCRYPT_OAEP_PADDING_INFO *pad, UCHAR *input, ULONG len,
++                               UCHAR *output, ULONG size, ULONG *written, BOOL decrypt )
++{
++    ULONG n = len_from_bitlen( key->u.a.bitlen ), got = n;
++    int idx = find_hash( "sha1" ), err, valid = 0;
++    NTSTATUS status;
++    rsa_key rsa;
++    UCHAR *tmp;
++
++    if (!input || !written || (!pad->pbLabel && pad->cbLabel) || n < 42 ||
++        (decrypt ? len != n : len > n - 42)) return STATUS_INVALID_PARAMETER;
++    if (idx < 0 || rng_index < 0) return STATUS_NOT_SUPPORTED;
++    if (!decrypt)
++    {
++        *written = n;
++        if (!output) return STATUS_SUCCESS;
++        if (size < n) return STATUS_BUFFER_TOO_SMALL;
++    }
++    if (!(tmp = malloc( n ))) return STATUS_NO_MEMORY;
++    if (!(status = rsa_material( key, decrypt, &rsa )))
++    {
++        if (decrypt)
++            err = rsa_decrypt_key( input, len, tmp, &got, pad->pbLabel, pad->cbLabel, idx, &valid, &rsa );
++        else
++            err = rsa_encrypt_key( input, len, tmp, &got, pad->pbLabel, pad->cbLabel, NULL, rng_index, idx, &rsa );
++        rsa_free( &rsa );
++        if (err || (decrypt && !valid) || got > n) status = STATUS_UNSUCCESSFUL;
++        else
++        {
++            *written = got;
++            if (output && size < got) status = STATUS_BUFFER_TOO_SMALL;
++            else if (output) memcpy( output, tmp, got );
++        }
++    }
++    SecureZeroMemory( tmp, n );
++    free( tmp );
++    return status;
+ }
+ 
+ NTSTATUS WINAPI BCryptSignHash( BCRYPT_KEY_HANDLE handle, void *padding, UCHAR *input, ULONG input_len,
+@@ -2316,6 +3031,11 @@
+     if (!key) return STATUS_INVALID_HANDLE;
+     if (!is_signature_key( key )) return STATUS_NOT_SUPPORTED;
+ 
++    if (!ret_len || !input) return STATUS_INVALID_PARAMETER;
++    if (flags == BCRYPT_PAD_PSS && (key->alg_id == ALG_ID_RSA || key->alg_id == ALG_ID_RSA_SIGN) &&
++        padding && (((BCRYPT_PSS_PADDING_INFO *)padding)->cbSalt != input_len))
++        return rsa_pss( key, padding, input, input_len, output, output_len, ret_len );
++
+     params.key        = key;
+     params.padding    = padding;
+     params.input      = input;
+@@ -2339,6 +3059,10 @@
+     if (!is_signature_key( key )) return STATUS_NOT_SUPPORTED;
+     if (!hash || !hash_len || !signature || !signature_len) return STATUS_INVALID_PARAMETER;
+ 
++    if (flags == BCRYPT_PAD_PSS && (key->alg_id == ALG_ID_RSA || key->alg_id == ALG_ID_RSA_SIGN) &&
++        padding && (((BCRYPT_PSS_PADDING_INFO *)padding)->cbSalt != hash_len))
++        return rsa_pss( key, padding, hash, hash_len, signature, signature_len, NULL );
++
+     params.key = key;
+     params.padding = padding;
+     params.hash = hash;
+@@ -2374,6 +3098,7 @@
+ 
+     if (is_symmetric_key( key ))
+     {
++        if (builtin_algorithms[key->alg_id].class != BCRYPT_CIPHER_INTERFACE) return STATUS_NOT_SUPPORTED;
+         if (flags & ~BCRYPT_BLOCK_PADDING)
+         {
+             FIXME( "flags %#lx not implemented\n", flags );
+@@ -2391,6 +3116,13 @@
+             return STATUS_NOT_IMPLEMENTED;
+         }
+         if (!is_asymmetric_encryption_key( key )) return STATUS_NOT_SUPPORTED;
++        if (!ret_len || !input) return STATUS_INVALID_PARAMETER;
++        if (flags == BCRYPT_PAD_OAEP && padding)
++        {
++            BCRYPT_OAEP_PADDING_INFO *pad = padding;
++            if (pad->pszAlgId && !wcscmp( pad->pszAlgId, BCRYPT_SHA1_ALGORITHM ))
++                return rsa_oaep_sha1( key, pad, input, input_len, output, output_len, ret_len, FALSE );
++        }
+ 
+         asymmetric_params.input = input;
+         asymmetric_params.input_len = input_len;
+@@ -2420,6 +3152,7 @@
+ 
+     if (is_symmetric_key( key ))
+     {
++        if (builtin_algorithms[key->alg_id].class != BCRYPT_CIPHER_INTERFACE) return STATUS_NOT_SUPPORTED;
+         if (flags & ~BCRYPT_BLOCK_PADDING)
+         {
+             FIXME( "flags %#lx not supported\n", flags );
+@@ -2438,6 +3171,13 @@
+             return STATUS_NOT_IMPLEMENTED;
+         }
+         if (!is_asymmetric_encryption_key( key )) return STATUS_NOT_SUPPORTED;
++        if (!ret_len || !input) return STATUS_INVALID_PARAMETER;
++        if (flags == BCRYPT_PAD_OAEP && padding)
++        {
++            BCRYPT_OAEP_PADDING_INFO *pad = padding;
++            if (pad->pszAlgId && !wcscmp( pad->pszAlgId, BCRYPT_SHA1_ALGORITHM ))
++                return rsa_oaep_sha1( key, pad, input, input_len, output, output_len, ret_len, TRUE );
++        }
+ 
+         params.key = key;
+         params.input = input;
+@@ -2459,8 +3199,12 @@
+ 
+     TRACE( "%p, %s, %p, %lu, %#lx\n", handle, debugstr_w(prop), value, size, flags );
+ 
+-    if (!handle) return STATUS_INVALID_HANDLE;
++    if (!object) return STATUS_INVALID_HANDLE;
++    if (!prop || (size && !value)) return STATUS_INVALID_PARAMETER;
+     if (is_alg_pseudo_handle( handle )) return STATUS_ACCESS_DENIED;
++    if ((!wcscmp( prop, BCRYPT_CHAINING_MODE ) || !wcscmp( prop, BCRYPT_ECC_CURVE_NAME )) &&
++        (!value || size < sizeof(WCHAR) || size % sizeof(WCHAR) || ((WCHAR *)value)[size / sizeof(WCHAR) - 1]))
++        return STATUS_INVALID_PARAMETER;
+ 
+     switch (object->magic)
+     {
+@@ -2469,6 +3213,14 @@
+         struct algorithm *alg = (struct algorithm *)object;
+         return set_alg_property( alg, prop, value, size, flags );
+     }
++    case MAGIC_HASH:
++    {
++        struct hash *hash = (struct hash *)object;
++        if (!hash->gmac || wcscmp( prop, L"IV" )) return STATUS_NOT_SUPPORTED;
++        if (!value || !size || hash->has_iv || gcm_add_iv( hash->gmac, value, size )) return STATUS_INVALID_PARAMETER;
++        hash->has_iv = TRUE;
++        return STATUS_SUCCESS;
++    }
+     case MAGIC_KEY:
+     {
+         struct key *key = (struct key *)object;
+@@ -2491,6 +3243,7 @@
+ 
+     if (!hash) return STATUS_INVALID_HANDLE;
+     if (!key || !keylen) return STATUS_INVALID_PARAMETER;
++    if (!hash->desc) return STATUS_NOT_SUPPORTED;
+     if (keylen > hash->desc->hashsize * 2) return STATUS_INVALID_PARAMETER;
+     if (halg)
+     {
+@@ -2528,7 +3281,8 @@
+                         ULONGLONG iterations, ULONG i, UCHAR *dst, ULONG hash_len )
+ {
+     UCHAR bytes[4], *buf;
+-    ULONG j, k;
++    ULONGLONG j;
++    ULONG k;
+ 
+     if (!iterations) return STATUS_INVALID_PARAMETER;
+     if (!(buf = malloc( hash_len ))) return STATUS_NO_MEMORY;
+@@ -2568,6 +3322,7 @@
+     UCHAR *partial;
+     NTSTATUS status;
+ 
++    if (!dk || (salt_len && !salt) || !alg || !get_hash_descriptor( alg->id )) return STATUS_INVALID_PARAMETER;
+     hash_len = builtin_algorithms[alg->id].hash_length;
+     if (dk_len <= 0 || dk_len > ((((ULONGLONG)1) << 32) - 1) * hash_len) return STATUS_INVALID_PARAMETER;
+ 
+@@ -2629,6 +3384,7 @@
+     TRACE( "%p, %p, %p, %#lx\n", privkey_handle, pubkey_handle, ret_handle, flags );
+ 
+     if (!privkey || !pubkey) return STATUS_INVALID_HANDLE;
++    if (privkey->alg_id != pubkey->alg_id || privkey->u.a.curve_id != pubkey->u.a.curve_id) return STATUS_INVALID_PARAMETER;
+     if (!is_agreement_key( privkey ) || !is_agreement_key( pubkey )) return STATUS_NOT_SUPPORTED;
+     if (!ret_handle) return STATUS_INVALID_PARAMETER;
+ 
+@@ -2694,6 +3450,8 @@
+     const WCHAR *str = buf->pvBuffer;
+     BCRYPT_ALG_HANDLE handle = NULL;
+ 
++    if (!str || buf->cbBuffer < sizeof(WCHAR) || buf->cbBuffer % sizeof(WCHAR) ||
++        str[buf->cbBuffer / sizeof(WCHAR) - 1]) return NULL;
+     if (!wcscmp( str, BCRYPT_SHA1_ALGORITHM ))
+         handle = hmac ? BCRYPT_HMAC_SHA1_ALG_HANDLE : BCRYPT_SHA1_ALG_HANDLE;
+     else if (!wcscmp( str, BCRYPT_SHA256_ALGORITHM ))
+@@ -2708,54 +3466,204 @@
+     return NULL;
+ }
+ 
+-static NTSTATUS derive_key_hash( struct secret *secret, BCryptBufferDesc *desc, UCHAR *output, ULONG output_len,
+-                                 ULONG *ret_len )
++/* Learn BCryptKeyDerivation，RFC 5869 第 2 节。盐作为 HMAC 的钥匙，
++ * 提取完只保存 PRK，扩展时不再改钥匙。 */
++static NTSTATUS set_hkdf( struct key_symmetric *s, const WCHAR *prop, UCHAR *value, ULONG size )
+ {
+-    struct key_asymmetric_derive_key_params params;
+-    ULONG hash_len, derived_key_len = len_from_bitlen( secret->privkey->u.a.bitlen );
+-    UCHAR hash_buf[MAX_HASH_OUTPUT_BYTES];
+-    struct algorithm *alg = NULL;
+-    UCHAR *derived_key;
++    BCryptBuffer buf = {size, KDF_HASH_ALGORITHM, value};
+     NTSTATUS status;
+-    ULONG i;
++    ULONG len;
++    UCHAR *prk;
+ 
+-    for (i = 0; i < (desc ? desc->cBuffers : 0); i++)
++    if (s->finalized || (!value && size)) return STATUS_INVALID_PARAMETER;
++    if (!wcscmp( prop, L"HkdfHashAlgorithm" ))
+     {
+-        if (desc->pBuffers[i].BufferType == KDF_HASH_ALGORITHM)
+-        {
+-            alg = get_hash_alg( desc->pBuffers + i, FALSE );
+-            if (!alg) return STATUS_NOT_SUPPORTED;
+-        }
+-        else FIXME( "buffer type %lu not supported\n", desc->pBuffers[i].BufferType );
++        s->digest = get_hash_alg( &buf, TRUE );
++        return s->digest ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+     }
+-    if (!alg) alg = get_alg_object( BCRYPT_SHA1_ALG_HANDLE );
++    if (!s->digest) return STATUS_INVALID_PARAMETER;
++    len = builtin_algorithms[s->digest->id].hash_length;
++    if (!wcscmp( prop, L"HkdfPrkAndFinalize" ))
++    {
++        if (s->secret_len < len) return STATUS_INVALID_PARAMETER;
++    }
++    else if (!wcscmp( prop, L"HkdfSaltAndFinalize" ))
++    {
++        if (!(prk = malloc( len ))) return STATUS_NO_MEMORY;
++        status = hash_single( s->digest, value, size, s->secret, s->secret_len, prk, len );
++        if (status) { free( prk ); return status; }
++        SecureZeroMemory( s->secret, s->secret_len );
++        free( s->secret );
++        s->secret = prk;
++        s->secret_len = len;
++    }
++    else return STATUS_NOT_SUPPORTED;
++    s->finalized = TRUE;
++    return STATUS_SUCCESS;
++}
+ 
+-    if (!(derived_key = malloc( derived_key_len ))) return STATUS_NO_MEMORY;
++static BCryptBuffer *parameter( BCryptBufferDesc *desc, ULONG type )
++{
++    ULONG i;
++    for (i = 0; desc && i < desc->cBuffers; i++)
++        if (desc->pBuffers[i].BufferType == type) return desc->pBuffers + i;
++    return NULL;
++}
+ 
+-    params.privkey    = secret->privkey;
+-    params.pubkey     = secret->pubkey;
+-    params.output     = derived_key;
+-    params.output_len = derived_key_len;
+-    params.ret_len    = ret_len;
+-    if ((status = UNIX_CALL( key_asymmetric_derive_key, &params )))
++static BOOL valid_buffers( BCryptBufferDesc *desc )
++{
++    ULONG i;
++    if (!desc) return TRUE;
++    if (desc->cBuffers && !desc->pBuffers) return FALSE;
++    for (i = 0; i < desc->cBuffers; i++)
++        if (desc->pBuffers[i].cbBuffer && !desc->pBuffers[i].pvBuffer) return FALSE;
++    return TRUE;
++}
++
++static NTSTATUS feed( struct hash *hash, BCryptBuffer *buf )
++{
++    return buf ? BCryptHashData( hash, buf->pvBuffer, buf->cbBuffer, 0 ) : STATUS_SUCCESS;
++}
++
++/* SP 800-108 第 5.1 节，计数器和输出位数都按四字节大端写。
++ * RFC 5869 的计数器只有一字节，上一块放在 info 前面。 */
++static NTSTATUS expand_key( struct key *key, BCryptBufferDesc *desc, UCHAR *output, ULONG len, ULONG *ret )
++{
++    struct key_symmetric *s = &key->u.s;
++    BOOL hkdf = key->alg_id == ALG_ID_HKDF;
++    BCryptBuffer *name = parameter( desc, KDF_HASH_ALGORITHM ), *label = parameter( desc, KDF_LABEL );
++    BCryptBuffer *context = parameter( desc, KDF_CONTEXT ), *info = parameter( desc, 20 ); /* KDF_HKDF_INFO */
++    struct algorithm *alg = hkdf ? s->digest : name ? get_hash_alg( name, TRUE ) : NULL;
++    UCHAR block[MAX_HASH_OUTPUT_BYTES], zero = 0;
++    ULONG i, n, pos, bits = RtlUlongByteSwap( len * 8 );
++    struct hash *hash;
++    NTSTATUS status;
++
++    if (!alg || !output || !len) return STATUS_INVALID_PARAMETER;
++    n = builtin_algorithms[alg->id].hash_length;
++    if (hkdf ? !s->finalized || len > 255 * n : !label || !context || len > MAXDWORD / 8)
++        return STATUS_INVALID_PARAMETER;
++    if ((status = hash_create( alg, s->secret, s->secret_len, BCRYPT_HASH_REUSABLE_FLAG, &hash ))) return status;
++    for (i = 1, pos = 0; pos < len; i++, pos += n)
+     {
+-        free( derived_key );
+-        return status;
++        ULONG counter = RtlUlongByteSwap( i );
++        UCHAR index = i;
++        if (hkdf)
++        {
++            if (i > 1 && (status = BCryptHashData( hash, block, n, 0 ))) break;
++            if ((status = feed( hash, info ))) break;
++            if ((status = BCryptHashData( hash, &index, 1, 0 ))) break;
++        }
++        else
++        {
++            if ((status = BCryptHashData( hash, (UCHAR *)&counter, 4, 0 ))) break;
++            if ((status = feed( hash, label ))) break;
++            if ((status = BCryptHashData( hash, &zero, 1, 0 ))) break;
++            if ((status = feed( hash, context ))) break;
++            if ((status = BCryptHashData( hash, (UCHAR *)&bits, 4, 0 ))) break;
++        }
++        hash_finalize( hash, block );
++        memcpy( output + pos, block, min( len - pos, n ) );
+     }
++    if (!status) *ret = len;
++    SecureZeroMemory( block, sizeof(block) );
++    hash_destroy( hash );
++    return status;
++}
+ 
+-    hash_len = builtin_algorithms[alg->id].hash_length;
+-    assert( hash_len <= sizeof(hash_buf) );
+-    if (!(status = hash_single( alg, NULL, 0, derived_key, *params.ret_len, hash_buf, hash_len )))
++/* RFC 2246、5246 的 P_hash。TLS 1.0/1.1 的两路结果异或，1.2 只用一路。 */
++static NTSTATUS tls_p_hash( struct algorithm *alg, UCHAR *key, ULONG key_len, BCryptBuffer *label,
++                            BCryptBuffer *seed, UCHAR *out )
++{
++    UCHAR a[MAX_HASH_OUTPUT_BYTES], block[MAX_HASH_OUTPUT_BYTES];
++    ULONG i, pos, n = builtin_algorithms[alg->id].hash_length;
++    struct hash *hash;
++    NTSTATUS status;
++
++    if ((status = hash_create( alg, key, key_len, BCRYPT_HASH_REUSABLE_FLAG, &hash ))) return status;
++    for (pos = 0; pos < 48; pos += n)
+     {
+-        if (!output) *ret_len = hash_len;
+-        else
++        if (!pos)
+         {
+-            *ret_len = min( hash_len, output_len );
+-            memcpy( output, hash_buf, *ret_len );
++            if ((status = feed( hash, label )) || (status = feed( hash, seed ))) break;
+         }
++        else if ((status = BCryptHashData( hash, a, n, 0 ))) break;
++        hash_finalize( hash, a );
++        if ((status = BCryptHashData( hash, a, n, 0 )) || (status = feed( hash, label )) ||
++            (status = feed( hash, seed ))) break;
++        hash_finalize( hash, block );
++        for (i = 0; i < n && pos + i < 48; i++) out[pos + i] ^= block[i];
+     }
++    SecureZeroMemory( a, sizeof(a) );
++    SecureZeroMemory( block, sizeof(block) );
++    hash_destroy( hash );
++    return status;
++}
+ 
+-    free( derived_key );
++static NTSTATUS derive_tls( UCHAR *secret, ULONG len, BCryptBufferDesc *desc, UCHAR *output )
++{
++    BCryptBuffer *label = parameter( desc, KDF_TLS_PRF_LABEL ), *seed = parameter( desc, KDF_TLS_PRF_SEED );
++    BCryptBuffer *protocol = parameter( desc, KDF_TLS_PRF_PROTOCOL ), *name = parameter( desc, KDF_HASH_ALGORITHM );
++    ULONG version, half = (len + 1) / 2;
++    struct algorithm *alg;
++    NTSTATUS status;
++
++    if (!label || !seed || seed->cbBuffer != 64 || !protocol || protocol->cbBuffer != 4) return STATUS_INVALID_PARAMETER;
++    memcpy( &version, protocol->pvBuffer, 4 );
++    if (version == 0x0303)
++    {
++        alg = name ? get_hash_alg( name, TRUE ) : get_alg_object( BCRYPT_HMAC_SHA256_ALG_HANDLE );
++        if (!alg || (alg->id != ALG_ID_SHA256 && alg->id != ALG_ID_SHA384)) return STATUS_NOT_SUPPORTED;
++        return tls_p_hash( alg, secret, len, label, seed, output );
++    }
++    if (version != 0x0301 && version != 0x0302) return STATUS_NOT_SUPPORTED;
++    status = tls_p_hash( get_alg_object( BCRYPT_HMAC_MD5_ALG_HANDLE ), secret, half, label, seed, output );
++    if (status) return status;
++    return tls_p_hash( get_alg_object( BCRYPT_HMAC_SHA1_ALG_HANDLE ), secret + len - half, half, label, seed, output );
++}
++
++/* Learn BCryptDeriveKey。HASH 和 HMAC 都按前缀、共享秘密、后缀的顺序输入。 */
++static NTSTATUS derive_key_hash( struct secret *secret, BCryptBufferDesc *desc, UCHAR *output, ULONG output_len,
++                                 ULONG *ret_len, BOOL hmac, BOOL tls, ULONG flags )
++{
++    ULONG len = len_from_bitlen( secret->privkey->u.a.bitlen ), got, i;
++    struct key_asymmetric_derive_key_params params = {secret->privkey, secret->pubkey, NULL, len, &got};
++    BCryptBuffer *name = parameter( desc, KDF_HASH_ALGORITHM ), *key = parameter( desc, KDF_HMAC_KEY );
++    struct algorithm *alg = name ? get_hash_alg( name, hmac ) :
++        get_alg_object( hmac ? BCRYPT_HMAC_SHA1_ALG_HANDLE : BCRYPT_SHA1_ALG_HANDLE );
++    UCHAR block[MAX_HASH_OUTPUT_BYTES] = {0};
++    struct hash *hash = NULL;
++    NTSTATUS status;
++    ULONG n;
++
++    if (!alg || (flags && (!hmac || flags != 1 || key))) return STATUS_INVALID_PARAMETER;
++    n = tls ? 48 : builtin_algorithms[alg->id].hash_length;
++    if (tls && output && output_len != 48) return STATUS_INVALID_PARAMETER;
++    if (!(params.output = malloc( len ))) return STATUS_NO_MEMORY;
++    if (!(status = UNIX_CALL( key_asymmetric_derive_key, &params )))
++    {
++        if (tls) status = derive_tls( params.output, got, desc, block );
++        else
++        {
++            status = hash_create( alg, flags ? params.output : key ? key->pvBuffer : NULL,
++                                  flags ? got : key ? key->cbBuffer : 0, 0, &hash );
++            for (i = 0; !status && desc && i < desc->cBuffers; i++)
++                if (desc->pBuffers[i].BufferType == KDF_SECRET_PREPEND) status = feed( hash, desc->pBuffers + i );
++            if (!status) status = BCryptHashData( hash, params.output, got, 0 );
++            for (i = 0; !status && desc && i < desc->cBuffers; i++)
++                if (desc->pBuffers[i].BufferType == KDF_SECRET_APPEND) status = feed( hash, desc->pBuffers + i );
++            if (!status) hash_finalize( hash, block );
++            hash_destroy( hash );
++        }
++    }
++    if (!status)
++    {
++        *ret_len = output ? min( n, output_len ) : n;
++        if (output) memcpy( output, block, *ret_len );
++    }
++    SecureZeroMemory( params.output, len );
++    SecureZeroMemory( block, sizeof(block) );
++    free( params.output );
+     return status;
+ }
+ 
+@@ -2768,15 +3676,16 @@
+            ret_len, flags );
+ 
+     if (!secret) return STATUS_INVALID_HANDLE;
+-    if (!kdf || !ret_len) return STATUS_INVALID_PARAMETER;
++    if (!kdf || !ret_len || !valid_buffers( desc )) return STATUS_INVALID_PARAMETER;
+ 
+     if (!wcscmp(kdf, BCRYPT_KDF_RAW_SECRET))
+     {
+         return derive_key_raw( secret, output, output_len, ret_len );
+     }
+-    else if (!wcscmp(kdf, BCRYPT_KDF_HASH))
++    else if (!wcscmp(kdf, BCRYPT_KDF_HASH) || !wcscmp(kdf, BCRYPT_KDF_HMAC) || !wcscmp(kdf, BCRYPT_KDF_TLS_PRF))
+     {
+-        return derive_key_hash( secret, desc, output, output_len, ret_len );
++        return derive_key_hash( secret, desc, output, output_len, ret_len, !wcscmp(kdf, BCRYPT_KDF_HMAC),
++                                !wcscmp(kdf, BCRYPT_KDF_TLS_PRF), flags );
+     }
+ 
+     FIXME( "kdf %s not supportedi\n", debugstr_w(kdf) );
+@@ -2796,7 +3705,10 @@
+ 
+     TRACE( "%p, %p, %p, %lu, %p, %#lx\n", key, desc, output, output_size, ret_len, flags );
+ 
+-    if (!key || !desc || !ret_len) return STATUS_INVALID_PARAMETER;
++    if (!key || !ret_len || !valid_buffers( desc ) || !output) return STATUS_INVALID_PARAMETER;
++    if (key->alg_id == ALG_ID_HKDF || key->alg_id == ALG_ID_COUNTER)
++        return expand_key( key, desc, output, output_size, ret_len );
++    if (!desc) return STATUS_INVALID_PARAMETER;
+     if (key->alg_id != ALG_ID_PBKDF2)
+     {
+         FIXME( "unsupported key %d\n", key->alg_id );
+@@ -2836,6 +3748,13 @@
+     {
+     case DLL_PROCESS_ATTACH:
+         DisableThreadLibraryCalls( hinst );
++        register_cipher( &aes_desc );
++        init_LTM();
++        rng_index = register_prng( &system_rng );
++        register_hash( &sha1_desc );
++        register_hash( &sha256_desc );
++        register_hash( &sha384_desc );
++        register_hash( &sha512_desc );
+         if (!__wine_init_unix_call())
+         {
+             if (UNIX_CALL( process_attach, NULL)) __wine_unixlib_handle = 0;
+--- a/dlls/bcrypt/gnutls.c
++++ b/dlls/bcrypt/gnutls.c
+@@ -185,6 +185,7 @@
+ MAKE_FUNCPTR(gnutls_privkey_import_dsa_raw);
+ MAKE_FUNCPTR(gnutls_privkey_init);
+ MAKE_FUNCPTR(gnutls_privkey_sign_hash);
++MAKE_FUNCPTR(gnutls_privkey_verify_params);
+ MAKE_FUNCPTR(gnutls_pubkey_deinit);
+ MAKE_FUNCPTR(gnutls_pubkey_encrypt_data);
+ MAKE_FUNCPTR(gnutls_pubkey_import_privkey);
+@@ -426,6 +427,7 @@
+     LOAD_FUNCPTR(gnutls_privkey_import_dsa_raw);
+     LOAD_FUNCPTR(gnutls_privkey_init);
+     LOAD_FUNCPTR(gnutls_privkey_sign_hash);
++    LOAD_FUNCPTR(gnutls_privkey_verify_params);
+     LOAD_FUNCPTR(gnutls_pubkey_deinit);
+     LOAD_FUNCPTR(gnutls_pubkey_import_privkey);
+     LOAD_FUNCPTR(gnutls_pubkey_init);
+@@ -772,10 +774,10 @@
+     UCHAR *src = d->data;
+     ULONG offset = 0;
+ 
+-    assert( size <= buflen + 1 );
+-    if (size == buflen + 1)
++    /* 大整数允许一个补符号的零字节。超长时不计算负的填充量。 */
++    if (size > buflen && (size - buflen != 1 || !src || src[0])) return 0;
++    if (size > buflen)
+     {
+-        assert( !src[0] );
+         src++;
+         size--;
+     }
+@@ -1197,6 +1199,12 @@
+         case ECC_CURVE_P384R1:
+             bitlen = GNUTLS_CURVE_TO_BITS( GNUTLS_ECC_CURVE_SECP384R1 );
+             break;
++        case ECC_CURVE_X25519:
++            /* RFC 7748，X25519 只用于密钥协商。 */
++            if (key->alg_id != ALG_ID_ECDH) return STATUS_INVALID_PARAMETER;
++            pk_alg = GNUTLS_PK_ECDH_X25519;
++            bitlen = GNUTLS_CURVE_TO_BITS( GNUTLS_ECC_CURVE_X25519 );
++            break;
+         case ECC_CURVE_P521R1:
+             bitlen = GNUTLS_CURVE_TO_BITS( GNUTLS_ECC_CURVE_SECP521R1 );
+             break;
+@@ -1383,7 +1391,7 @@
+     BCRYPT_ECCKEY_BLOB *ecc_blob;
+     gnutls_ecc_curve_t curve;
+     gnutls_privkey_t handle;
+-    gnutls_datum_t x, y, k;
++    gnutls_datum_t x, y = {0}, k;
+     int ret;
+ 
+     switch (key->alg_id)
+@@ -1499,7 +1507,7 @@
+ static NTSTATUS key_import_rsa( struct key *key, UCHAR *buf, ULONG len )
+ {
+     BCRYPT_RSAKEY_BLOB *rsa_blob = (BCRYPT_RSAKEY_BLOB *)buf;
+-    gnutls_datum_t m, e, p, q;
++    gnutls_datum_t m, e, p, q, dp, dq, u, d;
+     gnutls_privkey_t handle;
+     int ret;
+ 
+@@ -1518,8 +1526,23 @@
+     q.data = p.data + p.size;
+     q.size = rsa_blob->cbPrime2;
+ 
+-    if ((ret = pgnutls_privkey_import_rsa_raw( handle, &m, &e, NULL, &p, &q, NULL, NULL, NULL )))
++    /* Learn BCRYPT_RSAKEY_BLOB、RFC 8017 A.1.2。RSA3 的 CRT 分量也交给库校验。 */
++    if (rsa_blob->Magic == BCRYPT_RSAFULLPRIVATE_MAGIC)
+     {
++        dp.data = q.data + q.size;
++        dp.size = p.size;
++        dq.data = dp.data + dp.size;
++        dq.size = q.size;
++        u.data = dq.data + dq.size;
++        u.size = p.size;
++        d.data = u.data + u.size;
++        d.size = m.size;
++        ret = pgnutls_privkey_import_rsa_raw( handle, &m, &e, &d, &p, &q, &u, &dp, &dq );
++    }
++    else ret = pgnutls_privkey_import_rsa_raw( handle, &m, &e, NULL, &p, &q, NULL, NULL, NULL );
++    if (!ret) ret = pgnutls_privkey_verify_params( handle );
++    if (ret)
++    {
+         pgnutls_perror( ret );
+         pgnutls_privkey_deinit( handle );
+         return STATUS_INTERNAL_ERROR;
+@@ -1803,7 +1826,7 @@
+     data += g.size;
+ 
+     y.data = y_data;
+-    y.size = sizeof(y_data);
++    y.size = size;
+     for (i = 0; i < y.size; i++) y.data[i] = data[y.size - i - 1];
+ 
+     if ((ret = pgnutls_pubkey_import_dsa_raw( handle, &p, &q, &g, &y )))
+@@ -2285,7 +2308,7 @@
+     gnutls_x509_spki_t spki;
+     int ret;
+ 
+-    if (((ret = pgnutls_x509_spki_init( &spki ) < 0)))
++    if ((ret = pgnutls_x509_spki_init( &spki )) < 0)
+     {
+         pgnutls_perror( ret );
+         return STATUS_INTERNAL_ERROR;
+@@ -2301,7 +2324,7 @@
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS key_asymmetric_verify( void *args )
++static NTSTATUS key_asymmetric_verify_once( void *args )
+ {
+ #ifdef GNUTLS_VERIFY_ALLOW_BROKEN
+     unsigned int verify_flags = GNUTLS_VERIFY_ALLOW_BROKEN;
+@@ -2332,6 +2355,7 @@
+         case 20: hash_alg = GNUTLS_DIG_SHA1; break;
+         case 32: hash_alg = GNUTLS_DIG_SHA256; break;
+         case 48: hash_alg = GNUTLS_DIG_SHA384; break;
++        case 64: hash_alg = GNUTLS_DIG_SHA512; break;
+ 
+         default:
+             FIXME( "hash size %u not yet supported\n", params->hash_len );
+@@ -2481,7 +2505,7 @@
+     gnutls_x509_spki_t spki;
+     int ret;
+ 
+-    if (((ret = pgnutls_x509_spki_init( &spki ) < 0)))
++    if ((ret = pgnutls_x509_spki_init( &spki )) < 0)
+     {
+         pgnutls_perror( ret );
+         return STATUS_INTERNAL_ERROR;
+@@ -2497,7 +2521,7 @@
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS key_asymmetric_sign( void *args )
++static NTSTATUS key_asymmetric_sign_once( void *args )
+ {
+     const struct key_asymmetric_sign_params *params = args;
+     struct key *key = params->key;
+@@ -2671,7 +2695,7 @@
+     case ALG_ID_ECDSA_P521:
+     {
+         gnutls_ecc_curve_t curve;
+-        gnutls_datum_t x, y, k;
++        gnutls_datum_t x, y = {0}, k;
+ 
+         if ((ret = pgnutls_privkey_export_ecc_raw( key_data(key_orig)->a.privkey, &curve, &x, &y, &k ))) break;
+         ret = pgnutls_privkey_import_ecc_raw( privkey, curve, &x, &y, &k );
+@@ -2754,7 +2778,7 @@
+     case ALG_ID_ECDSA_P521:
+     {
+         gnutls_ecc_curve_t curve;
+-        gnutls_datum_t x, y;
++        gnutls_datum_t x, y = {0};
+ 
+         if ((ret = pgnutls_pubkey_export_ecc_raw( key_data(key_orig)->a.pubkey, &curve, &x, &y ))) break;
+         ret = pgnutls_pubkey_import_ecc_raw( pubkey, curve, &x, &y );
+@@ -2803,7 +2827,10 @@
+         return status;
+ 
+     if (key_data(params->key_orig)->a.pubkey && (status = dup_pubkey( params->key_orig, params->key_copy )))
++    {
++        key_asymmetric_destroy( params->key_copy );
+         return status;
++    }
+ 
+     return STATUS_SUCCESS;
+ }
+@@ -2813,13 +2840,13 @@
+     gnutls_x509_spki_t spki;
+     int ret;
+ 
+-    if (((ret = pgnutls_x509_spki_init( &spki ) < 0)))
++    if ((ret = pgnutls_x509_spki_init( &spki )) < 0)
+     {
+         pgnutls_perror( ret );
+         return STATUS_INTERNAL_ERROR;
+     }
+-    pgnutls_x509_spki_set_rsa_oaep_params( spki, dig, label );
+-    ret = pgnutls_privkey_set_spki( key, spki, 0 );
++    ret = pgnutls_x509_spki_set_rsa_oaep_params( spki, dig, label );
++    if (!ret) ret = pgnutls_privkey_set_spki( key, spki, 0 );
+     pgnutls_x509_spki_deinit( spki );
+     if (ret < 0)
+     {
+@@ -2829,7 +2856,7 @@
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS key_asymmetric_decrypt( void *args )
++static NTSTATUS key_asymmetric_decrypt_once( void *args )
+ {
+     const struct key_asymmetric_decrypt_params *params = args;
+     gnutls_datum_t e, d = { 0 };
+@@ -2842,7 +2869,7 @@
+         gnutls_digest_algorithm_t dig;
+         gnutls_datum_t label;
+ 
+-        if (!pad || !pad->pszAlgId)
++        if (!pad || !pad->pszAlgId || (pad->cbLabel && !pad->pbLabel))
+         {
+             WARN( "padding info not found\n" );
+             return STATUS_INVALID_PARAMETER;
+@@ -2858,6 +2885,7 @@
+         if ((status = privkey_set_rsa_oaep_params( key_data(params->key)->a.privkey, dig, &label ))) return status;
+     }
+ 
++    if (!key_data(params->key)->a.privkey) return STATUS_INVALID_HANDLE;
+     e.data = params->input;
+     e.size = params->input_len;
+     if ((ret = pgnutls_privkey_decrypt_data( key_data(params->key)->a.privkey, 0, &e, &d )))
+@@ -2867,9 +2895,10 @@
+     }
+ 
+     *params->ret_len = d.size;
+-    if (params->output_len >= d.size) memcpy( params->output, d.data, *params->ret_len );
++    if (params->output && params->output_len >= d.size) memcpy( params->output, d.data, *params->ret_len );
+     else if (params->output) status = STATUS_BUFFER_TOO_SMALL;
+ 
++    if (d.data) SecureZeroMemory( d.data, d.size );
+     free( d.data );
+     return status;
+ }
+@@ -2879,13 +2908,13 @@
+     gnutls_x509_spki_t spki;
+     int ret;
+ 
+-    if (((ret = pgnutls_x509_spki_init( &spki ) < 0)))
++    if ((ret = pgnutls_x509_spki_init( &spki )) < 0)
+     {
+         pgnutls_perror( ret );
+         return STATUS_INTERNAL_ERROR;
+     }
+-    pgnutls_x509_spki_set_rsa_oaep_params( spki, dig, label );
+-    ret = pgnutls_pubkey_set_spki( key, spki, 0 );
++    ret = pgnutls_x509_spki_set_rsa_oaep_params( spki, dig, label );
++    if (!ret) ret = pgnutls_pubkey_set_spki( key, spki, 0 );
+     pgnutls_x509_spki_deinit( spki );
+     if (ret < 0)
+     {
+@@ -2895,7 +2924,7 @@
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS key_asymmetric_encrypt( void *args )
++static NTSTATUS key_asymmetric_encrypt_once( void *args )
+ {
+     const struct key_asymmetric_encrypt_params *params = args;
+     gnutls_datum_t d, e = { 0 };
+@@ -2917,7 +2946,7 @@
+         gnutls_digest_algorithm_t dig;
+         gnutls_datum_t label;
+ 
+-        if (!pad || !pad->pszAlgId || !pad->pbLabel)
++        if (!pad || !pad->pszAlgId || (pad->cbLabel && !pad->pbLabel))
+         {
+             WARN( "padding info not found\n" );
+             return STATUS_INVALID_PARAMETER;
+@@ -2950,6 +2979,77 @@
+     return status;
+ }
+ 
++
++/* crypt/windows-2025.tsv 在同一把 RSA 钥匙上依次做 PSS、PKCS1 和 OAEP。
++ * Learn 的填充参数只管这一次。GnuTLS 的 set_spki 会改钥匙，故只给临时副本设置。 */
++static NTSTATUS key_asymmetric_sign( void *args )
++{
++    struct key_asymmetric_sign_params params = *(struct key_asymmetric_sign_params *)args;
++    struct key copy;
++    NTSTATUS status;
++
++    if (!(params.flags & BCRYPT_PAD_PSS)) return key_asymmetric_sign_once( args );
++    if (!key_data(params.key)->a.privkey) return STATUS_INVALID_HANDLE;
++    copy = *params.key;
++    memset( copy.private, 0, sizeof(copy.private) );
++    if ((status = dup_privkey( params.key, &copy ))) return status;
++    params.key = &copy;
++    status = key_asymmetric_sign_once( &params );
++    key_asymmetric_destroy( &copy );
++    return status;
++}
++
++static NTSTATUS key_asymmetric_verify( void *args )
++{
++    struct key_asymmetric_verify_params params = *(struct key_asymmetric_verify_params *)args;
++    struct key copy;
++    NTSTATUS status;
++
++    if (!(params.flags & BCRYPT_PAD_PSS)) return key_asymmetric_verify_once( args );
++    if (!key_data(params.key)->a.pubkey) return STATUS_INVALID_HANDLE;
++    copy = *params.key;
++    memset( copy.private, 0, sizeof(copy.private) );
++    if ((status = dup_pubkey( params.key, &copy ))) return status;
++    params.key = &copy;
++    status = key_asymmetric_verify_once( &params );
++    key_asymmetric_destroy( &copy );
++    return status;
++}
++
++static NTSTATUS key_asymmetric_encrypt( void *args )
++{
++    struct key_asymmetric_encrypt_params params = *(struct key_asymmetric_encrypt_params *)args;
++    struct key copy;
++    NTSTATUS status;
++
++    if (!(params.flags & BCRYPT_PAD_OAEP)) return key_asymmetric_encrypt_once( args );
++    if (!key_data(params.key)->a.pubkey) return STATUS_INVALID_HANDLE;
++    copy = *params.key;
++    memset( copy.private, 0, sizeof(copy.private) );
++    if ((status = dup_pubkey( params.key, &copy ))) return status;
++    params.key = &copy;
++    status = key_asymmetric_encrypt_once( &params );
++    key_asymmetric_destroy( &copy );
++    return status;
++}
++
++static NTSTATUS key_asymmetric_decrypt( void *args )
++{
++    struct key_asymmetric_decrypt_params params = *(struct key_asymmetric_decrypt_params *)args;
++    struct key copy;
++    NTSTATUS status;
++
++    if (!(params.flags & BCRYPT_PAD_OAEP)) return key_asymmetric_decrypt_once( args );
++    if (!key_data(params.key)->a.privkey) return STATUS_INVALID_HANDLE;
++    copy = *params.key;
++    memset( copy.private, 0, sizeof(copy.private) );
++    if ((status = dup_privkey( params.key, &copy ))) return status;
++    params.key = &copy;
++    status = key_asymmetric_decrypt_once( &params );
++    key_asymmetric_destroy( &copy );
++    return status;
++}
++
+ static NTSTATUS key_asymmetric_derive_key( void *args )
+ {
+     const struct key_asymmetric_derive_key_params *params = args;
+@@ -2964,6 +3064,19 @@
+         return STATUS_INTERNAL_ERROR;
+     }
+ 
++    /* RFC 7748 的 u 坐标按小端输出。Learn BCryptDeriveKey 中只有
++     * TRUNCATE 取小端，先统一成其余 KDF 使用的大端。 */
++    if (params->privkey->u.a.curve_id == ECC_CURVE_X25519)
++    {
++        unsigned int i;
++        if (s.size != 32) { free( s.data ); return STATUS_INTERNAL_ERROR; }
++        for (i = 0; i < 16; i++)
++        {
++            UCHAR tmp = s.data[i];
++            s.data[i] = s.data[31 - i];
++            s.data[31 - i] = tmp;
++        }
++    }
+     *params->ret_len = EXPORT_SIZE( s, len_from_bitlen( params->privkey->u.a.bitlen ), 1 );
+     if (params->output)
+     {
+@@ -2971,8 +3084,34 @@
+         else export_gnutls_datum( params->output, *params->ret_len, &s, 1 );
+     }
+ 
++    SecureZeroMemory( s.data, s.size );
+     free( s.data );
+     return status;
++}
++
++/* RFC 8439、SP 800-38D。每个包独用一个上下文，标签由 PE 端整段比较。 */
++static NTSTATUS auth_packet( void *args )
++{
++    const struct auth_params *p = args;
++    gnutls_datum_t secret = {(UCHAR *)(ULONG_PTR)p->secret, p->secret_len};
++    gnutls_datum_t nonce = {(UCHAR *)(ULONG_PTR)p->nonce, p->nonce_len};
++    gnutls_cipher_algorithm_t algo;
++    gnutls_cipher_hd_t ctx;
++    int err;
++
++    if (p->chacha) algo = GNUTLS_CIPHER_CHACHA20_POLY1305;
++    else if (p->secret_len == 16) algo = GNUTLS_CIPHER_AES_128_GCM;
++    else if (p->secret_len == 24) algo = GNUTLS_CIPHER_AES_192_GCM;
++    else if (p->secret_len == 32) algo = GNUTLS_CIPHER_AES_256_GCM;
++    else return STATUS_INVALID_PARAMETER;
++    if (pgnutls_cipher_init( &ctx, algo, &secret, &nonce )) return STATUS_NOT_SUPPORTED;
++    err = p->aad_len ? pgnutls_cipher_add_auth( ctx, (void *)(ULONG_PTR)p->aad, p->aad_len ) : 0;
++    if (!err && p->input_len)
++        err = (p->decrypt ? pgnutls_cipher_decrypt2 : pgnutls_cipher_encrypt2)( ctx,
++                (void *)(ULONG_PTR)p->input, p->input_len, (void *)(ULONG_PTR)p->output, p->input_len );
++    if (!err) err = pgnutls_cipher_tag( ctx, (void *)(ULONG_PTR)p->tag, 16 );
++    pgnutls_cipher_deinit( ctx );
++    return err ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+ }
+ 
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -2995,6 +3134,7 @@
+     key_asymmetric_export,
+     key_asymmetric_import,
+     key_asymmetric_derive_key,
++    auth_packet,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count );
+@@ -3533,6 +3673,7 @@
+     wow64_key_asymmetric_export,
+     wow64_key_asymmetric_import,
+     wow64_key_asymmetric_derive_key,
++    auth_packet,
+ };
+ 
+ C_ASSERT( ARRAYSIZE(__wine_unix_call_wow64_funcs) == unix_funcs_count );

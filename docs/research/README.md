@@ -7,6 +7,10 @@
 
 **离终点还剩多少**：[targets.md](targets.md)（目标清单，ADR 0304；第一次量在 ADR 0305：默认运行时还剩 94.6%、底座 99.2%）。
 
+## 在做的
+
+[系统合成器第一步（B160）](composition.md)　消息队列在两种位数的底座上跑过。DirectComposition 和 Windows.UI.Composition 的题等真机回答，文末是 Metal 视图怎么复用的草稿。
+
 ## 没成的、先不用的
 
 | 试了什么 | 结果 | 记录 |
@@ -22,6 +26,9 @@
 
 | 试了什么 | 结果 | 记录 |
 |---|---|---|
+| 底座在拼包时登记两批 DLL，带上程序集名单 | 新 C 盘命令行 2054 → 468 毫秒，窗口 1947 → 408 毫秒。无头模式，含退出 | [firstopen.md](firstopen.md) |
+| Rosetta 偶尔把整个程序中止（B159） | 根找到、修好：别的线程正收信号时去问它的寄存器就会中止，改成停下马上放开。小程序几秒必现，paint.net 连开二十五回没再出 | [rosettasignal.md](rosettasignal.md) |
+| 底座的 Windows 加密接口（B143） | 原题两种位数都从 58/86 到 86/86。新题待真机，DESX 等还缺 | [crypt.md](crypt.md) |
 | XmlLite 读损坏的 XML（B157） | 两种位数各 3253 行都对上了，截断、坏编码、非法引用都能结束 | [xmllite.md](xmllite.md) |
 | 着色器反射（D3DReflect）缺哪些 | 575 行真答案两种位数全对；最低功能级别由目标、标志、用到的功能决定，规律写在里面；坏字节码喂过十七万次 | [d3drefl.md](d3drefl.md) |
 | 环境重启时换文件、接着安装 | 两种位数的登记、断点续做、改盘符和取消。安装验收 92 项全过 | [reboot.md](reboot.md) |
@@ -48,6 +55,7 @@
 | Windows 动画库（uianimation） | 变量、过渡、故事板、计时器都接上了，paint.net 过得去；2536 行和真 Windows 对上 2535；第二卷 1569 行对 1389，差的是循环 | [uianimation.md](uianimation.md) |
 | Direct2D 内建和自定义特效（B151） | 已收 Server 2025 答案，登记 65 项。两种位数编过，单测矩形和回调，像素待在沙盒外对照 | [d2deffects.md](d2deffects.md) |
 | 从访达拖进文件 | 两种位数在台子上收到 OLE 和文件消息，拆文件清单的 33 行和真 Windows 一字不差；待看真窗口 | [drop.md](drop.md) |
+| 在 Mac 上用 Windows 程序 | Command 无窗口台子通过。剪贴板格式双向转换通过，沙盒里拿不到命名板的 changeCount，待实机复测 | [macfeel.md](macfeel.md) |
 | 常驻软件：全局热键、气泡、听别的程序的窗口事件 | 热键 6 行和真 Windows 一字不差，气泡 6／7，窗口事件 3／4；待看真窗口 | [resident.md](resident.md) |
 | 自己的底座跑 32 位 Windows 程序 | 探路走通：Notepad++ 32 位版能打字存盘，NSIS 安装包走到许可页，真 Windows 的 32 位整卷 2422 / 2542。挡着「装得上」的是登记项不留、32 位那份不分开 | [wow64.md](wow64.md) |
 | 底座上的终端（伪控制台） | 两种位数的 ptyscreen、ptyvt、ptyvt2 已有答案共 177 行相符，系统消息补了 822 条，AF_UNIX 先关后接待实测 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md)、[conpty4.md](conpty4.md) |

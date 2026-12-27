@@ -1,0 +1,78 @@
+From: Keainie contributors
+Subject: [PATCH] combase: 专用线程可以建应用单线程套间，默认等待时不派送调用
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -1988,6 +1988,19 @@
+     return S_OK;
+ }
+ 
++/* Learn：DISPATCHERQUEUE_THREAD_APARTMENTTYPE、APTTYPEQUALIFIER。
++ * 只给 coremessaging 新建的专用线程使用，不改变 RoInitialize 的普通 STA。 */
++HRESULT WINAPI __wine_initialize_asta(void)
++{
++    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
++    if (SUCCEEDED(hr)) com_get_current_apt()->application_sta = TRUE;
++    return hr;
++}
++
++/* Learn：COWAIT_FLAGS，应用 STA 默认既不派送调用，也不泵窗口消息。 */
++#define COWAIT_DISPATCH_CALLS 8
++#define COWAIT_DISPATCH_WINDOW_MESSAGES 16
++
+ static BOOL com_peek_message(struct apartment *apt, MSG *msg)
+ {
+     /* First try to retrieve messages for incoming COM calls to the apartment window */
+@@ -2027,7 +2040,8 @@
+         return hr;
+ 
+     apt = com_get_current_apt();
+-    message_loop = apt && !apt->multi_threaded;
++    message_loop = apt && !apt->multi_threaded && (!apt->application_sta ||
++            (flags & (COWAIT_DISPATCH_CALLS | COWAIT_DISPATCH_WINDOW_MESSAGES)));
+ 
+     if (flags & COWAIT_WAITALL)
+         wait_flags |= MWMO_WAITALL;
+@@ -2103,7 +2117,9 @@
+ 
+                 /* Some apps (e.g. Visio 2010) don't handle WM_PAINT properly and loop forever,
+                  * so after processing 100 messages we go back to checking the wait handles */
+-                while (msg_count++ < 100 && com_peek_message(apt, &msg))
++                while (msg_count++ < 100 && ((flags & COWAIT_DISPATCH_WINDOW_MESSAGES)
++                        ? PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE | PM_NOYIELD)
++                        : com_peek_message(apt, &msg)))
+                 {
+                     if (msg.message == WM_QUIT)
+                     {
+@@ -2884,7 +2900,8 @@
+     else
+         *type = APTTYPE_STA;
+ 
+-    *qualifier = APTTYPEQUALIFIER_NONE;
++    /* Learn：APTTYPEQUALIFIER_APPLICATION_STA 的编号为 6。 */
++    *qualifier = tlsdata->apt && tlsdata->apt->application_sta ? (APTTYPEQUALIFIER)6 : APTTYPEQUALIFIER_NONE;
+ 
+     if (!tlsdata->apt && (apt = apartment_get_mta()))
+     {
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -123,6 +123,7 @@
+ @ stdcall CoGetTreatAsClass(ptr ptr)
+ @ stdcall CoImpersonateClient()
+ @ stdcall CoIncrementMTAUsage(ptr)
++@ stdcall __wine_initialize_asta()
+ @ stdcall CoInitializeEx(ptr long)
+ @ stdcall CoInitializeSecurity(ptr long ptr ptr long long ptr long ptr)
+ @ stdcall CoInitializeWOW(long long)
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -26,6 +26,7 @@
+     struct list entry;
+ 
+     LONG  refs;              /* refcount of the apartment (LOCK) */
++    BOOL application_sta;    /* Learn：APTTYPEQUALIFIER_APPLICATION_STA */
+     BOOL multi_threaded;     /* multi-threaded or single-threaded apartment? (RO) */
+     DWORD tid;               /* thread id (RO) */
+     OXID oxid;               /* object exporter ID (RO) */

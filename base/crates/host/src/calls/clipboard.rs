@@ -5,7 +5,7 @@
 //! - Windows 上剪贴板是整个系统一份，底座每个 Windows 进程是一个 Mac 进程：共用的那一份就是 Mac 的剪贴板。程序关上剪贴板时
 //!   （[`Calls::publish`]）把放的几种原样放上去（类型名 [`RawName`]，别的底座程序照原样拿），再换出 Mac 的程序认的字、网页、图、文件。
 //! - 每次打开、问有什么时先看 Mac 的剪贴板变过没有（[`Calls::clipboard_sync`]）：变了就是别的程序放了新的，只记有哪几种，
-//!   程序真要了才去读（读内容可能弹窗问用户，见 [`crate::cocoa::pasteboard`]）。
+//!   内容在用户明确粘贴或程序真要时才读（见 [`paste`]）。
 //! - 说好要了才给的（SetClipboardData 给 NULL）：Mac 那边也说好要了才给，别的程序来要时再问主人的窗口（[`Calls::provide`]）。
 //!   主人走了，没给的就没了，和真 Windows 一样（`clip_owing`、`clip_child_late`）。
 //! - 同一时刻只有一个程序打开着：共用表文件上的一个字节的锁（[`crate::shared::Shared::open_clipboard`]）。
@@ -13,6 +13,7 @@
 //! 两把锁：[`State::board`] 只在查、改时拿，拿着时不等主线程、不调窗口过程；[`State::publishing`] 一次只有一条线程往 Mac 上放。
 //! 主线程上做的事（放好了记回数、Mac 来要）只拿前一把。
 
+pub(crate) mod paste;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -363,6 +364,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn look_at_mac(&self, opening: bool) {
         let Some(count) = pasteboard::change_count() else { return };
+        paste::discard_older_than(count);
         if self.clipboard.board().seen.is_settled(count) {
             return;
         }
@@ -763,30 +765,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let board = self.clipboard.board();
             (board.sources.iter().find(|(f, _)| *f == format).map(|(_, from)| from.clone()), board.seen.count)
         };
-        let Some(data) = from.and_then(|from| self.read_mac(&from)) else { return };
+        let Some(from) = from else { return };
+        let data = match seen.and_then(paste::at) {
+            Some(paste) => paste.windows(&from, &self.drives),
+            None => self.read_mac(&from),
+        };
+        let Some(data) = data else { return };
         if pasteboard::change_count() == seen {
             self.clipboard.board().rules.fetched(format, serial, data.into());
         }
     }
 
     fn read_mac(&self, from: &ReadAs) -> Option<Vec<u8>> {
-        let read = |kind: &str| pasteboard::data(kind).filter(|data| !data.is_empty());
-        let picture = |kind: &str| pasteboard::picture(&read(kind)?);
-        match from {
-            ReadAs::Raw(kind) => read(kind),
-            ReadAs::Made(_) => None,
-            ReadAs::Text => Some(convert::windows_text(&pasteboard::text()?)),
-            ReadAs::Html => Some(convert::windows_html(&String::from_utf8_lossy(&read(pasteboard::HTML)?))),
-            ReadAs::Rtf => read(pasteboard::RTF),
-            ReadAs::Png => read(pasteboard::PNG),
-            ReadAs::Dib(kind) => Some(convert::to_dib(&picture(kind)?)),
-            ReadAs::DibV5(kind) => Some(convert::to_dib_v5(&picture(kind)?)),
-            ReadAs::Files => {
-                let paths = pasteboard::files().into_iter().filter_map(|path| self.drives.windows_path(&path));
-                let paths: Vec<String> = paths.filter(|path| windows_can_open(path)).collect();
-                (!paths.is_empty()).then(|| convert::to_drop(&paths))
-            }
-        }
+        paste::Paste::one(from).windows(from, &self.drives)
     }
 
     /// 把剪贴板上的放到 Mac 的剪贴板上：放的几种原样，加上 Mac 的程序认的
@@ -801,6 +792,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (format, serial) in far {
             self.fetch(format, serial);
         }
+        paste::forget();
         let (entries, theirs) = {
             let board = self.clipboard.board();
             (board.rules.entries().to_vec(), board.rules.is_theirs())
@@ -879,7 +871,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         found
     }
 
-    /// CF_HDROP 里的几个文件在 Mac 上是哪几个；不在了的不要
+    /// 文档「DROPFILES」。Windows 原样格式仍留着，换成文件网址时和反方向一样整批交。
     fn mac_paths(&self, data: &[u8]) -> Vec<PathBuf> {
         let names = match convert::from_drop(data) {
             Some(Dropped::Wide(names)) => names,
@@ -893,7 +885,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => Vec::new(),
         };
         let find = |name: Vec<u16>| Some(crate::files::find(&self.drives, &dos_path(name)?).ok()?.path);
-        names.into_iter().filter_map(find).collect()
+        names.into_iter().map(find).collect::<Option<_>>().unwrap_or_default()
     }
 
     /// 别的程序来要说好要了才给的一种（Mac 的主线程上）：问主人的窗口，换成它要的
@@ -1285,3 +1277,6 @@ mod tests {
         assert!(mine.look(CF_DIB).is_err());
     }
 }
+
+#[cfg(test)]
+mod matrix;

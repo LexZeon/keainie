@@ -158,17 +158,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::calls) mod tests {
     use super::*;
     use base_nt::names::OBJ_CASE_INSENSITIVE;
 
-    struct TestHost;
+    pub(in crate::calls) struct TestHost;
     impl Host for TestHost {
         type File = crate::files::MacFile;
         type Process = NoOther;
         type Pages = crate::pages::MacPages;
     }
-    enum NoOther {}
+    pub(in crate::calls) enum NoOther {}
     impl process::Process for NoOther {
         fn is_this_process(&self) -> bool {
             match *self {}
@@ -177,7 +177,7 @@ mod tests {
             match *self {}
         }
     }
-    struct Alone;
+    pub(in crate::calls) struct Alone;
     impl ThisProcess for Alone {
         fn end_other_threads(&self, _: u32) {}
         fn exit(&self, _: u32) -> ! {

@@ -81,7 +81,7 @@ static int both(BYTE *lo, BYTE *hi, BYTE *code, UINT size)
     return left;
 }
 
-// d3drefl 的 SM5 接口类型把子类型记在第 4 格。让它指回自己，检查循环引用的失败清理。
+// d3drefl 和 d3dparts：第 4 格是子类型，第 5 格是基类。分别指回自身，检查循环引用的失败清理。
 static int cycle(BYTE *lo, BYTE *hi, BYTE *buf, UINT size, UINT off, UINT len)
 {
     BYTE *r = buf+off;
@@ -93,10 +93,15 @@ static int cycle(BYTE *lo, BYTE *hi, BYTE *buf, UINT size, UINT off, UINT len)
     if (var > len-40) return 1;
     type = word(r+var+16);
     if (!type || type > len-36) return 1;
-    put(r+type+16, type);
-    seal(buf, size);
-    cycles++;
-    return !both(lo, hi, buf, size);
+    for (UINT field=16; field<=20; field+=4) {
+        UINT old=word(r+type+field);
+        put(r+type+field, type);
+        seal(buf, size);
+        cycles++;
+        if (both(lo, hi, buf, size)) return 0;
+        put(r+type+field, old);
+    }
+    return 1;
 }
 
 static int exercise(const BYTE *src, UINT size)

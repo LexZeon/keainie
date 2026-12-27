@@ -1,0 +1,364 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：在 D3D11 上更新表面和虚拟表面
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/dcomp/surface.c
+@@ -0,0 +1,356 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：IDCompositionSurface::BeginDraw、EndDraw、Scroll，IDCompositionVirtualSurface。
++ * dcomp surface、virtual：只把这次更新范围放进下一版，已经提交的纹理一直只读。 */
++#include "private.h"
++
++struct surface
++{
++    struct object object;
++    ID3D11Device *gpu;
++    UINT width, height;
++    DXGI_FORMAT format;
++    DXGI_ALPHA_MODE alpha;
++    enum { READY, BUSY, DRAWING, SUSPENDED } state;
++    ID3D11Texture2D *update;
++    ID2D1DeviceContext *dc;
++    RECT rect;
++    POINT offset;
++};
++
++void image_destroy(struct image *image)
++{
++    IUnknown_Release((IUnknown *)(image->lease ? image->lease : image->data));
++    free(image);
++}
++
++void surface_cleanup(struct object *o)
++{
++    struct surface *s = (struct surface *)o;
++    if (s->dc) ID2D1DeviceContext_Release(s->dc);
++    if (s->update) ID3D11Texture2D_Release(s->update);
++    ID3D11Device_Release(s->gpu);
++}
++
++static HRESULT texture(struct surface *s, UINT width, UINT height, ID3D11Texture2D **out)
++{
++    D3D11_TEXTURE2D_DESC desc = {0};
++    if (!scene_size(width,height)) return E_INVALIDARG;
++    desc.Width = width;
++    desc.Height = height;
++    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
++    desc.Format = s->format;
++    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    return ID3D11Device_CreateTexture2D(s->gpu,&desc,NULL,out);
++}
++
++static HRESULT begin_context(struct surface *s, IDXGISurface *surface, void **out)
++{
++    ID2D1Device *device = s->object.device->d2d;
++    ID2D1Bitmap1 *bitmap;
++    ID2D1DeviceContext *dc;
++    HRESULT hr;
++    if (!device) return E_NOINTERFACE;
++    if (FAILED(hr = ID2D1Device_CreateDeviceContext(device,0,&dc))) return hr;
++    if (SUCCEEDED(hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,surface,NULL,&bitmap)))
++    {
++        ID2D1DeviceContext_SetTarget(dc,(ID2D1Image *)bitmap);
++        ID2D1Bitmap1_Release(bitmap);
++        ID2D1DeviceContext_BeginDraw(dc);
++        s->dc = dc;
++        ID2D1DeviceContext_AddRef(dc);
++        *out = dc;
++    }
++    else ID2D1DeviceContext_Release(dc);
++    return hr;
++}
++
++static HRESULT begin(struct surface *s, const RECT *area, REFIID iid, void **out, POINT *offset)
++{
++    IDXGISurface *surface;
++    UINT w,h;
++    RECT r;
++    HRESULT hr;
++    if (!out || !offset) return E_POINTER;
++    *out = NULL;
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    r = area ? *area : (RECT){0,0,s->width,s->height};
++    if (r.left < 0 || r.top < 0 || r.right <= r.left || r.bottom <= r.top
++            || r.right > s->width || r.bottom > s->height
++            || (!s->object.node->image && s->object.node->kind == SURFACE &&
++                (r.left || r.top || r.right != s->width || r.bottom != s->height)))
++    {
++        scene_unlock();
++        return E_INVALIDARG;
++    }
++    s->state = BUSY;
++    scene_unlock();
++    w = r.right - r.left;
++    h = r.bottom - r.top;
++    /* dcomp surface 首次偏移 (1,1)。每次另取更新区，不依赖真机图集的摆放。 */
++    s->offset = (POINT){w < 16384, h < 16384};
++    s->rect = r;
++    hr = texture(s,w+s->offset.x,h+s->offset.y,&s->update);
++    if (SUCCEEDED(hr))
++    {
++        if (SUCCEEDED(hr = ID3D11Texture2D_QueryInterface(s->update,&IID_IDXGISurface,(void **)&surface)))
++        {
++            if (IsEqualIID(iid,&IID_IDXGISurface)) *out = surface;
++            else
++            {
++                hr = IsEqualIID(iid,&IID_ID2D1DeviceContext) ? begin_context(s,surface,out) : E_NOINTERFACE;
++                IDXGISurface_Release(surface);
++            }
++        }
++        if (FAILED(hr)) { ID3D11Texture2D_Release(s->update); s->update = NULL; }
++    }
++    if (SUCCEEDED(hr)) *offset = s->offset;
++    scene_lock();
++    s->state = SUCCEEDED(hr) ? DRAWING : READY;
++    scene_unlock();
++    return hr;
++}
++
++static void copy_rect(ID3D11DeviceContext *ctx, ID3D11Texture2D *dest, ID3D11Texture2D *src,
++                      int x, int y, int left, int top, int right, int bottom)
++{
++    D3D11_BOX b = {left,top,0,right,bottom,1};
++    if (left < right && top < bottom)
++        ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)dest,0,x,y,0,(ID3D11Resource *)src,0,&b);
++}
++
++enum change { UPDATE, MOVE_RECT, RESIZE, TRIM };
++static HRESULT change_image(struct surface *s, enum change op, const struct copy_area *area,
++                            UINT width, UINT height, const RECT *rects, UINT count)
++{
++    struct image *image = NULL, *old = s->object.node->image;
++    ID3D11Texture2D *dest = NULL, *src = old ? old->data : NULL;
++    ID3D11DeviceContext *ctx;
++    HRESULT hr = S_OK;
++    UINT i;
++    if (op == UPDATE && s->dc)
++    {
++        hr = ID2D1DeviceContext_EndDraw(s->dc,NULL,NULL);
++        ID2D1DeviceContext_Release(s->dc);
++        s->dc = NULL;
++        if (FAILED(hr)) goto done;
++    }
++    if (op != UPDATE && !src) goto done;
++    if (!(image = calloc(1,sizeof(*image)))) { hr = E_OUTOFMEMORY; goto done; }
++    if (FAILED(hr = texture(s,width,height,&dest))) goto done;
++    ID3D11Device_GetImmediateContext(s->gpu,&ctx);
++    if (op == TRIM || op == RESIZE || (!src && s->object.node->kind == VIRTUAL_SURFACE))
++    {
++        ID3D11RenderTargetView *view;
++        const float clear[4] = {0};
++        if (SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(s->gpu,(ID3D11Resource *)dest,NULL,&view)))
++        {
++            ID3D11DeviceContext_ClearRenderTargetView(ctx,view,clear);
++            ID3D11RenderTargetView_Release(view);
++        }
++    }
++    if (src && op != TRIM)
++        copy_rect(ctx,dest,src,0,0,0,0,min(width,s->width),min(height,s->height));
++    if (op == TRIM)
++    {
++        for (i = 0; i < count; ++i)
++        {
++            RECT r = rects[i];
++            int x = max(0,r.left), y = max(0,r.top);
++            copy_rect(ctx,dest,src,x,y,x,y,min((int)width,r.right),min((int)height,r.bottom));
++        }
++    }
++    if (op == MOVE_RECT && area)
++        copy_rect(ctx,dest,src,area->x,area->y,area->src.left,area->src.top,area->src.right,area->src.bottom);
++    if (op == UPDATE)
++    {
++        RECT r = s->rect;
++        int x = s->offset.x, y = s->offset.y;
++        copy_rect(ctx,dest,s->update,r.left,r.top,x,y,x+r.right-r.left,y+r.bottom-r.top);
++    }
++    ID3D11DeviceContext_Release(ctx);
++    *image = (struct image){1,width,height,0,s->alpha == DXGI_ALPHA_MODE_IGNORE,dest,NULL,NULL};
++done:
++    if (op == UPDATE && s->update) { ID3D11Texture2D_Release(s->update); s->update = NULL; }
++    if (FAILED(hr))
++    {
++        if (dest) ID3D11Texture2D_Release(dest);
++        free(image);
++    }
++    scene_lock();
++    if (SUCCEEDED(hr))
++    {
++        s->width = width;
++        s->height = height;
++        s->object.node->image = image;
++        image_drop(old);
++    }
++    s->state = READY;
++    scene_unlock();
++    return hr;
++}
++
++static HRESULT end(struct surface *s)
++{
++    scene_lock();
++    if (s->state != DRAWING) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_NOT_BEING_RENDERED; }
++    s->state = BUSY;
++    scene_unlock();
++    return change_image(s,UPDATE,NULL,s->width,s->height,NULL,0);
++}
++
++static HRESULT suspend_draw(struct surface *s, BOOL suspend)
++{
++    HRESULT hr = S_OK;
++    scene_lock();
++    if (s->state != (suspend ? DRAWING : SUSPENDED)) hr = DCOMPOSITION_ERROR_SURFACE_NOT_BEING_RENDERED;
++    else s->state = suspend ? SUSPENDED : DRAWING;
++    scene_unlock();
++    return hr;
++}
++
++static HRESULT scroll(struct surface *s, const RECT *r, const RECT *clip, int x, int y)
++{
++    struct copy_area area;
++    struct box a,b;
++    if (r) a = (struct box){r->left,r->top,r->right,r->bottom};
++    if (clip) b = (struct box){clip->left,clip->top,clip->right,clip->bottom};
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    if (!scene_scroll(s->width,s->height,r ? &a : NULL,clip ? &b : NULL,x,y,&area))
++    { scene_unlock(); return S_OK; }
++    s->state = BUSY;
++    scene_unlock();
++    return change_image(s,MOVE_RECT,&area,s->width,s->height,NULL,0);
++}
++
++static HRESULT WINAPI resize(IDCompositionVirtualSurface *i, UINT w, UINT h)
++{
++    struct surface *s = (struct surface *)i;
++    if (!scene_size(w,h)) return E_INVALIDARG;
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    s->state = BUSY;
++    scene_unlock();
++    return change_image(s,RESIZE,NULL,w,h,NULL,0);
++}
++
++static HRESULT WINAPI trim(IDCompositionVirtualSurface *i, const RECT *rects, UINT count)
++{
++    struct surface *s = (struct surface *)i;
++    if ((count && !rects) || count > SCENE_LIMIT) return E_INVALIDARG;
++    scene_lock();
++    if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
++    s->state = BUSY;
++    scene_unlock();
++    return change_image(s,TRIM,NULL,s->width,s->height,rects,count);
++}
++
++#define SURFACE_METHODS(p,T) \
++OBJECT_METHODS(p,T) \
++static HRESULT WINAPI p##_begin(T *i, const RECT *r, REFIID id, void **v, POINT *point) \
++{ return begin((struct surface *)i,r,id,v,point); } \
++static HRESULT WINAPI p##_end(T *i) { return end((struct surface *)i); } \
++static HRESULT WINAPI p##_suspend(T *i) { return suspend_draw((struct surface *)i,TRUE); } \
++static HRESULT WINAPI p##_resume(T *i) { return suspend_draw((struct surface *)i,FALSE); } \
++static HRESULT WINAPI p##_scroll(T *i, const RECT *r, const RECT *clip, int x, int y) \
++{ return scroll((struct surface *)i,r,clip,x,y); }
++#define SURFACE_TABLE(p) METHODS(p),p##_begin,p##_end,p##_suspend,p##_resume,p##_scroll
++SURFACE_METHODS(surface,IDCompositionSurface)
++SURFACE_METHODS(virt,IDCompositionVirtualSurface)
++static const IDCompositionSurfaceVtbl surface_vtbl = {SURFACE_TABLE(surface)};
++static const IDCompositionVirtualSurfaceVtbl virt_vtbl = {SURFACE_TABLE(virt),resize,trim};
++
++struct object *as_surface(struct device *d, IUnknown *iface)
++{
++    struct object *o = (struct object *)iface;
++    if (!o || (o->vtbl != &surface_vtbl && o->vtbl != &virt_vtbl)) return NULL;
++    return o->device == d ? o : NULL;
++}
++
++HRESULT make_surface(struct device *d, ID3D11Device *gpu, BOOL virt, UINT w, UINT h,
++                     DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out)
++{
++    struct surface *s;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!gpu || !scene_size(w,h)) return E_INVALIDARG;
++    if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM
++            && format != DXGI_FORMAT_R16G16B16A16_FLOAT) return E_INVALIDARG;
++    if (alpha != DXGI_ALPHA_MODE_PREMULTIPLIED && alpha != DXGI_ALPHA_MODE_IGNORE) return E_INVALIDARG;
++    if (!(s = calloc(1,sizeof(*s)))) return E_OUTOFMEMORY;
++    if (!(s->object.node = node_new(virt ? VIRTUAL_SURFACE : SURFACE))) { free(s); return E_OUTOFMEMORY; }
++    s->object.vtbl = virt ? (const void *)&virt_vtbl : &surface_vtbl;
++    s->object.iid = virt ? &IID_IDCompositionVirtualSurface : &IID_IDCompositionSurface;
++    s->object.refs = 1;
++    s->object.device = d;
++    IDCompositionDevice_AddRef(&d->first);
++    s->width = w;
++    s->height = h;
++    s->format = format;
++    s->alpha = alpha;
++    s->gpu = gpu;
++    ID3D11Device_AddRef(gpu);
++    *out = s;
++    return S_OK;
++}
++
++struct factory
++{
++    IDCompositionSurfaceFactory iface;
++    LONG refs;
++    struct device *d;
++    ID3D11Device *gpu;
++};
++static ULONG WINAPI factory_add(IDCompositionSurfaceFactory *i)
++{ return InterlockedIncrement(&((struct factory *)i)->refs); }
++static ULONG WINAPI factory_drop(IDCompositionSurfaceFactory *i)
++{
++    struct factory *f = (struct factory *)i;
++    ULONG refs = InterlockedDecrement(&f->refs);
++    if (!refs)
++    {
++        ID3D11Device_Release(f->gpu);
++        IDCompositionDevice_Release(&f->d->first);
++        free(f);
++    }
++    return refs;
++}
++static HRESULT WINAPI factory_qi(IDCompositionSurfaceFactory *i, REFIID id, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(id,&IID_IUnknown) && !IsEqualIID(id,&IID_IDCompositionSurfaceFactory)) return E_NOINTERFACE;
++    factory_add(i);
++    *out = i;
++    return S_OK;
++}
++static HRESULT WINAPI factory_surface(IDCompositionSurfaceFactory *i, UINT w, UINT h, DXGI_FORMAT fmt,
++                                      DXGI_ALPHA_MODE alpha, IDCompositionSurface **out)
++{
++    struct factory *f = (struct factory *)i;
++    return make_surface(f->d,f->gpu,FALSE,w,h,fmt,alpha,(void **)out);
++}
++static HRESULT WINAPI factory_virtual(IDCompositionSurfaceFactory *i, UINT w, UINT h, DXGI_FORMAT fmt,
++                                      DXGI_ALPHA_MODE alpha, IDCompositionVirtualSurface **out)
++{
++    struct factory *f = (struct factory *)i;
++    return make_surface(f->d,f->gpu,TRUE,w,h,fmt,alpha,(void **)out);
++}
++static const IDCompositionSurfaceFactoryVtbl factory_vtbl = {METHODS(factory),factory_surface,factory_virtual};
++
++HRESULT make_factory(struct device *d, IUnknown *source, IDCompositionSurfaceFactory **out)
++{
++    struct factory *f;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(f = calloc(1,sizeof(*f)))) return E_OUTOFMEMORY;
++    if (FAILED(hr = get_gpu(source,&f->gpu))) { free(f); return hr; }
++    f->iface.lpVtbl = &factory_vtbl;
++    f->refs = 1;
++    f->d = d;
++    IDCompositionDevice_AddRef(&d->first);
++    *out = &f->iface;
++    return S_OK;
++}

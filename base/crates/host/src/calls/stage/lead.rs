@@ -64,6 +64,8 @@ fn goes(line: &str) -> Goes {
     let mouse = |x: &str, y: &str, button| point(x, y).map_or(Goes::All, |at| Goes::Mouse(Some(at), button));
     match words.as_slice() {
         ["key" | "text" | "say", ..] => Goes::Keys,
+        // 下一次点击可能去另一个进程，先让各自的台子记住 Command。只有收到键或点击的才送 Ctrl。
+        ["command" | "inactive", ..] => Goes::All,
         ["drag" | "drop", x, y, ..] => mouse(x, y, None),
         ["move" | "click" | "double" | "rclick", x, y] => mouse(x, y, None),
         ["left", how @ ("down" | "up"), x, y] => mouse(x, y, Some((1, *how == "down"))),
@@ -463,6 +465,8 @@ mod tests {
         for line in ["key 41", "key a2 down", "text a b", "say 中文"] {
             assert_eq!(goes(line), Goes::Keys, "{line}");
         }
+        assert_eq!(goes("command right down"), Goes::All);
+        assert_eq!(goes("inactive"), Goes::All);
         assert_eq!(goes("click 30 -4"), Goes::Mouse(Some((30, -4)), None));
         assert_eq!(goes(" move 1 2 "), Goes::Mouse(Some((1, 2)), None));
         assert_eq!(goes("left down 1 2"), Goes::Mouse(Some((1, 2)), Some((1, true))));

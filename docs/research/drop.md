@@ -1,5 +1,15 @@
 # 从访达把文件拖到 Windows 窗口，2026-12-27
 
+## 这轮 Mac 操作习惯的进度，2026-12-27
+
+按任务顺序，先验剪贴板，再扩展拖放。[命名板测试和复测命令](macfeel.md#沙盒外复测)里的第一次读数就没拿到。
+这轮只把剪贴板读文件清单改成复用原有的整批解析。含空格、百分号、中文的单文件、两文件和目录在已映射的测试盘上双向转换通过。
+这几项没有投递 OLE，也没有发 WM_DROPFILES。下面保留前一轮的拖文件记录。
+
+从别的程序拖图、文件承诺、文字、网址进来，给旧窗口落临时图片，以及向外接 NSDraggingSession、按需写虚拟文件，这轮都没动。
+
+## 原有的文件拖入
+
 [ADR 0327](../adr/0327-file-drop.md) 记了依据、线程和盘符的决定。这里只跑无窗口。没有收到真 Windows 的新答案。
 先用已有的 [droptarget.c](../../tools/nt-answers/droptarget.c) 在本目录的运行时上查登记，64 位答了下面几行，和[真答案](../../tools/nt-answers/droptarget/windows-2025.tsv)相同。
 
@@ -612,9 +622,9 @@ END
 ## 问过真 Windows 以后（2026-12-27）
 
 [真答案](../../tools/nt-answers/dragreal/windows-2025.tsv)（Windows Server 2025，179 行）。真 Windows 的拖放循环只在来了鼠标键盘消息时才问源，
-题里加了一条动鼠标的线程才问得出来。底座在沙盒外两种位数都跑得完，跨进程的 OLE 拖放也通了，167 行里的分歧只有一类：
+题里加了一条动鼠标的线程才问得出来。底座在沙盒外两种位数都跑得完，跨进程的 OLE 拖放也通了。当时的分歧只有下面一类，v5-107 已照答案补上（补丁 0077），现在 179 行两种位数全对：
 - 目标窗口没登记 IDropTarget、只收 WM_DROPFILES（WS_EX_ACCEPTFILES）的：真 Windows 当成「复制」，松手时投 WM_DROPFILES，
-  点是客户区坐标、fNC 为 0，DoDragDrop 答 DRAGDROP_S_DROP、效果 1。跨进程一样。底座现在当成没有目标。
+  点是客户区坐标、fNC 为 0，DoDragDrop 答 DRAGDROP_S_DROP、效果 1。跨进程一样。补以前底座当成没有目标。
 - 登记了、但答「不要」（效果 0）的，同时又收 WM_DROPFILES：先 DragLeave，再投 WM_DROPFILES，效果 1。
 - IDropTarget::Drop 答 E_FAIL 的，同时又收 WM_DROPFILES：再投一次，DoDragDrop 照样答 DRAGDROP_S_DROP。
 - 进去时目标自己撤了登记的：真 Windows 答 DRAGDROP_S_DROP、效果 0；底座答 80040100、效果 7。

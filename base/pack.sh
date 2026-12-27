@@ -81,4 +81,6 @@ for need in lib/wine/x86_64-windows/keainie-console.exe lib/wine/{x86_64,i386}-w
     lib/wine/i386-windows/{ntdll,kernelbase,user32,icu,icuin,icuuc,httpapi,kbdus,winscard,conpty,msauddecmft}.dll lib/wine/x86_64-unix/{winemetal,dwrite,msmpeg2vdec,msauddecmft}.so lib/{libgnutls.30,libfreetype.6,libSDL2-2.0.0}.dylib share/wine/{wine.inf,nls/locale.nls,fonts} share/icu/icudt79l.dat; do
     [ -e "$to/$need" ] || { echo "拼出来的缺 $need"; exit 1; }
 done
+# ADR 0319、0320。所有 dll 定下来以后才登记，安装路径和机器信息留到本机填。
+KEAINIE_BASE_HEADLESS=1 "$to/bin/keainie-base" --pack-seed "$to/lib/wine/x86_64-windows/ntdll.dll"
 echo "$to"

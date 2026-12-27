@@ -355,6 +355,9 @@ fn unpack(cab: &Path, into: &Path) -> io::Result<()> {
     let mut tar = std::process::Command::new("/usr/bin/tar");
     tar.arg("-xf").arg(cab).arg("-C").arg(into).env_clear().stdin(std::process::Stdio::null());
     let output = tar.output()?;
+    if std::env::var_os("KEAINIE_BASE_FIRSTOPEN").is_some() {
+        eprintln!("开门解包");
+    }
     if output.status.success() {
         return Ok(());
     }

@@ -36,7 +36,7 @@ pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
 pub const REG_LINK: u32 = 6;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Root {
     ClassesRoot,
     CurrentUser,
@@ -44,7 +44,7 @@ pub enum Root {
     Users,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Data {
     Text(String),
     /// 里面的 `%名字%` 由读的程序展开。注册脚本里没有这种，系统自带的登记项（[`crate::system_keys`]）用
@@ -70,7 +70,7 @@ impl Data {
 }
 
 /// 脚本照「登记」的意思拆成的一步步
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Step {
     /// 建好这把键；`replace`（ForceRemove）先连子键删了再建；`default` 是键本身的值
     Key { root: Root, path: Vec<String>, replace: bool, default: Option<Data> },
@@ -404,12 +404,14 @@ impl Tree {
 
     /// 从摆好的种子（[`crate::seed`]）接着；读不懂的 None
     pub fn from_seed(user: &str, bytes: &[u8]) -> Option<Tree> {
-        fn load(bytes: &[u8], at: usize) -> Option<Node> {
+        fn load(bytes: &[u8], at: usize, depth: usize) -> Option<Node> {
+            // 盘上的种子可能坏了。递归不能跟着一串嵌套的假键耗尽栈。
+            let next = depth.checked_sub(1)?;
             let read = seed::read(bytes, at)?;
             let text = |name: &[u16]| String::from_utf16(name).ok();
             let values = read.values.iter().map(|(name, kind, data)| Some((text(name)?, *kind, data.to_vec())));
             let children = read.children.iter().map(|at| {
-                let child = load(bytes, *at)?;
+                let child = load(bytes, *at, next)?;
                 Some((child.name.to_uppercase(), child))
             });
             Some(Node {
@@ -418,7 +420,7 @@ impl Tree {
                 children: children.collect::<Option<_>>()?,
             })
         }
-        Some(Tree { root: load(bytes, 0)?, user: user.to_string() })
+        Some(Tree { root: load(bytes, 0, 128)?, user: user.to_string() })
     }
 
     /// 照「登记」的意思跑一段脚本拆出来的步

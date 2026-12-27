@@ -7,7 +7,8 @@
 //! - `%MODULE%` 是这个文件的 Windows 路径：运行时的 dll 文件夹挂成 `C:\windows\system32`（ADR 0164），所以是
 //!   `C:\windows\system32\<文件名>`；`%SystemRoot%` 是 `C:\windows`。和 Wine 建前缀时给的两个变量一样。
 //! - 文件按名字排好一个个来（ForceRemove 会删掉前面登记的，次序要固定）；只映射、不整个读（文件夹两百多 MB）。
-//! - 跑一遍要一百多毫秒（Rosetta 下量的：找文件 20、解析 23、建树 74），所以每个环境只跑一次，种子存成文件（[`seed`]），
+//! - ADR 0320 的准备可以提前到拼包时（[`packed`]）。有随包的整份登记项，开新环境只补本机的差别。
+//! - 没有时跑一遍要一百多毫秒（Rosetta 下量的：找文件 20、解析 23、建树 74），所以每个环境只跑一次，种子存成文件（[`seed`]），
 //!   之后的进程只读这个文件。运行时的文件夹换了路径、里面哪个文件换了（名字、大小、修改时间）、用户换了就重跑。
 //! - 有的 dll 登记的东西一部分是代码写的，不在脚本里（WIC 的解码器、DirectShow 的滤镜、验签名的几家），只跑脚本就缺：
 //!   `IWICImagingFactory::CreateDecoderFromStream` 答 80070002，PNG 都打不开。运行时自己的 `share/wine/wine.inf` 写着要叫哪些 dll 的
@@ -24,6 +25,12 @@ use std::sync::{Arc, OnceLock};
 
 use base_nt::registrar;
 use base_nt::registry::tree::Held;
+
+pub(crate) mod packed;
+
+pub(crate) fn packing() -> Option<PathBuf> {
+    std::env::var_os(packed::PACK).map(PathBuf::from)
+}
 
 /// 运行时里 32 位那一套 dll 的文件夹：和 64 位的并排（`x86_64-windows` 旁边的 `i386-windows`）
 pub(crate) fn narrow_folder(system: &Path) -> std::path::PathBuf {
@@ -77,6 +84,7 @@ impl Drop for Mapped {
 }
 
 /// 种子里不从运行时来的：当前用户的 SID 写成的字，和系统自带的登记项（[`base_nt::system_keys`]）
+#[derive(Clone)]
 pub struct Own<'a> {
     pub user: &'a str,
     /// 登记项是照什么摆的：缓存按它认，一样的不用再摆一遍
@@ -184,7 +192,21 @@ fn put(from: &Path, to: &Path) -> std::io::Result<()> {
 /// 底座自己的库这一趟也由 Rosetta 翻好、留在系统的缓存里。不做也开得了，只是头一回打开软件、每次建环境要多等这一趟。
 /// 半路被停掉、盘满了都一样当没备过，不留半份。没备成的答为什么（给人看的一句，开的那个进程说的也带上）
 pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    prepare_in(ntdll, false)
+}
+
+/// 拼包也走真登记，另存一份不带这台机器信息的文件。不在拼包的机器上预热其他库。
+pub(crate) fn prepare_in(ntdll: &Path, pack: bool) -> Result<(), Box<dyn std::error::Error>> {
     let to = ntdll.parent().and_then(ready_file).ok_or("ntdll.dll 不在运行时的文件夹里")?;
+    let to = if pack { to.with_file_name("firstopen.bin") } else { to };
+    if pack {
+        let system = ntdll.parent().ok_or("找不到系统目录")?;
+        for dir in [system.to_owned(), narrow_folder(system)] {
+            if !dir.join("regsvr32.exe").is_file() || to_register(&dir).is_empty() {
+                return Err(format!("没有登记程序或没有要登记的 dll：{}", dir.display()).into());
+            }
+        }
+    }
     let beside = to.file_stem().map(|name| format!("{}.", name.to_string_lossy())).unwrap_or_default();
     to.parent().into_iter().for_each(|folder| sweep(folder, &beside, ".tmp"));
     sweep(&std::env::temp_dir(), PREPARING, "");
@@ -192,7 +214,14 @@ pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let made = home.join("seed");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home)?;
-    let ran = std::process::Command::new(crate::shells::original()?)
+    let mut command = std::process::Command::new(crate::shells::original()?);
+    command.env_remove(packed::PACK).env_remove(READY);
+    if pack {
+        command.env(packed::PACK, &home);
+    } else {
+        command.env(READY, &made);
+    }
+    let ran = command
         .arg("--ntdll-start")
         .arg(ntdll)
         .args(["cmd", "/c", "exit"])
@@ -200,7 +229,6 @@ pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .env("KEAINIE_BASE_HEADLESS", "1")
         .env_remove("KEAINIE_BASE_STAGE")
         .env_remove("KEAINIE_BASE_FAKE_INPUT")
-        .env(READY, &made)
         .current_dir(&home)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -214,6 +242,10 @@ pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("登记项没备下来：{}", said.trim()).into());
         }
         to.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+        if pack {
+            put(&made, &to)?;
+            return Ok(());
+        }
         let folders = home.join(FOLDERS);
         std::fs::write(&folders, folders_in(&home.join("drive_c"))?.join("\n"))?;
         // 种子最后放：有它就都有了
@@ -222,7 +254,10 @@ pub fn prepare(ntdll: &Path) -> Result<(), Box<dyn std::error::Error>> {
         Ok(())
     });
     let _ = std::fs::remove_dir_all(&home);
-    placed.inspect(|()| translate_later(ntdll))
+    if placed.is_ok() && !pack {
+        translate_later(ntdll);
+    }
+    placed
 }
 
 /// 运行时别的库在后台翻（十几秒，叫的人不等，自己先结束了也照样翻完）。没开成不要紧，用到时再翻
@@ -443,6 +478,12 @@ fn register_folder(system: &Path, low: bool, from: &[u8], only: Option<&[Dll]>, 
     let seed = register_apart(&system.join("ntdll.dll"), &regsvr32, &paths, &start, scratch, &log);
     let seed = seed.inspect_err(|why| eprintln!("底座：登记运行时的 dll 没成：{why}")).ok();
     let said = std::fs::read(&log).unwrap_or_default();
+    // 登记进程不用台子收键鼠，只把它自己的计数交回去。
+    if std::env::var_os("KEAINIE_BASE_FIRSTOPEN").is_some() {
+        for line in String::from_utf8_lossy(&said).lines().filter(|line| line.starts_with("开门计数 ")) {
+            eprintln!("{line}");
+        }
+    }
     for file in [scratch, &log, &start] {
         let _ = std::fs::remove_file(file);
     }
@@ -469,6 +510,7 @@ fn register_apart(
         .args([ntdll, regsvr32])
         .arg("/s")
         .args(paths)
+        .env_remove(packed::PACK)
         .env(SAVE, scratch)
         .env(FROM, from)
         .env("KEAINIE_BASE_HEADLESS", "1")
@@ -512,7 +554,7 @@ struct Kept {
 
 impl Kept {
     fn read(cache: &Path, identity: &str) -> Option<Kept> {
-        // 换新的是换名字（[`seed_with`]），映射着的这个文件不会再变
+        // 换新的是换名字（[`seed_known`]），映射着的这个文件不会再变
         let file = Mapped::new(&std::fs::File::open(cache).ok()?)?;
         let (tries, rest) = file.bytes().strip_prefix(MAGIC)?.split_first_chunk::<4>()?;
         let rest = rest.strip_prefix(&(identity.len() as u32).to_le_bytes())?.strip_prefix(identity.as_bytes())?;
@@ -524,7 +566,11 @@ impl Kept {
         });
         let missing = missing.collect();
         let (tries, skip) = (u32::from_le_bytes(*tries), file.bytes().len() - seed.len());
-        (!seed.is_empty()).then(|| Kept { tries, missing, seed: Arc::new(Placed { file, skip }) })
+        // 种子的头四个字节就是整棵树的长度，半份文件不能当成已经摆齐。
+        if u32::from_le_bytes(*seed.first_chunk()?) as usize != seed.len() {
+            return None;
+        }
+        Some(Kept { tries, missing, seed: Arc::new(Placed { file, skip }) })
     }
     fn file(tries: u32, identity: &str, missing: &[Dll], seed: &[u8]) -> Vec<u8> {
         let missing: String = missing.iter().map(|d| format!("{}{}\n", if d.low { "*" } else { "" }, d.name)).collect();
@@ -551,22 +597,31 @@ pub(crate) fn fingerprint(system: &Path) -> Option<String> {
         let low = scope.spawn(|| files_of(&narrow));
         (files_of(&folder), low.join())
     });
-    let mut files = files?;
-    // 32 位那一批接在后面；没有的只算 64 位的
-    files.extend(low.ok().flatten().unwrap_or_default());
+    let files = files?;
+    // ADR 0319。两批顺着读，不另申请地方把两张表拼成一张。
+    let low = low.ok().flatten().unwrap_or_default();
+    let wide = files.len();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut eat = |bytes: &[u8]| {
         for &b in bytes {
             hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    for (name, size, modified) in &files {
+    // ADR 0319。文件移到另一种位数、点名登记的 wine.inf 换了，也要重来。
+    eat(&wide.to_le_bytes());
+    if let Some(root) = folder.ancestors().nth(3) {
+        if let Ok(meta) = std::fs::metadata(root.join("share/wine/wine.inf")) {
+            eat(&meta.len().to_le_bytes());
+            eat(&meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos().to_le_bytes());
+        }
+    }
+    for (name, size, modified) in files.iter().chain(&low) {
         eat(name);
         eat(&[0]);
         eat(&size.to_le_bytes());
         eat(&modified.to_le_bytes());
     }
-    Some(format!("{}\n{} 个文件 {hash:016x}", folder.display(), files.len()))
+    Some(format!("{}\n{} 个文件 {hash:016x}", folder.display(), wide + low.len()))
 }
 
 /// 一个文件的（名字、大小、修改时间，从 1970 年起的纳秒）
@@ -575,7 +630,7 @@ type FileStamp = (Vec<u8>, u64, u128);
 /// 文件夹里每个普通文件（不跟符号链接，和 [`build`] 挑的一样）的戳，按名字排好
 fn files_of(folder: &Path) -> Option<Vec<FileStamp>> {
     let mut files = bulk(folder).or_else(|| one_by_one(folder))?;
-    files.sort();
+    files.sort_unstable();
     Some(files)
 }
 
@@ -623,8 +678,9 @@ fn bulk(folder: &Path) -> Option<Vec<FileStamp>> {
         fileattr: libc::ATTR_FILE_DATALENGTH,
         forkattr: 0,
     };
-    let mut buffer = vec![0u8; 128 * 1024];
-    let mut files = Vec::new();
+    // getattrlistbulk(2) 允许分批取。常见的八百来项分几批拿，两边都不用留 128 KB。
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut files = Vec::with_capacity(896);
     let u32_at = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
     let i64_at = |b: &[u8], at: usize| Some(i64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
     loop {
@@ -680,8 +736,30 @@ pub fn seed(system: &Path, own: &Own, cache: &Path, verbose: bool) -> (Held, Opt
 
 /// 和 [`seed`] 一样，指纹（[`fingerprint`]）已经查过了
 pub fn seed_known(system: &Path, print: Option<&str>, own: &Own, cache: &Path, verbose: bool) -> (Held, Option<Count>) {
-    let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
-    seed_with(system, print, own, cache, verbose, |from, only| registered_for_real(system, &scratch, from, only))
+    let Ok(done) = seed_and_place(system, print, own, cache, verbose, |_| Ok::<_, std::convert::Infallible>(()));
+    done
+}
+
+/// 和 [`seed`] 一样，已经查过指纹。登记着的文件夹要先建好再发布种子，
+/// 否则另一个进程（或半路断电再开）会把还没摆齐的盘当成用过的。
+pub(crate) fn seed_and_place<E>(
+    system: &Path,
+    print: Option<&str>,
+    own: &Own,
+    cache: &Path,
+    verbose: bool,
+    place: impl FnOnce(&[String]) -> Result<(), E>,
+) -> Result<(Held, Option<Count>), E> {
+    let scratch = cache.with_extension(format!("{}.registered", std::process::id()));
+    let register = |from: &[u8], only: Option<&[Dll]>| registered_for_real(system, &scratch, from, only);
+    let (seed, count, save) = pending(system, print, own, cache, verbose, register);
+    if let Some(count) = &count {
+        place(&count.folders)?;
+    }
+    if let Some(bytes) = save {
+        keep_at(cache, &bytes, verbose);
+    }
+    Ok((seed, count))
 }
 
 /// 交给登记那个进程的种子。读不到、不是种子的（盘满了只写了一半）答 None，它自己跑脚本，不拿坏的接着登记
@@ -690,20 +768,43 @@ fn seed_in(file: &Path) -> Option<Vec<u8>> {
 }
 
 /// [`seed_known`] 的本体：`register` 是真的登记一遍的办法（从哪个种子接着、只补哪些，见 [`registered_for_real`]）
-fn seed_with(
+fn pending(
     system: &Path,
     print: Option<&str>,
     own: &Own,
     cache: &Path,
     verbose: bool,
     register: impl FnOnce(&[u8], Option<&[Dll]>) -> Registered,
-) -> (Held, Option<Count>) {
+) -> (Held, Option<Count>, Option<Vec<u8>>) {
     if is_registering() {
         if let Some(from) = std::env::var_os(FROM).and_then(|from| seed_in(Path::new(&from))) {
-            return (Arc::new(from), None);
+            return (Arc::new(from), None, None);
         }
         let (bytes, count) = build(system, own, verbose);
-        return (Arc::new(bytes), Some(count));
+        return (Arc::new(bytes), Some(count), None);
+    }
+    if let (Some(home), Some(print)) = (packing(), print) {
+        // 只记登记本身新建的文件夹，别把拼包机装的附件带过去。
+        let c = home.join("drive_c");
+        let before = folders_in(&c);
+        let neutral = Own { keys: &packed::blank, ..own.clone() };
+        let (scripts, count) = build(system, &neutral, true);
+        let done = register(&scripts, None);
+        let bytes = done.seed.unwrap_or(scripts);
+        let save = || {
+            let before = before?;
+            let mut added = folders_in(&c)?;
+            added.retain(|name| !before.contains(name));
+            packed::save(&home, print, own.user, &added, &bytes)
+        };
+        if count.failed == 0 && done.missing.is_empty() {
+            if let Err(error) = save() {
+                eprintln!("底座：拼包的登记项没存下：{error}");
+            }
+        } else {
+            eprintln!("底座：脚本失败 {} 段，没登记上：{}", count.failed, said_together(&done.missing));
+        }
+        return (Arc::new(bytes), Some(count), None);
     }
     let for_all = std::env::var_os(READY);
     let verbose = verbose || for_all.is_some();
@@ -718,11 +819,21 @@ fn seed_with(
         Some(kept)
             if kept.tries == 0 || crate::child::is_child() || !worth_another(kept.tries, age().unwrap_or_default()) =>
         {
-            return (kept.seed, None);
+            return (kept.seed, None, None);
         }
         kept => kept,
     };
     if let (None, Some(print), Some(identity)) = (&kept, print, &identity) {
+        if let Some((bytes, folders)) = packed::read(system, print).and_then(|pack| pack.local(own)) {
+            if verbose {
+                eprintln!("底座：用拼包时登记的种子");
+            }
+            if let Some(to) = &for_all {
+                keep_at(Path::new(to), &Kept::file(0, &own.shared_identity(print), &[], &bytes), verbose);
+            }
+            let save = Kept::file(0, identity, &[], &bytes);
+            return (Arc::new(bytes), Some(Count { folders, ..Count::default() }), Some(save));
+        }
         if let Some((bytes, folders)) = ready(system, print, own) {
             // 早就备过了：备的还是那一份
             if let (Some(to), Some(from)) = (&for_all, ready_file(system)) {
@@ -730,8 +841,8 @@ fn seed_with(
                     eprintln!("底座：备好的登记项抄不出来（{}）：{error}", from.display());
                 }
             }
-            keep_at(cache, &Kept::file(0, identity, &[], &bytes), verbose);
-            return (Arc::new(bytes), Some(Count { folders, ..Count::default() }));
+            let save = Kept::file(0, identity, &[], &bytes);
+            return (Arc::new(bytes), Some(Count { folders, ..Count::default() }), Some(save));
         }
     }
     // 上回没登记全的接着它补：重来一遍的话，这回哪个没登记上，上回登记上了的也没了
@@ -748,7 +859,7 @@ fn seed_with(
         // 同时开着的别的程序可能登记全了：用它的，不拿没登记全的盖掉
         let whole = identity.as_deref().and_then(|identity| Kept::read(cache, identity)).filter(|kept| kept.tries == 0);
         if let Some(whole) = whole {
-            return (whole.seed, Some(count));
+            return (whole.seed, Some(count), None);
         }
         tries = tried.saturating_add(1);
         eprintln!(
@@ -762,19 +873,19 @@ fn seed_with(
         eprintln!("底座：这几个 dll 自己答登记不成：{}", said_together(&done.refused));
     }
     let bytes: Held = done.seed.map_or(before, |registered| Arc::new(registered));
-    if let Some(identity) = identity {
-        keep_at(cache, &Kept::file(tries, &identity, &done.missing, (*bytes).as_ref()), verbose);
-    }
+    let save = identity.map(|id| Kept::file(tries, &id, &done.missing, (*bytes).as_ref()));
     if let (0, Some(print), Some(to)) = (tries, print, for_all) {
         keep_at(Path::new(&to), &Kept::file(0, &own.shared_identity(print), &[], (*bytes).as_ref()), verbose);
     }
-    (bytes, Some(count))
+    (bytes, Some(count), save)
 }
 
 /// 先写到旁边再换名字：几个进程一起写也不会读到写了一半的
 fn keep_at(at: &Path, file: &[u8], verbose: bool) {
     let temporary = at.with_extension(format!("{}.tmp", std::process::id()));
-    let saved = std::fs::write(&temporary, file).and_then(|()| std::fs::rename(&temporary, at));
+    let saved = std::fs::write(&temporary, file)
+        .and_then(|()| std::fs::File::open(&temporary)?.sync_all())
+        .and_then(|()| std::fs::rename(&temporary, at));
     if let Err(e) = saved {
         let _ = std::fs::remove_file(&temporary);
         if verbose {
@@ -788,6 +899,40 @@ mod tests {
     use super::*;
     use base_nt::registry::Registry;
 
+    /// 半路没建好目录的那次，不能留下「下回不必建」的种子。
+    #[test]
+    fn publish_after_folders() -> std::io::Result<()> {
+        let root = folder("publish");
+        let cache = root.join("seed");
+        let system = root.join("system32");
+        std::fs::create_dir(&system)?;
+        let own = of("S-1-5-21-1");
+        let failed = seed_and_place(&system, Some("a"), &own, &cache, false, |_| Err(()));
+        assert!(failed.is_err() && !cache.exists());
+        seed_and_place(&system, Some("a"), &own, &cache, false, |_| Ok::<_, std::io::Error>(()))?;
+        let mut bytes = std::fs::read(&cache)?;
+        bytes.pop();
+        std::fs::write(&cache, bytes)?;
+        let repaired = seed_and_place(&system, Some("a"), &own, &cache, false, |_| Ok::<_, std::io::Error>(()))?;
+        assert!(repaired.1.is_some());
+        std::fs::remove_dir_all(root)
+    }
+
+    fn seed_with(
+        system: &Path,
+        print: Option<&str>,
+        own: &Own,
+        cache: &Path,
+        verbose: bool,
+        register: impl FnOnce(&[u8], Option<&[Dll]>) -> Registered,
+    ) -> (Held, Option<Count>) {
+        let (seed, count, save) = pending(system, print, own, cache, verbose, register);
+        if let Some(bytes) = save {
+            keep_at(cache, &bytes, verbose);
+        }
+        (seed, count)
+    }
+
     /// 假装登记的那一步：从哪份种子接着、只补哪几个
     type Register<'a> = dyn Fn(&[u8], Option<&[Dll]>) -> Registered + 'a;
 
@@ -800,9 +945,9 @@ mod tests {
     fn what_is_missing_is_kept_with_the_seed() {
         let folder = folder("missing");
         let missing = [high("a.dll"), Dll { low: true, name: "a.dll".into() }];
-        std::fs::write(folder.join("seed"), Kept::file(2, "这个\n运行时", &missing, b"seed")).unwrap();
+        std::fs::write(folder.join("seed"), Kept::file(2, "这个\n运行时", &missing, HALF)).unwrap();
         let kept = Kept::read(&folder.join("seed"), "这个\n运行时").unwrap();
-        assert_eq!((kept.tries, &kept.missing[..], (*kept.seed).as_ref()), (2, &missing[..], &b"seed"[..]));
+        assert_eq!((kept.tries, &kept.missing[..], (*kept.seed).as_ref()), (2, &missing[..], HALF));
         assert!(Kept::read(&folder.join("seed"), "别的运行时").is_none());
         assert_eq!(said_together(&missing), "a.dll、a.dll（32 位）");
         std::fs::remove_dir_all(&folder).unwrap();
@@ -1099,6 +1244,10 @@ mod tests {
         assert_eq!(sort_out(dlls, said), (vec![high("a.dll"), low("b.dll")], Vec::new()));
     }
 
+    // 假登记的返回值也要有正确的长度。
+    const WHOLE: &[u8] = b"\x09\0\0\0whole";
+    const HALF: &[u8] = b"\x08\0\0\0half";
+
     /// 没登记全的种子这回照用，下次启动再试；以前当成好的一直用下去，那些 COM 类再也没有了
     #[test]
     fn an_incomplete_registration_is_tried_again() {
@@ -1132,29 +1281,29 @@ mod tests {
         assert_eq!(
             start(&|from, only| {
                 assert_eq!((from, only), (&scripts[..], Some(&both[..])));
-                registered(b"half", &["b.dll"])
+                registered(HALF, &["b.dll"])
             }),
-            (b"half".to_vec(), true)
+            (HALF.to_vec(), true)
         );
         assert_eq!(
             start(&|from, only| {
-                assert_eq!((from, only), (&b"half"[..], Some(&both[1..])));
+                assert_eq!((from, only), (HALF, Some(&both[1..])));
                 registered(b"", &["b.dll"])
             }),
-            (b"half".to_vec(), true)
+            (HALF.to_vec(), true)
         );
         // 试够了就先不试，过一天再试一回；还不成，再过一天
-        assert_eq!(start(&not_again), (b"half".to_vec(), false));
+        assert_eq!(start(&not_again), (HALF.to_vec(), false));
         let a_day_ago = std::time::SystemTime::now() - AGAIN;
         let age = || std::fs::File::options().append(true).open(&cache).unwrap().set_modified(a_day_ago).unwrap();
         age();
-        assert_eq!(start(&|_, _| registered(b"", &["b.dll"])), (b"half".to_vec(), true));
-        assert_eq!(start(&not_again), (b"half".to_vec(), false));
+        assert_eq!(start(&|_, _| registered(b"", &["b.dll"])), (HALF.to_vec(), true));
+        assert_eq!(start(&not_again), (HALF.to_vec(), false));
         // 全了就一直用，多久都不再跑；自己答不成的不算没登记全
         age();
-        assert_eq!(start(&|_, _| registered(b"whole", &[])), (b"whole".to_vec(), true));
+        assert_eq!(start(&|_, _| registered(WHOLE, &[])), (WHOLE.to_vec(), true));
         age();
-        assert_eq!(start(&not_again), (b"whole".to_vec(), false));
+        assert_eq!(start(&not_again), (WHOLE.to_vec(), false));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1169,13 +1318,13 @@ mod tests {
             let seed = seed_with(&system, print.as_deref(), &of("S-1-5-21-1"), &cache, false, register).0;
             (*seed).as_ref().to_vec()
         };
-        let whole = |_: &[u8], _: Option<&[Dll]>| Registered { seed: Some(b"whole".to_vec()), ..Registered::default() };
+        let whole = |_: &[u8], _: Option<&[Dll]>| Registered { seed: Some(WHOLE.to_vec()), ..Registered::default() };
         let seed = start(&|_, _| {
             start(&whole);
             Registered { seed: None, missing: vec![high("a.dll")], refused: Vec::new() }
         });
-        assert_eq!(seed, b"whole");
-        assert_eq!(start(&|_, _| panic!("不该再登记")), b"whole");
+        assert_eq!(seed, WHOLE);
+        assert_eq!(start(&|_, _| panic!("不该再登记")), WHOLE);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

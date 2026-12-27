@@ -430,20 +430,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 });
             });
         }
-        if crate::cocoa::headless() {
-            // D3D 画的撑满客户区，在 GDI 画的上面，露出来的只有 [`Calls::drawn_part`] 那几块；子窗口的盖住父窗口的
-            for hwnd in std::iter::once(top).chain(self.windows.descendants(top, None)) {
-                let Some((wide, high, pixels)) = crate::cocoa::offscreen::picture(hwnd) else { continue };
-                let Some((client, seen)) = self.drawn_part(hwnd) else { continue };
-                let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
-                for piece in seen.rects() {
-                    let (left, up) = (piece.left - client.left, piece.top - client.top);
-                    put(*piece, &|x, y| {
-                        let (x, y) = ((x + left) as usize, (y + up) as usize);
-                        pixels.get(y * high / h * wide + x * wide / w).copied()
-                    });
-                }
+        self.lay_metal(top, area, out);
+    }
+
+    /// dcomp 的 scene、wincomp 的 sprite：屏幕和 PrintWindow 都读得到最后一帧。
+    /// CreateTargetForHwnd 的 topmost 指相对子窗口的位置，先叠下层，再按相反次序叠上层。
+    pub(super) fn lay_metal(&self, top: u32, area: Rect, out: &mut [u32]) {
+        use crate::cocoa::offscreen;
+        if is_empty(&area) || !offscreen::has_picture() {
+            return;
+        }
+        let windows: Vec<_> = std::iter::once(top).chain(self.windows.descendants(top, None)).collect();
+        let mut draw = |hwnd, above| {
+            let Some((client, seen)) = self.layer_part(hwnd, above == Some(true)) else { return };
+            if !seen.rects().iter().any(|r| !is_empty(&intersect(r, &area))) {
+                return;
             }
+            let Some((wide, high, pixels)) = offscreen::picture_of(hwnd, above) else { return };
+            let (w, h) = (client.width().max(1) as usize, client.height().max(1) as usize);
+            for piece in seen.rects() {
+                rows(out, area, *piece, |line, x, y| {
+                    let row = (y - client.top) as usize * high / h * wide;
+                    let left = (x - client.left) as usize;
+                    for (i, to) in line.iter_mut().enumerate() {
+                        if let Some(&pixel) = pixels.get(row + (left + i) * wide / w) {
+                            *to = lay_over(pixel, *to);
+                        }
+                    }
+                });
+            }
+        };
+        for &hwnd in &windows {
+            if crate::cocoa::headless() {
+                draw(hwnd, None);
+            }
+            draw(hwnd, Some(false));
+        }
+        for hwnd in windows.into_iter().rev() {
+            draw(hwnd, Some(true));
         }
     }
 }
@@ -470,6 +494,16 @@ fn lay_over(pixel: u32, back: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// dcomp 的半透明层盖住子窗口时只乘一次透明度，全透明处露出下面的原色。
+    #[test]
+    fn composition_order() {
+        let lower = lay_over(0x80800000, 0xff0000ff);
+        assert_eq!(lower, 0xff80007f);
+        let child = lay_over(0xff00ff00, lower);
+        assert_eq!(lay_over(0, child), 0xff00ff00);
+        assert_eq!(lay_over(0x80800000, child), 0xff807f00);
+    }
 
     /// 每一行交出去的正好是那几点，头一点在屏幕上的位置说得对；盖不着的不碰，出了界的不管
     #[test]

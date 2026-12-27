@@ -39,6 +39,7 @@ d2dget 85
 d2dlist 85
 d2dcolor1 31
 d2dround2 713
+d2dcolor2 632
 d2daa 1522
 d2ddash 186
 d2dgeom 13390

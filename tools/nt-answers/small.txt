@@ -255,8 +255,10 @@ two-files/replace.c	two-files/replace.windows-2025.txt	139	-
 two-files/save.c	two-files/save.windows-2025.txt	45	-municode
 two-files/watched.c	two-files/watched.windows-2025.txt	27	-
 two-files/corners.c	two-files/corners.windows-2025.txt	8	-
-crypt.c	crypt/windows-2025.tsv	58	-lbcrypt -lcrypt32
-crypt.c	crypt/windows-2025.tsv	58	-m32 -lbcrypt -lcrypt32
+crypt.c	crypt/windows-2025.tsv	86	-lbcrypt -lcrypt32
+crypt.c	crypt/windows-2025.tsv	86	-m32 -lbcrypt -lcrypt32
+crypt3.c	crypt3/windows-2025.tsv	470	-lbcrypt -lncrypt -lcrypt32 -ladvapi32
+crypt3.c	crypt3/windows-2025.tsv	470	-m32 -lbcrypt -lncrypt -lcrypt32 -ladvapi32
 relopen.c	relopen/windows-2025.tsv	100	-
 relopen.c	relopen32/windows-2025.tsv	100	-m32
 linkroot.c	linkroot/windows-2025.tsv	139	-lntdll
@@ -419,6 +421,8 @@ texlimit.c	texlimit/windows-2025.txt	25	-ld3d11 -ldxgi
 texlimit.c	texlimit/windows-2025.txt	25	-m32 -ld3d11 -ldxgi
 refused.c	refused/windows-2025.txt	23	-lws2_32
 refused.c	refused/windows-2025.txt	23	-m32 -lws2_32
+fileapc.c	fileapc/windows-2025.txt	84	-luser32
+fileapc.c	fileapc/windows-2025.txt	84	-m32 -luser32
 httpd.c	httpd/windows-2025.txt	410	-lhttpapi -lws2_32
 httpd.c	httpd/small32.windows-2025.txt	410	-m32 -lhttpapi -lws2_32
 service.c	service/windows-2025.tsv	69	-ladvapi32 -luser32
@@ -493,6 +497,9 @@ taskpaint.c	taskpaint/windows-2025.tsv	60	-m32 -luser32
 # 回放真机字节码，只比反射和 END，扣掉 44 对 compile、码。
 d3drefl.c	d3drefl/windows-2025.tsv.gz	575	-ld3dcompiler_47 -ldxguid -luuid
 d3drefl.c	d3drefl/windows-2025.tsv.gz	575	-m32 -ld3dcompiler_47 -ldxguid -luuid
+# d3dparts 现编，真答案 282 行（没有 END），还差接口、继承两题。
+d3dparts.c	d3dparts/windows-2025.tsv	219	-ld3dcompiler_47 -ldxguid -luuid
+d3dparts.c	d3dparts/windows-2025.tsv	219	-m32 -ld3dcompiler_47 -ldxguid -luuid
 conkeys.c	conkeys/windows-2025.tsv	118	-ladvapi32
 conkeys.c	conkeys/windows-2025.tsv	118	-m32 -ladvapi32
 vtwin.c	vtwin/windows-2025.tsv	131	-ladvapi32

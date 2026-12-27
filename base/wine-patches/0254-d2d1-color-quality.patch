@@ -1,0 +1,739 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按质量合成颜色表或分段变换
+
+依据：tools/nt-answers/d2dcolor2/windows-2025.tsv、ICC.1:2010、
+Learn 的 Color management effect 和 Controlling precision and numerical clamping。
+拟合范围、未决问题与离线验证见 docs/research/d2dcolor2.md。
+
+License: LGPL-2.1-or-later
+---
+--- a/include/keainie_icc.h
++++ b/include/keainie_icc.h
+@@ -49,7 +49,10 @@
+ {
+     /* D65 原色经 Bradford 适应到 D50，按 R、G、B 三列保存。 */
+     static const double srgb[] = {.436075,.222505,.013932, .385065,.716879,.097105, .143080,.060617,.714173};
+-    static const double wide[] = {.609756,.311124,.019481, .205240,.625656,.060890, .149224,.063220,.744839};
++    /* d2dcolor2 的 exif2/lut 与 exif2/dx1：由纯红、纯蓝的 XYZ 和
++     * 线性 RGB 共同拟合到 16 位小数。绿色不能唯一确定，沿用公开原色。 */
++    static const double wide[] = {39960./65536,20389./65536,1276./65536,
++            .205240,.625656,.060890, 9777./65536,4143./65536,48796./65536};
+     static const double adapt[] = {1.047811,.022887,-.050127, .029542,.990484,-.017049, -.009235,.015044,.752132};
+     static const double curve[] = {2.4,1/1.055,.055/1.055,1/12.92,.04045,0,0};
+     static const char *const xyz[] = {"rXYZ","gXYZ","bXYZ"};
+@@ -72,6 +75,12 @@
+     icc_tag(p,2,"wtpt",pos,20);
+     memcpy(p+pos,"XYZ ",4);
+     memcpy(p+pos+8,p+68,12);
++    /* d2dcolor2 的 exif2/lut：绝对色度的介质白点是 D65。 */
++    if (space == KEAINIE_WIDE)
++    {
++        icc_fixed(p+pos+8,.95047);
++        icc_fixed(p+pos+16,1.08883);
++    }
+     pos += 20;
+     icc_tag(p,3,"chad",pos,44);
+     memcpy(p+pos,"sf32",4);
+@@ -97,7 +106,8 @@
+         length = 16;
+     }
+     for (i=0; i<3; ++i) icc_tag(p,7+i,trc[i],pos,length);
+-    pos = space==KEAINIE_SRGB ? KEAINIE_ICC_CAPACITY : pos+length;
++    /* d2dcolor2 的 create/scrgb：可见长度 964，尾部仍是零。 */
++    pos = space==KEAINIE_SRGB ? KEAINIE_ICC_CAPACITY : space==KEAINIE_LINEAR ? 964 : pos+length;
+     icc_u32(p,pos);
+     return pos;
+ }
+--- a/dlls/d2d1/effect_icc.h
++++ b/dlls/d2d1/effect_icc.h
+@@ -23,7 +23,7 @@
+     struct cm_curve trc[3], output[3];
+     const unsigned char *cube;
+     unsigned int grid, stride;
+-    int linear, studio;
++    int linear, studio, gamma, gray;
+ };
+ 
+ static const double cm_d50[] = {.9642,1,.8249};
+@@ -97,8 +97,8 @@
+     return c->a[0] > 0 && (!c->type || c->a[1] > 0) && (c->type < 3 || c->a[3] >= 0);
+ }
+ 
+-/* curveType、parametricCurveType。反查采用固定次数二分，平台段取左端。
+- * ST 2084 用归一化亮度，绝对亮度和 scRGB 白电平的对照待真机。 */
++/* curveType、parametricCurveType。能直接求逆的先求逆，余下固定次数二分。
++ * d2dcolor2 的 p1 在零取平台右端。 */
+ static double cm_value(const struct cm_curve *c, double x)
+ {
+     const double *a = c->a;
+@@ -113,11 +113,6 @@
+         return y+(u-i)*(cm_sample(p+c->stride,c->stride)-y);
+     }
+     if (!c->type) return pow(x,a[0]);
+-    if (c->type == 5)
+-    {
+-        y = pow(x,32./2523);
+-        return pow(fmax(0,y-3424./4096)/(2413./128-2392./128*y),16384./2610);
+-    }
+     y = a[1]*x+a[2];
+     if (c->type <= 2) return pow(fmax(0,y),a[0])+a[3];
+     return x >= a[4] ? pow(fmax(0,y),a[0])+a[5] : a[3]*x+a[6];
+@@ -128,8 +123,12 @@
+     unsigned int i;
+     double lo = 0, hi = 1;
+     if (!inverse) return cm_value(c,x);
+-    if (x <= cm_value(c,0)) return 0;
++    if (x <= cm_value(c,0))
++        return c->type == 1 ? fmin(1,fmax(0,-c->a[2]/c->a[1])) : 0;
+     if (x >= cm_value(c,1)) return 1;
++    if (!c->count && !c->type) return pow(x,1/c->a[0]);
++    if (c->type == 1 || c->type == 2)
++        return fmin(1,fmax(0,(pow(x-c->a[3],1/c->a[0])-c->a[2])/c->a[1]));
+     for (i = 0; i < 24; ++i)
+     {
+         double mid = (lo+hi)*.5;
+@@ -267,6 +266,7 @@
+         if (p->white[i] <= 0 || p->black[i] < 0 || p->black[i] >= cm_d50[i]) return 0;
+     if (!memcmp(b+16,"GRAY",4))
+     {
++        p->gray = 1;
+         if (!cm_trc(&p->trc[0],cm_find(b,"kTRC"))) return 0;
+         p->trc[1] = p->trc[2] = p->trc[0];
+         /* ICC 灰度由单通道映射到白点，反向取 PCS 的 Y。 */
+@@ -297,13 +297,15 @@
+     return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ }
+ 
+-static int cm_simple(struct cm_profile *p, const double *xy, unsigned int gamma, int reverse)
+-{
++static int cm_simple(struct cm_profile *p, const double *xy, int reverse)
++{
++    /* g22/dx1 三原色反求的矩阵与 Bradford 到这个 D50 相符。
++     * ICC 标签里的定点白点仍用 cm_d50。 */
++    static const double target[] = {.96422,1,.82521};
+     static const double bradford[] = {.8951,.2664,-.1614, -.7502,1.7135,.0367, .0389,-.0685,1.0296};
+     double white[] = {xy[6],1,xy[7]}, m[9], inv[9], scale[3], v[3], a[3];
+     unsigned int i, j;
+     cm_identity(p);
+-    if (gamma > 2) return 0;
+     for (i = 0; i < 8; ++i) if (!(fabs(xy[i]) <= 16)) return 0;
+     for (i = 0; i < 3; ++i)
+     {
+@@ -312,16 +314,15 @@
+         m[i] = x/y;
+         m[3+i] = 1;
+         m[6+i] = (1-x-y)/y;
+-        p->trc[i].a[0] = gamma ? 1 : 2.2;
+-        if (gamma == 2) p->trc[i].type = 5;
+-    }
+-    p->linear = gamma == 1;
++        p->trc[i].a[0] = 1;
++    }
++    p->linear = 1;
+     if (!cm_inverse(m,inv)) return 0;
+     for (i = 0; i < 3; ++i)
+     {
+         double w = cm_dot(bradford+3*i,white);
+         if (!(w > 1e-8)) return 0;
+-        scale[i] = cm_dot(bradford+3*i,cm_d50)/w;
++        scale[i] = cm_dot(bradford+3*i,target)/w;
+         for (j = 0; j < 3; ++j) m[3*j+i] *= cm_dot(inv+3*i,white);
+     }
+     if (!cm_inverse(bradford,inv)) return 0;
+@@ -336,25 +337,8 @@
+     return 1;
+ }
+ 
+-/* ICC.1 的绝对色度用介质白点。矩阵配置没有感知表时，按 ICC 黑点补偿
+- * 的线性映射固定 D50，把源黑点移到目标黑点。自动启用条件待真机。 */
+-static void cm_pcs(const struct cm_profile *a, const struct cm_profile *b,
+-        unsigned int src, unsigned int dst, float *scale, float *bias)
+-{
+-    unsigned int i;
+-    for (i = 0; i < 3; ++i)
+-    {
+-        double white = cm_d50[i];
+-        double from = !src && !a->grid ? a->black[i] : 0;
+-        double to = !dst && !b->grid ? b->black[i] : 0;
+-        double k = (white-to)/(white-from);
+-        scale[i] = k*(src == 3 ? a->white[i] : white)/(dst == 3 ? b->white[i] : white);
+-        bias[i] = to-from*k;
+-    }
+-}
+-
+ /* D3D11 的行内 X 变化最快，ICC 的最后一维变化最快。 */
+-static void cm_unpack(const struct cm_profile *p, float *data)
++static inline void cm_unpack(const struct cm_profile *p, float *data)
+ {
+     unsigned int x, y, z, i, n = p->grid;
+     for (z = 0; z < n; ++z) for (y = 0; y < n; ++y) for (x = 0; x < n; ++x)
+@@ -365,17 +349,245 @@
+     }
+ }
+ 
+-#define CM_WIDTH 4096
++/* d2dcolor2 的 g22/g22、p2/p2：在等距亮度节点求逆，再在节点之间插值。 */
++#define CM_WIDTH 1024
+ static int cm_rows(const struct cm_profile *p, int reverse, float *data)
+ {
+     unsigned int i, j;
++    if (p->linear) return 1;
+     for (i = 0; i < CM_WIDTH; ++i) for (j = 0; j < 3; ++j)
+     {
+         double x = (double)i/(CM_WIDTH-1);
+         double y = cm_lookup(&p->trc[j],x,reverse && !p->grid);
+         if (!(fabs(y) <= 65536)) return 0;
+-        data[i*4+j] = y;
+-        if (p->grid) data[(CM_WIDTH+i)*4+j] = cm_value(&p->output[j],x);
+-    }
+-    return 1;
+-}
++        data[i*4+j] = floor(fmin(1,fmax(0,y))*65535+.5)/65535;
++        if (p->grid)
++        {
++            y = cm_value(&p->output[j],x);
++            if (!(fabs(y) <= 65536)) return 0;
++            data[(CM_WIDTH+i)*4+j] = y;
++        }
++    }
++    return 1;
++}
++
++/* d2dcolor2 的 srgb、scrgb、dx0、dx1。两端同标准空间直通，双感知
++ * 互转走标准公式。其余没有 ICC 字节的上下文只在质量 2 能画。 */
++enum cm_path { CM_INVALID, CM_COPY, CM_STANDARD, CM_CUBE, CM_STAGES };
++static enum cm_path cm_choose(unsigned int a, unsigned int b, int external,
++        unsigned int src, unsigned int dst, unsigned int quality)
++{
++    if (src > 3 || dst > 3 || quality > 2) return CM_INVALID;
++    if (a && a == b) return CM_COPY;
++    if (a && b && !src && !dst) return CM_STANDARD;
++    if (quality == 2) return CM_STAGES;
++    return external ? CM_INVALID : CM_CUBE;
++}
++
++/* d2dcolor2 的 scrgb/lut、lut/scrgb 和 simple1。高质量的线性空间
++ * 直接接矩阵，绝对色度用原白点，另外两档用显示配置的介质白点。
++ * 公开原色按 IEC 61966-2-1、BT.2020，窄范围按 DXGI_COLOR_SPACE_TYPE。 */
++static int cm_standard(struct cm_profile *p, unsigned int space, int external,
++        unsigned int dxgi, const double *simple, unsigned int gamma,
++        unsigned int intent, unsigned int quality, int reverse)
++{
++    static const double rec709[] = {.64,.33,.30,.60,.15,.06,.95047,1.08883};
++    static const double rec2020[] = {.708,.292,.170,.797,.131,.046,.95047,1.08883};
++    static const double d65[] = {.4124564,.3575761,.1804375,.2126729,.7151522,.072175,.0193339,.119192,.9503041};
++    unsigned int i;
++    if (!space && !simple && dxgi != 2 && dxgi != 3 && dxgi != 12 && dxgi != 14 && dxgi != 17)
++        return 0;
++    if (!simple) gamma = space == 2 ? 1 : dxgi == 12 || dxgi == 14 ? 2 : 0;
++    if (gamma > 2 || space > 2) return 0;
++    if (!cm_simple(p,simple ? simple : (space || dxgi == 2 ? rec709 : rec2020),reverse)) return 0;
++    if (external || (space == 2 && quality == 2))
++    {
++        p->gamma = gamma == 1 ? 0 : gamma == 2 ? 2 : 1;
++        p->studio = dxgi == 2 || dxgi == 3 || dxgi == 14;
++        if (!external && intent == 3)
++        {
++            if (reverse) return cm_inverse(d65,p->matrix);
++            memcpy(p->matrix,d65,sizeof(d65));
++        }
++        return 1;
++    }
++    p->linear = 0;
++    p->white[0] = .95047;
++    p->white[2] = 1.08883;
++    if (space == 1)
++    {
++        /* srgb/dx1 相对色度三原色乘回 D50，取 s15Fixed16 的最近解。 */
++        static const double srgb[] = {28578,25241,9376,14581,46981,3972,912,6362,46799};
++        double m[9];
++        for (i = 0; i < 9; ++i) m[i] = srgb[i]/65536;
++        if (reverse)
++        {
++            if (!cm_inverse(m,p->matrix)) return 0;
++        }
++        else memcpy(p->matrix,m,sizeof(m));
++        for (i = 0; i < 3; ++i)
++            p->trc[i] = (struct cm_curve){NULL,0,0,4,{2.4,1/1.055,.055/1.055,1/12.92,.04045,0,0}};
++    }
++    return 1;
++}
++
++/* d2dcolor2 的 black/black、g22/lut、lut/g22：按各自意图进出
++ * ICC 感知参考介质。矩阵和灰度的 0 需要调整，A2B0、B2A0 已在参考空间。
++ * 这里的黑与显示配置的 bkpt 无关。3 按两端介质白点调整。 */
++static void cm_pcs(const struct cm_profile *a, const struct cm_profile *b,
++        unsigned int src, unsigned int dst, float *scale, float *bias)
++{
++    static const double black[] = {.00336,.003473,.00287};
++    unsigned int i;
++    for (i = 0; i < 3; ++i)
++    {
++        double w = cm_d50[i];
++        double x = !src && !a->grid && !a->linear ? black[i] : 0;
++        double y = !dst && !b->grid && !b->linear ? black[i] : 0;
++        double f = src == 3 ? a->white[i]/w : 1-x/w;
++        double g = dst == 3 ? b->white[i]/w : 1-y/w;
++        scale[i] = f/g;
++        bias[i] = (x-y)/g;
++    }
++}
++
++/* ICC.1 的格点，按 D3D 的三线性插值取八个邻居。题里的交换轴表
++ * 对四面体插值也给出相同结果。调用者保证 n 至少为 2。 */
++static double cm_clip(double x)
++{
++    return fmin(1,fmax(0,x));
++}
++
++static void cm_cube_read(const struct cm_profile *p, double *v)
++{
++    unsigned int i, j, at[3], n = p->grid;
++    double f[3], sum[3] = {0};
++    for (i = 0; i < 3; ++i)
++    {
++        double x = cm_clip(v[i])*(n-1);
++        at[i] = (unsigned int)fmin(x,n-2);
++        f[i] = x-at[i];
++    }
++    for (j = 0; j < 8; ++j)
++    {
++        double weight = 1;
++        unsigned int index = 0;
++        for (i = 0; i < 3; ++i)
++        {
++            unsigned int b = (j >> i)&1;
++            weight *= b ? f[i] : 1-f[i];
++            index = index*n+at[i]+b;
++        }
++        for (i = 0; i < 3; ++i)
++            sum[i] += weight*cm_sample(p->cube+(3*index+i)*p->stride,p->stride);
++    }
++    memcpy(v,sum,sizeof(sum));
++}
++
++struct cm_transform
++{
++    float m[6][4];
++    int split;
++};
++
++/* 把两端矩阵、PCS 和 XYZ 的 1.15 缩放合为三行，供建表和着色器共用。 */
++static void cm_matrix(const struct cm_profile *a, const struct cm_profile *b,
++        unsigned int src, unsigned int dst, unsigned int quality, struct cm_transform *t)
++{
++    float (*m)[4] = t->m;
++    float scale[3], bias[3];
++    unsigned int i, j, k;
++    t->split = (!dst && !b->grid && !b->linear && (src || a->grid || a->linear)) ||
++            (src == 3 && !a->linear && (quality < 2 || b->linear));
++    cm_pcs(a,b,src,dst,scale,bias);
++    memset(m,0,sizeof(t->m));
++    /* lut/g22 的纯红与点 8：退出感知参考空间后，负 XYZ 先归零，
++     * 再乘目标矩阵。display/dx1 的绝对色度同样挡住负 Z。 */
++    if (t->split)
++    {
++        for (i = 0; i < 3; ++i)
++        {
++            for (j = 0; j < 3; ++j)
++            {
++                m[i][j] = scale[i]*a->matrix[3*i+j]*(a->grid ? 65535./32768 : 1);
++                m[i+3][j] = b->matrix[3*i+j]*(b->grid ? 32768./65535 : 1);
++            }
++            m[i][3] = bias[i];
++        }
++        return;
++    }
++    for (i = 0; i < 3; ++i) for (j = 0; j < 4; ++j)
++    {
++        double v = 0;
++        for (k = 0; k < 3; ++k)
++            v += b->matrix[3*i+k]*(j == 3 ? bias[k] :
++                    scale[k]*a->matrix[3*k+j]*(a->grid ? 65535./32768 : 1));
++        m[i][j] = v*(b->grid ? 32768./65535 : 1);
++    }
++}
++
++static double cm_row(const float *rows, unsigned int i, double x)
++{
++    double u = cm_clip(x)*(CM_WIDTH-1);
++    unsigned int k = (unsigned int)fmin(u,CM_WIDTH-2);
++    const float *p = rows+4*k+i;
++    return p[0]+(u-k)*(p[4]-p[0]);
++}
++
++static void cm_stage(const struct cm_profile *p, const float *rows, double *v)
++{
++    unsigned int i;
++    if (p->linear) return;
++    for (i = 0; i < 3; ++i) v[i] = cm_row(rows,i,v[i]);
++    if (p->grid)
++    {
++        cm_cube_read(p,v);
++        for (i = 0; i < 3; ++i) v[i] = cm_row(rows+4*CM_WIDTH,i,v[i]);
++    }
++}
++
++static void cm_convert(const struct cm_profile *p, const float *rows, const struct cm_transform *transform, double *v)
++{
++    const float (*m)[4] = transform->m;
++    double t[3];
++    unsigned int i;
++    cm_stage(p,rows,v);
++    for (i = 0; i < 3; ++i)
++        t[i] = m[i][0]*v[0]+m[i][1]*v[1]+m[i][2]*v[2]+m[i][3];
++    if (transform->split)
++    {
++        for (i = 0; i < 3; ++i) v[i] = fmax(0,t[i]);
++        for (i = 0; i < 3; ++i) t[i] = m[i+3][0]*v[0]+m[i+3][1]*v[1]+m[i+3][2]*v[2];
++    }
++    cm_stage(p+1,rows+8*CM_WIDTH,t);
++    memcpy(v,t,sizeof(t));
++}
++
++/* d2dcolor2 的 gray/lut：只看红轴，.12345 和 .5 处的步长符合一维表。 */
++static unsigned int cm_size(int gray, unsigned int quality)
++{
++    return gray ? (quality ? 1024 : 256) : (quality ? 32 : 16);
++}
++
++/* d2dcolor2 的 lut/lut、srgb/g22：两档分别用 15 和 31 个间隔。
++ * 整个转换做完才量化，运行时只采一次。 */
++static void cm_node(const struct cm_profile *p, const float *rows, const struct cm_transform *t,
++        unsigned int n, unsigned int x, unsigned int y, unsigned int z, unsigned char *data)
++{
++    double v[] = {x/(n-1.),y/(n-1.),z/(n-1.)};
++    unsigned int i;
++    cm_convert(p,rows,t,v);
++    for (i = 0; i < 3; ++i) data[i] = (unsigned char)(cm_clip(v[i])*255+.5);
++    data[3] = 255;
++}
++
++static inline void cm_bake(const struct cm_profile *p, const float *rows, const struct cm_transform *t,
++        unsigned int n, unsigned char *data)
++{
++    unsigned int x, y, z, side = p->gray ? 1 : n;
++    for (z = 0; z < side; ++z) for (y = 0; y < side; ++y) for (x = 0; x < n; ++x)
++    {
++        cm_node(p,rows,t,n,x,y,z,data);
++        data += 4;
++    }
++}
+--- a/dlls/d2d1/effect_color.h
++++ b/dlls/d2d1/effect_color.h
+@@ -1,12 +1,13 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * Learn「Color management effect」「ID2D1ColorContext1」、d2dcolor1 和 d2dprops。
+- * 缓存按两端的内容和意图分，换图或换特效对象都能重用。只在换槽时拿设备锁，
++ * 缓存按两端的内容、意图和质量分，换图或换特效对象都能重用。只在换槽时拿设备锁，
+  * 查询外部配置、建表、调用 D3D 和放引用都在锁外。 */
+ #include "effect_icc.h"
+ 
+ struct cm_key
+ {
+-    unsigned int size, intent, space, dxgi;
++    unsigned int size, intent, space, dxgi, quality;
++    BOOL external, is_simple;
+     D2D1_SIMPLE_COLOR_PROFILE simple;
+     BYTE *bytes;
+ };
+@@ -16,8 +17,10 @@
+     LONG refs;
+     struct cm_key key[2];
+     ID3D11ShaderResourceView *views[3];
+-    float params[9][4];
+-    BOOL linear[2], studio[2];
++    struct cm_transform transform;
++    float uv[4];
++    BOOL linear[2], studio[2], gray;
++    unsigned int gamma[2];
+ };
+ 
+ static void cm_release(struct cm_tables *tables)
+@@ -41,18 +44,24 @@
+ {
+     ID2D1ColorContext1 *v;
+     HRESULT hr;
+-    k->space = ID2D1ColorContext_GetColorSpace(c);
++    k->space = c ? ID2D1ColorContext_GetColorSpace(c) : D2D1_COLOR_SPACE_SRGB;
+     k->intent = intent;
+     if (intent > 3) return E_INVALIDARG;
+-    if (k->space != D2D1_COLOR_SPACE_CUSTOM) return S_OK;
++    if (k->space != D2D1_COLOR_SPACE_CUSTOM)
++    {
++        k->external = c && !ID2D1ColorContext_GetProfileSize(c);
++        return S_OK;
++    }
+     if ((k->size = ID2D1ColorContext_GetProfileSize(c)))
+     {
+         /* 限制私有副本大小，避免外来接口要求一次分配数 GiB。 */
+         if (k->size > 16*1024*1024 || !(k->bytes = malloc(k->size))) return E_OUTOFMEMORY;
+         return ID2D1ColorContext_GetProfile(c,k->bytes,k->size);
+     }
++    k->external = TRUE;
+     if (FAILED(hr = ID2D1ColorContext_QueryInterface(c,&IID_ID2D1ColorContext1,(void **)&v))) return hr;
+-    if (ID2D1ColorContext1_GetColorContextType(v) == D2D1_COLOR_CONTEXT_TYPE_SIMPLE)
++    k->is_simple = ID2D1ColorContext1_GetColorContextType(v) == D2D1_COLOR_CONTEXT_TYPE_SIMPLE;
++    if (k->is_simple)
+         hr = ID2D1ColorContext1_GetSimpleColorProfile(v,&k->simple);
+     else k->dxgi = ID2D1ColorContext1_GetDXGIColorSpace(v);
+     ID2D1ColorContext1_Release(v);
+@@ -61,65 +70,44 @@
+ 
+ static BOOL cm_equal(const struct cm_key *a, const struct cm_key *b)
+ {
+-    return a->size == b->size && a->intent == b->intent && a->space == b->space && a->dxgi == b->dxgi &&
++    return a->quality == b->quality && a->external == b->external && a->is_simple == b->is_simple &&
++            a->size == b->size && a->intent == b->intent && a->space == b->space && a->dxgi == b->dxgi &&
+             !memcmp(&a->simple,&b->simple,sizeof(a->simple)) && (!a->size || !memcmp(a->bytes,b->bytes,a->size));
+ }
+ 
+-/* Learn「DXGI_COLOR_SPACE_TYPE」「D2D1_GAMMA1」。0、1 已由 d2dcolor1
+- * 对上标准空间。其余 RGB 用 BT.709 或 BT.2020 原色，窄范围按 16 至 235。 */
+ static int cm_open(struct cm_profile *p, const struct cm_key *k, int reverse)
+ {
+-    static const double rec709[] = {.64,.33,.30,.60,.15,.06,.95047,1.08883};
+-    static const double rec2020[] = {.708,.292,.170,.797,.131,.046,.95047,1.08883};
+     const D2D1_SIMPLE_COLOR_PROFILE *s = &k->simple;
+-    unsigned int d = k->dxgi, i;
++    double xy[] = {s->redPrimary.x,s->redPrimary.y,s->greenPrimary.x,s->greenPrimary.y,
++            s->bluePrimary.x,s->bluePrimary.y,s->whitePointXZ.x,s->whitePointXZ.y};
+     if (k->bytes) return cm_parse(p,k->bytes,k->size,k->intent,reverse);
+-    if (k->space)
+-    {
+-        if (!cm_simple(p,rec709,1,reverse)) return 0;
+-        if (k->space == D2D1_COLOR_SPACE_SCRGB) return 1;
+-        if (k->space != D2D1_COLOR_SPACE_SRGB) return 0;
+-        p->linear = 0;
+-        for (i = 0; i < 3; ++i)
+-            p->trc[i] = (struct cm_curve){NULL,0,0,4,{2.4,1/1.055,.055/1.055,1/12.92,.04045,0,0}};
+-        return 1;
+-    }
+-    if (!d)
+-    {
+-        double xy[] = {s->redPrimary.x,s->redPrimary.y,s->greenPrimary.x,s->greenPrimary.y,
+-                s->bluePrimary.x,s->bluePrimary.y,s->whitePointXZ.x,s->whitePointXZ.y};
+-        return cm_simple(p,xy,s->gamma,reverse);
+-    }
+-    if (d != 2 && d != 3 && d != 12 && d != 14 && d != 17) return 0;
+-    if (!cm_simple(p,d == 2 ? rec709 : rec2020,d == 12 || d == 14 ? 2 : 0,reverse)) return 0;
+-    p->studio = d == 2 || d == 3 || d == 14;
+-    return 1;
+-}
+-
+-/* D3D11_SUBRESOURCE_DATA。三维表沿用配置的网格，曲线的四行分别是
+- * A 输入、A 输出、B 输入、B 输出。纹理只在未命中时上传。 */
+-static HRESULT cm_upload(ID3D11Device1 *device, unsigned int n, const float *pixels,
+-        ID3D11ShaderResourceView **view)
++    return cm_standard(p,k->space,k->external,k->dxgi,k->is_simple ? xy : NULL,
++            s->gamma,k->intent,k->quality,reverse);
++}
++
++/* D3D11_SUBRESOURCE_DATA。质量 0、1 只传合成的八位表。质量 2 独立上传
++ * 四行曲线和配置自带的格点，保留 scRGB 的越界范围。 */
++static HRESULT cm_upload(ID3D11Device1 *device, unsigned int n, unsigned int height,
++        DXGI_FORMAT format, const void *pixels, ID3D11ShaderResourceView **view)
+ {
+     D3D11_SUBRESOURCE_DATA data = {pixels};
+     HRESULT hr;
+-    if (n)
+-    {
+-        D3D11_TEXTURE3D_DESC desc = {n,n,n,1,DXGI_FORMAT_R32G32B32A32_FLOAT,
++    data.SysMemPitch = n*(format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4 : 16);
++    if (!height)
++    {
++        D3D11_TEXTURE3D_DESC desc = {n,n,n,1,format,
+                 D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE};
+         ID3D11Texture3D *tex;
+-        data.SysMemPitch = n*16;
+-        data.SysMemSlicePitch = n*n*16;
++        data.SysMemSlicePitch = n*data.SysMemPitch;
+         if (FAILED(hr = ID3D11Device1_CreateTexture3D(device,&desc,&data,&tex))) return hr;
+         hr = ID3D11Device1_CreateShaderResourceView(device,(ID3D11Resource *)tex,NULL,view);
+         ID3D11Texture3D_Release(tex);
+     }
+     else
+     {
+-        D3D11_TEXTURE2D_DESC desc = {CM_WIDTH,4,1,1,DXGI_FORMAT_R32G32B32A32_FLOAT,
++        D3D11_TEXTURE2D_DESC desc = {n,height,1,1,format,
+                 {1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE};
+         ID3D11Texture2D *tex;
+-        data.SysMemPitch = CM_WIDTH*16;
+         if (FAILED(hr = ID3D11Device1_CreateTexture2D(device,&desc,&data,&tex))) return hr;
+         hr = ID3D11Device1_CreateShaderResourceView(device,(ID3D11Resource *)tex,NULL,view);
+         ID3D11Texture2D_Release(tex);
+@@ -130,37 +118,51 @@
+ static HRESULT cm_build(struct cm_tables *t, ID3D11Device1 *device)
+ {
+     struct cm_profile p[2];
+-    unsigned int i, j;
++    unsigned int i, q = t->key[0].quality;
+     float *rows;
+     HRESULT hr = S_OK;
+     if (!cm_open(p,t->key,0) || !cm_open(p+1,t->key+1,1))
+         return HRESULT_FROM_WIN32(ERROR_INVALID_PROFILE);
+-    cm_pcs(p,p+1,t->key[0].intent,t->key[1].intent,t->params[6],t->params[7]);
++    cm_matrix(p,p+1,t->key[0].intent,t->key[1].intent,q,&t->transform);
+     if (!(rows = calloc(CM_WIDTH*16,sizeof(float)))) return E_OUTOFMEMORY;
+     for (i = 0; i < 2; ++i)
+     {
+         unsigned int n = p[i].grid;
+         t->linear[i] = p[i].linear;
+         t->studio[i] = p[i].studio;
+-        for (j = 0; j < 9; ++j) t->params[3*i+j/3][j%3] = p[i].matrix[j];
++        t->gamma[i] = p[i].gamma;
+         if (!cm_rows(p+i,i,rows+i*CM_WIDTH*8))
+         {
+             hr = HRESULT_FROM_WIN32(ERROR_INVALID_PROFILE);
+-            break;
++            goto done;
+         }
+-        if (n)
++        if (q == 2 && n)
+         {
+             float *cube = malloc(n*n*n*16);
+-            if (!cube) { hr = E_OUTOFMEMORY; break; }
++            if (!cube) { hr = E_OUTOFMEMORY; goto done; }
+             cm_unpack(p+i,cube);
+-            hr = cm_upload(device,n,cube,t->views+1+i);
++            hr = cm_upload(device,n,0,DXGI_FORMAT_R32G32B32A32_FLOAT,cube,t->views+1+i);
+             free(cube);
+-            if (FAILED(hr)) break;
+-            t->params[8][2*i] = (n-1.f)/n;
+-            t->params[8][2*i+1] = .5f/n;
++            if (FAILED(hr)) goto done;
++            t->uv[2*i] = (n-1.f)/n;
++            t->uv[2*i+1] = .5f/n;
+         }
+     }
+-    if (SUCCEEDED(hr)) hr = cm_upload(device,0,rows,t->views);
++    if (q < 2)
++    {
++        unsigned int n = cm_size(p->gray,q);
++        BYTE *data = malloc(p->gray ? n*4 : n*n*n*4);
++        if (!data) { hr = E_OUTOFMEMORY; goto done; }
++        cm_bake(p,rows,&t->transform,n,data);
++        t->gray = p->gray;
++        t->uv[0] = (n-1.f)/n;
++        t->uv[1] = .5f/n;
++        hr = cm_upload(device,n,p->gray,DXGI_FORMAT_R8G8B8A8_UNORM,data,t->views+(p->gray ? 0 : 1));
++        free(data);
++    }
++    else if (!p[0].linear || !p[1].linear)
++        hr = cm_upload(device,CM_WIDTH,4,DXGI_FORMAT_R32G32B32A32_FLOAT,rows,t->views);
++done:
+     free(rows);
+     return hr;
+ }
+@@ -173,7 +175,10 @@
+     unsigned int i;
+     HRESULT hr;
+     for (i = 0; i < 2; ++i)
++    {
++        key[i].quality = fx_uint(e,5);
+         if (FAILED(hr = cm_key_read(key+i,c[i],fx_uint(e,2*i+1)))) goto done;
++    }
+     if (ctx->cs) EnterCriticalSection(ctx->cs);
+     for (i = 0; i < ARRAY_SIZE(ctx->color_cache); ++i)
+     {
+@@ -206,37 +211,50 @@
+     return hr;
+ }
+ 
+-/* ICC.1:2010 的 XYZ PCS 用 1.15 定点数。坐标落在首尾纹素中心。
+- * scRGB 的线性一侧直接乘矩阵，不在进 PCS 前夹掉负数。 */
++/* d2dcolor2：合成表和四行曲线都从第一个纹素中心采到最后一个。 */
+ static const char cm_declarations[] =
+     "Texture2D curves:register(t2);Texture3D srcCube:register(t3);Texture3D dstCube:register(t4);"
+     "SamplerState cmSam:register(s1);"
+-    "float3 trc(float3 x,float y){float3 u=(saturate(x)*4095+.5)/4096;"
++    "float3 trc(float3 x,float y){float3 u=(saturate(x)*1023+.5)/1024;"
+     "return float3(curves.SampleLevel(cmSam,float2(u.x,y),0).x,"
+     "curves.SampleLevel(cmSam,float2(u.y,y),0).y,curves.SampleLevel(cmSam,float2(u.z,y),0).z);}";
+ 
+ static HRESULT cm_shader(struct fx_program *s, struct cm_tables *t)
+ {
+-    char code[1024];
+     size_t len = strlen(s->source)+1;
++    HRESULT hr;
+     if (len+sizeof(cm_declarations) > sizeof(s->source)) return E_NOTIMPL;
+     memmove(s->source+sizeof(cm_declarations)-1,s->source,len);
+     memcpy(s->source,cm_declarations,sizeof(cm_declarations)-1);
+-    /* ColorManagement 不在 fx_point 里，独占这一趟的 c[5..13]。 */
+-    memcpy(s->c+5,t->params,sizeof(t->params));
+-    s->next = 14;
+-    sprintf(code,"float3 h=a.rgb;%s%s%s"
+-            "h=h*c[11].xyz+c[12].xyz;%s"
+-            "h=float3(dot(h,c[8].xyz),dot(h,c[9].xyz),dot(h,c[10].xyz));%s%s%s a.rgb=h;",
+-            t->studio[0] ? "h=(h*255-16)/219;" : "",
+-            t->linear[0] ? "" : "h=trc(h,.125);",
+-            t->views[1] ? "h=trc(srcCube.SampleLevel(cmSam,h*c[13].x+c[13].y,0).xyz,.375)*(65535./32768.);" :
+-                    "h=float3(dot(h,c[5].xyz),dot(h,c[6].xyz),dot(h,c[7].xyz));",
+-            t->views[2] ? "h*=32768./65535.;" : "",
+-            t->linear[1] ? "" : "h=trc(h,.625);",
+-            t->views[2] ? "h=trc(dstCube.SampleLevel(cmSam,h*c[13].z+c[13].w,0).xyz,.875);" : "",
+-            t->studio[1] ? "h=(h*219+16)/255;" : "");
+-    return fx_append(s,code);
++    memcpy(s->c[5],t->uv,sizeof(t->uv));
++    if (t->key[0].quality < 2)
++        return fx_append(s,t->gray ?
++                "a.rgb=curves.SampleLevel(cmSam,float2(saturate(a.r)*c[5].x+c[5].y,.5),0).rgb;" :
++                "a.rgb=srcCube.SampleLevel(cmSam,saturate(a.rgb)*c[5].x+c[5].y,0).rgb;");
++    memcpy(s->c+6,t->transform.m,sizeof(t->transform.m));
++    s->next = 12;
++    if (FAILED(hr = fx_append(s,"float3 h=a.rgb;"))) return hr;
++    if (t->studio[0] && FAILED(hr = fx_append(s,"h=(h*255-16)/219;"))) return hr;
++    /* IEC 61966-2-1、ST 2084。scrgb/dx12 和 simple2 的白对应 80 cd/m²。 */
++    if (t->gamma[0] == 1 && FAILED(hr = fx_append(s,
++            "h=lerp(h/12.92,pow(max(0,(h+.055)/1.055),2.4),step(.04045,h));"))) return hr;
++    if (t->gamma[0] == 2 && FAILED(hr = fx_append(s,
++            "h=pow(saturate(h),32./2523);h=125*pow(max(0,h-3424./4096)/(2413./128-2392./128*h),16384./2610);"))) return hr;
++    if (!t->linear[0] && FAILED(hr = fx_append(s,"h=trc(h,.125);"))) return hr;
++    if (t->views[1] && FAILED(hr = fx_append(s,
++            "h=trc(srcCube.SampleLevel(cmSam,h*c[5].x+c[5].y,0).xyz,.375);"))) return hr;
++    if (FAILED(hr = fx_append(s,"float4 vcm=float4(h,1);"
++            "h=float3(dot(vcm,c[6]),dot(vcm,c[7]),dot(vcm,c[8]));"))) return hr;
++    if (t->transform.split && FAILED(hr = fx_append(s,
++            "h=max(0,h);h=float3(dot(h,c[9].xyz),dot(h,c[10].xyz),dot(h,c[11].xyz));"))) return hr;
++    if (!t->linear[1] && FAILED(hr = fx_append(s,"h=trc(h,.625);"))) return hr;
++    if (t->views[2] && FAILED(hr = fx_append(s,
++            "h=trc(dstCube.SampleLevel(cmSam,h*c[5].z+c[5].w,0).xyz,.875);"))) return hr;
++    if (t->gamma[1] == 1 && FAILED(hr = fx_append(s,
++            "h=lerp(12.92*h,1.055*pow(max(0,h),1/2.4)-.055,step(.0031308,h));"))) return hr;
++    if (t->gamma[1] == 2 && FAILED(hr = fx_append(s,
++            "h=pow(max(0,h)*.008,2610./16384);h=pow((3424./4096+2413./128*h)/(1+2392./128*h),2523./32);"))) return hr;
++    return fx_append(s,t->studio[1] ? "a.rgb=(h*219+16)/255;" : "a.rgb=h;");
+ }
+ 
+ static HRESULT cm_operation(struct d2d_device_context *ctx, struct fx_program *s, struct d2d_effect *e)
+@@ -244,20 +262,23 @@
+     ID2D1ColorContext *c[2] = {0};
+     D2D1_COLOR_SPACE space[2];
+     unsigned int i, mode = fx_uint(e,4);
++    BOOL external = FALSE;
++    enum cm_path path;
+     HRESULT hr;
+     if ((mode != 1 && mode != 2) || fx_uint(e,5) > 2) return E_INVALIDARG;
+     for (i = 0; i < 2; ++i)
+     {
+         if (FAILED(hr = d2d_effect_get_value(e,2*i,D2D1_PROPERTY_TYPE_COLOR_CONTEXT,
+                 (BYTE *)&c[i],sizeof(c[i])))) goto done;
+-        space[i] = c[i] ? ID2D1ColorContext_GetColorSpace(c[i]) : D2D1_COLOR_SPACE_CUSTOM;
+-    }
+-    /* d2dround2 的两种目标，ColorManagement/0 和 Brightness/0 的整图相同。
+-     * 只缺一端时的默认配置待真机。 */
+-    if ((!c[0] && !c[1]) || (space[0] && space[0] == space[1])) goto done;
+-    if (!c[0] || !c[1]) { hr = E_NOTIMPL; goto done; }
++        space[i] = c[i] ? ID2D1ColorContext_GetColorSpace(c[i]) : D2D1_COLOR_SPACE_SRGB;
++        if (c[i] && !ID2D1ColorContext_GetProfileSize(c[i])) external = TRUE;
++    }
++    /* d2dcolor2 的 unset、exif1、dx0 和 dx1。 */
++    path = cm_choose(space[0],space[1],external,fx_uint(e,1),fx_uint(e,3),fx_uint(e,5));
++    if (path == CM_INVALID) { hr = E_INVALIDARG; goto done; }
++    if (path == CM_COPY) goto done;
+     if (mode == 1 && FAILED(hr = fx_append(s,"a=straight(a);"))) goto done;
+-    if (space[0] && space[1])
++    if (path == CM_STANDARD)
+     {
+         /* d2dround2/ColorManagement：保留标准空间的解析式。 */
+         if (FAILED(hr = fx_append(s,"float3 h=saturate(a.rgb);"))) goto done;

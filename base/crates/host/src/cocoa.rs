@@ -405,6 +405,7 @@ unsafe fn application_delegate(runtime: &Runtime) -> Option<Id> {
             return 0;
         }
         (runtime.add_method)(ours, sel(runtime, c"keainieTray:"), tray::clicked as *const c_void, c"v@:@".as_ptr());
+        (runtime.add_method)(ours, sel(runtime, c"paste:"), paste::paste as *const c_void, c"v@:@".as_ptr());
         // NSApplicationTerminateReply 是 NSUInteger（Q）
         let should_terminate: extern "C" fn(Id, Id, Id) -> u64 = should_terminate;
         (runtime.add_method)(
@@ -446,20 +447,17 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
     let now = |name: &CStr| unsafe {
         send::<extern "C" fn(Id, Id) -> u64>(runtime)(class(runtime, c"NSEvent"), sel(runtime, name))
     };
-    let held = with_modifiers(|modifiers| modifiers.align(now(c"modifierFlags"), now(c"pressedMouseButtons")));
+    let (flags, buttons) = (now(c"modifierFlags"), now(c"pressedMouseButtons"));
+    let held = command::keyboard(|k| k.align(flags, buttons));
     crate::mac_input::deliver(crate::mac_input::MacInput::Active { held });
 }
 
-/// 这个程序里修饰键按没按着；只有主线程碰
-fn with_modifiers<R>(f: impl FnOnce(&mut crate::mac_input::Modifiers) -> R) -> R {
-    use crate::mac_input::Modifiers;
-    static MODIFIERS: std::sync::Mutex<Option<Modifiers>> = std::sync::Mutex::new(None);
-    let mut modifiers = MODIFIERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    f(modifiers.get_or_insert_with(Modifiers::default))
-}
+use crate::mac_input::command;
 
 /// `applicationDidResignActive:`（[`application_delegate`]）
 extern "C" fn resigned_active(_delegate: Id, _selector: Id, _notification: Id) {
+    crate::calls::clipboard::paste::forget();
+    command::send(command::keyboard(|k| k.leave()));
     if let Some(runtime) = runtime() {
         // 安全：同上
         unsafe {
@@ -627,6 +625,8 @@ pub struct Window {
     posted: std::sync::atomic::AtomicBool,
     /// 放子窗口那几块的一层（[`panel`]），头一回要时才建；没有的是 0。只在主线程上改
     panels: std::sync::atomic::AtomicUsize,
+    /// DirectComposition 的上层，和子窗口那层并列。
+    above: std::sync::atomic::AtomicUsize,
     /// 挂在那一层上的几块，从下往上：套了几层、外面那个视图
     order: std::sync::Mutex<Vec<(usize, usize)>>,
     /// 客户区的 Metal 视图只露哪几块（[`Window::show_only`]）；没有就是整块
@@ -934,6 +934,7 @@ impl Window {
                 next: std::sync::Mutex::new(None),
                 posted: std::sync::atomic::AtomicBool::new(false),
                 panels: std::sync::atomic::AtomicUsize::new(0),
+                above: std::sync::atomic::AtomicUsize::new(0),
                 order: std::sync::Mutex::default(),
                 only: std::sync::Mutex::default(),
             })
@@ -1155,6 +1156,7 @@ impl Window {
     pub fn place(&self, left: i32, top: i32, width: i32, height: i32, client: ClientIn) {
         let (window, client_view, picture) = (self.window, self.client, self.picture);
         let panels = self.panels.load(std::sync::atomic::Ordering::Relaxed);
+        let above = self.above.load(std::sync::atomic::Ordering::Relaxed);
         on_main(move |runtime| {
             // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
             unsafe {
@@ -1170,7 +1172,7 @@ impl Window {
                     true,
                 );
                 put_client(runtime, client_view as Id, picture, client, height);
-                if panels != 0 {
+                for panels in [panels, above].into_iter().filter(|&v| v != 0) {
                     let frame = answer_rect(runtime, client_view as Id, c"frame");
                     send::<extern "C" fn(Id, Id, Rect)>(runtime)(panels as Id, sel(runtime, c"setFrame:"), frame);
                 }
@@ -1268,6 +1270,7 @@ impl Drop for Window {
     fn drop(&mut self) {
         let (window, client, picture) = (self.window, self.client, self.picture);
         let panels = *self.panels.get_mut();
+        let above = *self.above.get_mut();
         if let Some(waiting) = self.next.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             waiting.give_back();
         }
@@ -1278,6 +1281,8 @@ impl Drop for Window {
             CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != picture);
             // 安全：在主线程上；几个都是我们持有的（没建过的那一层是空的，给空对象发消息什么也不做）
             unsafe {
+                object(runtime, above as Id, c"removeFromSuperview");
+                object(runtime, above as Id, c"release");
                 object(runtime, panels as Id, c"removeFromSuperview");
                 object(runtime, panels as Id, c"release");
                 object(runtime, picture as Id, c"removeFromSuperview");
@@ -1298,6 +1303,10 @@ unsafe impl Sync for Window {}
 /// 在 `parent` 下面建一个铺满它、带 CAMetalLayer 的子视图，图层用 `device` 画（DXMT 的 `macdrv_view_create_metal_view`）。
 /// 答的视图是调用方持有的（+1），用 [`release_metal_view`] 拆。建不了答空的
 pub fn create_metal_view(parent: Id, device: Id) -> Id {
+    create_view(parent, device, None)
+}
+
+pub(crate) fn create_view(parent: Id, device: Id, composition: Option<(u32, bool)>) -> Id {
     if parent.is_null() {
         return std::ptr::null_mut();
     }
@@ -1311,8 +1320,17 @@ pub fn create_metal_view(parent: Id, device: Id) -> Id {
             let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
             let view = init(view, sel(runtime, c"initWithFrame:"), bounds);
             with_integer(runtime, view, c"setAutoresizingMask:", FOLLOW_SIZE);
-            let layer = object(runtime, class(runtime, c"CAMetalLayer"), c"new");
-            with_object(runtime, layer, c"setDevice:", device as Id);
+            let layer = if let Some((hwnd, top)) = composition {
+                offscreen::create_for(hwnd, device as Id, Some(top))
+            } else {
+                let layer = object(runtime, class(runtime, c"CAMetalLayer"), c"new");
+                with_object(runtime, layer, c"setDevice:", device as Id);
+                layer
+            };
+            if layer.is_null() {
+                object(runtime, view, c"release");
+                return 0;
+            }
             // 图层的像素密度跟窗口所在的屏幕（Retina 是 2）
             let window = object(runtime, parent, c"window");
             let scale = if window.is_null() {
@@ -1324,7 +1342,9 @@ pub fn create_metal_view(parent: Id, device: Id) -> Id {
             // 先给图层再要图层：视图托管这个图层（AppKit 文档「wantsLayer」）
             with_object(runtime, view, c"setLayer:", layer);
             with_bool(runtime, view, c"setWantsLayer:", true);
-            object(runtime, layer, c"release");
+            if composition.is_none() {
+                object(runtime, layer, c"release");
+            }
             with_object(runtime, parent, c"addSubview:", view);
             view as usize
         }
@@ -1351,6 +1371,7 @@ pub fn release_metal_view(view: Id) {
     on_main(move |runtime| {
         // 安全：在主线程上；视图是 create_metal_view 给的，这是那一份引用
         unsafe {
+            offscreen::release(object(runtime, view as Id, c"layer"));
             object(runtime, view as Id, c"removeFromSuperview");
             object(runtime, view as Id, c"release");
         }
@@ -1456,6 +1477,7 @@ mod file_drop;
 pub(crate) mod hotkey;
 pub mod offscreen;
 pub mod panel;
+mod paste;
 pub mod pasteboard;
 pub mod surfaces;
 pub(crate) mod tray;
@@ -1477,7 +1499,7 @@ mod event_type {
 }
 
 /// 主线程的事件循环（ADR 0272，[`crate::main_thread::use_event_pump`]）：一个个取 AppKit 的事件（`nextEventMatchingMask:…`），
-/// 键盘、鼠标换好交给输入线程（[`take_event`]），要 AppKit 自己做的（拖标题栏、改大小、关窗口按钮、Command 组合键）再 `sendEvent:`。
+/// 键盘、鼠标换好交给输入线程（[`take_event`]），要 AppKit 自己做的（拖标题栏、改大小、关窗口按钮、Mac 系统快捷键）再 `sendEvent:`。
 /// 每个事件包在自己的 autorelease pool 里；开出去的线程做完了就回来
 fn pump() {
     let Some(runtime) = runtime() else { return };
@@ -1546,7 +1568,7 @@ fn wake() {
 }
 
 /// 一个事件：键盘、鼠标、滚轮换成 [`crate::mac_input::MacInput`] 交给输入线程；答还要不要交给 AppKit。
-/// 按键不交（没有哪个视图收，AppKit 会「嘟」一声），Command 组合键除外；鼠标照样交（标题栏、边框、按钮要它）
+/// 按键不交（没有哪个视图收，AppKit 会「嘟」一声），Mac 系统快捷键除外；鼠标照样交（标题栏、边框、按钮要它）
 ///
 /// 安全：在主线程上，`event` 是取到的 NSEvent
 unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
@@ -1562,31 +1584,44 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     match kind {
         KEY_DOWN | KEY_UP => {
             let flags = unsigned(c"modifierFlags");
-            // 已交给 Carbon 的组合只收它的一份；登记失败仍走原来的前台路径。
-            if kind == KEY_DOWN && hotkey::registered(key_code(), flags, answer_bool(runtime, event, c"isARepeat")) {
-                return false;
+            let code = key_code();
+            let up = kind == KEY_UP;
+            // ADR 0328：只去掉 Carbon 也给过的物理组合。Command 换好以后由 Windows 侧认热键。
+            if !Modifiers::command(flags) {
+                if !up && hotkey::registered(code, flags) {
+                    return false;
+                }
+                #[cfg(target_arch = "x86_64")]
+                if console::key(event, up) {
+                    return false;
+                }
             }
-            // Cmd-Q 退出（ADR 0279）：没有菜单，自己叫 `terminate:`，和 Dock 的「退出」一样问应用委托
-            if kind == KEY_DOWN && Modifiers::only_command(flags) && key_code() == QUIT_KEY {
-                let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
-                with_object(runtime, application, c"terminate:", std::ptr::null_mut());
-                return false;
+            let (inputs, mac) = command::keyboard(|k| k.stroke(code, up, flags));
+            // 先让 AppKit 处理原来的 Cmd-V，退出 paste: 后再让 Windows 程序取这一次的内容。
+            if !up && code == 9 && Modifiers::only_command(flags) && command::keyboard(|k| k.pasting()) {
+                paste::equivalent(runtime, event);
             }
-            if Modifiers::command(flags) {
-                return true;
+            command::send(inputs);
+            if !mac || up {
+                return mac;
             }
-            #[cfg(target_arch = "x86_64")]
-            if console::key(event, kind == KEY_UP) {
-                return false;
-            }
-            deliver(MacInput::Key { code: key_code(), up: kind == KEY_UP });
+            // 没有菜单。照 AppKit 的 NSApplication、NSWindow 标准动作做（退出仍问委托，ADR 0279）。
+            let app = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            match code {
+                QUIT_KEY => with_object(runtime, app, c"terminate:", std::ptr::null_mut()),
+                0x04 => with_object(runtime, app, c"hide:", std::ptr::null_mut()),
+                0x2e | 0x03 => {
+                    let window = object(runtime, app, c"keyWindow");
+                    let action = if code == 0x2e { c"performMiniaturize:" } else { c"toggleFullScreen:" };
+                    with_object(runtime, window, action, std::ptr::null_mut())
+                }
+                _ => return true,
+            };
             false
         }
         FLAGS_CHANGED => {
-            let changes = with_modifiers(|modifiers| modifiers.changed(key_code(), unsigned(c"modifierFlags")));
-            for (code, up) in changes {
-                deliver(MacInput::Key { code, up });
-            }
+            let (code, flags) = (key_code(), unsigned(c"modifierFlags"));
+            command::send(command::keyboard(|k| k.changed(code, flags)));
             false
         }
         1..=7 | 25..=27 => {
@@ -1610,6 +1645,8 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             };
             match (kind, button) {
                 (LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN, Some(button)) => {
+                    let flags = unsigned(c"modifierFlags");
+                    command::send(command::keyboard(|k| k.click(flags)));
                     deliver(MacInput::Button { button, up: false, x, y })
                 }
                 (LEFT_UP | RIGHT_UP | OTHER_UP, Some(button)) => deliver(MacInput::Button { button, up: true, x, y }),
@@ -1789,6 +1826,7 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
 /// - `wait <毫秒>`
 /// - `mark <文件>`：建这个空文件；`until <文件>`：等这个文件有了再往下（最多 30 秒，每 5 毫秒看一次）。外面的脚本拿它们对时（M4：截 Metal 画的画面）
 /// - `zero`：从现在起算；`at <毫秒>`：等到 zero 以后这么多毫秒（M6：照谱面的时间点按键，一长串 `wait` 每次多睡一点会越积越多）
+/// - `command left|right down|up`：和台子相同，后面的键和点击带上按着的 Command
 /// - `key <Mac 键码，十六进制> down|up [修饰键位，十六进制]`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
@@ -1806,6 +1844,7 @@ fn play_fake_input(script: std::path::PathBuf) {
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let _ = std::thread::Builder::new().name("keainie-fake-input".into()).spawn(move || {
         let mut zero = std::time::Instant::now();
+        let mut commands = 0;
         for line in lines {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
@@ -1881,7 +1920,7 @@ fn play_fake_input(script: std::path::PathBuf) {
                                 for state in ["down", "up"] {
                                     let words = ["left", state, &(left + x).to_string(), &(top + y).to_string()]
                                         .map(str::to_owned);
-                                    post_fake_event(runtime, &words);
+                                    post_fake_event(runtime, &words, commands);
                                 }
                             }
                         }
@@ -1922,10 +1961,13 @@ fn play_fake_input(script: std::path::PathBuf) {
                 }
                 [] => {}
                 _ => {
-                    let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+                    let mut words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+                    if let Some((code, flags)) = command::script(&words, &mut commands) {
+                        words = vec!["flags".into(), format!("{code:x}"), format!("{flags:x}")];
+                    }
                     on_main(move |runtime| {
                         // 安全：在主线程上；CoreGraphics、AppKit 公开的函数和方法
-                        unsafe { post_fake_event(runtime, &words) }
+                        unsafe { post_fake_event(runtime, &words, commands) }
                     });
                 }
             }
@@ -1995,7 +2037,7 @@ unsafe fn press_close_buttons(runtime: &Runtime) {
 /// 照一行造一个事件放进队列（[`play_fake_input`]）；看不懂的行不管
 ///
 /// 安全：在主线程上
-unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
+unsafe fn post_fake_event(runtime: &Runtime, words: &[String], commands: u64) {
     type KeyboardEvent = unsafe extern "C" fn(*const c_void, u16, bool) -> *mut c_void;
     type MouseEvent = unsafe extern "C" fn(*const c_void, u32, Point, u32) -> *mut c_void;
     // 只给一个轮子：后面可变的参数一个也不带，照不可变参数的样子叫
@@ -2090,6 +2132,13 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
     };
     if event.is_null() {
         return;
+    }
+    if commands != 0 {
+        let extra = match words.as_slice() {
+            ["key", _, _, value] | ["flags", _, value] => hex(value).unwrap_or(0),
+            _ => 0,
+        };
+        std::mem::transmute::<*mut c_void, SetFlags>(set_flags)(event, commands | extra);
     }
     let ns_event = with_object(runtime, class(runtime, c"NSEvent"), c"eventWithCGEvent:", event);
     if !ns_event.is_null() {

@@ -4,8 +4,8 @@
 //!
 //! - 用哪块板（[`board`]）：只有真的开着窗口、不是在测试时才用用户的那块（`generalPasteboard`）；别的时候都是自己起名的
 //!   （`pasteboardWithName:`），一个 `KEAINIE_HOME` 一块：几个底座程序之间照样能复制粘贴，用户正复制着的东西不动。
-//! - 看有哪些（[`contents`]）只问 `changeCount` 和 `types`，不读内容：macOS 15.4 起，不是用户按了粘贴就去读内容的，
-//!   系统会弹窗问用户（`NSPasteboard.h` 的 NSPasteboardAccessBehavior）。内容等程序真的要了才读（[`data`]、[`text`]、[`files`]）。
+//! - 看有哪些（[`contents`]）只问 `changeCount` 和 `types`，不读内容。按 Apple《AppKit updates》2025 年 4 月说明，
+//!   系统可能弹窗问用户（NSPasteboardAccessBehavior）。内容等用户粘贴或程序真的要了才读（[`data`]、[`text`]、[`files`]）。
 //! - 说好要了才给的（`NSPasteboardItemDataProvider`）：Mac 的程序来要时，AppKit 在我们的主线程上叫 [`provide`]。
 
 use std::ffi::CString;
@@ -227,12 +227,12 @@ pub fn text() -> Option<String> {
 pub fn files() -> Vec<PathBuf> {
     with_board(|runtime, board| {
         // 安全：方法照 `NSPasteboard.h`、`NSPasteboardItem.h`、`NSURL.h`；都是 autorelease 的
-        unsafe { items_with_paths(runtime, board).flatten().collect() }
+        unsafe { dragged(runtime, board) }
     })
     .unwrap_or_default()
 }
 
-/// 文档「NSPasteboardTypeFileURL」：拖进来时整批收，不能默默少一件。
+/// 文档「NSPasteboardTypeFileURL」：拖放、粘贴时整批收，不能默默少一件。
 /// 安全：主线程上，board 是这次拖放给的板。
 pub(super) unsafe fn dragged(runtime: &Runtime, board: Id) -> Vec<PathBuf> {
     items_with_paths(runtime, board).collect::<Option<Vec<_>>>().unwrap_or_default()
@@ -264,6 +264,7 @@ pub const PNG: &str = "public.png";
 pub const FILE: &str = "public.file-url";
 
 /// 放上去的一种：叫什么、内容；None 是要了才给（[`Provide`]）
+#[derive(Clone)]
 pub struct Offer {
     pub kind: String,
     pub data: Option<Arc<[u8]>>,

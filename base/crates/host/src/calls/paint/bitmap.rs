@@ -940,7 +940,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
         let r = Rect { left: x + dx, top: y + dy, right: x + dx + width, bottom: y + dy + height };
         SCRATCH.with_borrow_mut(|source| {
-            self.blt_with(&dst, target, bounds, r, src.map(|s| (s, x_src, y_src)), rop, source)
+            self.blt_with(&dst, target, bounds, r, src.map(|s| (s, x_src, y_src)), rop, source, None)
         });
         Status(1)
     }
@@ -956,6 +956,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         src: Option<(Dc, i32, i32)>,
         rop: u8,
         source: &mut Vec<u32>,
+        printing: Option<u32>,
     ) {
         source.clear();
         let mut numbers = false;
@@ -969,7 +970,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             numbers = self.same_table(&from, &target);
             let from = if numbers { from.by_number() } else { from };
-            self.read_pixels_into(from, offset(&r, shift_x, shift_y), source);
+            let read = offset(&r, shift_x, shift_y);
+            self.read_pixels_into(from, read, source);
+            // dcomp 的 print 读合成后的画面。只叠到印出的副本，不能改窗口自己的 GDI 画布。
+            if let (Some(hwnd), Target::Canvas(top)) = (printing, from) {
+                if let Some(canvas) = self.canvas_area(top) {
+                    self.lay_metal(hwnd, offset(&read, canvas.left, canvas.top), source);
+                }
+            }
             self.convert_source(dst, &src, &from, &target, source);
         } else {
             r = intersect(&r, &bounds);

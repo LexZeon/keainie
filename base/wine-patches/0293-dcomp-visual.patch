@@ -1,0 +1,445 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：视觉树、裁剪、变换、组和动画对象
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/dcomp/visual.c
+@@ -0,0 +1,437 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 依据 dcomp 的 surface、tree、transform、animation 和 Wine dcomp.idl。
++ * 外壳只拥有节点，父子、画面、组和曲线另持内部引用。 */
++#include "private.h"
++WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
++
++static struct object *lookup(struct device *device, void *iface, enum kind low, enum kind high);
++static HRESULT bind_value(struct object *o, unsigned int index, float value, IDCompositionAnimation *animation)
++{
++    struct object *a = lookup(o->device, animation, MOTION, MOTION);
++    BOOL ok;
++    if (animation && !a) return E_INVALIDARG;
++    scene_lock();
++    ok = (!a || a->node->curve) && node_number(o->node, index, value, a ? a->node->curve : NULL);
++    scene_unlock();
++    return ok ? S_OK : E_INVALIDARG;
++}
++
++#define PROPERTY(p,T,name,index) \
++static HRESULT WINAPI p##_##name(T *i, float f) { return bind_value((struct object *)i,index,f,NULL); } \
++static HRESULT WINAPI p##_##name##_anim(T *i, IDCompositionAnimation *a) \
++{ return bind_value((struct object *)i,index,0,a); }
++#define PAIR(p,n) p##_##n##_anim, p##_##n
++
++static HRESULT attach(struct object *o, struct node **slot, void *iface, enum kind low, enum kind high)
++{
++    struct object *other = lookup(o->device, iface, low, high);
++    if (iface && (!other || other->node->kind == MOTION)) return E_INVALIDARG;
++    scene_lock();
++    node_set(slot, other ? other->node : NULL);
++    scene_unlock();
++    return S_OK;
++}
++
++static HRESULT literal(struct object *o, struct node **slot, enum kind kind, const void *data)
++{
++    struct node *n;
++    unsigned int i, count = kind == MATRIX ? 6 : 4;
++    float values[6];
++    if (!data) return E_POINTER;
++    memcpy(values, data, count*sizeof(float));
++    for (i=0; i<count; ++i) if (!isfinite(values[i])) return E_INVALIDARG;
++    if (!(n = node_new(kind))) return E_OUTOFMEMORY;
++    memcpy(n->values.f, values, count*sizeof(float));
++    scene_lock();
++    node_drop(*slot);
++    *slot = n;
++    scene_unlock();
++    return S_OK;
++}
++
++static HRESULT content(struct object *o, IUnknown *value)
++{
++    struct object *s = as_surface(o->device, value);
++    struct node *n = s ? s->node : NULL;
++    if (!s && value)
++    {
++        /* DXMT 0012。私有引用的寿命覆盖所有快照，不能在树锁里取还。 */
++        static const GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
++        IUnknown *keep = NULL;
++        IDXGISwapChain1 *sc;
++        DXGI_SWAP_CHAIN_DESC1 desc;
++        if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
++        if (FAILED(IDXGISwapChain1_GetDesc1(sc,&desc)))
++        {
++            IDXGISwapChain1_Release(sc);
++            return E_INVALIDARG;
++        }
++        if (!(n = node_new(SWAP)) || !(n->image = calloc(1,sizeof(*n->image))))
++        {
++            free(n);
++            IDXGISwapChain1_Release(sc);
++            return E_OUTOFMEMORY;
++        }
++        *n->image = (struct image){1,desc.Width,desc.Height,1,desc.AlphaMode == DXGI_ALPHA_MODE_IGNORE,sc,NULL,NULL};
++        if (IDXGISwapChain1_GetBuffer(sc,0,&lease,(void **)&keep) == S_OK && keep)
++        {
++            n->image->lease = keep;
++            IDXGISwapChain1_Release(sc);
++        }
++    }
++    scene_lock();
++    node_set(&o->node->content,n);
++    if (!s) node_drop(n);
++    scene_unlock();
++    return S_OK;
++}
++
++static HRESULT insert(struct object *o, IDCompositionVisual *visual, BOOL above, IDCompositionVisual *ref)
++{
++    struct object *child = as_visual(o->device,visual), *other = as_visual(o->device,ref);
++    BOOL ok;
++    if (!child || (ref && !other)) return E_INVALIDARG;
++    scene_lock();
++    ok = node_insert(o->node,child->node,above,other ? other->node : NULL);
++    scene_unlock();
++    return ok ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT remove_child(struct object *o, IDCompositionVisual *visual)
++{
++    struct object *child = as_visual(o->device,visual);
++    BOOL ok;
++    if (!child) return E_INVALIDARG;
++    scene_lock();
++    ok = node_remove(o->node,child->node);
++    scene_unlock();
++    return ok ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT remove_all(struct object *o)
++{
++    scene_lock();
++    while (o->node->first) node_remove(o->node,o->node->first);
++    scene_unlock();
++    return S_OK;
++}
++
++#define VISUAL_METHODS(p,T) \
++OBJECT_METHODS(p,T) \
++PROPERTY(p,T,x,0) PROPERTY(p,T,y,1) \
++static HRESULT WINAPI p##_transform(T *i, IDCompositionTransform *v) \
++{ struct object *o = (struct object *)i; return attach(o,&o->node->transform,v,TRANSLATE,GROUP); } \
++static HRESULT WINAPI p##_matrix(T *i, const D2D_MATRIX_3X2_F *m) \
++{ struct object *o = (struct object *)i; return literal(o,&o->node->transform,MATRIX,m); } \
++static HRESULT WINAPI p##_parent(T *i, IDCompositionVisual *parent) { MISSING(SetTransformParent); } \
++static HRESULT WINAPI p##_effect(T *i, IDCompositionEffect *v) \
++{ struct object *o = (struct object *)i; return attach(o,&o->node->effect,v,EFFECT,GROUP3); } \
++static HRESULT WINAPI p##_filter(T *i, enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE mode) \
++{ scene_lock(); ((struct object *)i)->node->nearest = mode == DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR; \
++  scene_unlock(); return S_OK; } \
++static HRESULT WINAPI p##_border(T *i, enum DCOMPOSITION_BORDER_MODE mode) \
++{ if (mode == DCOMPOSITION_BORDER_MODE_HARD) return S_OK; MISSING(SetBorderMode); } \
++static HRESULT WINAPI p##_clip(T *i, IDCompositionClip *v) \
++{ struct object *o = (struct object *)i; return attach(o,&o->node->clip,v,CLIP,CLIP); } \
++static HRESULT WINAPI p##_rect(T *i, const D2D_RECT_F *r) \
++{ struct object *o = (struct object *)i; return literal(o,&o->node->clip,CLIP,r); } \
++static HRESULT WINAPI p##_content(T *i, IUnknown *u) { return content((struct object *)i,u); } \
++static HRESULT WINAPI p##_insert(T *i, IDCompositionVisual *v, BOOL above, IDCompositionVisual *r) \
++{ return insert((struct object *)i,v,above,r); } \
++static HRESULT WINAPI p##_remove(T *i, IDCompositionVisual *v) { return remove_child((struct object *)i,v); } \
++static HRESULT WINAPI p##_clear(T *i) { return remove_all((struct object *)i); } \
++static HRESULT WINAPI p##_composite(T *i, enum DCOMPOSITION_COMPOSITE_MODE mode) \
++{ if (mode == DCOMPOSITION_COMPOSITE_MODE_SOURCE_OVER) return S_OK; MISSING(SetCompositeMode); }
++#define VISUAL_TABLE(p) METHODS(p),PAIR(p,x),PAIR(p,y),p##_transform,p##_matrix,p##_parent,p##_effect, \
++    p##_filter,p##_border,p##_clip,p##_rect,p##_content,p##_insert,p##_remove,p##_clear,p##_composite
++VISUAL_METHODS(visual,IDCompositionVisual)
++VISUAL_METHODS(visual2,IDCompositionVisual2)
++static HRESULT WINAPI opacity_mode(IDCompositionVisual2 *i, enum DCOMPOSITION_OPACITY_MODE mode)
++{ MISSING(SetOpacityMode); }
++static HRESULT WINAPI back_face(IDCompositionVisual2 *i, enum DCOMPOSITION_BACKFACE_VISIBILITY mode)
++{ MISSING(SetBackFaceVisibility); }
++static const IDCompositionVisualVtbl visual_vtbl = {VISUAL_TABLE(visual)};
++static const IDCompositionVisual2Vtbl visual2_vtbl = {VISUAL_TABLE(visual2),opacity_mode,back_face};
++
++OBJECT_METHODS(motion,IDCompositionAnimation)
++static HRESULT WINAPI reset(IDCompositionAnimation *i)
++{
++    scene_lock();
++    curve_reset(((struct object *)i)->node);
++    scene_unlock();
++    return S_OK;
++}
++
++static HRESULT WINAPI absolute(IDCompositionAnimation *i, LARGE_INTEGER time)
++{
++    struct node *n = ((struct object *)i)->node;
++    LARGE_INTEGER freq;
++    struct curve *c;
++    size_t size;
++    QueryPerformanceFrequency(&freq);
++    scene_lock();
++    size = sizeof(*c) + (n->curve ? n->curve->count : 0) * sizeof(struct segment);
++    if ((c = calloc(1,size)))
++    {
++        if (n->curve) memcpy(c,n->curve,size);
++        curve_reset(n);
++        c->refs = 1;
++        c->absolute = (double)time.QuadPart / freq.QuadPart;
++        n->curve = c;
++    }
++    scene_unlock();
++    return c ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT segment(IDCompositionAnimation *i, struct segment s)
++{
++    BOOL ok;
++    scene_lock();
++    ok = curve_append(((struct object *)i)->node,s);
++    scene_unlock();
++    return ok ? S_OK : E_INVALIDARG;
++}
++static HRESULT WINAPI cubic(IDCompositionAnimation *i, double t, float a, float b, float c, float d)
++{ return segment(i,(struct segment){CUBIC,t,0,{a,b,c,d}}); }
++static HRESULT WINAPI sine(IDCompositionAnimation *i, double t, float a, float b, float c, float d)
++{ return segment(i,(struct segment){SINE,t,0,{a,b,c,d}}); }
++static HRESULT WINAPI repeat(IDCompositionAnimation *i, double t, double duration)
++{ return segment(i,(struct segment){REPEAT,t,duration,{0}}); }
++static HRESULT WINAPI end_value(IDCompositionAnimation *i, double t, float f)
++{ return segment(i,(struct segment){END_VALUE,t,0,{f}}); }
++static const IDCompositionAnimationVtbl motion_vtbl = {METHODS(motion),reset,absolute,cubic,sine,repeat,end_value};
++
++OBJECT_METHODS(effect,IDCompositionEffectGroup)
++PROPERTY(effect,IDCompositionEffectGroup,opacity,0)
++static HRESULT WINAPI effect_transform(IDCompositionEffectGroup *i, IDCompositionTransform3D *t)
++{
++    struct object *o = (struct object *)i;
++    return attach(o,&o->node->transform,t,TRANSLATE,GROUP3);
++}
++static const IDCompositionEffectGroupVtbl effect_vtbl = {METHODS(effect),PAIR(effect,opacity),effect_transform};
++
++#define MATRIX_METHODS(p,T,M,rows,cols) \
++OBJECT_METHODS(p,T) \
++static HRESULT WINAPI p##_set(T *i, const M *m) \
++{ float v[rows*cols]; BOOL ok; if (!m) return E_POINTER; memcpy(v,m,sizeof(v)); scene_lock(); \
++  ok = node_matrix(((struct object *)i)->node,v,rows*cols); scene_unlock(); return ok ? S_OK : E_INVALIDARG; } \
++static HRESULT WINAPI p##_animate(T *i, int row, int col, IDCompositionAnimation *a) \
++{ if ((UINT)row >= rows || (UINT)col >= cols) return E_INVALIDARG; \
++  return bind_value((struct object *)i,row*cols+col,0,a); } \
++static HRESULT WINAPI p##_element(T *i, int row, int col, float v) \
++{ if ((UINT)row >= rows || (UINT)col >= cols) return E_INVALIDARG; \
++  return bind_value((struct object *)i,row*cols+col,v,NULL); } \
++static const T##Vtbl p##_vtbl = {METHODS(p),p##_set,p##_animate,p##_element};
++MATRIX_METHODS(matrix,IDCompositionMatrixTransform,D2D_MATRIX_3X2_F,3,2)
++MATRIX_METHODS(matrix3,IDCompositionMatrixTransform3D,D3DMATRIX,4,4)
++
++OBJECT_METHODS(translate,IDCompositionTranslateTransform)
++PROPERTY(translate,IDCompositionTranslateTransform,x,0)
++PROPERTY(translate,IDCompositionTranslateTransform,y,1)
++static const IDCompositionTranslateTransformVtbl translate_vtbl =
++{
++    METHODS(translate), PAIR(translate,x), PAIR(translate,y)
++};
++
++OBJECT_METHODS(translate3,IDCompositionTranslateTransform3D)
++PROPERTY(translate3,IDCompositionTranslateTransform3D,x,0)
++PROPERTY(translate3,IDCompositionTranslateTransform3D,y,1)
++PROPERTY(translate3,IDCompositionTranslateTransform3D,z,2)
++static const IDCompositionTranslateTransform3DVtbl translate3_vtbl =
++{
++    METHODS(translate3), PAIR(translate3,x), PAIR(translate3,y), PAIR(translate3,z)
++};
++
++OBJECT_METHODS(scale,IDCompositionScaleTransform)
++PROPERTY(scale,IDCompositionScaleTransform,x,0)
++PROPERTY(scale,IDCompositionScaleTransform,y,1)
++PROPERTY(scale,IDCompositionScaleTransform,cx,3)
++PROPERTY(scale,IDCompositionScaleTransform,cy,4)
++static const IDCompositionScaleTransformVtbl scale_vtbl =
++{
++    METHODS(scale), PAIR(scale,x), PAIR(scale,y), PAIR(scale,cx), PAIR(scale,cy)
++};
++
++OBJECT_METHODS(scale3,IDCompositionScaleTransform3D)
++PROPERTY(scale3,IDCompositionScaleTransform3D,x,0)
++PROPERTY(scale3,IDCompositionScaleTransform3D,y,1)
++PROPERTY(scale3,IDCompositionScaleTransform3D,z,2)
++PROPERTY(scale3,IDCompositionScaleTransform3D,cx,3)
++PROPERTY(scale3,IDCompositionScaleTransform3D,cy,4)
++PROPERTY(scale3,IDCompositionScaleTransform3D,cz,5)
++static const IDCompositionScaleTransform3DVtbl scale3_vtbl =
++{
++    METHODS(scale3), PAIR(scale3,x), PAIR(scale3,y), PAIR(scale3,z), PAIR(scale3,cx),
++    PAIR(scale3,cy), PAIR(scale3,cz)
++};
++
++OBJECT_METHODS(rotate,IDCompositionRotateTransform)
++PROPERTY(rotate,IDCompositionRotateTransform,angle,0)
++PROPERTY(rotate,IDCompositionRotateTransform,cx,4)
++PROPERTY(rotate,IDCompositionRotateTransform,cy,5)
++static const IDCompositionRotateTransformVtbl rotate_vtbl =
++{
++    METHODS(rotate), PAIR(rotate,angle), PAIR(rotate,cx), PAIR(rotate,cy)
++};
++
++OBJECT_METHODS(rotate3,IDCompositionRotateTransform3D)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,angle,0)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,x,1)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,y,2)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,z,3)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,cx,4)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,cy,5)
++PROPERTY(rotate3,IDCompositionRotateTransform3D,cz,6)
++static const IDCompositionRotateTransform3DVtbl rotate3_vtbl =
++{
++    METHODS(rotate3), PAIR(rotate3,angle), PAIR(rotate3,x), PAIR(rotate3,y), PAIR(rotate3,z),
++    PAIR(rotate3,cx), PAIR(rotate3,cy), PAIR(rotate3,cz)
++};
++
++OBJECT_METHODS(skew,IDCompositionSkewTransform)
++PROPERTY(skew,IDCompositionSkewTransform,x,0)
++PROPERTY(skew,IDCompositionSkewTransform,y,1)
++PROPERTY(skew,IDCompositionSkewTransform,cx,2)
++PROPERTY(skew,IDCompositionSkewTransform,cy,3)
++static const IDCompositionSkewTransformVtbl skew_vtbl =
++{
++    METHODS(skew), PAIR(skew,x), PAIR(skew,y), PAIR(skew,cx), PAIR(skew,cy)
++};
++
++OBJECT_METHODS(clip,IDCompositionRectangleClip)
++PROPERTY(clip,IDCompositionRectangleClip,left,0)
++PROPERTY(clip,IDCompositionRectangleClip,top,1)
++PROPERTY(clip,IDCompositionRectangleClip,right,2)
++PROPERTY(clip,IDCompositionRectangleClip,bottom,3)
++PROPERTY(clip,IDCompositionRectangleClip,tlx,4)
++PROPERTY(clip,IDCompositionRectangleClip,tly,5)
++PROPERTY(clip,IDCompositionRectangleClip,trx,6)
++PROPERTY(clip,IDCompositionRectangleClip,try,7)
++PROPERTY(clip,IDCompositionRectangleClip,blx,8)
++PROPERTY(clip,IDCompositionRectangleClip,bly,9)
++PROPERTY(clip,IDCompositionRectangleClip,brx,10)
++PROPERTY(clip,IDCompositionRectangleClip,bry,11)
++static const IDCompositionRectangleClipVtbl clip_vtbl =
++{
++    METHODS(clip), PAIR(clip,left), PAIR(clip,top), PAIR(clip,right), PAIR(clip,bottom),
++    PAIR(clip,tlx), PAIR(clip,tly), PAIR(clip,trx), PAIR(clip,try), PAIR(clip,blx),
++    PAIR(clip,bly), PAIR(clip,brx), PAIR(clip,bry)
++};
++
++OBJECT_METHODS(group,IDCompositionTransform)
++static const IDCompositionTransformVtbl group_vtbl =
++{
++    METHODS(group)
++};
++
++OBJECT_METHODS(group3,IDCompositionTransform3D)
++static const IDCompositionTransform3DVtbl group3_vtbl =
++{
++    METHODS(group3)
++};
++
++/* 先核对本 DLL 的虚表，不能从陌生的 COM 指针往后读设备字段。 */
++static const struct { const void *vtbl; const IID *iid; } types[] =
++{
++#define TYPE(k,p,T) [k] = {&p##_vtbl,&IID_IDComposition##T}
++    TYPE(VISUAL,visual,Visual), TYPE(CLIP,clip,RectangleClip), TYPE(EFFECT,effect,EffectGroup),
++    TYPE(MOTION,motion,Animation), TYPE(TRANSLATE,translate,TranslateTransform), TYPE(SCALE,scale,ScaleTransform),
++    TYPE(ROTATE,rotate,RotateTransform), TYPE(SKEW,skew,SkewTransform), TYPE(MATRIX,matrix,MatrixTransform),
++    TYPE(GROUP,group,Transform), TYPE(TRANSLATE3,translate3,TranslateTransform3D), TYPE(SCALE3,scale3,ScaleTransform3D),
++    TYPE(ROTATE3,rotate3,RotateTransform3D), TYPE(MATRIX3,matrix3,MatrixTransform3D), TYPE(GROUP3,group3,Transform3D)
++#undef TYPE
++};
++
++static struct object *lookup(struct device *d, void *iface, enum kind low, enum kind high)
++{
++    struct object *o = iface;
++    unsigned int i;
++    if (!o) return NULL;
++    for (i = low; i <= high; ++i)
++        if (types[i].vtbl && o->vtbl == types[i].vtbl) return o->device == d ? o : NULL;
++    return NULL;
++}
++
++struct object *as_visual(struct device *d, IDCompositionVisual *v)
++{
++    struct object *o = (struct object *)v;
++    if (!o || (o->vtbl != &visual_vtbl && o->vtbl != &visual2_vtbl)) return NULL;
++    return o->device == d ? o : NULL;
++}
++
++HRESULT object_query(struct object *o, REFIID iid, void **out)
++{
++    enum kind k = o->node->kind;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,o->iid)
++            || (o->vtbl == &visual2_vtbl && IsEqualIID(iid,&IID_IDCompositionVisual2))
++            || (k == VIRTUAL_SURFACE && IsEqualIID(iid,&IID_IDCompositionSurface))
++            || (k == CLIP && IsEqualIID(iid,&IID_IDCompositionClip))
++            || ((k == EFFECT || k >= TRANSLATE) && IsEqualIID(iid,&IID_IDCompositionEffect))
++            || (k >= TRANSLATE && IsEqualIID(iid,&IID_IDCompositionTransform3D))
++            || (k >= TRANSLATE && k <= GROUP && IsEqualIID(iid,&IID_IDCompositionTransform)))
++    {
++        *out = o;
++        InterlockedIncrement(&o->refs);
++        return S_OK;
++    }
++    return E_NOINTERFACE;
++}
++
++ULONG object_release(struct object *o)
++{
++    ULONG refs = InterlockedDecrement(&o->refs);
++    if (!refs)
++    {
++        if (o->node->kind == SURFACE || o->node->kind == VIRTUAL_SURFACE) surface_cleanup(o);
++        scene_lock();
++        node_drop(o->node);
++        scene_unlock();
++        IDCompositionDevice_Release(&o->device->first);
++        free(o);
++    }
++    return refs;
++}
++
++HRESULT make_object(struct device *d, enum kind k, void **out)
++{
++    struct object *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = calloc(1,sizeof(*o)))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(k))) { free(o); return E_OUTOFMEMORY; }
++    o->iid = types[k].iid;
++    o->vtbl = k == VISUAL && d->version >= 2 ? (const void *)&visual2_vtbl : types[k].vtbl;
++    o->device = d;
++    o->refs = 1;
++    IDCompositionDevice_AddRef(&d->first);
++    *out = o;
++    return S_OK;
++}
++
++HRESULT make_group(struct device *d, enum kind k, void **members, UINT count, void **out)
++{
++    struct object *o;
++    struct node *g;
++    unsigned int i;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!members || !count || count > SCENE_LIMIT) return E_INVALIDARG;
++    if (FAILED(hr = make_object(d,k,(void **)&o))) return hr;
++    g = o->node;
++    if (!(g->elements = calloc(count,sizeof(*g->elements)))) { object_release(o); return E_OUTOFMEMORY; }
++    scene_lock();
++    for (i = 0; i < count; ++i)
++    {
++        struct object *v = lookup(d,members[i],TRANSLATE,k);
++        if (!v || v->node->depth >= SCENE_DEPTH) break;
++        if (g->depth <= v->node->depth) g->depth = v->node->depth + 1;
++        node_set(&g->elements[g->count++],v->node);
++    }
++    scene_unlock();
++    if (i < count) { object_release(o); return E_INVALIDARG; }
++    *out = o;
++    return S_OK;
++}

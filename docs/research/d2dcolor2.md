@@ -173,3 +173,248 @@ fx_init、fx_operation 和补上 return。只计 CPU 准备工作，没有编译
 4. 核对显式精度在最后一层与中间层的区别、半格取整、是否夹紧以及不支持时的实际失败码。
    有设备时在本工作区根目录运行 `bash target-cx/color/gpu.sh`，首行给出新目录。
    脚本用前后两份 DLL 分开跑基准、precision 和 srgb display。脚本只做了语法检查。
+
+## 第五轮，先读 Windows 2025 x64 答案
+
+依据本轮回传的 windows-2025-x64.txt.gz（51979 行，含段头和退出信息）。先按题名分组，
+只把有 EndDraw 的颜色行当作一次作答。压缩包里 precision 至 wic 有 20 个 exit 0，
+exif1 在 wic 配对中断，exif2 到了 END，未记录退出码。没有 DXGI 和 Simple 作来源的整段，
+也没有坏配置的创建结果。下文的点号从 0 起。
+
+- precision 每个格式、每组的六行去掉题名后只有一种值。半浮点第 2 组点 11
+  都是 38a8380036b03c00，第 0 组点 3 都是 afffb000b0003c00。
+  这条 RGBA32F 输入的 ColorMatrix 链在转目标以前保留浮点，不强制逐层夹紧或舍入。
+  support/0/0 为 0，1 至 5 为 1。create/scrgb 成功，空间 2，长度 964，原先生成的是 524。
+- lut/lut、g22/g22 的半浮点点 8 和 9 能区分网格。质量 0 的 .001 约为
+  3/256 × 17/255，.003 约为 11/256 × 17/255，.05 仍约为 .05。
+  质量 1 的 lut/lut 则是 7/256 × 8/255、23/256 × 8/255，.05 约为 .04852。
+  先试每轴 16、32 点，整个变换合成八位表，在相邻格间三线性采样。lut/display
+  的点 8、9 是检验多轴插值的好题。配置自身的两张 3³ 表每个输出只依赖一个轴，
+  四面体和三线性在这种表上等价，不能用它们断定 ICC 内部用哪一种。
+- 质量 2 的 g22/g22 点 8 是 0、0、.0011702，.04 变 .036591。
+  .04 的 2.199 次幂约 .000842，反查首段斜率约 43.5，符合在 0 和 1/1023
+  之间连线。先试 1024 点、16 位曲线，分段做矩阵和表。p1 的零反查约 .09088，
+  是平台右端；p2 的 0 得 0，.012 附近要跨反查表两个节点插值，p2/p2 黑色约 .03311。
+  p4/p4 黑色约 .001302。t256 和 t4096 接近 p0，保留采样表的差异。
+- 点 1、2、14、15 对照两种 AlphaMode，1 先除再变换再乘，.001 仍参与，透明黑最后为零。
+  模式 2 直接变换，透明黑经 p1 也能有非零 RGB。灰度源看红，灰度目标三道相同。
+  两端同一标准空间直通，点 13 保留 1.5、−.25。标准空间互转在双感知意图下夹紧，
+  其余组合分别看质量。低两档查表夹输入，质量 2 的 scRGB 输入能带负数过矩阵，
+  输出也能越界，ICC 曲线和 CLUT 在端点截止。
+- black 和 g22 的 bkpt 不同却没有 .02 的偏移。black/black 源 0 目标 1 的黑色约 .076，
+  反过来中灰变暗。g22/lut 和 black/lut 都只在源 0 抬黑，lut/g22 只看目标 0。
+  对应 ICC 感知参考黑（XYZ 约 .00336、.00347、.00287），矩阵一侧独立进出，
+  两端抵消；v2 和 v4 都见到。意图 1、2 在这些题中相同，3 分别按两端白点处理。
+- unset、exif1 对照 srgb，wic 对照 display，exif2 接近 adobe。DXGI 0、1 能走标准空间
+  直通或双感知互转。其余要用配置字节时，质量 0、1 遇到无配置的 DXGI、Simple
+  都在 EndDraw 报 80070057，质量 2 全部能画。scrgb/dx0 的 −.25 得 −3.2285，
+  是 sRGB 负半轴线性延伸。dx2、3、14 黑白映到窄范围，dx12 和 simple2 的白约 .48584，
+  对应 ST 2084 的 80 cd/m²。
+
+### 按题核对
+
+[0253](../../base/wine-patches/0253-d2d1-precision-chain.patch) 保留原来的设备能力检查。
+当 ColorMatrix 直接接 RGBA32F 位图时，五档都让逐像素链继续合并。合并时没有中间贴图，
+要分开时沿用输入的 RGBA32F。最后按目标格式写出，BGRA8 在这一步夹紧，RGBA16F 保留越界。
+题目无法分辨 Windows 合并了指令还是用了浮点贴图。其他输入格式、强制缓存和自定义变换沿用原来的选择。
+
+[0254](../../base/wine-patches/0254-d2d1-color-quality.patch) 按上面的观察分路。缓存键增加质量，
+区分带 ICC 的标准空间与没有 ICC 的 DXGI。颜色配置仍由本项目生成，scRGB 把末尾补零并写回长度。
+审查了所有 create 行，原来只有 scRGB 长度不同，成功码没有不同。完整的重复题名没见到两份有分歧的答案。
+一条 create/dx12 夹了「!! 退出码 124」，exif1/wic/0/2/2/1/2 在第六个 SetValue 后夹了退出信息，
+都没有拿截断部分补答案。按循环推算另有 7 个题名在已跑完的来源里找不到，分母只算实际有结果的行。
+
+1. 质量 0、1 的 RGB 表是 RGBA8 UNORM 的 16³、32³，灰度源单独用 256、1024 点一行。
+   合成表包含源曲线、PCS、目标曲线和配置中的 CLUT。取 srgb、scrgb、display、gray、lut、ab
+   作来源，半浮点、AlphaMode 2、质量 0 和 1 共 3264 行。依次只改变格数或插值方式，
+   同一套算式三线性 3264 行对，改成 17³、33³ 对 2393 行，原格数改四面体对 2045 行。
+   这能区别最后采样的合成表。ICC 内部独立的 CLUT 仍需非可分的题。
+2. 三档共用 1024 点曲线，主曲线节点先舍入到 16 位归一化值，以浮点保存。
+   g18、g22、p0 反查为幂 1/g。p1 在 0 取 −b/a。p2 在低于或等于偏移 c 的节点取 0，
+   其上用 ((y−c)^(1/g)−b)/a。p3、p4 和采样表按正向曲线二分 24 次，
+   饱和端点单独处理。反查结果再在相邻节点间线性插值。这些是能解释十六点的参数，
+   没有从答案证明 Windows 也做了 24 次二分或使用同种纹理。
+3. 质量 2 用独立的曲线、矩阵、原网格。ICC 一侧走曲线的端点夹紧。
+   scrgb 和 DXGI 1 的线性 RGB 能越界，DXGI 0、2、3、17 和 Simple 0 用 sRGB 延伸，
+   Simple 1 线性，DXGI 12、14 和 Simple 2 用 ST 2084。输入是 DXGI 或 Simple 时按相反次序解码，
+   只依据公开传递函数，缺这一向的 Windows 答案。DXGI 2、3、14 输出再乘 219/255 加 16/255。
+4. 对矩阵和灰度 ICC，源 0 把 XYZ 映到感知参考介质，目标 0 做反向，其他意图不做这步。
+   一端的比例是 1−黑/白，偏移是黑，3 用介质白/参考白、无偏移。相同的两端抵消。
+   lut/g22 点 4、8 能区分顺序，从参考黑减回来的负 XYZ 先归零，再乘目标矩阵。
+   两档合成表的 scRGB 同其他矩阵配置，质量 2 线性 scRGB 在 3 用 D65 原色矩阵。
+   display/dx1 的绝对色度也会截去负 Z。不同意图各管各端，不能用一端覆盖另一端。
+   没有试过带多份意图表的配置。
+5. 由 g22/dx1 三原色在非主通道的残差核对 Bradford 白点，浮点适应用 (.96422,1,.82521)，
+   标签里的 D50 仍按 ICC。srgb/dx1、exif2/dx1 的相对色度三原色乘回 XYZ，结合 lut 目标
+   的交换轴输出，按 s15Fixed16 拟合矩阵。Exif 2 绿色一列有多解，沿用公开原色。
+   display 与 wic 作来源的 1920 对、srgb 与 unset 的 1920 对、lut 与 ab 的 5950 对
+   都逐字相同。exif1 作来源能与 srgb 对照的 638 对也逐字相同。
+
+### 离线分数
+
+[离线题](../../tools/nt-answers/d2dcolor2-fit.c) 和真机题共用 [16 点](../../tools/nt-answers/d2dcolor2-points.h)。
+直接包含打过补丁的 effect_icc.h 和 keainie_icc.h。标准输入只读题名。两档低质量只生成会取的邻居，
+与上传共用 cm_node，按近黑点把插值权重的小数截到八位。质量 2 的 cm_convert 按 cm_shader 的顺序
+算曲线、三维表和矩阵，CPU 用双精度插值，GPU 的 SampleLevel 交给硬件。最后按答案的半浮点向零取整。
+CPU 假定设备、创建特效、设置属性和读回成功。它没有执行这些接口，不能预测设备故障。
+
+在本工作区根目录用 target-cx/Makefile 的 fit 规则，clang -O3 -Wall -Wextra -Werror，
+包含目录依次为 target-cx/new/include、target-cx/new/dlls/d2d1、tools/nt-answers。
+在 target-cx 中，keys 为 win64.txt 中有 end= 的七段题名，按来源、目标、两端意图、质量排在一起。
+运行 `./fit <keys >our/fit.txt`，再运行 `python3 -I cmp.py 1 0.004 fit`。
+下面是按 cmp.py 输出各堆分子、分母相加的结果。原来 12 份样本只替换颜色、precision 和
+create/scrgb，其他 355 项沿用回传的旧实测（含分段重复的创建、位图和设备支持项）。
+全量颜色去重后有像素的 41893/41967，拒绝绘制的 9160/9160。所有数字都在同一批拟合题上算。
+
+~~~text
+orig.cmp all 8148 25550
+orig.cmp color 7774 25148
+orig.cmp create 319 330
+orig.cmp precision 19 36
+new.cmp all 25513 25550
+new.cmp color 25111 25148
+new.cmp create 330 330
+new.cmp precision 36 36
+fit.cmp all 51053 51127
+alt0.cmp all 3264 3264
+alt1.cmp all 2393 3264
+alt2.cmp all 2045 3264
+~~~
+
+| 质量 | 对上 | 差异 |
+|---|---:|---:|
+| 0 | 17007 / 17043 | 36 |
+| 1 | 17007 / 17045 | 38 |
+| 2 | 17039 / 17039 | 0 |
+
+剩下 74 行均为两端绝对色度。72 行来自 g22、p0、p1、p3、t256、t4096 到 srgb、
+exif1、unset，质量 0、1，两种 alpha。点 5 的红通道真值 .188232421875，离线 .1842041015625，
+差 .0040283203125。另两行都是点 1 的绿色差 2。没有按题名修色或扩大容差。
+
+~~~text
+p0/exif2/0 23/24 p0/exif2/0/3/3/2/1 点1 道1 032cde80 042ede80
+t4096/exif2/0 23/24 t4096/exif2/0/3/3/2/1 点1 道1 032cde80 042ede80
+~~~
+
+### 短题和复测
+
+[无参数的短题](../../tools/nt-answers/d2dcolor2.c) 在一个设备上问 47 组，每组 12 行，
+另问全部创建、支持和精度。带来源、来源和目标或 precision 的用法不变。
+[答案](../../tools/nt-answers/d2dcolor2/windows-2025.tsv) 的 648 行都能在回传文件里逐字找到。
+两种位数共 1296 行，包含两类已知偏差。没有显卡，未验证半分钟目标。
+[d2d.sh](../../tools/nt-answers/d2d.sh) 暂用老显卡样本能覆盖的 208 分作底，等第一次实测再提高。
+[d2dscore.py](../../tools/nt-answers/d2dscore.py) 逐道比较，八位允许差 1，半浮点允许
+.004 × max(1,|真值|)，给纹理过滤和量化留约一格八位的差。Map、Unmap 等返回码严格比。
+短题离线算出的 601 项中 596 项对，其余 46 项沿用原实测可得 642/647。另试过错码、截断、
+超出容差和刚好在容差内的行。
+
+~~~text
+rows 648 unique keys 648 not in source 0
+642 647
+score boundary checks OK
+~~~
+
+### 编译、边界和快慢
+
+沿用上轮工作区 MinGW 的头文件适配、导出表和日志替身，改前用本轮开始的 Wine 树，
+改后用 target-cx/fifth/src 和 inc。两种位数都编了 DLL 和短题。所有构建均用 nice make -j 4，
+三个 Cargo 开关为 0，CARGO_TARGET_DIR 指到本工作区 target-cx。
+[无设备题](../../tools/nt-answers/d2dcolor2-test.c) 用 clang -O1、
+-fsanitize=address,undefined,float-cast-overflow、-fno-sanitize-recover=all。
+对每个样本逐字节截断、异或 255，变异样本过解析和抽点。另给完整的灰度、矩阵、两种格点表
+按上传长度分配内存，实际生成两档合成表。离线题也在同一组消毒器下跑了短题。
+没有消毒器报错。向 0252 后的四个原文件副本按序打补丁，patch -p1 -F 0 后逐文件比较。
+
+~~~text
+short 497
+offset 504
+missing 476
+truncated=35917 mutated=35917
+red -> P3 0.917484 0.200353 0.138601
+END
+0253 + 0254 replay identical
+x86_64 d2d1.dll color.exe OK
+i686 d2d1.dll color.exe OK
+51127 predictions identical
+~~~
+
+target-cx/fifth 的 before.c、offline.c 用原属性和上下文，换成计数用的纹理、视图和能力查询。
+底座使用 cx-things/rt，KEAINIE_BASE_HEADLESS=1，KEAINIE_HOME 为工作区新建的
+target-cx/fifth/home，KEAINIE_BASE_HOME 在它下面。沙盒拒绝调优先级和跨进程放句柄，
+没有提权或改用其他方式。原命令继续执行，两种位数改前改后的无设备程序都退出 0。
+初次检查发现低质量把常量数组缩到了 6，公共声明仍会访问 6 到 9，已保留公共声明要求的长度再编。
+没有跑整仓检查或真显卡画图。
+
+~~~text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+~~~
+
+用底座 D3DCompile 编本项目生成的 ps_4_0 和 vs_4_0。按本项目 base/d3d12/dxil/shex.h
+的长度和编号数自写着色器的 DXBC，含 ret，不计声明。下列为改前默认质量，随后是改后
+sRGB → Display P3 三档、Best 的 LUT → Display P3、Display P3 → LUT、LUT → LUT。
+每例三次用相同内容重建上下文，uploads 依次是三次上传张数。另测过灰度、线性空间、PQ、窄范围和换槽，
+13 组都编过。实际的 CreateColorContext 也查了 scRGB 长度。precision 另接一个 RGBA32F 位图，
+查五档合并和设备拒绝五档时的失败路径。
+
+~~~text
+case 1 compile=00000000 uploads=0 ops=83 samples=7 decl=8,0,0
+vs ops=11 samples=0 decl=3
+case 0 compile=00000000 uploads=1 ops=31 samples=2 decl=8,0,0
+case 1 compile=00000000 uploads=1 ops=31 samples=2 decl=8,0,0
+case 2 compile=00000000 uploads=1 ops=80 samples=7 decl=8,0,0
+case 3 compile=00000000 uploads=2 ops=111 samples=11 decl=9,0,0
+case 4 compile=00000000 uploads=2 ops=103 samples=11 decl=9,0,0
+case 5 compile=00000000 uploads=3 ops=126 samples=15 decl=10,0,0
+scrgb size=964
+live=0
+precision 0 format 0
+precision 1 format 0
+precision 2 format 0
+precision 3 format 0
+precision 4 format 0
+precision 5 format 0
+precision fused=5 unsupported=5
+END
+~~~
+
+[1080p 题](../../tools/base-bench/d2dcolorspeed.c) 每帧切换输入，按 1920 × 1080 个像素、
+AlphaMode 1、双感知、全屏无裁剪估算。首帧和后续的像素指令数相同。改前 case 1 的上传为 0
+是因为先跑的 case 0 已建过同一张表。单独冷启动时改前传 256 KiB，改后质量 0、1、2
+分别传 16、128、64 KiB，连续命中不再传表。后续同一特效复用着色器。
+
+| 每帧 | 颜色一趟指令 | 颜色一趟采样 | 含最终复制的像素指令 | 含复制采样 |
+|---|---:|---:|---:|---:|
+| 改前 | 172108800 | 14515200 | 246758400 | 16588800 |
+| 改后 0、1 | 64281600 | 4147200 | 138931200 | 6220800 |
+| 改后 2 | 165888000 | 14515200 | 240537600 | 16588800 |
+
+复制着色器静态共 60 条、两次采样。按本题无源矩形走 else，计 if 和 endif，跳过未选分支及 else
+指令，估计每像素 36 条、一次采样。两趟另有 2 × 3 × 11 条顶点指令。
+这里按每条 SampleLevel 算一次，未展开纹素数，也未计清屏、读回和驱动编译优化。不能由此推出 Metal 耗时。
+
+CPU 准备默认质量，计 fx_init、fx_operation、追加返回和放引用。build 每组 10 次清缓存重建，
+hit 每组 10000 次命中。只用替身计上传，不含编译、GPU 或读回。每次微秒的中位数，
+64 位建表 13450.590 → 9726.830，命中 10.347 → 9.420，
+32 位建表 62341.110 → 50414.390，命中 10.983 → 10.296。以下依次为 64 位前后、32 位前后。
+
+~~~text
+build us 13407.720 13507.430 13450.590 13447.250 13566.810
+hit us 10.409 10.327 10.350 10.312 10.347
+build us 9726.830 9728.500 9722.970 9708.520 9761.960
+hit us 9.420 9.400 9.426 9.362 9.482
+build us 62341.110 62236.610 62450.610 62382.990 62186.830
+hit us 10.994 10.988 10.983 10.960 10.957
+build us 50292.810 50327.860 50414.390 50740.520 51105.050
+hit us 10.811 10.296 10.303 10.142 10.198
+~~~
+
+### 下一次问真 Windows
+
+1. 用一个只有 (1,1,1) 顶点非零的 2³ CLUT，在三个分量不相等的格内点问质量 2。
+   三线性应给三分量乘积，四面体应给最小值。再给 A2B0、1、2 和 B2A0、1、2 不同内容，分开问意图。
+2. 保持原输入，另加透明但 RGB 非零、alpha 为 1/65536 的点，问两种 alpha。将 DXGI、
+   Simple 放在来源，另问坏配置，确认失败阶段和返回码。
+3. 用 BGRA8、RGBA16F 作输入，第一层强制缓存或加不能合并的邻域效果，再做精度放大题。
+   还需要实机核对短题两种位数的耗时、像素分数和基准首帧、后续帧。

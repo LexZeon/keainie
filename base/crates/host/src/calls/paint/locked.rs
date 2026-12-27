@@ -111,7 +111,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.windows.with(u64::from(window), |w| if client { w.client } else { w.window }).unwrap_or_default();
         if let (Some(src), Some((target, to, bounds))) = (self.find_dc(u64::from(from)), self.pixels_of(&dst)) {
             let r = offset(&Rect { left: 0, top: 0, right: size.width(), bottom: size.height() }, to.0, to.1);
-            self.blt_with(&dst, target, bounds, r, Some((src, 0, 0)), SRCCOPY, &mut Vec::new());
+            self.blt_with(&dst, target, bounds, r, Some((src, 0, 0)), SRCCOPY, &mut Vec::new(), Some(window));
         }
         self.free_dc(u64::from(from));
         if self.windows.with(u64::from(window), |w| w.parent) == Some(0) {

@@ -1,0 +1,2667 @@
+== registry
+Windows.System.DispatcherQueue 0
+DllPath 0 type 1 C:\Windows\System32\CoreMessaging.dll
+Threading 0 type 4 0
+TrustLevel 0 type 4 0
+Windows.System.DispatcherQueueController 0
+DllPath 0 type 1 C:\Windows\System32\CoreMessaging.dll
+Threading 0 type 4 0
+TrustLevel 0 type 4 0
+Windows.System.DispatcherQueueTimer 2
+Windows.System.DispatcherQueueShutdownStartingEventArgs 2
+Windows.UI.Composition.Compositor 0
+DllPath 0 type 1 C:\Windows\System32\dcomp.dll
+Threading 0 type 4 0
+TrustLevel 0 type 4 0
+Windows.UI.Composition.Desktop.DesktopWindowTarget 2
+Windows.UI.Composition.ContainerVisual 2
+Windows.UI.Composition.SpriteVisual 2
+Windows.UI.Composition.CompositionColorBrush 2
+Windows.UI.Composition.CompositionSurfaceBrush 2
+Windows.UI.Composition.CompositionEffectBrush 2
+Windows.UI.Composition.ExpressionAnimation 0
+DllPath 0 type 1 C:\Windows\System32\dcomp.dll
+Threading 0 type 4 0
+TrustLevel 0 type 4 0
+Windows.UI.Composition.ScalarKeyFrameAnimation 2
+Windows.UI.Composition.CompositionScopedBatch 2
+== noqueue
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 80070005
+== tree
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene tree
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+children.Remove 00000000
+target.put_Root 00000000
+brush release 1
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0
+== surface
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene surface
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+c QI ICompositorInterop 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+graphics 0
+interop.CreateGraphicsDevice 00000000
+device add 2 release 1
+obj.GetIids 00000000
+device {FB22C6E1-80A2-4667-9936-DBEAF6EEFE95} obj.QueryInterface 00000000
+u release 1
+device {0FB8BDF6-C0F0-4BCC-9FB8-084982490D7D} obj.QueryInterface 00000000
+u release 1
+device {37F67514-D3EF-49D1-B69D-0D8EABEB3626} obj.QueryInterface 00000000
+u release 1
+device {5A73BFF9-A97F-4CF5-BA46-98EF358E71B1} obj.QueryInterface 00000000
+u release 1
+device {A116FF71-F8BF-4C8A-9C98-70779A32A9C8} obj.QueryInterface 00000000
+u release 1
+device {9650F65E-0A8A-4CBA-B2E9-474FAC0F2FE0} obj.QueryInterface 00000000
+u release 1
+device {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+device {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+device {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+device {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+device {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+device {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+device {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+device {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+device {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+device {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+device {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+device release 0
+graphics 1
+interop.CreateGraphicsDevice 00000000
+device add 2 release 1
+obj.GetIids 00000000
+device {FB22C6E1-80A2-4667-9936-DBEAF6EEFE95} obj.QueryInterface 00000000
+u release 1
+device {0FB8BDF6-C0F0-4BCC-9FB8-084982490D7D} obj.QueryInterface 00000000
+u release 1
+device {37F67514-D3EF-49D1-B69D-0D8EABEB3626} obj.QueryInterface 00000000
+u release 1
+device {5A73BFF9-A97F-4CF5-BA46-98EF358E71B1} obj.QueryInterface 00000000
+u release 1
+device {A116FF71-F8BF-4C8A-9C98-70779A32A9C8} obj.QueryInterface 00000000
+u release 1
+device {9650F65E-0A8A-4CBA-B2E9-474FAC0F2FE0} obj.QueryInterface 00000000
+u release 1
+device {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+device {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+device {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+device {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+device {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+device {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+device {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+device {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+device {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+device {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+device {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+device release 0
+graphics 2
+interop.CreateGraphicsDevice 80070057
+factory.CreateSwapChainForComposition 00000000
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+interop.CreateCompositionSurfaceForSwapChain 00000000
+surface add 2 release 1
+obj.GetIids 00000000
+surface {1527540D-42C7-47A6-A408-668F79A90DFB} obj.QueryInterface 00000000
+u release 1
+surface {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+surface {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+surface {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+surface {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+surface {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+surface {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+surface {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+surface {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+surface {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+surface {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+surface {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+c.CreateSurfaceBrushWithSurface 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {AD016D79-1E4C-4C0D-9C29-83338C87C162} obj.QueryInterface 00000000
+u release 1
+brush {D27174D5-64F5-4692-9DC7-71B61D7E5880} obj.QueryInterface 00000000
+u release 1
+brush {550BB289-1FE0-42E5-8195-1EEFA87FF08E} obj.QueryInterface 00000000
+u release 1
+brush {A4881143-41D4-4560-8F11-1C2CFA785CBD} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Stretch 00000000
+brush.get_BitmapInterpolationMode 00000000
+brush.get_HorizontalAlignmentRatio 00000000
+brush.get_VerticalAlignmentRatio 00000000
+stretch 2 interpolation 1 ratios 0.5 0.5
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+DwmFlush() 00000000
+chain screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+chain print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+sprite.put_Brush 00000000
+brush release 0
+surface release 0
+sc release 0
+create(COMPOSITIONOBJECT_ALL_ACCESS,NULL,&h) 00000000
+factory QI IDXGIFactoryMedia 00000000
+media.CreateSwapChainForCompositionSurfaceHandle 00000000
+media release 5
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+interop.CreateCompositionSurfaceForHandle 00000000
+surface add 2 release 1
+obj.GetIids 00000000
+surface {1527540D-42C7-47A6-A408-668F79A90DFB} obj.QueryInterface 00000000
+u release 1
+surface {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+surface {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+surface {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+surface {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+surface {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+surface {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+surface {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+surface {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+surface {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+surface {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+surface {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+c.CreateSurfaceBrushWithSurface 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {AD016D79-1E4C-4C0D-9C29-83338C87C162} obj.QueryInterface 00000000
+u release 1
+brush {D27174D5-64F5-4692-9DC7-71B61D7E5880} obj.QueryInterface 00000000
+u release 1
+brush {550BB289-1FE0-42E5-8195-1EEFA87FF08E} obj.QueryInterface 00000000
+u release 1
+brush {A4881143-41D4-4560-8F11-1C2CFA785CBD} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Stretch 00000000
+brush.get_BitmapInterpolationMode 00000000
+brush.get_HorizontalAlignmentRatio 00000000
+brush.get_VerticalAlignmentRatio 00000000
+stretch 2 interpolation 1 ratios 0.5 0.5
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+DwmFlush() 00000000
+handle screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+handle print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+sprite.put_Brush 00000000
+brush release 0
+surface release 0
+sc release 0
+factory release 2
+d2d release 0
+dx release 2
+ctx release 0
+gpu release 0
+interop release 9
+children.Remove 00000000
+target.put_Root 00000000
+brush release 0
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0
+== clip
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene clip
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+c.CreateInsetClip 00000000
+inset add 2 release 1
+obj.GetIids 00000000
+inset {1E73E647-84C7-477A-B474-5880E0442E15} obj.QueryInterface 00000000
+u release 1
+inset {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+inset {1CCD2A52-CFC7-4ACE-9983-146BB8EB6A3C} obj.QueryInterface 00000000
+u release 1
+inset {5893E069-3516-40E1-89E0-5BA924927235} obj.QueryInterface 00000000
+u release 1
+inset {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+inset {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+inset {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+inset {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+inset {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+inset {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+inset {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+inset {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+inset {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+inset {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+inset {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+inset.get_LeftInset 00000000
+left 0
+inset.put_LeftInset 00000000
+inset QI ICompositionClip 00000000
+v.put_Clip 00000000
+DwmFlush() 00000000
+clip screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+clip print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+children.Remove 00000000
+target.put_Root 00000000
+clip release 2
+inset release 1
+brush release 1
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0
+== effect
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene effect
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+missing wincomp-extra.dll 126
+children.Remove 00000000
+target.put_Root 00000000
+brush release 1
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0
+== animation
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene animation
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+v QI ICompositionObject 00000000
+root QI ICompositionObject 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+expression 0.5
+c.CreateExpressionAnimationWithExpression 00000000
+e add 2 release 1
+obj.GetIids 00000000
+e {6ACC5431-7D3D-4BF3-ABB6-F44BDC4888C1} obj.QueryInterface 00000000
+u release 1
+e {464C4C2C-1CAA-4061-9B40-E13FDE1503CA} obj.QueryInterface 00000000
+u release 1
+e {369B603E-A80F-4948-93E3-ED23FB38C6CB} obj.QueryInterface 00000000
+u release 1
+e {D51E030D-7DA4-4BD7-BC2D-F4517529F43A} obj.QueryInterface 00000000
+u release 1
+e {770137BE-76BC-4E23-BFED-FE9CC20F6EC9} obj.QueryInterface 00000000
+u release 1
+e {1C2C2999-E818-48D3-A6DD-D78C82F8ACE9} obj.QueryInterface 00000000
+u release 1
+e {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+e {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+e {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+e {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+e {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+e {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+e {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+e {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+e {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+e {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+e {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+e QI ICompositionAnimation 00000000
+anim.SetScalarParameter 00000000
+anim.SetReferenceParameter 00000000
+obj.StartAnimation 00000000
+DwmFlush() 00000000
+expression screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y24 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y48 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y70 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+expression print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y24 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y48 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y70 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+obj.StopAnimation 00000000
+anim release 1
+e release 0
+WindowsCreateString(text,wcslen(text),&value) 00000000
+expression Clamp(k * 2, 0, 1)
+c.CreateExpressionAnimationWithExpression 00000000
+e add 2 release 1
+obj.GetIids 00000000
+e {6ACC5431-7D3D-4BF3-ABB6-F44BDC4888C1} obj.QueryInterface 00000000
+u release 1
+e {464C4C2C-1CAA-4061-9B40-E13FDE1503CA} obj.QueryInterface 00000000
+u release 1
+e {369B603E-A80F-4948-93E3-ED23FB38C6CB} obj.QueryInterface 00000000
+u release 1
+e {D51E030D-7DA4-4BD7-BC2D-F4517529F43A} obj.QueryInterface 00000000
+u release 1
+e {770137BE-76BC-4E23-BFED-FE9CC20F6EC9} obj.QueryInterface 00000000
+u release 1
+e {1C2C2999-E818-48D3-A6DD-D78C82F8ACE9} obj.QueryInterface 00000000
+u release 1
+e {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+e {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+e {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+e {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+e {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+e {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+e {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+e {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+e {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+e {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+e {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+e QI ICompositionAnimation 00000000
+anim.SetScalarParameter 00000000
+anim.SetReferenceParameter 00000000
+obj.StartAnimation 00000000
+DwmFlush() 00000000
+expression screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y24 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y48 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y70 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+expression print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y24 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y48 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y70 000000 800000 800000 800000 800000 800000 800000 800000 800000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+obj.StopAnimation 00000000
+anim release 1
+e release 0
+WindowsCreateString(text,wcslen(text),&value) 00000000
+expression parent.Opacity * 0.75
+c.CreateExpressionAnimationWithExpression 00000000
+e add 2 release 1
+obj.GetIids 00000000
+e {6ACC5431-7D3D-4BF3-ABB6-F44BDC4888C1} obj.QueryInterface 00000000
+u release 1
+e {464C4C2C-1CAA-4061-9B40-E13FDE1503CA} obj.QueryInterface 00000000
+u release 1
+e {369B603E-A80F-4948-93E3-ED23FB38C6CB} obj.QueryInterface 00000000
+u release 1
+e {D51E030D-7DA4-4BD7-BC2D-F4517529F43A} obj.QueryInterface 00000000
+u release 1
+e {770137BE-76BC-4E23-BFED-FE9CC20F6EC9} obj.QueryInterface 00000000
+u release 1
+e {1C2C2999-E818-48D3-A6DD-D78C82F8ACE9} obj.QueryInterface 00000000
+u release 1
+e {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+e {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+e {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+e {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+e {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+e {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+e {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+e {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+e {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+e {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+e {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+e QI ICompositionAnimation 00000000
+anim.SetScalarParameter 00000000
+anim.SetReferenceParameter 00000000
+obj.StartAnimation 00000000
+DwmFlush() 00000000
+expression screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y24 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y48 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y70 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+expression print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y24 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y48 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y70 000000 400000 400000 400000 400000 400000 400000 400000 400000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+obj.StopAnimation 00000000
+anim release 1
+e release 0
+WindowsCreateString(text,wcslen(text),&value) 00000000
+expression Vector3(parent.Size.X / 4, 8, 0)
+c.CreateExpressionAnimationWithExpression 00000000
+e add 2 release 1
+obj.GetIids 00000000
+e {6ACC5431-7D3D-4BF3-ABB6-F44BDC4888C1} obj.QueryInterface 00000000
+u release 1
+e {464C4C2C-1CAA-4061-9B40-E13FDE1503CA} obj.QueryInterface 00000000
+u release 1
+e {369B603E-A80F-4948-93E3-ED23FB38C6CB} obj.QueryInterface 00000000
+u release 1
+e {D51E030D-7DA4-4BD7-BC2D-F4517529F43A} obj.QueryInterface 00000000
+u release 1
+e {770137BE-76BC-4E23-BFED-FE9CC20F6EC9} obj.QueryInterface 00000000
+u release 1
+e {1C2C2999-E818-48D3-A6DD-D78C82F8ACE9} obj.QueryInterface 00000000
+u release 1
+e {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+e {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+e {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+e {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+e {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+e {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+e {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+e {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+e {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+e {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+e {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+e QI ICompositionAnimation 00000000
+anim.SetScalarParameter 00000000
+anim.SetReferenceParameter 00000000
+obj.StartAnimation 00000000
+DwmFlush() 00000000
+expression screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y24 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y48 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y70 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+expression print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y24 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y48 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y70 000000 000000 000000 000000 bf0000 bf0000 bf0000 bf0000 bf0000 bf0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+obj.StopAnimation 00000000
+anim release 1
+e release 0
+c.CreateScopedBatch 00000000
+batch add 3 release 2
+obj.GetIids 00000000
+batch {0D00DAD0-FB07-46FD-8C72-6280D1A3D1DD} obj.QueryInterface 00000000
+u release 2
+batch {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 2
+batch {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 2
+batch {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 2
+batch {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 2
+batch {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 2
+batch {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 2
+batch {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 2
+batch {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 2
+batch {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 2
+batch {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 2
+batch {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 2
+batch.get_IsActive 00000000
+batch.get_IsEnded 00000000
+batch 1 0
+batch.add_Completed 00000000
+batch.Suspend 00000000
+batch.Resume 00000000
+c.CreateScalarKeyFrameAnimation 00000000
+keys add 2 release 1
+obj.GetIids 00000000
+keys {AE288FA9-252C-4B95-A725-BF85E38000A1} obj.QueryInterface 00000000
+u release 1
+keys {126E7F22-3AE9-4540-9A8A-DEAE8A4A4A84} obj.QueryInterface 00000000
+u release 1
+keys {F4B488BB-2940-4EC0-A41A-EB6D801A2F18} obj.QueryInterface 00000000
+u release 1
+keys {845BF0B4-D8DE-462F-8753-C80D43C6FF5A} obj.QueryInterface 00000000
+u release 1
+keys {374652BF-42CF-583E-9982-7980D131ABD8} obj.QueryInterface 00000000
+u release 1
+keys {E6EBC8C2-D6C2-45E9-81DE-42FF64ED0044} obj.QueryInterface 00000000
+u release 1
+keys {DDAABD43-226D-40DC-AA1B-E754922C37D4} obj.QueryInterface 00000000
+u release 1
+keys {464C4C2C-1CAA-4061-9B40-E13FDE1503CA} obj.QueryInterface 00000000
+u release 1
+keys {369B603E-A80F-4948-93E3-ED23FB38C6CB} obj.QueryInterface 00000000
+u release 1
+keys {D51E030D-7DA4-4BD7-BC2D-F4517529F43A} obj.QueryInterface 00000000
+u release 1
+keys {770137BE-76BC-4E23-BFED-FE9CC20F6EC9} obj.QueryInterface 00000000
+u release 1
+keys {1C2C2999-E818-48D3-A6DD-D78C82F8ACE9} obj.QueryInterface 00000000
+u release 1
+keys {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+keys {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+keys {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+keys {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+keys {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+keys {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+keys {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+keys {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+keys {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+keys {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+keys {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+keys QI ICompositionAnimation 00000000
+keys.InsertKeyFrame 00000000
+keys.InsertKeyFrame 00000000
+obj.StartAnimation 00000000
+batch.End 00000000
+batch.get_IsEnded 00000000
+ended 1
+c.GetCommitBatch 00000000
+commit add 3 release 2
+obj.GetIids 00000000
+commit {0D00DAD0-CA07-4400-8C8E-CB5DB08559CC} obj.QueryInterface 00000000
+u release 2
+commit {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 2
+commit {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 2
+commit {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 2
+commit {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 2
+commit {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 2
+commit {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 2
+commit {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 2
+commit {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 2
+commit {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 2
+commit {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 2
+commit {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 2
+commit.get_IsActive 00000000
+commit.get_IsEnded 00000000
+commit 1 0
+DwmFlush() 00000000
+keys screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 d30000 d30000 d30000 d30000 d30000 d30000 000000
+y24 000000 000000 000000 000000 d30000 d30000 d30000 d30000 d30000 d30000 000000
+y48 000000 000000 000000 000000 d30000 d30000 d30000 d30000 d30000 d30000 000000
+y70 000000 000000 000000 000000 d30000 d30000 d30000 d30000 d30000 d30000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+keys print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 e70000 e70000 e70000 e70000 e70000 e70000 000000
+y24 000000 000000 000000 000000 e70000 e70000 e70000 e70000 e70000 e70000 000000
+y48 000000 000000 000000 000000 e70000 e70000 e70000 e70000 e70000 e70000 000000
+y70 000000 000000 000000 000000 e70000 e70000 e70000 e70000 e70000 e70000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+DwmFlush() 00000000
+batch completed
+DwmFlush() 00000000
+batch.remove_Completed 00000000
+batch observed 1
+DwmFlush() 00000000
+settled screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y24 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y48 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y70 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+settled print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y24 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y48 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y70 000000 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+obj.StopAnimation 00000000
+commit release 0
+anim release 1
+keys release 0
+batch release 0
+parent release 5
+obj release 3
+children.Remove 00000000
+target.put_Root 00000000
+brush release 1
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0
+== implicit
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+create(options,&controller) 00000000
+WindowsCreateString(text,wcslen(text),&value) 00000000
+RoActivateInstance(cls,&instance) 00000000
+instance add 2 release 1
+obj.GetIids 00000000
+instance {B403CA50-7F8C-4E83-985F-CC45060036D8} obj.QueryInterface 00000000
+u release 1
+instance {C9DD8EF0-6EB1-4E3C-A658-675D9C64D4AB} obj.QueryInterface 00000000
+u release 1
+instance {0D8FB190-F122-5B8D-9FDD-543B0D8EB7F3} obj.QueryInterface 00000000
+u release 1
+instance {E42FE149-110C-481F-BA46-D398CCAD5C79} obj.QueryInterface 00000000
+u release 1
+instance {25297D5C-3AD4-4C9C-B5CF-E36A38512330} obj.QueryInterface 00000000
+u release 1
+instance {29E691FA-4567-4DCA-B319-D0F207EB6807} obj.QueryInterface 00000000
+u release 1
+instance {D1D6B44A-72FA-4FA1-BA27-A5F207CB37CA} obj.QueryInterface 00000000
+u release 1
+instance {889F2EA9-B79D-5D86-AB2C-62FF6544AE18} obj.QueryInterface 00000000
+u release 1
+instance {D3EEF34C-0667-4AFC-8D13-867607B0FE91} obj.QueryInterface 00000000
+u release 1
+instance {5FA1BA7D-F041-4564-825B-57C2C270150D} obj.QueryInterface 00000000
+u release 1
+instance {735081DC-5E24-45DA-A38F-E32CC349A9A0} obj.QueryInterface 00000000
+u release 1
+instance {AE47E78A-7910-4425-A482-A05B758ADCE9} obj.QueryInterface 00000000
+u release 1
+instance {48EA31AD-7FCD-4076-A79C-90CC4B852C9B} obj.QueryInterface 00000000
+u release 1
+instance {7A38B2BD-CEC8-4EEB-830F-D8D07AEDEBC3} obj.QueryInterface 00000000
+u release 1
+instance {D3483FAD-9A12-53BA-BFC8-88B7FF7977C6} obj.QueryInterface 00000000
+u release 1
+instance {9A0BDEE2-FE7B-5F62-A366-9CF8EFFE2112} obj.QueryInterface 00000000
+u release 1
+instance {9CBD9312-070D-4588-9BF3-BBF528CF3E84} obj.QueryInterface 00000000
+u release 1
+instance {36AF3EB2-0371-49D7-9BB8-9C9414A9229C} obj.QueryInterface 00000000
+u release 1
+instance {509EAB63-6A73-4493-B7FE-80006DF879C2} obj.QueryInterface 00000000
+u release 1
+instance {9FD2D079-E1A6-57DB-9F2B-ED1F68618D68} obj.QueryInterface 00000000
+u release 1
+instance {E7FD0173-3626-4B74-8D05-A02A57A2393E} obj.QueryInterface 00000000
+u release 1
+instance {592C0F42-B2E4-4545-AAE1-661E09DC0FCF} obj.QueryInterface 00000000
+u release 1
+instance {2A575C29-479B-4297-9228-C81953A18128} obj.QueryInterface 00000000
+u release 1
+instance {2056F1E3-7DC8-4D28-AD74-B817F3481BB9} obj.QueryInterface 00000000
+u release 1
+instance {98B9C1A7-8E71-4B53-B4A8-69BA5D19DC5B} obj.QueryInterface 00000000
+u release 1
+instance {CFA1658B-0123-4551-8891-89BDCC40322B} obj.QueryInterface 00000000
+u release 1
+instance {A2E6330E-8A60-5A38-BB85-B44EA901677C} obj.QueryInterface 00000000
+u release 1
+instance {F9230343-CED0-4699-866E-302F1E3C602B} obj.QueryInterface 00000000
+u release 1
+instance {03D9370F-6AEC-478B-B148-1FC6B41ACE1C} obj.QueryInterface 00000000
+u release 1
+instance {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+instance {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+instance {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+instance {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+instance QI ICompositor 00000000
+scene implicit
+c.QueryInterface 00000000
+desktop.CreateDesktopWindowTarget 00000000
+window add 2 release 1
+obj.GetIids 00000000
+window {DA5D6502-31DD-5BFE-BD07-99F4E5BB5098} obj.QueryInterface 00000000
+u release 1
+window {A1BEA8BA-D726-4663-8129-6B5E7927FFA6} obj.QueryInterface 00000000
+u release 1
+window {35DBF59E-E3F9-45B0-81E7-FE75F4145DC9} obj.QueryInterface 00000000
+u release 1
+window {6329D6CA-3366-490E-9DB3-25312929AC51} obj.QueryInterface 00000000
+u release 1
+window {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+window {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+window {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+window {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+window {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+window {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+window {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+window {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+window {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+window {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+window {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+window QI ICompositionTarget 00000000
+c.CreateContainerVisual 00000000
+c.CreateSpriteVisual 00000000
+container add 2 release 1
+obj.GetIids 00000000
+container {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+container {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+container {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+container {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+container {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+container {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+container {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+container {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+container {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+container {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+container {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+container {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+container {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+container {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+container {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+container {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+container {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+container {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+container {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+container {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+sprite add 2 release 1
+obj.GetIids 00000000
+sprite {08E05581-1AD1-4F97-9757-402D76E4233B} obj.QueryInterface 00000000
+u release 1
+sprite {588C9664-997A-4850-91FE-53CB58F81CE9} obj.QueryInterface 00000000
+u release 1
+sprite {02F6BC74-ED20-4773-AFE6-D49B4A93DB32} obj.QueryInterface 00000000
+u release 1
+sprite {FA92376B-164B-432A-BF53-C7FE2D51CABC} obj.QueryInterface 00000000
+u release 1
+sprite {117E202D-A859-4C89-873B-C2AA566788E3} obj.QueryInterface 00000000
+u release 1
+sprite {3052B611-56C3-4C3E-8BF3-F6E1AD473F06} obj.QueryInterface 00000000
+u release 1
+sprite {30BE580D-F4B6-4AB7-80DD-3738CBAC9F2C} obj.QueryInterface 00000000
+u release 1
+sprite {9476BF11-E24B-5BF9-9EBE-6274109B2711} obj.QueryInterface 00000000
+u release 1
+sprite {01DC794B-4FF5-4491-9942-B9E7B8893BE4} obj.QueryInterface 00000000
+u release 1
+sprite {92179CC0-AE1F-48BC-A354-8F7A8800F2FB} obj.QueryInterface 00000000
+u release 1
+sprite {3B3E3DCF-F20F-4A83-9BF2-7684CDE07861} obj.QueryInterface 00000000
+u release 1
+sprite {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+sprite {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+sprite {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+sprite {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+sprite {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+sprite {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+sprite {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+sprite {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+sprite {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+sprite {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+sprite {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+container QI IVisual 00000000
+sprite QI IVisual 00000000
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+v.get_Size 00000000
+v.get_AnchorPoint 00000000
+v.get_Offset 00000000
+v.get_Scale 00000000
+v.get_CenterPoint 00000000
+v.get_Opacity 00000000
+v.get_IsVisible 00000000
+v.get_RotationAngle 00000000
+v.get_Clip 00000000
+v.get_BorderMode 00000000
+v.get_CompositeMode 00000000
+size 0 0 anchor 0 0 offset 0 0 0 scale 1 1 1 center 0 0 0
+opacity 1 visible 1 angle 0 clip 0 border 0 composite 0
+root.put_Size 00000000
+v.put_Size 00000000
+v.put_Offset 00000000
+sprite.get_Brush 00000000
+initial brush 0
+c.CreateColorBrush 00000000
+brush add 2 release 1
+obj.GetIids 00000000
+brush {2B264C5E-BF35-4831-8642-CF70C20FFF2F} obj.QueryInterface 00000000
+u release 1
+brush {AB0D7608-30C0-40E9-B568-B60A6BD1FB46} obj.QueryInterface 00000000
+u release 1
+brush {BCB4AD45-7609-4550-934F-16002A68FDED} obj.QueryInterface 00000000
+u release 1
+brush {EF874EA1-5CFF-4B68-9E30-A1519D08BA03} obj.QueryInterface 00000000
+u release 1
+brush {4BC27925-DACD-4CF2-98B1-986B76E7EBE6} obj.QueryInterface 00000000
+u release 1
+brush {0BB3784C-346B-4A7C-966B-7310966553D5} obj.QueryInterface 00000000
+u release 1
+brush {E7141E0A-04B8-4FC5-A4DC-195392E57807} obj.QueryInterface 00000000
+u release 1
+brush {1D7F391B-A130-5265-A62B-60B8E668965A} obj.QueryInterface 00000000
+u release 1
+brush {83112A11-8E47-4B0C-A561-9E334D8F88E3} obj.QueryInterface 00000000
+u release 1
+brush {46CAE093-BF9A-4B61-970F-8D9CFAFF944E} obj.QueryInterface 00000000
+u release 1
+brush {30D5A829-7FA4-4026-83BB-D75BAE4EA99E} obj.QueryInterface 00000000
+u release 1
+brush {00000000-0000-0000-C000-000000000046} obj.QueryInterface 00000000
+u release 1
+brush {AF86E2E0-B12D-4C6A-9C5A-D7AA65101E90} obj.QueryInterface 00000000
+u release 1
+brush.get_Color 00000000
+argb 00000000
+brush.put_Color 00000000
+obj QI ICompositionBrush 00000000
+sprite.put_Brush 00000000
+brush add 4 release 3
+brush release 2
+container.get_Children 00000000
+children.get_Count 00000000
+children 0
+children.InsertAtTop 00000000
+v add 4 release 3
+target.get_Root 00000000
+initial root 0
+target.put_Root 00000000
+DwmFlush() 00000000
+red screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+red print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+missing wincomp-extra.dll 126
+children.Remove 00000000
+target.put_Root 00000000
+brush release 1
+children release 0
+v release 1
+root release 1
+sprite release 0
+container release 0
+target release 1
+window release 0
+desktop release 2
+c release 1
+instance release 0
+controller.ShutdownQueueAsync 00000000
+a QI IAsyncInfo 00000000
+DwmFlush() 00000000
+info.get_Status 00000000
+shutdown 1
+info release 2
+a release 1
+controller release 0

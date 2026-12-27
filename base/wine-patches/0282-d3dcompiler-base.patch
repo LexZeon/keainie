@@ -1,0 +1,62 @@
+From: Keainie contributors
+Subject: [PATCH] d3dcompiler：沿 RDEF 的基类指针回答 GetBaseClass 和 IsOfType
+
+依据 tools/nt-answers/d3dparts、d3drefl 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d3dcompiler_43/reflection.c
++++ b/dlls/d3dcompiler_43/reflection.c
+@@ -83,7 +83,7 @@
+ 
+     D3D11_SHADER_TYPE_DESC desc;
+     struct d3dcompiler_shader_reflection_type_member *members;
+-    struct d3dcompiler_shader_reflection_type *subtype, **interfaces;
++    struct d3dcompiler_shader_reflection_type *subtype, *base, **interfaces;
+     UINT interface_count;
+     BOOL parsing;
+ };
+@@ -1009,8 +1009,8 @@
+ static ID3D11ShaderReflectionType * STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetBaseClass(
+         ID3D11ShaderReflectionType *iface)
+ {
+-    /* d3drefl 的两个类只实现接口。带基类的 RDEF 由 d3dparts 另问。 */
+-    return NULL;
++    struct d3dcompiler_shader_reflection_type *base = impl_from_ID3D11ShaderReflectionType(iface)->base;
++    return base ? &base->ID3D11ShaderReflectionType_iface : NULL;
+ }
+ 
+ static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_GetNumInterfaces(
+@@ -1030,8 +1030,14 @@
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_IsOfType(
+         ID3D11ShaderReflectionType *iface, ID3D11ShaderReflectionType *type)
+ {
+-    /* ID3D11ShaderReflectionType::IsOfType，当前能识别的类型没有基类。 */
+-    return d3dcompiler_shader_reflection_type_IsEqual(iface, type);
++    /* d3dparts 的 base/bb：自己和基类都答 S_OK，接口另查。读表时已拒绝环。 */
++    HRESULT hr;
++    do
++    {
++        hr = d3dcompiler_shader_reflection_type_IsEqual(iface, type);
++        if (hr != S_FALSE) return hr;
++    } while ((iface = d3dcompiler_shader_reflection_type_GetBaseClass(iface)));
++    return S_FALSE;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_type_ImplementsInterface(
+@@ -1232,12 +1238,14 @@
+     {
+         /* d3drefl 的接口指针和两个类：第 4 格和两个接口表的表项都指向同一个接口类型。
+          * 第 6、7 格是接口数和表地址，不能把表项当成内嵌类型。 */
+-        uint32_t subtype = read_u32(&ptr), count, table;
++        uint32_t subtype = read_u32(&ptr), base, count, table;
+         const char *entry;
+ 
+-        ptr += 4; /* 第 5 格在这卷里全是零。 */
++        /* d3dparts 的 base/rdef：B 在 0x248，第 5 格指向 0x1d8，和 $super 的类型相同。 */
++        base = read_u32(&ptr);
+         count = read_u32(&ptr);
+         table = read_u32(&ptr);
++        if (base && !(type->base = get_reflection_type(r, data, base))) return E_FAIL;
+         if (subtype && !(type->subtype = get_reflection_type(r, data, subtype))) return E_FAIL;
+         if (count)
+         {

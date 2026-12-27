@@ -91,22 +91,15 @@ extern "C" fn receive(_: Id, event: Id, _: Id) -> i32 {
     0
 }
 
-// Events.h 的 optionKey、controlKey、shiftKey、cmdKey；只有明确登记 MOD_WIN 才用 Command，而且只在前台（ADR 0328）。
+// Events.h 的 optionKey、controlKey、shiftKey、cmdKey。前台的 Command 由输入线程按换好的键判断。
 fn modifiers(bits: u32) -> u32 {
     (bits & 1) << 11 | (bits & 2) << 11 | (bits & 4) << 7 | (bits & 8) << 5
 }
 
-pub(super) fn registered(code: u16, flags: u64, repeated: bool) -> bool {
-    // NSEventModifierFlags：Option、Control、Shift、Command。
-    let bits = ((flags >> 19) & 1 | (flags >> 17) & 2 | (flags >> 15) & 4 | (flags >> 17) & 8) as u32;
-    let found = KEYS.with_borrow(|keys| {
-        keys.iter().find(|k| k.code == code && k.modifiers == modifiers(bits)).map(|k| (k.token, k.reference.is_null()))
-    });
-    // Command 平时不给程序。Carbon 没登上，但 AppKit 确实给了这一下时也能用。
-    if let Some((token, true)) = found {
-        crate::mac_input::deliver(crate::mac_input::MacInput::Hotkey { token, held: repeated });
-    }
-    found.is_some()
+pub(super) fn registered(code: u16, flags: u64) -> bool {
+    // NSEventModifierFlags：Option、Control、Shift。
+    let bits = ((flags >> 19) & 1 | (flags >> 17) & 2 | (flags >> 15) & 4) as u32;
+    KEYS.with_borrow(|keys| keys.iter().any(|k| k.code == code && k.modifiers == modifiers(bits)))
 }
 
 pub(crate) fn update(revision: u64, entries: Vec<(u32, Hotkey)>) {
@@ -153,9 +146,6 @@ pub(crate) fn update(revision: u64, entries: Vec<(u32, Hotkey)>) {
                     continue;
                 }
             }
-            if let Some(code) = code.filter(|_| h.modifiers & base_nt::hotkey::MOD_WIN != 0) {
-                keys.push(Entry { token, code, modifiers: modifiers(h.modifiers), reference: null_mut(), down: false });
-            }
             if wide && crate::verbose() {
                 eprintln!("底座：Mac 登不上快捷键 {:x}+{:x}，只在前台处理", h.modifiers, h.vk);
             }
@@ -171,7 +161,7 @@ mod tests {
     #[test]
     fn modifiers_match_carbon_and_only_registered_keys_are_eaten() {
         // Events.h 和 NSEventModifierFlags：Option、Control、Shift、Command。
-        for (bits, flag, carbon) in [(1, 19, 11), (2, 18, 12), (4, 17, 9), (8, 20, 8)] {
+        for (bits, flag, carbon) in [(1, 19, 11), (2, 18, 12), (4, 17, 9)] {
             assert_eq!(modifiers(bits | 0x4000), 1 << carbon);
             KEYS.set(vec![Entry {
                 token: 1,
@@ -180,9 +170,9 @@ mod tests {
                 reference: std::ptr::dangling_mut(),
                 down: false,
             }]);
-            assert!(registered(3, 1 << flag, false));
-            assert!(!registered(3, 0, false));
-            assert!(!registered(0, 1 << flag, false));
+            assert!(registered(3, 1 << flag));
+            assert!(!registered(3, 0));
+            assert!(!registered(0, 1 << flag));
             KEYS.take();
         }
     }

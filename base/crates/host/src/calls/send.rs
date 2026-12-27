@@ -94,6 +94,21 @@ pub(super) fn leave_bare(list: Vec<u32>) -> Option<Vec<u32>> {
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 文档「LowLevelKeyboardProc」：发给安装线程，等它处理。Windows 10 1709 起最多一秒，
+    /// 超时悄悄撤掉。输入线程没有 Windows 消息要代办；钩子往下传时仍能接别的线程的请求。
+    pub(super) fn ask_keyboard_hook(&self, owner: u64, handle: u64, message: u32, data: &[u8]) -> i64 {
+        let mut letter = Letter::new(0, message, 0, 0, data, false, How::Wait, Self::thread_id());
+        letter.keyboard_hook = Some(handle);
+        let patience = Patience { flags: 0, timeout: Duration::from_secs(1) };
+        match self.deliver(owner, letter, Some(patience)) {
+            Ok((answer, _)) => answer,
+            Err(_) => {
+                self.remove_keyboard_hook(handle);
+                0
+            }
+        }
+    }
+
     /// 发一条消息给 `hwnd`，答窗口过程的返回值；窗口不在、没人答的答 None。`ansi`：消息是 A 版的
     pub(super) fn send_as(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, ansi: bool) -> Option<i64> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
@@ -462,6 +477,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在自己的线程上做一封别的线程发来的（取消息时，[`Calls::run_events`]）。`leaves`：这回取消息，换前台的事留着不做。
     /// 开头、收尾各只拿一次队列的锁：发的那条线程这时也在拿它，多拿几次就常常撞上、一撞就要睡一觉
     pub(super) fn handle(&self, letter: Arc<Letter>, leaves: bool) {
+        // 文档「LowLevelKeyboardProc」：这封信没有窗口，也不让窗口过程用 ReplyMessage 代答。
+        if let Some(handle) = letter.keyboard_hook {
+            if letter.start() {
+                let result = self.keyboard_hook_here(handle, letter.message, &letter.packed);
+                self.reply(&letter, Some((result, Vec::new())));
+            }
+            return;
+        }
         let flags = {
             let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             // 发的人已经不等了的不做

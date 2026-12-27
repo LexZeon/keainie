@@ -1,0 +1,78 @@
+From: Keainie contributors
+Subject: [PATCH] coremessaging：分开关闭操作的取消和队列的收尾
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/coremessaging/async.c
++++ b/dlls/coremessaging/async.c
+@@ -48,6 +48,7 @@
+     PROPVARIANT result;
+     AsyncStatus status;
+     HRESULT hr;
++    BOOL shutdown;
+ };
+ 
+ static inline struct async_info *impl_from_IAsyncInfoImpl( IAsyncInfoImpl *iface )
+@@ -98,7 +99,8 @@
+     if (!ref)
+     {
+         if (impl->handler && impl->handler != HANDLER_NOT_SET) IAsyncOperationCompletedHandlerImpl_Release( impl->handler );
+-        IAsyncInfo_Close( &impl->IAsyncInfo_iface );
++        /* dispatchq cancel：Close 可以早于工作项提交，最后一份引用走了再销毁它。 */
++        if (impl->async_run_work) CloseThreadpoolWork( impl->async_run_work );
+         if (impl->param) IUnknown_Release( impl->param );
+         if (impl->invoker) IUnknown_Release( impl->invoker );
+         PropVariantClear( &impl->result );
+@@ -172,7 +174,9 @@
+     TRACE( "iface %p, result %p.\n", iface, result );
+ 
+     EnterCriticalSection( &impl->cs );
+-    if (impl->status == Completed || impl->status == Error)
++    /* dispatchq disorder：关闭操作尚未完成也能取空结果。 */
++    if (impl->shutdown && impl->status == Started) hr = S_OK;
++    else if (impl->status == Completed || impl->status == Error)
+     {
+         PropVariantCopy( result, &impl->result );
+         hr = impl->hr;
+@@ -192,11 +196,11 @@
+     if (!called_async && hr == STATUS_PENDING) return FALSE;
+ 
+     EnterCriticalSection( &impl->cs );
+-    if (impl->status != Closed) impl->status = FAILED(hr) ? Error : Completed;
++    if (impl->status == Started) impl->status = FAILED(hr) ? Error : Completed;
+     PropVariantCopy( &impl->result, &result );
+     impl->hr = hr;
+ 
+-    if (impl->handler != NULL && impl->handler != HANDLER_NOT_SET)
++    if (impl->status != Closed && impl->handler != NULL && impl->handler != HANDLER_NOT_SET)
+     {
+         IAsyncOperationCompletedHandlerImpl *handler = impl->handler;
+         AsyncStatus status = impl->status;
+@@ -307,8 +311,8 @@
+ 
+     EnterCriticalSection( &impl->cs );
+     if (impl->status == Closed) hr = E_ILLEGAL_METHOD_CALL;
+-    /* Learn：IAsyncInfo::Cancel 只请求取消。ShutdownQueueAsync 已经在收尾，
+-     * 不能提前报结束，否则 Close 会在最后一次派送前就销毁线程池工作项。 */
++    /* dispatchq cancel：操作转为取消，队列本身仍发完两个事件。 */
++    else if (impl->shutdown && impl->status == Started) impl->status = Canceled;
+     LeaveCriticalSection( &impl->cs );
+ 
+     return hr;
+@@ -326,8 +330,6 @@
+         hr = E_ILLEGAL_STATE_CHANGE;
+     else if (impl->status != Closed)
+     {
+-        CloseThreadpoolWork( impl->async_run_work );
+-        impl->async_run_work = NULL;
+         impl->status = Closed;
+     }
+     LeaveCriticalSection( &impl->cs );
+@@ -675,6 +677,7 @@
+         return hr;
+     }
+ 
++    impl_from_IAsyncInfoImpl( impl->IAsyncInfoImpl_inner )->shutdown = TRUE;
+     *out = &impl->IAsyncAction_iface;
+     TRACE( "created IAsyncAction %p\n", *out );
+     return S_OK;

@@ -1,0 +1,217 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：接通 Direct2D 绘制和预乘透明的窗口交换链
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/dcomp/render.c
+@@ -0,0 +1,193 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：D2D1CreateDevice、CreateBitmapFromDxgiSurface、PushLayer、DrawBitmap。
++ * dcomp 的 transform、tree：一个节点的透明层包住自己的内容和所有子节点。 */
++#include "private.h"
++#include <float.h>
++WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
++
++static HRESULT output_chain(struct target *t, IDXGIDevice *dx, UINT w, UINT h)
++{
++    DXGI_SWAP_CHAIN_DESC1 desc = {0};
++    IDXGIAdapter *adapter;
++    IDXGIFactory2 *factory;
++    HRESULT hr;
++    const WCHAR *slot = t->top ? L"Wine.DComp.Above" : L"Wine.DComp.Below";
++    if (t->output)
++    {
++        if (FAILED(hr = IDXGISwapChain1_GetDesc1(t->output,&desc))) return hr;
++        if (desc.Width == w && desc.Height == h) return S_OK;
++        return IDXGISwapChain1_ResizeBuffers(t->output,0,w,h,DXGI_FORMAT_UNKNOWN,0);
++    }
++    if (FAILED(hr = IDXGIDevice_GetAdapter(dx,&adapter))) return hr;
++    hr = IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory2,(void **)&factory);
++    IDXGIAdapter_Release(adapter);
++    if (FAILED(hr)) return hr;
++    desc.Width = w;
++    desc.Height = h;
++    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    desc.SampleDesc.Count = 1;
++    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
++    desc.BufferCount = 2;
++    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
++    desc.Scaling = DXGI_SCALING_STRETCH;
++    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
++    /* 与底座 macdrv 的约定。只在建图层的线程上识别，不影响窗口自己的交换链。 */
++    if (!SetPropW(t->hwnd,slot,ULongToHandle(GetCurrentThreadId())))
++    {
++        IDXGIFactory2_Release(factory);
++        return E_FAIL;
++    }
++    hr = IDXGIFactory2_CreateSwapChainForHwnd(factory,(IUnknown *)t->device->gpu,t->hwnd,
++            &desc,NULL,NULL,&t->output);
++    RemovePropW(t->hwnd,slot);
++    IDXGIFactory2_Release(factory);
++    return hr;
++}
++
++static void corner(ID2D1GeometrySink *sink, float x, float y, float rx, float ry)
++{
++    D2D1_ARC_SEGMENT arc = {{x,y},{rx,ry},0,D2D1_SWEEP_DIRECTION_CLOCKWISE,D2D1_ARC_SIZE_SMALL};
++    if (rx > 0 && ry > 0) ID2D1GeometrySink_AddArc(sink,&arc);
++    else ID2D1GeometrySink_AddLine(sink,arc.point);
++}
++
++static HRESULT mask(ID2D1DeviceContext *dc, const float *v, ID2D1Geometry **out)
++{
++    ID2D1Factory *factory;
++    ID2D1PathGeometry *path;
++    ID2D1GeometrySink *s;
++    HRESULT hr;
++    ID2D1DeviceContext_GetFactory(dc,&factory);
++    hr = ID2D1Factory_CreatePathGeometry(factory,&path);
++    ID2D1Factory_Release(factory);
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path,&s)))
++    {
++        D2D1_POINT_2F start = {v[0]+v[4],v[1]};
++        ID2D1GeometrySink_BeginFigure(s,start,D2D1_FIGURE_BEGIN_FILLED);
++        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2]-v[6],v[1]}));
++        corner(s,v[2],v[1]+v[7],v[6],v[7]);
++        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[2],v[3]-v[11]}));
++        corner(s,v[2]-v[10],v[3],v[10],v[11]);
++        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0]+v[8],v[3]}));
++        corner(s,v[0],v[3]-v[9],v[8],v[9]);
++        ID2D1GeometrySink_AddLine(s,((D2D1_POINT_2F){v[0],v[1]+v[5]}));
++        corner(s,start.x,start.y,v[4],v[5]);
++        ID2D1GeometrySink_EndFigure(s,D2D1_FIGURE_END_CLOSED);
++        hr = ID2D1GeometrySink_Close(s);
++        ID2D1GeometrySink_Release(s);
++    }
++    if (FAILED(hr)) ID2D1PathGeometry_Release(path);
++    else *out = (ID2D1Geometry *)path;
++    return hr;
++}
++
++static HRESULT draw_image(ID2D1DeviceContext *dc, const struct paint *command)
++{
++    struct image *image = command->image;
++    IDXGISurface *src;
++    ID2D1Bitmap1 *bitmap;
++    D2D1_BITMAP_PROPERTIES1 props = {0};
++    HRESULT hr;
++    if (image->swap)
++    {
++        /* DXMT 0012：只读最近呈现的纹理。还没呈现时留空。 */
++        static const GUID frame = {0xc39214f5,0x160c,0x4f65,{0x9c,0x10,0x53,0xe9,0x32,0xf1,0xbf,0x50}};
++        IDXGISwapChain1 *chain = image->data;
++        hr = IDXGISwapChain1_GetBuffer(chain,0,&frame,(void **)&src);
++        if (hr == S_FALSE) return S_OK;
++        if (hr == E_NOINTERFACE) hr = IDXGISwapChain1_GetBuffer(chain,0,&IID_IDXGISurface,(void **)&src);
++    }
++    else hr = IUnknown_QueryInterface((IUnknown *)image->data,&IID_IDXGISurface,(void **)&src);
++    if (FAILED(hr)) return hr;
++    props.pixelFormat.alphaMode = image->opaque ? D2D1_ALPHA_MODE_IGNORE : D2D1_ALPHA_MODE_PREMULTIPLIED;
++    props.dpiX = props.dpiY = 96;
++    hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,src,&props,&bitmap);
++    IDXGISurface_Release(src);
++    if (FAILED(hr)) return hr;
++    ID2D1DeviceContext_DrawBitmap(dc,(ID2D1Bitmap *)bitmap,NULL,1,
++            command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
++    ID2D1Bitmap1_Release(bitmap);
++    return S_OK;
++}
++
++static HRESULT draw(ID2D1DeviceContext *dc, struct drawing *drawing)
++{
++    unsigned int depth = 0, i;
++    BOOL pushed[SCENE_DEPTH];
++    HRESULT hr = S_OK;
++    ID2D1DeviceContext_Clear(dc,NULL);
++    for (i = 0; i < drawing->count; ++i)
++    {
++        const struct paint *c = &drawing->commands[i];
++        D2D1_MATRIX_3X2_F transform;
++        if (c->leave)
++        {
++            if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
++            continue;
++        }
++        memcpy(&transform,c->matrix,sizeof(transform));
++        ID2D1DeviceContext_SetTransform(dc,&transform);
++        pushed[depth] = c->clipped || c->opacity < 1;
++        if (pushed[depth])
++        {
++            D2D1_LAYER_PARAMETERS1 layer = {0};
++            layer.contentBounds = (D2D1_RECT_F){-FLT_MAX,-FLT_MAX,FLT_MAX,FLT_MAX};
++            layer.maskTransform._11 = layer.maskTransform._22 = 1;
++            layer.maskAntialiasMode = D2D1_ANTIALIAS_MODE_ALIASED;
++            layer.opacity = c->opacity;
++            if (c->clipped && FAILED(hr = mask(dc,c->clip,&layer.geometricMask))) break;
++            ID2D1DeviceContext_PushLayer(dc,&layer,NULL);
++            if (layer.geometricMask) ID2D1Geometry_Release(layer.geometricMask);
++        }
++        ++depth;
++        if (c->image && FAILED(hr = draw_image(dc,c))) break;
++    }
++    while (depth) if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
++    return hr;
++}
++
++HRESULT paint_target(struct target *t, struct drawing *drawing)
++{
++    RECT r;
++    IDXGIDevice *dx;
++    ID2D1Device *device = NULL;
++    ID2D1DeviceContext *dc = NULL;
++    ID2D1Bitmap1 *bitmap;
++    IDXGISurface *surface;
++    D2D1_BITMAP_PROPERTIES1 props = {0};
++    HRESULT hr, end;
++    if (!drawing->count && !t->output) return S_OK;
++    if (!GetClientRect(t->hwnd,&r)) return E_INVALIDARG;
++    if (!r.right || !r.bottom) return S_OK;
++    if (!scene_size(r.right,r.bottom)) return E_INVALIDARG;
++    if (!t->device->gpu) MISSING(ID3D11Device);
++    if (scene_direct(drawing,r.right,r.bottom))
++        TRACE("单链满足几何条件，待呈现端确认独占和读回。\n");
++    if (FAILED(hr = ID3D11Device_QueryInterface(t->device->gpu,&IID_IDXGIDevice,(void **)&dx))) return hr;
++    if (FAILED(hr = output_chain(t,dx,r.right,r.bottom))) goto done;
++    if (FAILED(hr = D2D1CreateDevice(dx,NULL,&device))) goto done;
++    if (FAILED(hr = ID2D1Device_CreateDeviceContext(device,0,&dc))) goto done;
++    if (FAILED(hr = IDXGISwapChain1_GetBuffer(t->output,0,&IID_IDXGISurface,(void **)&surface))) goto done;
++    props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
++    props.dpiX = props.dpiY = 96;
++    props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
++    hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,surface,&props,&bitmap);
++    IDXGISurface_Release(surface);
++    if (FAILED(hr)) goto done;
++    ID2D1DeviceContext_SetTarget(dc,(ID2D1Image *)bitmap);
++    ID2D1Bitmap1_Release(bitmap);
++    ID2D1DeviceContext_BeginDraw(dc);
++    hr = draw(dc,drawing);
++    end = ID2D1DeviceContext_EndDraw(dc,NULL,NULL);
++    if (SUCCEEDED(hr)) hr = end;
++    ID2D1DeviceContext_SetTarget(dc,NULL);
++    if (SUCCEEDED(hr)) hr = IDXGISwapChain1_Present(t->output,0,0);
++done:
++    if (dc) ID2D1DeviceContext_Release(dc);
++    if (device) ID2D1Device_Release(device);
++    IDXGIDevice_Release(dx);
++    if (FAILED(hr)) WARN("合成失败 %#lx。\n",hr);
++    return hr;
++}
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,7 +1,13 @@
+ MODULE    = dcomp.dll
++IMPORTS   = user32 d2d1 dxguid uuid
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+ SOURCES = \
+ 	device.c \
++	device3.idl \
++	scene.c \
++	surface.c \
++	visual.c \
++	render.c \
+ 	version.rc

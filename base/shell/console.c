@@ -266,6 +266,9 @@ static void set_font(HWND w) {
 
 static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    /* 文档「WM_COPY」「WM_PASTE」。Mac 的编辑命令复用下方 Ctrl+Shift+C/V 的操作。 */
+    case WM_COPY: copy_text(w); return 0;
+    case WM_PASTE: paste(w); return 0;
     case FRAME: {
         Page *next = InterlockedExchangePointer(&waiting, NULL);
         if (!next) return 0;

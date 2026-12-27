@@ -1,0 +1,825 @@
+== 
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+submit 2 00000000 1
+submit 3 00000000 1
+submit 4 00000000 1
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 5 00000000 1
+wait 0
+job 3
+job 4
+peek
+before
+dispatched
+peek
+job 2
+job 5
+window
+dispatched
+peek
+after
+dispatched
+peek
+window
+dispatched
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== peek
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+submit 2 00000000 1
+submit 3 00000000 1
+submit 4 00000000 1
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 5 00000000 1
+wait 0
+job 3
+job 4
+peek
+before
+dispatched
+peek
+job 2
+job 5
+window
+dispatched
+peek
+after
+dispatched
+peek
+window
+dispatched
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== short
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+size 0 80070057
+size 1 80070057
+size 2 80070057
+size 3 80070057
+size 4 80070057
+size 5 80070057
+size 6 80070057
+size 7 80070057
+size 8 80070057
+size 9 80070057
+size 10 80070057
+size 11 80070057
+size 13 80070057
+== factory
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+factory(L"Windows.System.DispatcherQueueController",&IID_IDispatcherQueueControllerStatics,(void **)&cs) 00000000
+cs->lpVtbl->CreateOnDedicatedThread(cs,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 1 00000000 1
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 0 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== get
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+submit 2 00000000 1
+submit 3 00000000 1
+submit 4 00000000 1
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 5 00000000 1
+wait 0
+job 3
+job 4
+peek
+before
+dispatched
+peek
+job 2
+job 5
+window
+dispatched
+peek
+after
+dispatched
+peek
+window
+dispatched
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== duplicate
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+create(o,&second) 8001010e
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== dedicated 0
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 80070057
+!! 退出码 2
+== dedicated 1
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 1 00000000 1
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 0 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== dedicated 2
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+job 1
+submit 1 00000000 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 0 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== peek 1
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+submit 2 00000000 1
+submit 3 00000000 1
+submit 4 00000000 1
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 5 00000000 1
+wait 0
+job 3
+job 4
+peek
+before
+dispatched
+peek
+job 2
+job 5
+window
+dispatched
+peek
+after
+dispatched
+peek
+window
+dispatched
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== peek 2
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+submit 2 00000000 1
+submit 3 00000000 1
+submit 4 00000000 1
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 0
+submit 5 00000000 1
+wait 0
+job 3
+job 4
+peek
+before
+dispatched
+peek
+job 2
+job 5
+window
+dispatched
+peek
+after
+dispatched
+peek
+window
+dispatched
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== stress
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+accepted 16384 ran 16384 bad 0 refs 0
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== cancel
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 1 00000000 1
+job 1
+CoGetApartmentType(&type,&qual) 00000000
+apt 3 0
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 6 00000000 1
+job 6
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncInfo_Cancel(info) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+cancel status 2
+IAsyncInfo_Close(info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 8000000e
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+timeout
+IAsyncInfo_get_Status(info,&status) 8000000e
+final 4
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+!! 退出码 1
+== hold
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+submit 11 00000000 1
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+submit 12 00000000 1
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+initial 0
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+submit 7 00000000 1
+IDispatcherQueueShutdownStartingEventArgs_GetDeferral(a,&deferral) 00000000
+job 12
+job 7
+job 11
+IAsyncInfo_get_Status(info,&status) 00000000
+held 0
+submit 16 00000000 1
+IDeferral_Complete(d) 00000000
+job 16
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+submit 10 00000000 0
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== disorder
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+submit 11 00000000 1
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+submit 12 00000000 1
+IAsyncAction_GetResults(a) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&second) 8000ffff
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+initial 0
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+submit 7 00000000 1
+IDispatcherQueueShutdownStartingEventArgs_GetDeferral(a,&deferral) 00000000
+IDispatcherQueueShutdownStartingEventArgs_GetDeferral(a,&second_deferral) 00000000
+submit 13 00000000 1
+submit 8 00000000 1
+job 13
+IDeferral_Complete(second_deferral) 00000000
+IDeferral_Complete(second_deferral) 80000013
+submit 14 00000000 1
+job 12
+job 7
+job 8
+IDeferral_Complete(deferral) 00000000
+submit 9 00000000 0
+job 14
+job 11
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+submit 10 00000000 0
+timeout
+IAsyncInfo_get_Status(info,&status) 00000000
+final 0
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+!! 退出码 1
+== defer
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+submit 11 00000000 1
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+submit 12 00000000 1
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+initial 0
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+submit 7 00000000 1
+IDispatcherQueueShutdownStartingEventArgs_GetDeferral(a,&deferral) 00000000
+submit 8 00000000 1
+job 12
+job 7
+job 8
+IDeferral_Complete(deferral) 00000000
+submit 9 00000000 0
+job 11
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+submit 10 00000000 0
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== timer
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+IDispatcherQueue_CreateTimer(queue,&t) 00000000
+IDispatcherQueueTimer_get_Interval(t,&span) 00000000
+IDispatcherQueueTimer_get_IsRunning(t,&r) 00000000
+IDispatcherQueueTimer_get_IsRepeating(t,&b) 00000000
+defaults 0 0 1
+IDispatcherQueueTimer_put_Interval(t,span) 00000000
+IDispatcherQueueTimer_add_Tick(t,&tick_handler,&token) 00000000
+IDispatcherQueueTimer_Start(t) 00000000
+IDispatcherQueueTimer_Stop(t) 00000000
+IDispatcherQueueTimer_Start(t) 00000000
+IDispatcherQueueTimer_get_IsRunning(t,&b) 00000000
+tick 1 running 0
+IDispatcherQueueTimer_put_Interval(t,span) 00000000
+IDispatcherQueueTimer_get_IsRunning(t,&b) 00000000
+tick 2 running 0
+IDispatcherQueueTimer_Stop(t) 00000000
+IDispatcherQueueTimer_put_IsRepeating(t,FALSE) 00000000
+IDispatcherQueueTimer_Start(t) 00000000
+IDispatcherQueueTimer_get_IsRunning(t,&b) 00000000
+tick 3 running 0
+IDispatcherQueueTimer_remove_Tick(t,token) 00000000
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== idle
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+idle wait 258
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+== invalid
+RoInitialize(RO_INIT_SINGLETHREADED) 00000000
+factory(L"Windows.System.DispatcherQueue",&IID_IDispatcherQueueStatics,(void **)&statics) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+create(o,&c) 00000000
+IDispatcherQueueController_get_DispatcherQueue(c,&queue) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+IDispatcherQueue_QueryInterface(queue,&IID_IDispatcherQueue2,(void **)&q2) 00000000
+IDispatcherQueue2_get_HasThreadAccess(q2,&b) 00000000
+access 1
+submit 15 80070057 0
+IDispatcherQueue_CreateTimer(queue,&t) 00000000
+IDispatcherQueueTimer_Stop(t) 00000000
+IDispatcherQueueTimer_put_Interval(t,span) 80070057
+IDispatcherQueue_add_ShutdownStarting(queue,&begin_handler,&t1) 00000000
+IDispatcherQueue_add_ShutdownCompleted(queue,&done_handler,&t2) 00000000
+IDispatcherQueueController_ShutdownQueueAsync(c,&a) 00000000
+IAsyncAction_QueryInterface(a,&IID_IAsyncInfo,(void **)&info) 00000000
+IAsyncAction_put_Completed(a,&end_handler) 00000000
+starting
+completed
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current same
+action 1
+IAsyncAction_GetResults(a) 00000000
+IAsyncInfo_get_Status(info,&status) 00000000
+final 1
+IDispatcherQueue_remove_ShutdownStarting(queue,t1) 00000000
+IDispatcherQueue_remove_ShutdownCompleted(queue,t2) 00000000
+statics->lpVtbl->GetForCurrentThread(statics,&q) 00000000
+current empty
+!! 退出码 2
+!! 退出码 1
+!! 退出码 1

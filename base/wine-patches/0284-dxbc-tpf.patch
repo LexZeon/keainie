@@ -1,0 +1,450 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：按着色器模型写程序和签名，补常量回退及空符号调试库
+
+依据 tools/nt-answers/d3dparts、d3drefl 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/libs/vkd3d-shader/tpf.c
++++ b/libs/vkd3d/libs/vkd3d-shader/tpf.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "vkd3d_shader_private.h"
++#include "d3dcompiler.h"
+ 
+ #define SM4_MAX_SRC_COUNT 6
+ #define SM4_MAX_DST_COUNT 2
+@@ -1419,6 +1420,7 @@
+     struct vsir_program *program;
+     struct vkd3d_sm4_lookup_tables lookup;
+     struct sm4_stat *stat;
++    bool uses_uav;
+ 
+     int result;
+ 
+@@ -3271,6 +3273,7 @@
+     const struct signature_element **sorted_elements;
+     struct vkd3d_bytecode_buffer buffer = {0};
+     bool has_stream_index, output;
++    size_t previous_offset = 0;
+     unsigned int i;
+ 
+     output = tag == TAG_OSGN || (tag == TAG_PCSG && version->type == VKD3D_SHADER_TYPE_HULL);
+@@ -3282,7 +3285,11 @@
+     put_u32(&buffer, 8); /* unknown */
+ 
+     if (!(sorted_elements = vkd3d_calloc(signature->element_count, sizeof(*sorted_elements))))
++    {
++        vkd3d_free(buffer.data);
++        tpf->result = VKD3D_ERROR_OUT_OF_MEMORY;
+         return;
++    }
+     for (i = 0; i < signature->element_count; ++i)
+         sorted_elements[i] = &signature->elements[i];
+     qsort(sorted_elements, signature->element_count, sizeof(*sorted_elements), signature_element_pointer_compare);
+@@ -3323,7 +3330,12 @@
+         if (has_minimum_precision)
+             name_index += i;
+ 
+-        string_offset = put_string(&buffer, element->semantic_name);
++        /* d3drefl 的 ds50：连续面片因子共用语义名，索引仍各自记录。 */
++        if (i && !strcmp(sorted_elements[i - 1]->semantic_name, element->semantic_name))
++            string_offset = previous_offset;
++        else
++            string_offset = put_string(&buffer, element->semantic_name);
++        previous_offset = string_offset;
+         set_u32(&buffer, name_index * sizeof(uint32_t), string_offset);
+     }
+ 
+@@ -3535,14 +3547,43 @@
+     }
+ }
+ 
++/* d3drefl 的 minprec、min10 与本文件的寄存器读取器：最低精度和修饰符共用扩展字。
++ * 只给能由签名唯一确定的输入输出寄存器加，临时量保留全精度。 */
++static uint32_t signature_precision(const struct tpf_compiler *tpf, const struct vkd3d_shader_register *reg)
++{
++    const struct shader_signature *sig;
++    const struct signature_element *e;
++
++    if (!(tpf->program->global_flags & VKD3DSGF_ENABLE_MINIMUM_PRECISION)
++            || reg->idx_count != 1 || reg->idx[0].rel_addr)
++        return 0;
++    if (reg->type == VKD3DSPR_INPUT)
++        sig = &tpf->program->input_signature;
++    else if (reg->type == VKD3DSPR_OUTPUT)
++        sig = &tpf->program->output_signature;
++    else
++        return 0;
++    e = vsir_signature_find_element_for_reg(sig, reg->idx[0].offset, 0);
++    if (!e || !e->min_precision || e->mask != VKD3DSP_WRITEMASK_ALL)
++        return 0;
++    return VKD3D_SM4_EXTENDED_OPERAND_MODIFIER | (e->min_precision << VKD3D_SM4_REGISTER_PRECISION_SHIFT);
++}
++
+ static void sm4_write_dst_register(const struct tpf_compiler *tpf, const struct vkd3d_shader_dst_param *dst)
+ {
+     struct vkd3d_bytecode_buffer *buffer = tpf->buffer;
+     uint32_t token = 0;
+     unsigned int j;
++    uint32_t precision = signature_precision(tpf, &dst->reg);
+ 
+     token = sm4_encode_register(tpf, &dst->reg, VKD3D_SM4_SWIZZLE_NONE, dst->write_mask);
+-    put_u32(buffer, token);
++    if (precision)
++    {
++        put_u32(buffer, token | VKD3D_SM4_EXTENDED_OPERAND);
++        put_u32(buffer, precision);
++    }
++    else
++        put_u32(buffer, token);
+ 
+     for (j = 0; j < dst->reg.idx_count; ++j)
+         sm4_write_register_index(tpf, &dst->reg, j);
+@@ -3583,7 +3624,8 @@
+             break;
+     }
+ 
+-    if (src->modifiers)
++    mod_token |= signature_precision(tpf, &src->reg);
++    if (mod_token)
+     {
+         token |= VKD3D_SM4_EXTENDED_OPERAND;
+         put_u32(buffer, token);
+@@ -4144,6 +4186,15 @@
+     for (unsigned int i = 0; i < ins->src_count; ++i)
+     {
+         instr.srcs[i] = ins->src[i];
++        /* d3drefl 的 cs64uav：类型化写入的立即地址、立即值都是四分量。 */
++        if (ins->opcode == VSIR_OP_STORE_UAV_TYPED && instr.srcs[i].reg.type == VKD3DSPR_IMMCONST
++                && instr.srcs[i].reg.dimension == VSIR_DIMENSION_SCALAR)
++        {
++            struct vkd3d_shader_register *reg = &instr.srcs[i].reg;
++            reg->dimension = VSIR_DIMENSION_VEC4;
++            for (unsigned int j = 1; j < 4; ++j)
++                reg->u.immconst_u32[j] = reg->u.immconst_u32[0];
++        }
+         rewrite_descriptor_register(tpf, &instr.srcs[i].reg);
+     }
+ 
+@@ -4178,7 +4229,7 @@
+             break;
+ 
+         case VSIR_OP_DCL_TEMPS:
+-            tpf_dcl_temps(tpf, ins->declaration.count);
++            if (ins->declaration.count) tpf_dcl_temps(tpf, ins->declaration.count);
+             break;
+ 
+         case VSIR_OP_DCL_INDEXABLE_TEMP:
+@@ -4235,6 +4286,8 @@
+         case VSIR_OP_DCL_UAV_RAW:
+         case VSIR_OP_DCL_UAV_STRUCTURED:
+         case VSIR_OP_DCL_UAV_TYPED:
++            tpf->uses_uav |= ins->opcode == VSIR_OP_DCL_UAV_TYPED || ins->opcode == VSIR_OP_DCL_UAV_RAW
++                    || ins->opcode == VSIR_OP_DCL_UAV_STRUCTURED;
+             tpf_dcl_texture(tpf, ins);
+             break;
+ 
+@@ -4410,7 +4463,9 @@
+     put_u32(&buffer, vkd3d_make_u32((version->major << 4) | version->minor, shader_types[version->type]));
+     token_count_position = put_u32(&buffer, 0);
+ 
+-    if (program->global_flags)
++    /* d3drefl 的 hs50、ds50：全局标志排在曲面细分声明之后。 */
++    if (program->global_flags && version->type != VKD3D_SHADER_TYPE_HULL
++            && version->type != VKD3D_SHADER_TYPE_DOMAIN)
+         write_sm4_dcl_global_flags(tpf, program->global_flags);
+ 
+     if (version->type == VKD3D_SHADER_TYPE_HULL)
+@@ -4436,11 +4491,17 @@
+         tpf_write_dcl_vertices_out(tpf, program->vertices_out_count);
+     }
+ 
++    if (program->global_flags && (version->type == VKD3D_SHADER_TYPE_HULL
++            || version->type == VKD3D_SHADER_TYPE_DOMAIN))
++        write_sm4_dcl_global_flags(tpf, program->global_flags);
++
+     tpf_write_program(tpf, program);
+ 
+     set_u32(&buffer, token_count_position, bytecode_get_size(&buffer) / sizeof(uint32_t));
+ 
+-    add_section(tpf, TAG_SHDR, &buffer);
++    /* d3dparts 和 d3drefl 的 cs40、min10：5.0、计算和最低精度用扩展程序段。 */
++    add_section(tpf, version->major >= 5 || version->type == VKD3D_SHADER_TYPE_COMPUTE
++            || (program->global_flags & VKD3DSGF_ENABLE_MINIMUM_PRECISION) ? TAG_SHEX : TAG_SHDR, &buffer);
+     tpf->buffer = NULL;
+ }
+ 
+@@ -4448,7 +4509,11 @@
+ {
+     uint64_t *flags;
+ 
+-    flags = vkd3d_calloc(1, sizeof(*flags));
++    if (!(flags = vkd3d_calloc(1, sizeof(*flags))))
++    {
++        tpf->result = VKD3D_ERROR_OUT_OF_MEMORY;
++        return;
++    }
+ 
+     if (tpf->program->features.rovs)
+         *flags |= DXBC_SFI0_REQUIRES_ROVS;
+@@ -4456,8 +4521,11 @@
+     if (tpf->program->global_flags & VKD3DSGF_ENABLE_MINIMUM_PRECISION)
+         *flags |= DXBC_SFI0_REQUIRES_MINIMUM_PRECISION;
+ 
+-    /* FIXME: We also emit code that should require UAVS_AT_EVERY_STAGE,
+-     * STENCIL_REF, and TYPED_UAV_LOAD_ADDITIONAL_FORMATS. */
++    /* d3dparts 的 vsuav 需要 4，d3drefl 的 uavps、cs50 不需要。 */
++    if (tpf->uses_uav && tpf->program->shader_version.type != VKD3D_SHADER_TYPE_PIXEL
++            && tpf->program->shader_version.type != VKD3D_SHADER_TYPE_COMPUTE)
++        *flags |= DXBC_SFI0_REQUIRES_UAVS_AT_EVERY_STAGE;
++    /* FIXME: STENCIL_REF、TYPED_UAV_LOAD_ADDITIONAL_FORMATS。 */
+ 
+     if (*flags)
+         dxbc_writer_add_section(&tpf->dxbc, TAG_SFI0, flags, sizeof(*flags));
+@@ -4523,12 +4591,190 @@
+     add_section(tpf, tag, &buffer);
+ }
+ 
++/* d3drefl 的 minprec、ds50 直接写输出，乘加用 mad。只在末尾连续的全向量
++ * 浮点运算里折叠，不能跨分支、间接寻址、精确运算或仍需原临时量的地方。 */
++static bool full_result(const struct vkd3d_shader_instruction *ins)
++{
++    return ins->dst_count == 1 && ins->dst->write_mask == VKD3DSP_WRITEMASK_ALL
++            && !ins->dst->modifiers && !ins->dst->shift && !ins->flags
++            && ins->dst->reg.idx_count == 1 && !ins->dst->reg.idx[0].rel_addr;
++}
++
++static bool reads_result(const struct vkd3d_shader_src_param *src, const struct vkd3d_shader_instruction *ins)
++{
++    return ins->dst->reg.type == VKD3DSPR_TEMP && src->reg.type == VKD3DSPR_TEMP
++            && !src->modifiers && src->swizzle == VKD3D_SHADER_NO_SWIZZLE
++            && src->reg.idx_count == 1 && !src->reg.idx[0].rel_addr
++            && src->reg.idx[0].offset == ins->dst->reg.idx[0].offset;
++}
++
++static struct vkd3d_shader_instruction *previous_instruction(struct vsir_program_iterator *it)
++{
++    struct vkd3d_shader_instruction *ins;
++    do ins = vsir_program_iterator_prev(it); while (ins && ins->opcode == VSIR_OP_NOP);
++    return ins;
++}
++
++static bool direct_sources(const struct vkd3d_shader_instruction *ins)
++{
++    unsigned int i, j;
++    for (i = 0; i < ins->src_count; ++i)
++        for (j = 0; j < ins->src[i].reg.idx_count; ++j)
++            if (ins->src[i].reg.idx[j].rel_addr) return false;
++    return true;
++}
++
++static void fold_output(struct vsir_program *program)
++{
++    struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
++    struct vkd3d_shader_instruction *ins, *mov;
++    uint32_t live = 0;
++
++    if (!(ins = vsir_program_iterator_tail(&it)) || ins->opcode != VSIR_OP_RET)
++        return;
++    if (!(mov = previous_instruction(&it)) || mov->opcode != VSIR_OP_MOV
++            || !full_result(mov) || mov->dst->reg.type != VKD3DSPR_OUTPUT)
++        return;
++    if (!(ins = previous_instruction(&it)) || (ins->opcode != VSIR_OP_MUL && ins->opcode != VSIR_OP_ADD)
++            || !full_result(ins) || !reads_result(mov->src, ins))
++        return;
++    *ins->dst = *mov->dst;
++    vkd3d_shader_instruction_make_nop(mov);
++
++    while (ins && (ins->opcode == VSIR_OP_MUL || ins->opcode == VSIR_OP_ADD)
++            && full_result(ins) && direct_sources(ins))
++    {
++        struct vkd3d_shader_instruction *prev = previous_instruction(&it);
++        unsigned int i;
++
++        if (ins->dst->reg.type == VKD3DSPR_TEMP && ins->dst->reg.idx[0].offset < 32)
++            live &= ~(1u << ins->dst->reg.idx[0].offset);
++        else if (ins->dst->reg.type != VKD3DSPR_OUTPUT)
++            return;
++
++        if (ins->opcode == VSIR_OP_ADD && prev && prev->opcode == VSIR_OP_MUL && full_result(prev)
++                && direct_sources(prev) && prev->dst->reg.type == VKD3DSPR_TEMP && prev->dst->reg.idx[0].offset < 32
++                && !(live & (1u << prev->dst->reg.idx[0].offset)))
++        {
++            struct vkd3d_shader_src_param *src;
++            unsigned int a = reads_result(&ins->src[0], prev) ? 0 : 1;
++            const struct vkd3d_shader_src_param *other = &ins->src[1 - a];
++
++            if (reads_result(&ins->src[a], prev)
++                    && (other->reg.type != VKD3DSPR_TEMP || other->reg.idx[0].offset != prev->dst->reg.idx[0].offset))
++            {
++                if (!(src = vsir_program_get_src_params(program, 3))) return;
++                src[0] = prev->src[0];
++                src[1] = prev->src[1];
++                src[2] = *other;
++                ins->src = src;
++                ins->src_count = 3;
++                ins->opcode = VSIR_OP_MAD;
++                vkd3d_shader_instruction_make_nop(prev);
++                prev = previous_instruction(&it);
++            }
++        }
++
++        /* 从出口往前记还会读的临时量。超过位图范围就保留原指令。 */
++        for (i = 0; i < ins->src_count; ++i)
++        {
++            const struct vkd3d_shader_register *reg = &ins->src[i].reg;
++            if (reg->type != VKD3DSPR_TEMP) continue;
++            if (reg->idx[0].offset >= 32) return;
++            live |= 1u << reg->idx[0].offset;
++        }
++        ins = prev;
++    }
++}
++
++/* d3dparts 的 debug/get9、min/get9：调试段是 13824 字节的独立 PDB。
++ * MSF 7 目录、信息流和空类型、符号流照 Wine 的 mscvpdb.h、winedump/pdb.c
++ * 和 LLVM 的 PDB 格式说明。没有源码、行号或符号可供定位，不编造这些记录。 */
++static void tpf_write_spdb(struct tpf_compiler *tpf)
++{
++    enum { block = 512, blocks = 27, words = block / 4 };
++    static const uint32_t directory[] = {5, 0, 56, 56, 64, 56, 5, 6, 7, 8};
++    static const uint32_t types[] = {20040203, 56, 0x1000, 0x1000, 0, ~0u, 4, 0x3ffff};
++    static const uint32_t symbols[] = {~0u, 19990903, 1, 0xffff, 0xffff, 0xffff};
++    static const uint32_t header[] = {block, 1, blocks, sizeof(directory), 0, 3};
++    uint32_t *pdb, *info;
++    unsigned int i;
++
++    if (tpf->result) return;
++    if (!(pdb = vkd3d_calloc(blocks, block)))
++    {
++        tpf->result = VKD3D_ERROR_OUT_OF_MEMORY;
++        return;
++    }
++    memcpy(pdb, "Microsoft C/C++ MSF 7.00\r\n\032DS\0\0", 32);
++    memcpy(pdb + 8, header, sizeof(header));
++    /* 两份空闲页位图，0 到 8 已用。3 指向目录所在页，4 是目录。 */
++    memset(pdb + words, 0xff, 2 * block);
++    pdb[words] = pdb[2 * words] = ~0x1ffu;
++    pdb[3 * words] = 4;
++    memcpy(pdb + 4 * words, directory, sizeof(directory));
++    info = pdb + 5 * words;
++    info[0] = 20000404;
++    info[2] = 1;
++    /* 同一程序重复编译保留同一个标识。 */
++    for (i = 0; i < tpf->dxbc.section_count; ++i)
++    {
++        const struct vkd3d_shader_dxbc_section_desc *s = &tpf->dxbc.sections[i];
++        if (s->tag == TAG_SHDR || s->tag == TAG_SHEX)
++            vkd3d_compute_md5(s->data.code, s->data.size, info + 3, VKD3D_MD5_DXBC);
++    }
++    info[9] = 1;
++    info[10] = 1;
++    memcpy(pdb + 6 * words, types, sizeof(types));
++    memcpy(pdb + 7 * words, symbols, sizeof(symbols));
++    memcpy(pdb + 8 * words, types, sizeof(types));
++    dxbc_writer_add_section(&tpf->dxbc, VKD3D_MAKE_TAG('S','P','D','B'), pdb, blocks * block);
++}
++
++/* d3drefl 的 const91、d3dparts 的 low/legacy 和 vkd3d 的 d3dbc.c：
++ * 常量像素输出没有绑定表。把实际的四个分量放入 def c0，经 r0 写到 oC0。
++ * 其它程序需要完整的低版本后端，不能把不相干的程序当成回退。 */
++static bool write_legacy_constant(struct tpf_compiler *tpf, const struct vkd3d_shader_compile_info *info)
++{
++    const struct vkd3d_shader_hlsl_source_info *hlsl = vkd3d_find_struct(info->next, HLSL_SOURCE_INFO);
++    struct vsir_program_iterator it = vsir_program_iterator(&tpf->program->instructions);
++    const struct vkd3d_shader_instruction *mov, *ins;
++    uint32_t code[] =
++    {
++        92, 0xffff0200, 56, 36, 0x240000, 0x240000, 0x240000, 0x240000, 0x240000,
++        0xffff0200, 0x05000051, 0xa00f0000, 0, 0, 0, 0,
++        0x02000001, 0x800f0000, 0xa0e40000,
++        0x02000001, 0x800f0800, 0x80e40000, 0xffff,
++    };
++    const struct vkd3d_shader_code section = { .code = code, .size = sizeof(code) };
++
++    if (!hlsl || !hlsl->profile) return false;
++    if (!strcmp(hlsl->profile, "ps_4_0_level_9_3"))
++        code[9] = 0xffff0201;
++    else if (strcmp(hlsl->profile, "ps_4_0_level_9_1"))
++        return false;
++    if (!(ins = vsir_program_iterator_tail(&it)) || ins->opcode != VSIR_OP_RET
++            || !(mov = previous_instruction(&it)) || mov->opcode != VSIR_OP_MOV || !full_result(mov)
++            || mov->dst->reg.type != VKD3DSPR_OUTPUT || mov->dst->reg.idx[0].offset
++            || mov->src->reg.type != VKD3DSPR_IMMCONST || mov->src->reg.dimension != VSIR_DIMENSION_VEC4
++            || mov->src->modifiers || tpf->program->global_flags)
++        return false;
++    while ((ins = previous_instruction(&it)))
++        if (ins->opcode != VSIR_OP_DCL_OUTPUT) return false;
++
++    memcpy(&code[12], mov->src->reg.u.immconst_u32, 16);
++    tpf_write_section(tpf, TAG_AON9, &section);
++    return true;
++}
++
+ int tpf_compile(struct vsir_program *program, uint64_t config_flags,
+         const struct vkd3d_shader_compile_info *compile_info, const struct vkd3d_shader_code *rdef,
+         struct vkd3d_shader_code *out, struct vkd3d_shader_message_context *message_context)
+ {
+     enum vkd3d_shader_type shader_type = program->shader_version.type;
+     struct tpf_compiler tpf = {0};
++    bool legacy;
++    unsigned int flags = dxbc_compile_flags(compile_info);
+     struct sm4_stat stat = {0};
+     size_t i;
+     int ret;
+@@ -4539,8 +4785,18 @@
+     if ((ret = vsir_allocate_temp_registers(program, message_context)))
+         return ret;
+ 
++    if (program->shader_version.major >= 5 && compile_info->source_type == VKD3D_SHADER_SOURCE_HLSL
++            && !(flags & (D3DCOMPILE_SKIP_OPTIMIZATION | D3DCOMPILE_IEEE_STRICTNESS))
++            && (flags & D3DCOMPILE_OPTIMIZATION_LEVEL2) != D3DCOMPILE_OPTIMIZATION_LEVEL0)
++        fold_output(program);
++
+     if ((ret = vsir_update_dcl_temps(program, message_context)))
+         return ret;
++
++    /* d3drefl 的 const50、gs50、ds50、cs40 和 D3DCOMPILE_IEEE_STRICTNESS。 */
++    if ((program->shader_version.major >= 5 || shader_type == VKD3D_SHADER_TYPE_COMPUTE)
++            && compile_info->source_type == VKD3D_SHADER_SOURCE_HLSL && !(flags & D3DCOMPILE_IEEE_STRICTNESS))
++        program->global_flags |= VKD3DSGF_REFACTORING_ALLOWED;
+ 
+     tpf.program = program;
+     tpf.buffer = NULL;
+@@ -4548,14 +4804,30 @@
+     init_sm4_lookup_tables(&tpf.lookup);
+     dxbc_writer_init(&tpf.dxbc);
+ 
++    /* d3drefl 的 const91：Aon9 后先放程序和统计，再放反射及签名。 */
++    legacy = write_legacy_constant(&tpf, compile_info);
++    if (legacy)
++    {
++        tpf_write_shdr(&tpf);
++        tpf_write_stat(&tpf);
++    }
++
++    /* d3dparts 的 ds 和 d3drefl 的 hs50：面片签名在域着色器是输入，在外壳着色器是输出。 */
++    tpf_write_section(&tpf, TAG_RDEF, rdef);
+     tpf_write_signature(&tpf, &program->input_signature, TAG_ISGN);
++    if (shader_type == VKD3D_SHADER_TYPE_DOMAIN)
++        tpf_write_signature(&tpf, &program->patch_constant_signature, TAG_PCSG);
+     tpf_write_signature(&tpf, &program->output_signature, TAG_OSGN);
+-    if (shader_type == VKD3D_SHADER_TYPE_HULL || shader_type == VKD3D_SHADER_TYPE_DOMAIN)
++    if (shader_type == VKD3D_SHADER_TYPE_HULL)
+         tpf_write_signature(&tpf, &program->patch_constant_signature, TAG_PCSG);
+-    tpf_write_section(&tpf, TAG_RDEF, rdef);
+-    tpf_write_shdr(&tpf);
+-    tpf_write_sfi0(&tpf);
+-    tpf_write_stat(&tpf);
++    if (!legacy)
++    {
++        tpf_write_shdr(&tpf);
++        tpf_write_sfi0(&tpf);
++        tpf_write_stat(&tpf);
++    }
++    if (flags & D3DCOMPILE_DEBUG)
++        tpf_write_spdb(&tpf);
+ 
+     ret = VKD3D_OK;
+     if (tpf.result)

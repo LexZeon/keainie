@@ -122,6 +122,15 @@ impl Hooks {
         Ok(())
     }
 
+    /// 文档「LowLevelKeyboardProc」：过程只能在安装线程上执行，卸掉以后排队的请求失效。
+    pub fn keyboard_hook(&self, handle: u64, owner: u64) -> Option<Hook> {
+        self.list.iter().find(|h| h.id == WH_KEYBOARD_LL && h.handle == handle && h.owner == owner).cloned()
+    }
+
+    pub fn forget_keyboard_hooks(&mut self, owner: u64) {
+        self.list.retain(|h| h.id != WH_KEYBOARD_LL || h.owner != owner);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

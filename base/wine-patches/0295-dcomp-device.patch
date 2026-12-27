@@ -1,0 +1,589 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：三代设备、窗口目标、提交和交换链通知
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/dcomp/private.h
+@@ -0,0 +1,83 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 依据 dcomp 的 devices、tree、surface。公开 COM 引用数和树对内容的持有分开记。 */
++#ifndef DCOMP_PRIVATE_H
++#define DCOMP_PRIVATE_H
++#define COBJMACROS
++#include <stdarg.h>
++#include <math.h>
++#include "windef.h"
++#include "winbase.h"
++#include "winuser.h"
++#include "d3d11.h"
++#include "d2d1_3.h"
++#include "device3.h"
++#include "wine/debug.h"
++#include "scene.h"
++
++struct device
++{
++    IDCompositionDevice first;
++    IDCompositionDesktopDevice desktop;
++    IDCompositionDevice3 third;
++    LONG refs;
++    unsigned int version;
++    ID3D11Device *gpu;
++    ID2D1Device *d2d;
++    HANDLE complete;
++    UINT64 submitted, completed;
++    DWORD painting;
++    HRESULT result;
++    BOOL dirty;
++};
++
++struct object
++{
++    const void *vtbl;
++    LONG refs;
++    struct device *device;
++    struct node *node;
++    const IID *iid;
++};
++
++struct target
++{
++    IDCompositionTarget iface;
++    LONG refs;
++    struct device *device;
++    HWND hwnd;
++    BOOL top;
++    struct node *root;
++    struct plan *plan, *next_plan;
++    struct target *next;
++    IDXGISwapChain1 *output;
++};
++
++static inline double timestamp(void)
++{
++    LARGE_INTEGER now, frequency;
++    QueryPerformanceCounter(&now);
++    QueryPerformanceFrequency(&frequency);
++    return (double)now.QuadPart / frequency.QuadPart;
++}
++
++#define MISSING(method) do { FIXME("还没做 %s\n", #method); return E_NOTIMPL; } while (0)
++#define OBJECT_METHODS(prefix,type) \
++static HRESULT WINAPI prefix##_qi(type *i, REFIID iid, void **out) \
++{ return object_query((struct object *)i, iid, out); } \
++static ULONG WINAPI prefix##_add(type *i) { return InterlockedIncrement(&((struct object *)i)->refs); } \
++static ULONG WINAPI prefix##_drop(type *i) { return object_release((struct object *)i); }
++#define METHODS(p) p##_qi, p##_add, p##_drop
++
++HRESULT object_query(struct object *o, REFIID iid, void **out);
++ULONG object_release(struct object *o);
++HRESULT make_object(struct device *device, enum kind kind, void **out);
++HRESULT make_group(struct device *device, enum kind kind, void **members, UINT count, void **out);
++struct object *as_visual(struct device *d, IDCompositionVisual *v);
++struct object *as_surface(struct device *d, IUnknown *v);
++HRESULT make_surface(struct device *device, ID3D11Device *gpu, BOOL virt, UINT w, UINT h,
++                     DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out);
++HRESULT make_factory(struct device *device, IUnknown *gpu, IDCompositionSurfaceFactory **out);
++HRESULT get_gpu(IUnknown *source, ID3D11Device **out);
++void surface_cleanup(struct object *o);
++HRESULT paint_target(struct target *target, struct drawing *drawing);
++#endif
+--- /dev/null
++++ b/dlls/dcomp/device3.idl
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：IDCompositionDevice3（dcomp.h），编号见 tools/nt-answers/dcomp.c。
++ * 效果暂时只声明输出指针类型。 */
++#pragma makedep header
++import "dcomp.idl";
++interface IDCompositionGaussianBlurEffect;
++interface IDCompositionBrightnessEffect;
++interface IDCompositionColorMatrixEffect;
++interface IDCompositionShadowEffect;
++interface IDCompositionHueRotationEffect;
++interface IDCompositionSaturationEffect;
++interface IDCompositionTurbulenceEffect;
++interface IDCompositionLinearTransferEffect;
++interface IDCompositionTableTransferEffect;
++interface IDCompositionCompositeEffect;
++interface IDCompositionBlendEffect;
++interface IDCompositionArithmeticCompositeEffect;
++interface IDCompositionAffineTransform2DEffect;
++
++[local, object, pointer_default(unique), uuid(0987cb06-f916-48bf-8d35-ce7641781bd9)]
++interface IDCompositionDevice3 : IDCompositionDevice2
++{
++    HRESULT CreateGaussianBlurEffect([out] IDCompositionGaussianBlurEffect **effect);
++    HRESULT CreateBrightnessEffect([out] IDCompositionBrightnessEffect **effect);
++    HRESULT CreateColorMatrixEffect([out] IDCompositionColorMatrixEffect **effect);
++    HRESULT CreateShadowEffect([out] IDCompositionShadowEffect **effect);
++    HRESULT CreateHueRotationEffect([out] IDCompositionHueRotationEffect **effect);
++    HRESULT CreateSaturationEffect([out] IDCompositionSaturationEffect **effect);
++    HRESULT CreateTurbulenceEffect([out] IDCompositionTurbulenceEffect **effect);
++    HRESULT CreateLinearTransferEffect([out] IDCompositionLinearTransferEffect **effect);
++    HRESULT CreateTableTransferEffect([out] IDCompositionTableTransferEffect **effect);
++    HRESULT CreateCompositeEffect([out] IDCompositionCompositeEffect **effect);
++    HRESULT CreateBlendEffect([out] IDCompositionBlendEffect **effect);
++    HRESULT CreateArithmeticCompositeEffect([out] IDCompositionArithmeticCompositeEffect **effect);
++    HRESULT CreateAffineTransform2DEffect([out] IDCompositionAffineTransform2DEffect **effect);
++}
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -15,33 +15,412 @@
+  * License along with this library; if not, write to the Free Software
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+-#include <stdarg.h>
+-
+-#include "windef.h"
+-#include "winbase.h"
+-#include "objidl.h"
+-#include "dxgi.h"
+-#include "wine/debug.h"
+-
++/* Learn：DCompositionCreateDevice 及其第二、三版。支持的 IID 以 dcomp 的 devices 为准。 */
++#include "initguid.h"
++#include "private.h"
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+-HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device)
+-{
+-    FIXME("%p, %s, %p.\n", dxgi_device, debugstr_guid(iid), device);
+-
+-    return E_NOTIMPL;
+-}
+-
+-HRESULT WINAPI DCompositionCreateDevice2(IUnknown *rendering_device, REFIID iid, void **device)
+-{
+-    FIXME("%p, %s, %p.\n", rendering_device, debugstr_guid(iid), device);
+-
+-    return E_NOTIMPL;
+-}
+-
+-HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid, void **device)
+-{
+-    FIXME("%p, %s, %p.\n", rendering_device, debugstr_guid(iid), device);
+-
+-    return E_NOTIMPL;
+-}
++static struct target *targets;
++
++static struct device *from_first(IDCompositionDevice *i) { return CONTAINING_RECORD(i, struct device, first); }
++static struct device *from_desktop(IDCompositionDesktopDevice *i) { return CONTAINING_RECORD(i, struct device, desktop); }
++static struct device *from_third(IDCompositionDevice3 *i) { return CONTAINING_RECORD(i, struct device, third); }
++
++static HRESULT query_device(struct device *d, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_IDCompositionDevice)) *out = &d->first;
++    else if (d->version >= 2 && (IsEqualIID(iid,&IID_IDCompositionDesktopDevice)
++            || IsEqualIID(iid,&IID_IDCompositionDevice2))) *out = &d->desktop;
++    else if (d->version >= 3 && IsEqualIID(iid,&IID_IDCompositionDevice3)) *out = &d->third;
++    else return E_NOINTERFACE;
++    InterlockedIncrement(&d->refs);
++    return S_OK;
++}
++
++static ULONG release_device(struct device *d)
++{
++    ULONG ref = InterlockedDecrement(&d->refs);
++    if (!ref)
++    {
++        if (d->gpu) ID3D11Device_Release(d->gpu);
++        if (d->d2d) ID2D1Device_Release(d->d2d);
++        CloseHandle(d->complete);
++        free(d);
++    }
++    return ref;
++}
++
++static ULONG WINAPI target_add(IDCompositionTarget *i)
++{
++    return InterlockedIncrement(&((struct target *)i)->refs);
++}
++
++static HRESULT WINAPI target_qi(IDCompositionTarget *i, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IDCompositionTarget)) return E_NOINTERFACE;
++    *out = i;
++    target_add(i);
++    return S_OK;
++}
++
++static ULONG WINAPI target_drop(IDCompositionTarget *i)
++{
++    struct target *t = (struct target *)i, **p;
++    ULONG ref;
++    scene_lock();
++    if (!(ref = InterlockedDecrement(&t->refs)))
++    {
++        for (p = &targets; *p && *p != t; p = &(*p)->next) {}
++        if (*p) *p = t->next;
++        node_drop(t->root);
++        plan_drop(t->plan);
++    }
++    scene_unlock();
++    if (!ref)
++    {
++        if (t->output) IDXGISwapChain1_Release(t->output);
++        release_device(t->device);
++        free(t);
++    }
++    return ref;
++}
++
++static HRESULT WINAPI set_root(IDCompositionTarget *i, IDCompositionVisual *visual)
++{
++    struct target *t = (struct target *)i;
++    struct object *v = as_visual(t->device, visual);
++    if (visual && !v) return E_INVALIDARG;
++    scene_lock();
++    node_set(&t->root, v ? v->node : NULL);
++    scene_unlock();
++    return S_OK;
++}
++
++static const IDCompositionTargetVtbl target_vtbl = {METHODS(target), set_root};
++
++/* dcomp surface：同一窗口能建上下各一个，再建同侧失败。别的进程的窗口拒绝。 */
++static HRESULT make_target(struct device *d, HWND hwnd, BOOL top, IDCompositionTarget **out)
++{
++    struct target *t, *p;
++    DWORD pid;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!GetWindowThreadProcessId(hwnd, &pid)) return E_INVALIDARG;
++    if (pid != GetCurrentProcessId()) return E_ACCESSDENIED;
++    if (!(t = calloc(1, sizeof(*t)))) return E_OUTOFMEMORY;
++    t->iface.lpVtbl = &target_vtbl;
++    t->refs = 1;
++    t->hwnd = hwnd;
++    t->top = !!top;
++    t->device = d;
++    scene_lock();
++    for (p = targets; p; p = p->next) if (p->hwnd == hwnd && p->top == t->top) break;
++    if (!p)
++    {
++        InterlockedIncrement(&d->refs);
++        t->next = targets;
++        targets = t;
++    }
++    scene_unlock();
++    if (p) { free(t); return DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED; }
++    *out = &t->iface;
++    return S_OK;
++}
++
++/* Learn：Commit 原子提交设备的全部目标。队列只留最新一版，画图期间仍持旧版。
++ * WaitForCommitCompletion 等到画完调用时的序号，绝不持树锁等显卡。 */
++struct frame { struct target *target; struct plan *plan; };
++
++static DWORD WINAPI render(void *param)
++{
++    struct device *d = param;
++    BOOL again;
++    do
++    {
++        struct target *t;
++        struct frame *frames;
++        unsigned int count = 0, i = 0;
++        HRESULT hr = S_OK;
++        UINT64 serial;
++        BOOL animated = FALSE;
++        double now = timestamp();
++        scene_lock();
++        d->painting = GetCurrentThreadId();
++        d->dirty = FALSE;
++        serial = d->submitted;
++        for (t = targets; t; t = t->next) if (t->device == d && t->plan) ++count;
++        frames = calloc(count, sizeof(*frames));
++        if (count && !frames) { hr = E_OUTOFMEMORY; count = 0; }
++        else for (t = targets; t; t = t->next) if (t->device == d && t->plan)
++        {
++            target_add(&t->iface);
++            ++t->plan->refs;
++            frames[i++] = (struct frame){t,t->plan};
++        }
++        scene_unlock();
++        for (i = 0; i < count; ++i)
++        {
++            struct drawing *drawing = scene_evaluate(frames[i].plan, now);
++            HRESULT result = drawing ? paint_target(frames[i].target, drawing) : E_FAIL;
++            if (FAILED(result)) hr = result;
++            else if (drawing && drawing->animated) animated = TRUE;
++            free(drawing);
++            scene_lock();
++            plan_drop(frames[i].plan);
++            scene_unlock();
++            target_drop(&frames[i].target->iface);
++        }
++        free(frames);
++        scene_lock();
++        d->completed = serial;
++        d->result = hr;
++        SetEvent(d->complete);
++        if (!(again = d->dirty || animated)) d->painting = 0;
++        scene_unlock();
++        if (animated) Sleep(16);
++    } while (again);
++    release_device(d);
++    return 0;
++}
++
++static HRESULT schedule(struct device *d)
++{
++    d->dirty = TRUE;
++    if (d->painting) return S_OK;
++    InterlockedIncrement(&d->refs);
++    d->painting = ~0u;
++    if (QueueUserWorkItem(render, d, WT_EXECUTEDEFAULT)) return S_OK;
++    d->painting = 0;
++    InterlockedDecrement(&d->refs);
++    return E_OUTOFMEMORY;
++}
++
++static HRESULT commit(struct device *d)
++{
++    HRESULT hr = S_OK;
++    struct target *t;
++    double now;
++    scene_lock();
++    now = timestamp();
++    for (t = targets; t; t = t->next)
++        if (t->device == d && !(t->next_plan = scene_snapshot(t->root, now)))
++        {
++            hr = E_OUTOFMEMORY;
++            break;
++        }
++    if (SUCCEEDED(hr)) hr = schedule(d);
++    if (SUCCEEDED(hr)) ++d->submitted;
++    for (t = targets; t; t = t->next) if (t->device == d)
++    {
++        if (SUCCEEDED(hr))
++        {
++            plan_drop(t->plan);
++            t->plan = t->next_plan;
++        }
++        else plan_drop(t->next_plan);
++        t->next_plan = NULL;
++    }
++    scene_unlock();
++    return hr;
++}
++
++static HRESULT wait_commit(struct device *d)
++{
++    UINT64 serial;
++    HRESULT hr;
++    scene_lock();
++    serial = d->submitted;
++    while (d->completed < serial)
++    {
++        if (d->painting == GetCurrentThreadId()) { scene_unlock(); return E_UNEXPECTED; }
++        ResetEvent(d->complete);
++        scene_unlock();
++        if (WaitForSingleObject(d->complete, INFINITE) != WAIT_OBJECT_0) return E_FAIL;
++        scene_lock();
++    }
++    hr = d->result;
++    scene_unlock();
++    return hr;
++}
++
++static HRESULT statistics(DCOMPOSITION_FRAME_STATISTICS *s)
++{
++    DWORD step, minimum;
++    BOOL disabled;
++    if (!s) return E_POINTER;
++    QueryPerformanceFrequency(&s->timeFrequency);
++    QueryPerformanceCounter(&s->currentTime);
++    /* dcomp surface 记录时钟频率与步长的比值，取本机的时钟。 */
++    if (!GetSystemTimeAdjustment(&step,&minimum,&disabled) || !minimum) return E_FAIL;
++    s->currentCompositionRate = (DXGI_RATIONAL){10000000,minimum};
++    s->lastFrameTime = s->currentTime;
++    s->nextEstimatedFrameTime.QuadPart = s->currentTime.QuadPart + s->timeFrequency.QuadPart * minimum / 10000000;
++    return S_OK;
++}
++
++static HRESULT WINAPI check_device(IDCompositionDevice *i, BOOL *valid)
++{
++    struct device *d = from_first(i);
++    if (!valid) return E_POINTER;
++    *valid = !d->gpu || SUCCEEDED(ID3D11Device_GetDeviceRemovedReason(d->gpu));
++    return S_OK;
++}
++
++#define DEVICE_COMMON(p,T,V) \
++static HRESULT WINAPI p##_qi(T *i, REFIID id, void **out) { return query_device(from_##p(i),id,out); } \
++static ULONG WINAPI p##_add(T *i) { return InterlockedIncrement(&from_##p(i)->refs); } \
++static ULONG WINAPI p##_drop(T *i) { return release_device(from_##p(i)); } \
++static HRESULT WINAPI p##_commit(T *i) { return commit(from_##p(i)); } \
++static HRESULT WINAPI p##_wait(T *i) { return wait_commit(from_##p(i)); } \
++static HRESULT WINAPI p##_stats(T *i, DCOMPOSITION_FRAME_STATISTICS *s) { return statistics(s); } \
++static HRESULT WINAPI p##_visual(T *i, V **out) { return make_object(from_##p(i),VISUAL,(void **)out); } \
++static HRESULT WINAPI p##_surface(T *i, UINT w, UINT h, DXGI_FORMAT fmt, DXGI_ALPHA_MODE alpha, IDCompositionSurface **out) \
++{ return make_surface(from_##p(i),from_##p(i)->gpu,FALSE,w,h,fmt,alpha,(void **)out); } \
++static HRESULT WINAPI p##_virtual(T *i, UINT w, UINT h, DXGI_FORMAT fmt, DXGI_ALPHA_MODE alpha, IDCompositionVirtualSurface **out) \
++{ return make_surface(from_##p(i),from_##p(i)->gpu,TRUE,w,h,fmt,alpha,(void **)out); } \
++static HRESULT WINAPI p##_group(T *i, IDCompositionTransform **v, UINT n, IDCompositionTransform **out) \
++{ return make_group(from_##p(i),GROUP,(void **)v,n,(void **)out); } \
++static HRESULT WINAPI p##_group3(T *i, IDCompositionTransform3D **v, UINT n, IDCompositionTransform3D **out) \
++{ return make_group(from_##p(i),GROUP3,(void **)v,n,(void **)out); }
++
++#define DEVICE_WINDOW(p,T) \
++static HRESULT WINAPI p##_target(T *i, HWND hwnd, BOOL top, IDCompositionTarget **out) \
++{ return make_target(from_##p(i),hwnd,top,out); } \
++static HRESULT WINAPI p##_handle(T *i, HANDLE h, IUnknown **out) \
++{ if (out) *out = NULL; MISSING(CreateSurfaceFromHandle); } \
++static HRESULT WINAPI p##_window(T *i, HWND h, IUnknown **out) \
++{ if (out) *out = NULL; MISSING(CreateSurfaceFromHwnd); }
++
++#define DEVICE_FACTORY(p,T) \
++static HRESULT WINAPI p##_factory(T *i, IUnknown *source, IDCompositionSurfaceFactory **out) \
++{ return make_factory(from_##p(i),source,out); }
++
++#define CREATE(p,T,k,name) \
++static HRESULT WINAPI p##_##k(T *i, IDComposition##name **out) { return make_object(from_##p(i),k,(void **)out); }
++#define OBJECTS(p,T) \
++CREATE(p,T,TRANSLATE,TranslateTransform) CREATE(p,T,SCALE,ScaleTransform) CREATE(p,T,ROTATE,RotateTransform) \
++CREATE(p,T,SKEW,SkewTransform) CREATE(p,T,MATRIX,MatrixTransform) CREATE(p,T,TRANSLATE3,TranslateTransform3D) \
++CREATE(p,T,SCALE3,ScaleTransform3D) CREATE(p,T,ROTATE3,RotateTransform3D) CREATE(p,T,MATRIX3,MatrixTransform3D) \
++CREATE(p,T,EFFECT,EffectGroup) CREATE(p,T,CLIP,RectangleClip) CREATE(p,T,MOTION,Animation)
++
++DEVICE_COMMON(first,IDCompositionDevice,IDCompositionVisual)
++DEVICE_COMMON(desktop,IDCompositionDesktopDevice,IDCompositionVisual2)
++DEVICE_COMMON(third,IDCompositionDevice3,IDCompositionVisual2)
++DEVICE_WINDOW(first,IDCompositionDevice)
++DEVICE_WINDOW(desktop,IDCompositionDesktopDevice)
++DEVICE_FACTORY(desktop,IDCompositionDesktopDevice)
++DEVICE_FACTORY(third,IDCompositionDevice3)
++OBJECTS(first,IDCompositionDevice)
++OBJECTS(desktop,IDCompositionDesktopDevice)
++OBJECTS(third,IDCompositionDevice3)
++
++#define EFFECT_STUB(name) \
++static HRESULT WINAPI third_##name(IDCompositionDevice3 *i, IDComposition##name##Effect **out) \
++{ if (out) *out = NULL; MISSING(Create##name##Effect); }
++EFFECT_STUB(GaussianBlur) EFFECT_STUB(Brightness) EFFECT_STUB(ColorMatrix) EFFECT_STUB(Shadow)
++EFFECT_STUB(HueRotation) EFFECT_STUB(Saturation) EFFECT_STUB(Turbulence) EFFECT_STUB(LinearTransfer)
++EFFECT_STUB(TableTransfer) EFFECT_STUB(Composite) EFFECT_STUB(Blend) EFFECT_STUB(ArithmeticComposite)
++EFFECT_STUB(AffineTransform2D)
++
++#define BASE_METHODS(p) METHODS(p), p##_commit, p##_wait, p##_stats
++#define CREATE_METHODS(p) p##_TRANSLATE, p##_SCALE, p##_ROTATE, p##_SKEW, p##_MATRIX, p##_group, \
++    p##_TRANSLATE3, p##_SCALE3, p##_ROTATE3, p##_MATRIX3, p##_group3, p##_EFFECT, p##_CLIP, p##_MOTION
++#define SECOND_METHODS(p) BASE_METHODS(p), p##_visual, p##_factory, p##_surface, p##_virtual, CREATE_METHODS(p)
++static const IDCompositionDeviceVtbl first_vtbl =
++{
++    BASE_METHODS(first), first_target, first_visual, first_surface, first_virtual, first_handle, first_window,
++    CREATE_METHODS(first), check_device
++};
++static const IDCompositionDesktopDeviceVtbl desktop_vtbl =
++{
++    SECOND_METHODS(desktop), desktop_target, desktop_handle, desktop_window
++};
++static const IDCompositionDevice3Vtbl third_vtbl =
++{
++    SECOND_METHODS(third), third_GaussianBlur, third_Brightness, third_ColorMatrix, third_Shadow,
++    third_HueRotation, third_Saturation, third_Turbulence, third_LinearTransfer, third_TableTransfer,
++    third_Composite, third_Blend, third_ArithmeticComposite, third_AffineTransform2D
++};
++
++HRESULT get_gpu(IUnknown *source, ID3D11Device **out)
++{
++    ID2D1Device2 *d2d;
++    IDXGIDevice *dx;
++    HRESULT hr;
++    *out = NULL;
++    if (!source) return E_INVALIDARG;
++    if (SUCCEEDED(IUnknown_QueryInterface(source,&IID_ID3D11Device,(void **)out))) return S_OK;
++    if (FAILED(hr = IUnknown_QueryInterface(source,&IID_ID2D1Device2,(void **)&d2d))) return hr;
++    if (SUCCEEDED(hr = ID2D1Device2_GetDxgiDevice(d2d,&dx)))
++    {
++        hr = IDXGIDevice_QueryInterface(dx,&IID_ID3D11Device,(void **)out);
++        IDXGIDevice_Release(dx);
++    }
++    ID2D1Device2_Release(d2d);
++    return hr;
++}
++
++static HRESULT create_device(UINT version, IUnknown *source, REFIID iid, void **out)
++{
++    struct device *d;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    /* devices：创建入口只收 Device 和从第二代起的 DesktopDevice。其余由 QI 取得。 */
++    if (!IsEqualIID(iid,&IID_IDCompositionDevice)
++            && !(version >= 2 && IsEqualIID(iid,&IID_IDCompositionDesktopDevice))) return E_NOINTERFACE;
++    if (!(d = calloc(1,sizeof(*d)))) return E_OUTOFMEMORY;
++    d->first.lpVtbl = &first_vtbl;
++    d->desktop.lpVtbl = &desktop_vtbl;
++    d->third.lpVtbl = &third_vtbl;
++    d->refs = 1;
++    d->version = version;
++    if (!(d->complete = CreateEventW(NULL,TRUE,TRUE,NULL))) { free(d); return E_OUTOFMEMORY; }
++    if (source)
++    {
++        IUnknown_QueryInterface(source,&IID_ID2D1Device,(void **)&d->d2d);
++        if (FAILED(hr = get_gpu(source,&d->gpu)) && !d->d2d) { release_device(d); return hr; }
++    }
++    hr = query_device(d,iid,out);
++    release_device(d);
++    return hr;
++}
++
++HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dx, REFIID iid, void **out)
++{ return create_device(1,(IUnknown *)dx,iid,out); }
++
++HRESULT WINAPI DCompositionCreateDevice2(IUnknown *source, REFIID iid, void **out)
++{ return create_device(2,source,iid,out); }
++
++HRESULT WINAPI DCompositionCreateDevice3(IUnknown *source, REFIID iid, void **out)
++{ return create_device(3,source,iid,out); }
++
++/* DXMT 0012 的 Present 只唤醒正在显示这条链的设备，不提交仍在修改的树。 */
++void WINAPI __wine_dcomp_present(IDXGISwapChain1 *chain)
++{
++    struct target *t;
++    unsigned int i;
++    scene_lock();
++    for (t = targets; t; t = t->next)
++    {
++        if (!t->plan || t->device->dirty) continue;
++        for (i = 0; i < t->plan->count; ++i)
++        {
++            struct image *image = t->plan->ops[i].image;
++            if (!image || !image->swap || image->data != chain) continue;
++            schedule(t->device);
++            break;
++        }
++    }
++    scene_unlock();
++}
++
++HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *attrs, HANDLE *out)
++{
++    if (out) *out = NULL;
++    MISSING(DCompositionCreateSurfaceHandle);
++}
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -16,7 +16,7 @@
+ @ stdcall DCompositionCreateDevice2(ptr ptr ptr)
+ @ stdcall DCompositionCreateDevice3(ptr ptr ptr)
+ @ stdcall DCompositionCreateDevice(ptr ptr ptr)
+-@ stub DCompositionCreateSurfaceHandle
++@ stdcall DCompositionCreateSurfaceHandle(long ptr ptr)
+ @ stub DeserializeEffectDescription
+ @ stdcall -private DllCanUnloadNow()
+ @ stub DllGetActivationFactory
+@@ -25,3 +25,4 @@
+ @ stub DwmFlush
+ @ stub DwmpEnableDDASupport
+ @ stub SerializeEffectDescription
++@ stdcall __wine_dcomp_present(ptr)

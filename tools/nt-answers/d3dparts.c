@@ -139,7 +139,7 @@ static void extra(const char *name, const BYTE *p, UINT n)
 
 static int run(const char *name, BYTE *code, UINT size)
 {
-    /* vkd3d 的 parse_dxbc 分配前没验段数。文件回放只交给它有完整段表的输入。 */
+    /* 文件回放只接收段表完整的输入，坏表由消毒器另测。 */
     if (size < 32 || word(code+28) > (size-32)/4) return 0;
     parts(name, code, size);
     extra(name, code, size);

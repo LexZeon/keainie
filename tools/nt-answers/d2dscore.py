@@ -47,6 +47,38 @@ def same(x, y):
 
 if name in ('d2dgrad', 'd2ddash'):
     same = load('d2dgrad').near
+elif name == 'd2dcolor2':
+    import math
+    import struct
+
+    # d2dcolor2 的同一点会遇到八位半格取整和硬件线性过滤权重的末位差。
+    # 沿用长题的每道一格，半浮点按 1/255 向上取到 .004，越界按相对差。
+    # Map 以前的返回码、Unmap 和没有像素的行仍逐字比。
+    def same(x, y):
+        if x == y:
+            return True
+        a, b = x.split(), y.split()
+        if 'map=00000000' not in a:
+            return False
+        start = a.index('map=00000000') + 1
+        if len(a) != start + 17 or len(a) != len(b) or a[:start] != b[:start] or a[-1] != b[-1]:
+            return False
+        try:
+            for left, right in zip(a[start:-1], b[start:-1]):
+                if len(left) != len(right) or len(left) not in (8, 16):
+                    return False
+                if len(left) == 8:
+                    if any(abs(u - v) > 1 for u, v in zip(bytes.fromhex(left), bytes.fromhex(right))):
+                        return False
+                else:
+                    for u, v in zip(struct.unpack('>4e', bytes.fromhex(left)), struct.unpack('>4e', bytes.fromhex(right))):
+                        if u == v or (math.isnan(u) and math.isnan(v)):
+                            continue
+                        if not abs(u - v) <= .004 * max(1, abs(u)):
+                            return False
+        except (ValueError, struct.error):
+            return False
+        return True
 elif name == 'd2daa':
     # 覆盖率 32/64 正好是 127.5：真 Windows 那台取 80，苹果的显卡取 7f。每个点只放过差 1
     def same(x, y):

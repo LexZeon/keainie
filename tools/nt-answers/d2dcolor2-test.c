@@ -5,7 +5,7 @@
 #include "d2dicc.h"
 #include "effect_icc.h"
 
-static float rows[CM_WIDTH*8];
+static float rows[CM_WIDTH*16];
 static int test(const unsigned char *b, unsigned n, int full)
 {
     struct cm_profile p;
@@ -54,8 +54,8 @@ int main(void)
     }
     printf("truncated=%u mutated=%u\n",total,total);
     specimen(&s,DISPLAY);
-    if (!cm_simple(&a,xy,1,0) || !cm_parse(&b,s.b,s.n,0,1)) return 4;
-    cm_pcs(&a,&b,0,0,scale,bias);
+    if (!cm_simple(&a,xy,0) || !cm_parse(&b,s.b,s.n,0,1)) return 4;
+    cm_pcs(&a,&b,1,1,scale,bias);
     for (unsigned i=0;i<3;i++) red[i]=a.matrix[3*i]*scale[i]+bias[i];
     for (unsigned i=0;i<3;i++) rgb[i]=cm_lookup(&b.trc[i],fmin(1,fmax(0,cm_dot(b.matrix+3*i,red))),1);
     printf("red -> P3 %.6f %.6f %.6f\n",rgb[0],rgb[1],rgb[2]);
@@ -63,7 +63,10 @@ int main(void)
     specimen(&s,BLACK);
     if (!cm_parse(&a,s.b,s.n,0,0)) return 6;
     cm_pcs(&a,&b,0,0,scale,bias);
-    if (fabs(a.black[1]*scale[1]+bias[1])>1e-6 || fabs(scale[1]+bias[1]-1)>1e-6) return 7;
+    // d2dcolor2 的 black/black 双感知抵消，只有源为感知时抬黑。
+    if (bias[1]!=0 || scale[1]!=1) return 7;
+    cm_pcs(&a,&b,0,1,scale,bias);
+    if (fabs(bias[1]-.003473)>1e-6 || fabs(scale[1]+bias[1]-1)>1e-6) return 14;
     // ICC 的蓝轴最快。两个版本的表都要把纯红送到蓝轴的 1.0。
     for (unsigned k=LUT;k<=AB;k++) {
         float grid[27*4];
@@ -84,6 +87,29 @@ int main(void)
             if (fabs(cm_lookup(a.trc,y,1)-x)>1e-6) return 13;
         }
     }
+    // d2dcolor2 的 gray、lut、display 交叉。实际分配与上传相同长度的表。
+    for (unsigned k=DISPLAY;k<=AB;k++) {
+        struct cm_profile pair[2];
+        struct cm_transform t;
+        specimen(&s,k);
+        if (!cm_parse(pair,s.b,s.n,1,0) || !cm_rows(pair,0,rows)) return 15;
+        if (!cm_parse(pair+1,s.b,s.n,0,1) || !cm_rows(pair+1,1,rows+CM_WIDTH*8)) return 16;
+        for (unsigned q=0;q<2;q++) {
+            unsigned n=cm_size(pair->gray,q);
+            unsigned len=pair->gray?n:n*n*n;
+            unsigned char *data=malloc(4*len);
+            if (!data) return 17;
+            cm_matrix(pair,pair+1,1,0,q,&t);
+            cm_bake(pair,rows,&t,n,data);
+            int ok=data[0]==0 && data[4*len-4]==255 && data[4*len-1]==255;
+            free(data);
+            if (!ok) return 18;
+        }
+    }
+    if (cm_choose(1,1,1,1,1,0)!=CM_COPY || cm_choose(1,2,1,0,0,1)!=CM_STANDARD ||
+        cm_choose(0,1,1,0,0,1)!=CM_INVALID || cm_choose(0,1,1,0,0,2)!=CM_STAGES ||
+        cm_choose(0,1,0,0,0,1)!=CM_CUBE) return 19;
+    if (!cm_standard(&a,1,0,0,NULL,0,0,1,0)) return 20;
     puts("END");
     return 0;
 }

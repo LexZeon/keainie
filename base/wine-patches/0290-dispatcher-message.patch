@@ -1,0 +1,363 @@
+From: Keainie contributors
+Subject: [PATCH] user32、coremessaging：按真机的取消息时机跑队列和计时器
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/user32/message.c
++++ b/dlls/user32/message.c
+@@ -723,12 +723,48 @@
+ }
+ 
+ 
++/* dispatchq 的 peek、get：看消息也能派送，取走和 DispatchMessage 是两个时机。
++ * 只有建了队列的线程用这个入口。回调可重进、卸掉自己，不能拿消息锁。 */
++typedef BOOL (WINAPI *queue_callback)( const MSG *, BOOL );
++static DWORD queue_slot = TLS_OUT_OF_INDEXES;
++
++BOOL WINAPI __wine_set_queue_callback( queue_callback callback )
++{
++    DWORD slot = queue_slot;
++    if (slot == TLS_OUT_OF_INDEXES)
++    {
++        if ((slot = TlsAlloc()) == TLS_OUT_OF_INDEXES) return FALSE;
++        if (InterlockedCompareExchange( (LONG *)&queue_slot, slot, TLS_OUT_OF_INDEXES ) != TLS_OUT_OF_INDEXES)
++            TlsFree( slot );
++    }
++    return TlsSetValue( queue_slot, callback );
++}
++
++static queue_callback current_queue_callback(void)
++{
++    DWORD error = GetLastError();
++    queue_callback callback = queue_slot != TLS_OUT_OF_INDEXES ? TlsGetValue( queue_slot ) : NULL;
++    SetLastError( error );
++    return callback;
++}
++
+ /***********************************************************************
+  *		PeekMessageW  (USER32.@)
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH PeekMessageW( MSG *msg_out, HWND hwnd, UINT first, UINT last, UINT flags )
+ {
+-    return NtUserPeekMessage( msg_out, hwnd, first, last, flags );
++    queue_callback callback;
++    MSG idle;
++    while (NtUserPeekMessage( msg_out, hwnd, first, last, flags ))
++    {
++        if (!(callback = current_queue_callback())) return TRUE;
++        if (!callback( msg_out, flags & PM_REMOVE )) return TRUE;
++        /* 空闲任务的内部唤醒不交给程序。只移走这一条，保留外面的筛选条件。 */
++        if (!(flags & PM_REMOVE) && NtUserPeekMessage( &idle, msg_out->hwnd,
++                msg_out->message, msg_out->message, PM_REMOVE ))
++            callback( &idle, TRUE );
++    }
++    return FALSE;
+ }
+ 
+ 
+@@ -749,7 +785,10 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH GetMessageW( MSG *msg, HWND hwnd, UINT first, UINT last )
+ {
+-    return NtUserGetMessage( msg, hwnd, first, last );
++    BOOL ret = NtUserGetMessage( msg, hwnd, first, last );
++    queue_callback callback;
++    if (ret > 0 && (callback = current_queue_callback())) callback( msg, TRUE );
++    return ret;
+ }
+ 
+ 
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -1230,3 +1230,5 @@
+ @ varargs wsprintfW(wstr wstr)
+ @ stdcall wvsprintfA(ptr str ptr)
+ @ stdcall wvsprintfW(ptr wstr ptr)
++
++@ stdcall __wine_set_queue_callback(ptr)
+--- a/dlls/coremessaging/queue.c
++++ b/dlls/coremessaging/queue.c
+@@ -1,7 +1,7 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * Learn：Windows.System.DispatcherQueue、DispatcherQueueController、DispatcherQueueTimer，
+  * dispatcherqueue.h 的 CreateDispatcherQueueController、DispatcherQueueOptions。
+- * 接口次序和编号照 Wine 的 windows.system.idl。消息与用户消息的相对次序待 dispatchq.c 核对。
++ * 接口次序和编号照 Wine 的 windows.system.idl。派送时机、错误码照 dispatchq/windows-2025.tsv。
+  */
+ #include "private.h"
+ #include "dispatcherqueue.h"
+@@ -41,7 +41,7 @@
+     HANDLE ready, thread;
+     IAsyncAction *action;
+     HRESULT result;
+-    unsigned int apartment, deferrals;
++    unsigned int deferrals;
+     enum phase phase;
+     struct args *args;
+     BOOL dedicated, first, posted, dispatching, armed;
+@@ -55,7 +55,7 @@
+     struct list entry, ticks;
+     TimeSpan interval;
+     ULONGLONG due;
+-    boolean running, repeating;
++    boolean running, repeating, ticking;
+ };
+ 
+ struct args
+@@ -76,6 +76,10 @@
+ #define lock(q) AcquireSRWLockExclusive( &(q)->lock )
+ #define unlock(q) ReleaseSRWLockExclusive( &(q)->lock )
+ #define WAKE (WM_APP + 1)
++#define ENTER_IDLE (WM_APP + 2)
++#define RUN_IDLE (WM_APP + 3)
++#define CHECK_HIGH 0
++extern BOOL WINAPI __wine_set_queue_callback( BOOL (WINAPI *)(const MSG *, BOOL) );
+ 
+ static void unsubscribe_all( struct list *head );
+ static void timer_destroy( struct timer *t )
+@@ -279,7 +283,7 @@
+ {
+     struct deferral *d = deferral_from(i);
+     struct queue *q = d->queue;
+-    if (InterlockedExchange( &d->complete, 1 )) return E_ILLEGAL_METHOD_CALL;
++    if (InterlockedExchange( &d->complete, 1 )) return RO_E_CLOSED;
+     lock(q);
+     if (!--q->deferrals && q->phase == DEFERRED)
+     {
+@@ -343,7 +347,8 @@
+     return S_OK; \
+ }
+ PROPERTY(interval,TimeSpan,interval)
+-PROPERTY(running,boolean,running)
++/* dispatchq timer：Tick 里面三次都是假，重复的仍可 Stop 或改下一次期限。 */
++PROPERTY(running,boolean,running && !t->ticking)
+ PROPERTY(repeating,boolean,repeating)
+ 
+ static HRESULT restart( struct timer *t, const TimeSpan *span, const boolean *repeat )
+@@ -447,7 +452,7 @@
+     IDispatcherQueueHandler_AddRef( handler );
+     task->handler = handler;
+     lock(q);
+-    if ((q->phase == RUNNING || q->phase == NOTIFYING || q->phase == DEFERRED) && wake( q ))
++    if ((q->phase < DRAINING) && wake( q ))
+     {
+         list_add_tail( &q->tasks[q->first ? 0 : index], &task->entry );
+         q->first = FALSE;
+@@ -510,9 +515,11 @@
+     struct list start, end;
+     list_init( &start );
+     list_init( &end );
++    /* dispatchq hold：事件里仍是当前队列，但已不收任务。 */
++    __wine_set_queue_callback( NULL );
++    notify( q, &q->completed, NULL, NULL );
+     TlsSetValue( slot, NULL );
+     DestroyWindow( q->window );
+-    notify( q, &q->completed, NULL, NULL );
+     lock(q);
+     list_move_tail( &start, &q->starting );
+     list_move_tail( &end, &q->completed );
+@@ -529,13 +536,18 @@
+ }
+ 
+ /* Learn：ShutdownQueueAsync 等待所有已接收的工作。计时器不延长队列的寿命。 */
+-static void dispatch( struct queue *q, BOOL timeout )
++static void dispatch( struct queue *q, DWORD reason )
+ {
+     struct list *head;
+     struct timer *t;
+     ULONGLONG now;
+     lock(q);
+-    if (!timeout) q->posted = FALSE;
++    if (reason != CHECK_HIGH && reason != WM_TIMER) q->posted = FALSE;
++    if (reason == CHECK_HIGH && list_empty( &q->tasks[1] ))
++    {
++        unlock(q);
++        return;
++    }
+     if (q->dispatching || q->phase == FINISHED)
+     {
+         unlock(q);
+@@ -567,9 +579,14 @@
+         lock(q);
+         q->phase = q->deferrals ? DEFERRED : DRAINING;
+     }
+-    else if ((head = pending( q )))
+-    {
+-        struct task *task = LIST_ENTRY( list_head(head), struct task, entry );
++    /* dispatchq peek/get：高优先级在看消息时就跑；普通的在取走唤醒时
++     * 一起跑；排到末尾的空闲通知过后才跑低优先级。回调里可再投递。 */
++    while ((head = pending( q )))
++    {
++        struct task *task;
++        if (reason == CHECK_HIGH && head > &q->tasks[1]) break;
++        if (head == &q->tasks[3] && reason != RUN_IDLE && q->phase == RUNNING) break;
++        task = LIST_ENTRY( list_head(head), struct task, entry );
+         list_remove( &task->entry );
+         unlock(q);
+         IDispatcherQueueHandler_Invoke( task->handler );
+@@ -577,7 +594,7 @@
+         free( task );
+         lock(q);
+     }
+-    else if (timeout && (t = earliest( q )) && t->due <= GetTickCount64())
++    if (reason == WM_TIMER && !head && (t = earliest( q )) && t->due <= GetTickCount64())
+     {
+         list_remove( &t->entry );
+         if ((t->running = t->repeating))
+@@ -586,14 +603,23 @@
+             list_add_tail( &q->timers, &t->entry );
+             t->due = deadline( t );
+         }
++        t->ticking = TRUE;
+         unlock(q);
+         notify( q, &t->ticks, NULL, t );
++        lock(q);
++        t->ticking = FALSE;
++        unlock(q);
+         timer_release( &t->iface );
+         lock(q);
+     }
+ 
+     q->dispatching = FALSE;
+-    if (pending( q ) || q->phase == REQUESTED) wake( q );
++    if (!q->posted && pending( q ) == &q->tasks[3] && q->phase == RUNNING)
++    {
++        q->posted = PostMessageW( q->window, reason == ENTER_IDLE ? RUN_IDLE : ENTER_IDLE, 0, 0 );
++        if (!q->posted) wake( q );
++    }
++    else if (pending( q ) || q->phase == REQUESTED) wake( q );
+     else if (q->phase == DRAINING)
+     {
+         q->phase = FINISHED;
+@@ -612,12 +638,24 @@
+ static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wp, LPARAM lp )
+ {
+     struct queue *q = TlsGetValue( slot );
+-    if (q && q->window == hwnd && (msg == WAKE || (msg == WM_TIMER && wp == 1)))
+-    {
+-        dispatch( q, msg == WM_TIMER );
++    if (q && q->window == hwnd && msg == WM_TIMER && wp == 1)
++    {
++        dispatch( q, WM_TIMER );
+         return 0;
+     }
+     return DefWindowProcW( hwnd, msg, wp, lp );
++}
++
++/* user32 的线程回调只在取消息时进来。内部的空闲唤醒由 PeekMessage 自己取走。 */
++static BOOL WINAPI queue_message( const MSG *msg, BOOL removed )
++{
++    struct queue *q = TlsGetValue( slot );
++    BOOL own, idle;
++    if (!q) return FALSE;
++    own = msg->hwnd == q->window && msg->message >= WAKE && msg->message <= RUN_IDLE;
++    idle = own && msg->message == RUN_IDLE;
++    if (!idle || removed) dispatch( q, own && removed ? msg->message : CHECK_HIGH );
++    return idle;
+ }
+ 
+ static BOOL CALLBACK register_class( INIT_ONCE *once, void *param, void **context )
+@@ -637,8 +675,8 @@
+ 
+ static HRESULT attach( struct queue *q )
+ {
+-    /* Learn 只规定重复创建要失败，具体 HRESULT 由 duplicate 单问。 */
+-    if (TlsGetValue( slot )) return E_UNEXPECTED;
++    /* dispatchq duplicate */
++    if (TlsGetValue( slot )) return RPC_E_WRONG_THREAD;
+     q->tid = GetCurrentThreadId();
+     if (!TlsSetValue( slot, q )) return HRESULT_FROM_WIN32( GetLastError() );
+     if (!(q->window = CreateWindowExW( 0, class_name, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, module, NULL )))
+@@ -647,21 +685,23 @@
+         TlsSetValue( slot, NULL );
+         return FAILED(hr) ? hr : E_FAIL;
+     }
++    if (!__wine_set_queue_callback( queue_message ))
++    {
++        DestroyWindow( q->window );
++        TlsSetValue( slot, NULL );
++        return E_OUTOFMEMORY;
++    }
+     dq_add( &q->IDispatcherQueue_iface );
+     return S_OK;
+ }
+ 
+-extern HRESULT WINAPI __wine_initialize_asta(void);
+-
+ static DWORD WINAPI worker( void *param )
+ {
+     struct queue *q = param;
+-    unsigned int apartment = q->apartment;
+     HRESULT hr = S_OK, result;
+     MSG msg;
+-    /* Learn：DispatcherQueueOptions。专用线程按选项初始化，当前线程不碰套间。 */
+-    if (apartment == DQTAT_COM_ASTA) hr = __wine_initialize_asta();
+-    if (apartment == DQTAT_COM_STA) hr = CoInitializeEx( NULL, COINIT_APARTMENTTHREADED );
++    /* dispatchq dedicated 1、2 和 factory 都是 apt 0 0。 */
++    hr = CoInitializeEx( NULL, COINIT_APARTMENTTHREADED );
+     result = SUCCEEDED(hr) ? attach( q ) : hr;
+     q->result = result;
+     SetEvent( q->ready );
+@@ -680,10 +720,7 @@
+         }
+         finish( q );
+     }
+-    if (SUCCEEDED(hr))
+-    {
+-        if (apartment != DQTAT_COM_NONE) CoUninitialize();
+-    }
++    if (SUCCEEDED(hr)) CoUninitialize();
+     return 0;
+ }
+ 
+@@ -691,14 +728,13 @@
+ {
+     struct queue *q;
+     unsigned int n;
+-    if (dedicated && apartment > DQTAT_COM_STA) return E_INVALIDARG;
++    if (dedicated && (!apartment || apartment > DQTAT_COM_STA)) return E_INVALIDARG;
+     if (!InitOnceExecuteOnce( &once, register_class, NULL, NULL )) return E_FAIL;
+     if (!(q = calloc( 1, sizeof(*q) ))) return E_OUTOFMEMORY;
+     q->IDispatcherQueue_iface.lpVtbl = &queue_vtbl;
+     q->IDispatcherQueue2_iface.lpVtbl = &access_vtbl;
+     q->ref = 1;
+     q->first = q->dedicated = dedicated;
+-    q->apartment = apartment;
+     list_init( &q->timers );
+     list_init( &q->starting );
+     list_init( &q->completed );
+@@ -734,6 +770,7 @@
+ HRESULT queue_shutdown( struct queue *q, IAsyncAction **out )
+ {
+     struct args *a;
++    IAsyncAction *pending = NULL;
+     HRESULT hr;
+     if (!out) return E_POINTER;
+     *out = NULL;
+@@ -743,7 +780,17 @@
+     a->queue = q;
+     dq_add( &q->IDispatcherQueue_iface );
+     lock(q);
+-    if (q->phase != RUNNING) hr = E_ILLEGAL_METHOD_CALL;
++    /* dispatchq disorder：Starting 前重复关闭答 E_UNEXPECTED，
++     * 队列完成事件照发，原操作仍是 Started。锁外放掉队列持有的引用。 */
++    if (q->phase != RUNNING)
++    {
++        if (q->phase == REQUESTED)
++        {
++            pending = q->action;
++            q->action = NULL;
++        }
++        hr = E_UNEXPECTED;
++    }
+     else if (!wake( q )) hr = E_FAIL;
+     else if (SUCCEEDED(hr = async_action_create( (IUnknown *)&q->IDispatcherQueue_iface, wait_closed, out )))
+     {
+@@ -754,6 +801,7 @@
+         a = NULL;
+     }
+     unlock(q);
++    if (pending) IAsyncAction_Release( pending );
+     if (a) args_release( &a->iface );
+     return hr;
+ }

@@ -2966,6 +2966,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// NtReadFile、NtWriteFile 在磁盘文件上做完了：要完成例程的排给这条线程（函数和它的三个参数：程序给的值、IO_STATUS_BLOCK、0），
+    /// 别的往完成端口放包。异步句柄读过了文件尾也算做完：先答 PENDING，例程里才看见 C0000011（tools/nt-answers/fileapc.c）。
+    /// 当场答错误的不排。真 Windows 在同步句柄上走快路的那几笔不排（看缓存热不热，说不准），文档说同步句柄不该这么用，这里一律排
+    fn file_done(file: &Found<H>, a: &Arguments, status: Status, information: u64, synchronous: bool) {
+        if a.get(2) == 0 {
+            return Self::completed(file, a.get(3), status, information, synchronous);
+        }
+        if status.0 >> 30 == 3 && synchronous {
+            return;
+        }
+        if let Some(thread) = base_nt::thread::Thread::current() {
+            let block = crate::request::program_block(a.get(4));
+            thread.apcs().push(base_nt::apc::Apc { function: a.get(2), arguments: [a.get(3), block, 0] });
+        }
+    }
+
     /// 文件的第 30 类：FILE_COMPLETION_INFORMATION（端口句柄、键，64 位 16 字节）；第 41 类：通知方式（ULONG）（v5-22）
     fn set_completion(&self, call: FileInformation) -> Result<(), Status> {
         let size = if call.class == completion::FILE_COMPLETION_INFORMATION { 16 } else { 4 };
@@ -5362,11 +5378,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.keyboard_here(held);
                 self.shown_by_mac();
             }
+            MacInput::ConsoleEdit { paste } => {
+                // 微软「WM_COPY」「WM_PASTE」。只投给本进程的控制台，不合成能打断程序的按键。
+                if let (hwnd @ 1.., None) = self.key_home() {
+                    self.post(hwnd.into(), if paste { 0x0302 } else { 0x0301 }, 0, 0);
+                }
+            }
             MacInput::Key { code, up } => {
                 self.shown_by_mac();
-                let _changing = self.desk().changing_keys();
                 if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
-                    self.press(base_nt::input::Key { vk, scan, extended, up, packet: None }, 0, raw::MAC_KEYBOARD);
+                    let key = base_nt::input::Key { vk, scan, extended, up, packet: None };
+                    if !self.keyboard_refuses(key) {
+                        let _changing = self.desk().changing_keys();
+                        self.press(key, 0, raw::MAC_KEYBOARD);
+                    }
                 }
             }
             MacInput::Unit { unit, up } => {
@@ -10776,7 +10801,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。
-    /// APC 还没做；锁的钥匙只和文件锁有关，也还没做。
+    /// 磁盘文件当场就写完了，APC 排给叫的这条线程，等它可唤醒地等时才跑（tools/nt-answers/fileapc.c，[`Self::file_done`]）。
+    /// 锁的钥匙只和文件锁有关，还没做。
     fn write_file(&self, a: &Arguments) -> Status {
         // 最常走的路：句柄只查这一遍，管道、套接字也用它
         let found = self.handles.get(a.handle(0));
@@ -10788,8 +10814,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return self.socket_file(file, socket, a, true);
             }
         }
-        if a.get(2) != 0 {
-            return Status::NOT_IMPLEMENTED;
+        // 挂着完成端口的不能再要完成例程（tools/nt-answers/fileapc.c）
+        if a.get(2) != 0
+            && matches!(&found, Ok(Opened { object: Object::File(file), .. }) if file.completion().has_port())
+        {
+            return Status::INVALID_PARAMETER;
         }
         let call = Write {
             file: a.handle(0),
@@ -10815,7 +10844,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     event.set();
                 }
                 // 关联了 IO 完成端口的，同步写完也来一个包（IoCompletion/file_write_packet）
-                Self::completed(&found, a.get(3), Status::SUCCESS, written.into(), true);
+                Self::file_done(&found, a, Status::SUCCESS, written.into(), true);
                 Status::SUCCESS
             }
             Err(status) => status,
@@ -10875,7 +10904,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。APC、锁的钥匙还没做。
+    /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。锁的钥匙还没做。
     fn read_file(&self, a: &Arguments) -> Status {
         // 最常走的路：句柄只查这一遍，管道、套接字也用它
         let found = self.handles.get(a.handle(0));
@@ -10887,8 +10916,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return self.socket_file(file, socket, a, false);
             }
         }
-        if a.get(2) != 0 {
-            return Status::NOT_IMPLEMENTED;
+        // 挂着完成端口的不能再要完成例程（tools/nt-answers/fileapc.c）
+        if a.get(2) != 0
+            && matches!(&found, Ok(Opened { object: Object::File(file), .. }) if file.completion().has_port())
+        {
+            return Status::INVALID_PARAMETER;
         }
         let call = Read {
             file: a.handle(0),
@@ -10906,7 +10938,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if let Some(event) = &done.event {
                     event.set();
                 }
-                Self::completed(&found, a.get(3), done.status, done.got.into(), done.answer != Status::PENDING);
+                Self::file_done(&found, a, done.status, done.got.into(), done.answer != Status::PENDING);
                 done.answer
             }
             Err(status) => status,

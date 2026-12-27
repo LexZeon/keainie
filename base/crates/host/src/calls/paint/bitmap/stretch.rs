@@ -333,7 +333,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         if !flip_x && !flip_y && dx.len == sx.len && dy.len == sy.len {
             SCRATCH.with_borrow_mut(|source| {
-                self.blt_with(&dst, target, bounds, place, Some((src, sx.start, sy.start)), rop, source)
+                self.blt_with(&dst, target, bounds, place, Some((src, sx.start, sy.start)), rop, source, None)
             });
             return Status(1);
         }

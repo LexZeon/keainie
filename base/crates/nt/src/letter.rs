@@ -91,6 +91,8 @@ pub struct Letter {
     pub from: u64,
     /// 请对面做的事；没有的是消息
     pub act: Option<Act>,
+    /// 文档「LowLevelKeyboardProc」：给安装线程的内部请求。处理前再核对句柄。
+    pub keyboard_hook: Option<u64>,
     /// 做一件事时最后发的那条消息：它答了，整件事也就答了（[`Letter::step`]）
     pub last_of: Option<Arc<Letter>>,
     /// 对面开始做过
@@ -148,6 +150,7 @@ impl Letter {
             how,
             from,
             act: None,
+            keyboard_hook: None,
             last_of: None,
             begun: AtomicBool::new(false),
             over: AtomicBool::new(false),

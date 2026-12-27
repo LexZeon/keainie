@@ -152,6 +152,9 @@ const GRADIENT: u32 = 0xdf;
 const CHAR_WIDTH: u32 = 0xe0;
 const SET_FOCUS: u32 = 0xe1;
 const UNREGISTER_HOT_KEY: u32 = 0xe2;
+const SET_HOOK: u32 = 0xe3;
+const ASYNC_STATE: u32 = 0xe4;
+const RAW_DATA: u32 = 0xe5;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -235,6 +238,20 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
     use base_nt::window::*;
     // 安全：params 是回调带来的那一块，length 是它多长
     unsafe {
+        // 文档「LowLevelKeyboardProc」「KBDLLHOOKSTRUCT」。第五号回调，记 wParam、键和标志，吃掉 X。
+        if id == 5 && length as usize >= base_nt::hook::HOOK_PACKED + 24 {
+            let data = params.add(base_nt::hook::HOOK_PACKED);
+            let vk = data.cast::<u32>().read();
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            if n < SEEN.len() {
+                SEEN[n].store(params.add(0x20).cast::<u32>().read(), Ordering::Relaxed);
+                WPARAMS[n].store(vk.into(), Ordering::Relaxed);
+                LPARAMS[n].store(data.add(8).cast::<u32>().read().into(), Ordering::Relaxed);
+            }
+            RESULT.store(i64::from(vk == 0x58), Ordering::Relaxed);
+            out.write([RESULT.as_ptr() as u64, 8]);
+            return;
+        }
         // EnumDisplayMonitors 的回调（ADR 0291）：照 user32 的 User32CallEnumDisplayMonitor 带回 4 字节的 BOOL
         if id == wine::CALLBACK_ENUM_DISPLAY_MONITOR {
             let n = MONITOR_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -395,6 +412,9 @@ impl Text {
 
 fn names() -> std::collections::BTreeMap<u32, String> {
     [
+        (SET_HOOK, "NtUserSetWindowsHookEx"),
+        (ASYNC_STATE, "NtUserGetAsyncKeyState"),
+        (RAW_DATA, "NtUserGetRawInputData"),
         (REGISTER, "NtUserRegisterClassExWOW"),
         (CREATE, "NtUserCreateWindowEx"),
         (RETURN, "NtCallbackReturn"),
@@ -3591,4 +3611,124 @@ fn quit_leaves_the_tray_until_its_window_goes() {
     assert_eq!(send(1, 976), 1);
     assert_eq!(probe.call(probe.destroy_stub, [owner.into(), 0, 0, 0]), 1);
     assert_eq!(send(1, 976), 0);
+}
+
+/// 文档「LowLevelKeyboardProc」「RAWKEYBOARD」、真 Windows Window/hk_*。
+/// 台子送右 Command，输入线程和装钩子的线程分开。热键只吃按下，钩子挡住的键连状态也不变。
+#[test]
+fn stage_command_reaches_hook_hotkey_state_and_raw_input() -> Result<(), &'static str> {
+    use base_host::mac_input::stage_keys;
+    use base_nt::raw_input::{RID_INPUT, WM_INPUT};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = u64::from(probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0));
+    assert_ne!(hwnd, 0);
+    let keyboard = [0x0006_0001u64, hwnd];
+    assert_eq!(probe.ask(RAW_REGISTER, &[keyboard.as_ptr() as u64, 1, 16]), 1);
+    assert_eq!(probe.ask(HOT_KEY, &[0, 7, 2, 0x56]), 1);
+    assert_ne!(probe.ask(SET_HOOK, &[SELF, 0, 0, 13, PROCEDURE, 0]), 0);
+    COUNT.store(0, Ordering::Relaxed);
+    let mut raw = Vec::new();
+    let mut hot = Vec::new();
+    let state = |vk| probe.ask(ASYNC_STATE, &[vk]) & 0x8000 != 0;
+    let entry = stubs(&[PEEK])[0];
+    // 安全：同 pump_session，PeekMessage 在装钩子的线程上开回调。
+    let peek: extern "win64" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { std::mem::transmute(entry) };
+    for line in [
+        "command right down",
+        "key 9",
+        "key 56 down",
+        "key 56 up",
+        "key 58 down",
+        "key 58 up",
+        "command right up",
+        "command left down",
+        "key 41 down",
+        "inactive",
+        "key 41 up",
+        "command left up",
+    ] {
+        let batch = stage_keys(&line.split_whitespace().collect::<Vec<_>>()).ok_or("台子不认这一行")?;
+        let calls = probe.calls.clone();
+        let worker = std::thread::Builder::new()
+            .spawn(move || {
+                for input in batch {
+                    calls.mac_input(input);
+                }
+            })
+            .map_err(|_| "开不了输入线程")?;
+        let mut handles = Vec::new();
+        {
+            let _in = probe.nt.enter();
+            let thread = Thread::new(&probe.process).map_err(|_| "开不了取消息的线程")?;
+            let started = std::time::Instant::now();
+            loop {
+                if started.elapsed() > std::time::Duration::from_secs(5) {
+                    return Err("等输入超时");
+                }
+                let done = worker.is_finished();
+                let mut msg = [0u64; 6];
+                if thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1)) != 0 {
+                    match msg[1] as u32 {
+                        WM_INPUT => handles.push(msg[3]),
+                        base_nt::hotkey::WM_HOTKEY => hot.push((msg[2], msg[3])),
+                        _ => {}
+                    }
+                } else if done {
+                    break;
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+        }
+        worker.join().map_err(|_| "输入线程没做完")?;
+        for handle in handles {
+            let mut data = [0u16; 20];
+            let mut size = 40u32;
+            assert_eq!(
+                probe.ask(
+                    RAW_DATA,
+                    &[handle, RID_INPUT.into(), data.as_mut_ptr() as u64, &mut size as *mut u32 as u64, 24]
+                ),
+                40
+            );
+            raw.push((data[12], data[13], data[15]));
+        }
+        assert_eq!(state(0x56), line == "key 56 down");
+        assert!(!state(0x58) && !state(0x5c) && !state(0x5b));
+        let right = line.starts_with("key 5");
+        let left = line == "key 41 down";
+        assert_eq!(state(0x41), left);
+        assert_eq!((state(0x11), state(0xa2), state(0xa3)), (left || right, left, right));
+    }
+    assert_eq!(hot, [(7, 0x0056_0002)]);
+    assert_eq!(
+        raw,
+        [
+            (0x1d, 2, 0x11),
+            (0x2f, 1, 0x56),
+            (0x1d, 3, 0x11),
+            (0x1d, 0, 0x11),
+            (0x1e, 0, 0x41),
+            (0x1e, 1, 0x41),
+            (0x1d, 1, 0x11)
+        ]
+    );
+    assert_eq!(
+        probe.messages(),
+        [
+            (0x100, 0xa3, 1),
+            (0x100, 0x56, 0),
+            (0x101, 0x56, 128),
+            (0x100, 0x58, 0),
+            (0x101, 0x58, 128),
+            (0x101, 0xa3, 129),
+            (0x100, 0xa2, 0),
+            (0x100, 0x41, 0),
+            (0x101, 0x41, 128),
+            (0x101, 0xa2, 128)
+        ]
+    );
+    Ok(())
 }

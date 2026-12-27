@@ -1,0 +1,337 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later
+ * 照 tools/nt-answers/dcomp.c 的调用和 composition-probe.h 的取点次序。
+ * 仅测试时用纯色格子代替纹理。输出一套坐标，由脚本分别对屏幕、打印两份答案。 */
+#include "scene.h"
+#include <math.h>
+#include <float.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "第 %d 行失败：%s\n", __LINE__, #x); exit(1); } } while (0)
+struct tile { unsigned int pixel[64][64]; };
+static atomic_int images;
+
+void image_destroy(struct image *image)
+{
+    scene_lock(); /* 回收时允许重入。 */
+    scene_unlock();
+    free(image->data);
+    free(image);
+    --images;
+}
+
+static struct image *texture(unsigned int color)
+{
+    struct image *image = calloc(1, sizeof(*image));
+    struct tile *t = malloc(sizeof(*t));
+    CHECK(t && image);
+    *image = (struct image){.refs=1,.width=64,.height=64,.data=t};
+    for (int y=0; y<64; ++y) for (int x=0; x<64; ++x) t->pixel[y][x] = color;
+    ++images;
+    return image;
+}
+
+static int inside(const float *c, float x, float y)
+{
+    if (x<c[0] || x>=c[2] || y<c[1] || y>=c[3]) return 0;
+    if (x<c[0]+c[4] && y<c[1]+c[5] && c[4]>0 && c[5]>0)
+    {
+        x = (x-c[0])/c[4]-1;
+        y = (y-c[1])/c[5]-1;
+        return x*x+y*y <= 1;
+    }
+    return 1;
+}
+
+static unsigned int pixel(const struct drawing *d, float x, float y)
+{
+    unsigned int rgb=0;
+    for (unsigned int i=0; i<d->count; ++i)
+    {
+        const struct paint *c = &d->commands[i];
+        const float *m = c->matrix;
+        if (!c->image) continue;
+        float det=m[0]*m[3]-m[1]*m[2];
+        if (!det) continue;
+        float a=((x-m[4])*m[3]-(y-m[5])*m[2])/det;
+        float b=((y-m[5])*m[0]-(x-m[4])*m[1])/det;
+        if (!(a>=0 && b>=0 && a<64 && b<64) || (c->clipped && !inside(c->clip,a,b))) continue;
+        struct tile *t=c->image->data;
+        unsigned int src=t->pixel[(int)b][(int)a], result=0;
+        for (int k=0; k<24; k+=8)
+            result |= (unsigned int)roundf(((src>>k)&255)*c->opacity+((rgb>>k)&255)*(1-c->opacity))<<k;
+        rgb=result;
+    }
+    return rgb;
+}
+
+static void frame(struct node *root, const char *name, double t)
+{
+    const int xy[]={1,9,15,17,24,35,48,60,70,79,92};
+    struct plan *p=scene_snapshot(root, 100);
+    scene_unlock();
+    struct drawing *d=scene_evaluate(p, 100+t);
+    CHECK(d && d->animated == (t>0 && t<3));
+    puts(name);
+    for (int y=0;y<11;y+=2)
+    {
+        printf("y%d",xy[y]);
+        for (int x=0;x<11;x++) printf(" %06x",pixel(d,xy[x],xy[y]));
+        puts("");
+    }
+    free(d);
+    scene_lock();
+    plan_drop(p);
+}
+
+static struct node *group(enum kind kind, struct node *first, struct node *second)
+{
+    struct node *g=node_new(kind);
+    CHECK(g && (g->elements=calloc(2,sizeof(*g->elements))));
+    g->count=2;
+    g->elements[0]=first;
+    g->elements[1]=second;
+    return g;
+}
+
+static void sample_cases(void)
+{
+    struct node *root=node_new(VISUAL), *a=node_new(VISUAL), *b=node_new(VISUAL), *parent=node_new(VISUAL);
+    struct node *s=node_new(SURFACE), *sc=node_new(SWAP);
+    scene_lock();
+    CHECK(node_insert(root,a,0,NULL));
+    CHECK(!node_insert(a,root,1,NULL) && !node_insert(a,a,0,NULL));
+    a->values.f[0]=a->values.f[1]=8;
+    b->values.f[0]=b->values.f[1]=24;
+    a->content=s;
+    for (int mode=0; mode<2; ++mode)
+    {
+        puts(mode ? "== virtual" : "== surface");
+        s->kind=mode ? VIRTUAL_SURFACE : SURFACE;
+        image_drop(s->image);
+        s->image=texture(0xff0000);
+        frame(root,"first",0);
+        struct tile *t=s->image->data;
+        for (int y=8; y<32; ++y) for (int x=8;x<32;++x) t->pixel[y][x]=0x00ff00;
+        frame(root,"partial",0);
+        struct copy_area area;
+        CHECK(scene_scroll(64,64,&(struct box){8,8,32,32},NULL,8,8,&area));
+        struct tile before=*t;
+        for (int y=0; y<area.src.bottom-area.src.top; ++y)
+            for (int x=0;x<area.src.right-area.src.left;++x)
+                t->pixel[area.y+y][area.x+x]=before.pixel[area.src.top+y][area.src.left+x];
+        frame(root,"scroll",0);
+    }
+    image_drop(s->image);
+    s->image=texture(0xff0000);
+    sc->image=texture(0x0000ff);
+    sc->image->swap=1;
+    b->content=sc;
+    puts("== tree");
+    frame(root,"first",0);
+    CHECK(node_insert(root,b,1,NULL));
+    frame(root,"above-null",0);
+    CHECK(!node_insert(parent,b,0,NULL) && !node_remove(parent,b));
+    CHECK(node_remove(root,b) && node_insert(root,b,0,NULL));
+    frame(root,"below-null",0);
+    CHECK(node_remove(root,b) && node_insert(root,b,1,a));
+    frame(root,"above-a",0);
+    CHECK(node_remove(root,b) && node_insert(root,b,0,a));
+    frame(root,"below-a",0);
+    CHECK(node_remove(root,b) && !node_remove(root,b));
+    CHECK(node_insert(parent,b,1,NULL) && node_insert(root,parent,1,a));
+    frame(root,"reparent",0);
+    CHECK(node_remove(root,parent));
+    puts("== swap");
+    node_set(&a->content,sc);
+    frame(root,"first",0);
+    node_set(&a->content,NULL);
+    a->content=node_new(SURFACE);
+    a->content->image=texture(0xff0000);
+    puts("== transform");
+    a->transform=node_new(MATRIX);
+    float m[]={1,0,0,1,2,3};
+    CHECK(node_matrix(a->transform,m,6));
+    a->clip=node_new(CLIP);
+    memcpy(a->clip->values.f,(float[]){1,1,60,60},4*sizeof(float));
+    frame(root,"matrix-rect",0);
+    node_drop(a->transform);
+    a->transform=group(GROUP,node_new(TRANSLATE),node_new(SCALE));
+    a->transform->elements[0]->values.f[0]=4;
+    a->transform->elements[1]->values.f[1]=.8f;
+    frame(root,"group2",0);
+    a->effect=node_new(EFFECT);
+    a->effect->transform=group(GROUP3,node_new(TRANSLATE3),node_new(SCALE3));
+    a->effect->transform->elements[0]->values.f[2]=4;
+    a->effect->transform->elements[1]->values.f[0]=.75f;
+    a->effect->values.f[0]=.5f;
+    frame(root,"group3-opacity",0);
+    memcpy(a->clip->values.f,(float[]){2,2,56,56,16,16},6*sizeof(float));
+    frame(root,"first",0);
+    node_set(&a->effect,NULL);
+    node_set(&a->transform,NULL);
+    node_set(&a->clip,NULL);
+    puts("== animation");
+    struct node *anim=node_new(MOTION);
+    CHECK(curve_append(anim,(struct segment){CUBIC,0,0,{0,16}}));
+    CHECK(!curve_append(anim,(struct segment){CUBIC,-1,0,{1}}));
+    CHECK(curve_append(anim,(struct segment){SINE,1,0,{16,4,1,0}}));
+    CHECK(curve_append(anim,(struct segment){REPEAT,2,1,{0}}));
+    CHECK(curve_append(anim,(struct segment){END_VALUE,3,0,{16}}));
+    CHECK(!curve_append(anim,(struct segment){CUBIC,4,0,{0}}));
+    CHECK(node_number(a,0,0,anim->curve));
+    node_drop(anim);
+    frame(root,"first",.08);
+    frame(root,"end",3.18);
+    node_drop(parent); node_drop(b); node_drop(a); node_drop(root);
+    scene_unlock();
+    CHECK(!images);
+}
+
+/* Commit 后改表面、拆树、释放动画，读者仍看见原来的内容和时钟。
+ * 照 animation 题，检查段内的值、重复段、End 和同一条曲线的再次提交。 */
+static void retained_frame(void)
+{
+    scene_lock();
+    struct node *v=node_new(VISUAL), *s=node_new(SURFACE), *a=node_new(MOTION);
+    CHECK(v && s && a);
+    s->image=texture(0xff0000);
+    node_set(&v->content,s);
+    CHECK(curve_append(a,(struct segment){CUBIC,0,0,{0,16}}));
+    CHECK(curve_append(a,(struct segment){SINE,1,0,{16,4,1,0}}));
+    CHECK(curve_append(a,(struct segment){REPEAT,2,1,{0}}));
+    CHECK(curve_append(a,(struct segment){END_VALUE,3,0,{16}}));
+    CHECK(node_number(v,0,0,a->curve));
+    struct plan *red=scene_snapshot(v,10);
+    CHECK(red);
+    image_drop(s->image);
+    s->image=texture(0x00ff00);
+    struct plan *green=scene_snapshot(v,11);
+    CHECK(green);
+    node_drop(a);
+    node_drop(s);
+    node_drop(v);
+    scene_unlock();
+    CHECK(images==2);
+    double at[]={10.5,11.25,12.25,13.5};
+    float offset[]={8,20,20,16};
+    for (unsigned int i=0;i<4;i++)
+    {
+        struct drawing *old=scene_evaluate(red,at[i]), *now=scene_evaluate(green,at[i]);
+        CHECK(old && now && old->animated==(i!=3) && now->animated==old->animated);
+        CHECK(old->commands[0].matrix[4]==offset[i] && now->commands[0].matrix[4]==offset[i]);
+        CHECK(pixel(old,24,24)==0xff0000 && pixel(now,24,24)==0x00ff00);
+        free(old);
+        free(now);
+    }
+    scene_lock();
+    plan_drop(red);
+    plan_drop(green);
+    scene_unlock();
+    CHECK(!images);
+}
+
+/* 浮点数本身有限也可能在矩阵相乘时溢出。拒绝整份绘制单，下一次提交仍能用。 */
+static void invalid_transform(void)
+{
+    scene_lock();
+    struct node *parent=node_new(VISUAL), *child=node_new(VISUAL);
+    CHECK(parent && child && node_insert(parent,child,0,NULL));
+    parent->transform=node_new(MATRIX);
+    child->transform=node_new(MATRIX);
+    float m[]={FLT_MAX,0,0,1,0,0};
+    CHECK(node_matrix(parent->transform,m,6) && node_matrix(child->transform,m,6));
+    m[3]=NAN;
+    CHECK(!node_matrix(parent->transform,m,6) && parent->transform->values.f[3]==1);
+    struct plan *bad=scene_snapshot(parent,1);
+    node_set(&child->transform,NULL);
+    node_set(&parent->transform,NULL);
+    struct plan *good=scene_snapshot(parent,2);
+    node_drop(parent);
+    node_drop(child);
+    scene_unlock();
+    CHECK(bad && good && !scene_evaluate(bad,1) && !scene_evaluate(good,NAN));
+    struct drawing *d=scene_evaluate(good,2);
+    CHECK(d && !d->animated && d->count==4);
+    free(d);
+    scene_lock();
+    plan_drop(bad);
+    plan_drop(good);
+    scene_unlock();
+}
+
+static struct node *shared;
+static struct plan *published;
+static void *writer(void *arg)
+{
+    for (int i=0;i<2000;i++)
+    {
+        scene_lock();
+        float x=(float)(uintptr_t)arg+i;
+        CHECK(node_number(shared,0,x,NULL));
+        struct plan *old=published, *p=scene_snapshot(shared,1);
+        CHECK(p);
+        published=p;
+        ++p->refs;
+        plan_drop(old);
+        scene_unlock();
+        struct drawing *d=scene_evaluate(p,1);
+        CHECK(d && d->commands[0].matrix[4]==x);
+        free(d);
+        scene_lock();
+        plan_drop(p);
+        scene_unlock();
+    }
+    return NULL;
+}
+
+int main(void)
+{
+    sample_cases();
+    retained_frame();
+    invalid_transform();
+    scene_lock();
+    shared=node_new(VISUAL);
+    shared->content=node_new(SWAP);
+    shared->content->image=texture(0);
+    shared->content->image->opaque=shared->content->image->swap=1;
+    struct plan *p=scene_snapshot(shared,1);
+    node_set(&shared->content,NULL);
+    scene_unlock();
+    struct drawing *d=scene_evaluate(p,2);
+    CHECK(images==1 && d && scene_direct(d,64,64) && !scene_direct(d,65,64));
+    d->commands[0].opacity=.5f;
+    CHECK(!scene_direct(d,64,64));
+    free(d);
+    scene_lock();
+    plan_drop(p);
+    CHECK(!node_matrix(shared,(float[]){1,0,0,NAN,0,0},6));
+    CHECK(!node_number(shared,0,INFINITY,NULL));
+    CHECK(!scene_size(UINT_MAX,UINT_MAX) && !scene_size(0,1));
+    struct copy_area out;
+    CHECK(!scene_scroll(64,64,NULL,NULL,INT_MIN,INT_MAX,&out));
+    struct node *chain=node_new(VISUAL);
+    for (int i=1; i<=SCENE_DEPTH; ++i)
+    {
+        struct node *top=node_new(VISUAL);
+        CHECK(node_insert(top,chain,1,NULL)==(i<SCENE_DEPTH));
+        node_drop(chain);
+        chain=top;
+    }
+    node_drop(chain);
+    scene_unlock();
+    CHECK(!images);
+    pthread_t threads[4];
+    for (uintptr_t i=0;i<4;++i) CHECK(!pthread_create(&threads[i],NULL,writer,(void *)i));
+    for (int i=0;i<4;++i) CHECK(!pthread_join(threads[i],NULL));
+    scene_lock();
+    plan_drop(published);
+    node_drop(shared);
+    scene_unlock();
+    fprintf(stderr,"commits=8000 images=%d\n",images);
+    return 0;
+}

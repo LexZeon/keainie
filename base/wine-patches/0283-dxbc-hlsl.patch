@@ -1,0 +1,155 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d：保留最低精度、编译标志和缓冲区共用的名字
+
+依据 tools/nt-answers/d3dparts、d3drefl 的真机答案和 Wine 所带的 vkd3d，见 docs/research/d3drefl.md（B158）。
+License: LGPL-2.1-or-later
+---
+--- a/libs/vkd3d/include/vkd3d_shader.h
++++ b/libs/vkd3d/include/vkd3d_shader.h
+@@ -373,6 +373,8 @@
+      * \since 1.12
+      */
+     VKD3D_SHADER_COMPILE_OPTION_WARN_IMPLICIT_TRUNCATION = 0x0000000c,
++    /* Wine 内部传给 DXBC 写入器的 D3DCOMPILE 标志。 */
++    VKD3D_SHADER_COMPILE_OPTION_D3DCOMPILE_FLAGS = 0x10000,
+     /**
+      * If \a value is nonzero, empty constant buffers descriptions are
+      * written out in the output effect binary. This option applies only
+--- a/libs/vkd3d/libs/vkd3d-utils/vkd3d_utils_main.c
++++ b/libs/vkd3d/libs/vkd3d-utils/vkd3d_utils_main.c
+@@ -241,7 +241,7 @@
+ {
+     struct vkd3d_shader_preprocess_info preprocess_info;
+     struct vkd3d_shader_hlsl_source_info hlsl_info;
+-    struct vkd3d_shader_compile_option options[7];
++    struct vkd3d_shader_compile_option options[8];
+     struct vkd3d_shader_compile_info compile_info;
+     struct vkd3d_shader_compile_option *option;
+     struct vkd3d_shader_code byte_code;
+@@ -302,6 +302,11 @@
+     hlsl_info.secondary_code.code = secondary_data;
+     hlsl_info.secondary_code.size = secondary_data_size;
+ 
++    /* d3drefl 的 RDEF 标志和 D3DCOMPILE 常量。优化档、严格等位记在段里。 */
++    option = &options[compile_info.option_count++];
++    option->name = VKD3D_SHADER_COMPILE_OPTION_D3DCOMPILE_FLAGS;
++    option->value = flags | D3DCOMPILE_NO_PRESHADER;
++
+     if (!(flags & D3DCOMPILE_DEBUG))
+     {
+         option = &options[compile_info.option_count++];
+--- a/libs/vkd3d/libs/vkd3d-shader/vkd3d_shader_private.h
++++ b/libs/vkd3d/libs/vkd3d-shader/vkd3d_shader_private.h
+@@ -2114,7 +2114,17 @@
+ #define VKD3D_DXBC_HEADER_SIZE (8 * sizeof(uint32_t))
+ #define VKD3D_DXBC_CHUNK_ALIGNMENT sizeof(uint32_t)
+ 
+-#define DXBC_MAX_SECTION_COUNT 7
++/* 签名最多三个，此外有 RDEF、程序、SFI0、STAT 和 SPDB。 */
++#define DXBC_MAX_SECTION_COUNT 8
++
++static inline unsigned int dxbc_compile_flags(const struct vkd3d_shader_compile_info *info)
++{
++    unsigned int i;
++    for (i = 0; i < info->option_count; ++i)
++        if (info->options[i].name == VKD3D_SHADER_COMPILE_OPTION_D3DCOMPILE_FLAGS)
++            return info->options[i].value;
++    return 0;
++}
+ 
+ #define DXBC_SFI0_REQUIRES_DOUBLES                              0x00000001u
+ #define DXBC_SFI0_REQUIRES_EARLY_DEPTH_STENCIL                  0x00000002u
+--- a/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d/libs/vkd3d-shader/hlsl_codegen.c
+@@ -572,7 +572,8 @@
+         return;
+ 
+     vector_type_dst = hlsl_get_vector_type(ctx, type->e.numeric.type, hlsl_type_minor_size(type));
+-    vector_type_src = vector_type_dst;
++    /* d3drefl 的 minprec 和 min10：展开输入时不要丢掉最低精度。 */
++    vector_type_src = type->is_minimum_precision && type->class != HLSL_CLASS_MATRIX ? type : vector_type_dst;
+     if (ctx->profile->major_version < 4 && ctx->profile->type == VKD3D_SHADER_TYPE_VERTEX)
+         vector_type_src = hlsl_get_vector_type(ctx, type->e.numeric.type, 4);
+ 
+@@ -763,7 +764,8 @@
+     if (!semantic->name)
+         return;
+ 
+-    vector_type = hlsl_get_vector_type(ctx, type->e.numeric.type, hlsl_type_minor_size(type));
++    vector_type = type->is_minimum_precision && type->class != HLSL_CLASS_MATRIX ? type
++            : hlsl_get_vector_type(ctx, type->e.numeric.type, hlsl_type_minor_size(type));
+ 
+     if (hlsl_type_major_size(type) > 1)
+         force_align = true;
+@@ -8993,6 +8995,10 @@
+             element->min_precision = VKD3D_SHADER_MINIMUM_PRECISION_UINT_16;
+             break;
+     }
++    /* hlsl.c 的 variants_float 和 d3drefl 的 minprec、min10。 */
++    if (var->data_type->is_minimum_precision && var->data_type->e.numeric.type == HLSL_TYPE_FLOAT)
++        element->min_precision = var->data_type->name && !strncmp(var->data_type->name, "min10float", 10)
++                ? VKD3D_SHADER_MINIMUM_PRECISION_FIXED_8_2 : VKD3D_SHADER_MINIMUM_PRECISION_FLOAT_16;
+ }
+ 
+ static void generate_vsir_signature(struct hlsl_ctx *ctx, struct vsir_program *program,
+@@ -13772,10 +13778,11 @@
+     }
+ }
+ 
+-static void sm4_generate_rdef(struct hlsl_ctx *ctx, struct vkd3d_shader_code *rdef)
++static void sm4_generate_rdef(struct hlsl_ctx *ctx, struct vkd3d_shader_code *rdef, unsigned int compile_flags)
+ {
+     uint32_t binding_desc_size = (hlsl_version_ge(ctx, 5, 1) ? 10 : 8) * sizeof(uint32_t);
+     size_t buffers_offset, resources_offset, creator_offset, string_offset;
++    const char *creator = vkd3d_shader_get_version(NULL, NULL);
+     size_t cbuffer_position, resource_position, creator_position;
+     unsigned int buffer_count = 0, extern_resources_count, i, j;
+     const struct hlsl_profile_info *profile = ctx->profile;
+@@ -13818,7 +13825,7 @@
+     resource_position = put_u32(&buffer, 0);
+     put_u32(&buffer, vkd3d_make_u32(vkd3d_make_u16(profile->minor_version, profile->major_version),
+             target_types[profile->type]));
+-    put_u32(&buffer, 0); /* FIXME: compilation flags */
++    put_u32(&buffer, compile_flags);
+     creator_position = put_u32(&buffer, 0);
+ 
+     if (profile->major_version >= 5)
+@@ -13941,7 +13948,17 @@
+         if (!cbuffer->reg.allocated)
+             continue;
+ 
+-        string_offset = put_string(&buffer, cbuffer->name);
++        /* d3dparts 的 base/rdef：同一个缓冲区在绑定表和缓冲区表共用名字。 */
++        for (j = 0; j < extern_resources_count; ++j)
++            if (extern_resources[j].buffer == cbuffer) break;
++        if (j < extern_resources_count && !buffer.status)
++        {
++            uint32_t offset;
++            memcpy(&offset, buffer.data + resources_offset + j * binding_desc_size, sizeof(offset));
++            string_offset = offset;
++        }
++        else
++            string_offset = put_string(&buffer, cbuffer->name);
+         set_u32(&buffer, buffers_offset + i++ * 6 * sizeof(uint32_t), string_offset);
+     }
+ 
+@@ -14082,7 +14099,9 @@
+         set_u32(&buffer, vars_start + 4 * sizeof(uint32_t), resource_type->packed_bytecode_offset);
+     }
+ 
+-    creator_offset = put_string(&buffer, vkd3d_shader_get_version(NULL, NULL));
++    /* RDEF 记录实际编译器及版本，保留 Wine 的署名。 */
++    creator_offset = bytecode_put_bytes(&buffer, "Wine ", 5);
++    bytecode_put_bytes_unaligned(&buffer, creator, strlen(creator) + 1);
+     set_u32(&buffer, creator_position, creator_offset);
+ 
+     sm4_free_extern_resources(extern_resources, extern_resources_count);
+@@ -15309,7 +15328,7 @@
+     if (program->shader_version.major < 4)
+         sm1_generate_ctab(ctx, reflection_data);
+     else
+-        sm4_generate_rdef(ctx, reflection_data);
++        sm4_generate_rdef(ctx, reflection_data, dxbc_compile_flags(compile_info));
+     if (ctx->result)
+         return ctx->result;
+ 

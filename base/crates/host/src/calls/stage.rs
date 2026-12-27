@@ -4,8 +4,11 @@
 //! 好几个程序能同时试，不抢屏幕、不抢键盘鼠标。命令：
 //! - `windows`：顶层窗口按 Z 序从上往下，一行一个：`window <句柄> <左> <上> <宽> <高> <看得见吗> <类名> <标题>`；`tree`：连子窗口一起，缩进
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
+//! - `frames <秒>`：有 Metal 图层的窗口最近这么久画得多快，一行一个：`frames <进程号> <句柄> <张数> <每秒几张> <最长隔几毫秒> <一百次里最慢的一次>`
 //! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
+//! - `command left|right down|up`：按着再送 key 或点击，和 Mac 窗口走同一套转换
+//! - `inactive`：像 applicationDidResignActive: 一样松开按着的普通键和借的 Ctrl
 //! - `hotkey <修饰> <vk>`：两个十六进制数，模拟系统发来的快捷键
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `close <句柄>`：点那个窗口标题栏上的关闭按钮（Mac 画的，不在图里），和真的点它走同一条路
@@ -31,6 +34,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use super::*;
+use crate::mac_input::command::{self, keyboard};
 use crate::mac_input::{deliver, key as key_of_code, MacInput};
 use base_nt::input::Button;
 use base_nt::metrics::Rect;
@@ -65,14 +69,44 @@ fn typed(c: char) -> Option<(u8, bool)> {
     }
 }
 
+/// 台子的一行按键。和真正的事件一样在同一线程配对，交输入线程前已经换好。
+pub fn stage_keys(words: &[&str]) -> Option<Vec<MacInput>> {
+    let (code, how) = match words {
+        ["inactive"] => return Some(keyboard(|k| k.leave())),
+        ["command", side, state] => (command::side(side)?, *state),
+        ["key", vk] => (code_of(u8::from_str_radix(vk, 16).ok()?)?, "tap"),
+        ["key", vk, state @ ("down" | "up")] => (code_of(u8::from_str_radix(vk, 16).ok()?)?, *state),
+        _ => return None,
+    };
+    // key 给的是 Windows 虚拟键。显式送 VK_LWIN、VK_RWIN 不再解释成 Mac 的 Command。
+    if words[0] == "key" && matches!(code, 0x36 | 0x37) {
+        let mut out = vec![MacInput::Key { code, up: how == "up" }];
+        if how == "tap" {
+            out.push(MacInput::Key { code, up: true });
+        }
+        return Some(out);
+    }
+    keyboard(|k| match how {
+        "down" | "up" => Some(k.stage(code, how == "up")),
+        "tap" if words[0] == "key" => {
+            let mut out = k.stage(code, false);
+            out.extend(k.stage(code, true));
+            Some(out)
+        }
+        _ => None,
+    })
+}
+
 /// 键盘上没有这个键答 None
 fn press(vk: u8, up: bool) -> Option<()> {
-    deliver(MacInput::Key { code: code_of(vk)?, up });
+    let code = code_of(vk)?;
+    command::send(keyboard(|k| k.stage(code, up)));
     Some(())
 }
 
 fn click(button: Button, x: i32, y: i32) {
     deliver(MacInput::Move { x, y });
+    command::send(keyboard(|k| k.click(k.flags())));
     for up in [false, true] {
         deliver(MacInput::Button { button, up, x, y });
         std::thread::sleep(Duration::from_millis(30));
@@ -88,9 +122,24 @@ pub(crate) fn on() -> bool {
 /// ADR 0330。台子用同一时钟串起父子进程，连同启动器和轮询一起算。
 /// 不开台子不取时间、不查内存。进程号只写到本地台子日志。
 pub(crate) fn stamp(step: &str) {
-    if on() {
+    static DETAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let detail =
+        *DETAIL.get_or_init(|| crate::cocoa::headless() && std::env::var_os("KEAINIE_BASE_FIRSTOPEN").is_some());
+    if on() || detail {
         if let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             let (rss, _, _) = crate::usage::this_process();
+            // 苹果公开的 libproc.h、proc_info.h，进程到这一步一共进过几次内核。
+            // 分行写，原来的台子计时仍给 conwin-stage.py 读。
+            if detail {
+                // 安全：只问本进程，缓冲区的大小按这个结构给。
+                let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+                let size = size_of_val(&info) as i32;
+                let pid = std::process::id() as i32;
+                let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
+                if got == size {
+                    eprintln!("开门计数 {pid} {} {} {step}", info.pti_syscalls_unix, info.pti_syscalls_mach);
+                }
+            }
             eprintln!("台子计时 {} {} {rss} {step}", std::process::id(), time.as_nanos());
         }
     }
@@ -327,6 +376,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if self.pointer_out.load(Ordering::Relaxed) {
                     deliver(MacInput::Move { x, y });
                 }
+                if *state == "down" {
+                    command::send(keyboard(|k| k.click(k.flags())));
+                }
                 deliver(MacInput::Button { button, up: *state == "up", x, y });
                 String::new()
             }
@@ -346,14 +398,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.stage_hotkey(u32::from_str_radix(mods, 16).ok()?, u32::from_str_radix(vk, 16).ok()?);
                 String::new()
             }
-            ["key", vk, how @ ..] => {
-                let vk = u8::from_str_radix(vk, 16).ok()?;
-                match how {
-                    ["down"] => press(vk, false)?,
-                    ["up"] => press(vk, true)?,
-                    [] => press(vk, false).and_then(|()| press(vk, true))?,
-                    _ => return None,
-                }
+            ["command" | "key" | "inactive", ..] => {
+                command::send(stage_keys(&words)?);
                 String::new()
             }
             ["text", ..] => {
@@ -371,6 +417,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 String::new()
+            }
+            ["frames", seconds] => {
+                let last = Duration::from_secs(seconds.parse().ok()?);
+                let id = base_nt::process::this_id();
+                crate::cocoa::offscreen::paces(last)
+                    .into_iter()
+                    .map(|(hwnd, p)| {
+                        let (frames, fps, longest, slow) = (p.frames, p.per_second, p.longest, p.slow);
+                        format!("frames {id} {hwnd:x} {frames} {fps:.1} {longest:.1} {slow:.1}\n")
+                    })
+                    .collect()
             }
             ["wait", ms] => {
                 std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
@@ -393,6 +450,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         .iter()
                         .filter(|&&vk| vk > 6)
                         .filter_map(|&vk| code_of(vk))
+                        .filter(|&code| code < 64)
                         .fold(0, |all, code| all | 1 << code),
                     buttons: buttons.filter(|(_, vk)| held.contains(vk)).fold(0, |all, (which, _)| all | 1 << which),
                     caps: now.byte(0x14) & 1 != 0,
@@ -448,6 +506,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_follows_a_click_and_leaves_with_the_app() {
+        let key = |code, up| MacInput::Key { code, up };
+        assert_eq!(stage_keys(&["command", "left", "down"]), Some(vec![]));
+        assert_eq!(stage_keys(&["key", "09"]), Some(vec![]));
+        assert_eq!(keyboard(|k| k.click(k.flags())), [key(0x3b, false)]);
+        assert_eq!(stage_keys(&["key", "56", "down"]), Some(vec![key(9, false)]));
+        assert_eq!(stage_keys(&["inactive"]), Some(vec![key(9, true), key(0x3b, true)]));
+        assert_eq!(stage_keys(&["key", "56", "up"]), Some(vec![]));
+        assert_eq!(stage_keys(&["command", "left", "up"]), Some(vec![]));
+        assert_eq!(stage_keys(&["key", "5b"]), Some(vec![key(0x37, false), key(0x37, true)]));
+    }
 
     #[test]
     fn script_reads_on_or_starts_over() {

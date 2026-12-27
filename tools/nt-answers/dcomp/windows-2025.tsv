@@ -1,0 +1,5004 @@
+== devices
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+v1 dxgi IDCompositionDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 99 release 98
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 80004002
+u qi IDCompositionDesktopDevice 80004002
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 92 release 91
+v1 dxgi IDCompositionDevice2
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v1 dxgi IDCompositionDesktopDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v1 dxgi IDCompositionDevice3
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v1 d2d IDCompositionDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 3 release 2
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 80004002
+u qi IDCompositionDesktopDevice 80004002
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 2 release 1
+v1 d2d IDCompositionDevice2
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v1 d2d IDCompositionDesktopDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v1 d2d IDCompositionDevice3
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v1 null IDCompositionDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 80004002
+u qi IDCompositionDesktopDevice 80004002
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+v1 null IDCompositionDevice2
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v1 null IDCompositionDesktopDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v1 null IDCompositionDevice3
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v2 dxgi IDCompositionDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 99 release 98
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 92 release 91
+v2 dxgi IDCompositionDevice2
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v2 dxgi IDCompositionDesktopDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 99 release 98
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 92 release 91
+v2 dxgi IDCompositionDevice3
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v2 d2d IDCompositionDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 3 release 2
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 2 release 1
+v2 d2d IDCompositionDevice2
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v2 d2d IDCompositionDesktopDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 3 release 2
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 2 release 1
+v2 d2d IDCompositionDevice3
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v2 null IDCompositionDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+v2 null IDCompositionDevice2
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v2 null IDCompositionDesktopDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 80004002
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+v2 null IDCompositionDevice3
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v3 dxgi IDCompositionDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 99 release 98
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 92 release 91
+v3 dxgi IDCompositionDevice2
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v3 dxgi IDCompositionDesktopDevice
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 99 release 98
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 92 release 91
+v3 dxgi IDCompositionDevice3
+inputs[i] add 92 release 91
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 92 release 91
+inputs[i] add 92 release 91
+v3 d2d IDCompositionDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 3 release 2
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 2 release 1
+v3 d2d IDCompositionDevice2
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v3 d2d IDCompositionDesktopDevice
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+inputs[i] add 3 release 2
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+inputs[i] add 2 release 1
+v3 d2d IDCompositionDevice3
+inputs[i] add 2 release 1
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+inputs[i] add 2 release 1
+inputs[i] add 2 release 1
+v3 null IDCompositionDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+v3 null IDCompositionDevice2
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+v3 null IDCompositionDesktopDevice
+create[v](inputs[i],interfaces[k].id,(void **)&u) 00000000
+u add 2 release 1
+u qi IUnknown 00000000 release 1
+u qi IDCompositionDevice 00000000 release 1
+u qi IDCompositionDevice2 00000000 release 1
+u qi IDCompositionDesktopDevice 00000000 release 1
+u qi IDCompositionDevice3 00000000 release 1
+u qi IDCompositionVisual 80004002
+u qi IDCompositionVisual2 80004002
+u qi IDCompositionTarget 80004002
+u qi IDCompositionSurface 80004002
+u qi IDCompositionVirtualSurface 80004002
+u qi IDCompositionSurfaceFactory 80004002
+u qi IDCompositionClip 80004002
+u qi IDCompositionRectangleClip 80004002
+u qi IDCompositionEffect 80004002
+u qi IDCompositionEffectGroup 80004002
+u qi IDCompositionTransform 80004002
+u qi IDCompositionTransform3D 80004002
+u qi IDCompositionTranslateTransform 80004002
+u qi IDCompositionScaleTransform 80004002
+u qi IDCompositionRotateTransform 80004002
+u qi IDCompositionMatrixTransform 80004002
+u qi IDCompositionSkewTransform 80004002
+u qi IDCompositionTranslateTransform3D 80004002
+u qi IDCompositionScaleTransform3D 80004002
+u qi IDCompositionRotateTransform3D 80004002
+u qi IDCompositionMatrixTransform3D 80004002
+u qi IDCompositionAnimation 80004002
+u qi IDXGISurface 80004002
+u qi IDXGISwapChain1 80004002
+u qi IDXGIDevice 80004002
+u qi ID2D1Device 80004002
+u release 0
+v3 null IDCompositionDevice3
+create[v](inputs[i],interfaces[k].id,(void **)&u) 80004002
+factory release 2
+d2d release 0
+dx release 2
+ctx release 0
+gpu release 0
+== surface
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene surface
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+draw 24 24
+s.BeginDraw 00000000
+offset 75 9
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+partial screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+partial print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+s.Scroll 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+scroll screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+scroll print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+s.EndDraw 88980802
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== virtual
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene virtual
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateVirtualSurface 00000000
+vs add 2 release 1
+vs qi IUnknown 00000000 release 1
+vs qi IDCompositionDevice 80004002
+vs qi IDCompositionDevice2 80004002
+vs qi IDCompositionDesktopDevice 80004002
+vs qi IDCompositionDevice3 80004002
+vs qi IDCompositionVisual 80004002
+vs qi IDCompositionVisual2 80004002
+vs qi IDCompositionTarget 80004002
+vs qi IDCompositionSurface 00000000 release 1
+vs qi IDCompositionVirtualSurface 00000000 release 1
+vs qi IDCompositionSurfaceFactory 80004002
+vs qi IDCompositionClip 80004002
+vs qi IDCompositionRectangleClip 80004002
+vs qi IDCompositionEffect 80004002
+vs qi IDCompositionEffectGroup 80004002
+vs qi IDCompositionTransform 80004002
+vs qi IDCompositionTransform3D 80004002
+vs qi IDCompositionTranslateTransform 80004002
+vs qi IDCompositionScaleTransform 80004002
+vs qi IDCompositionRotateTransform 80004002
+vs qi IDCompositionMatrixTransform 80004002
+vs qi IDCompositionSkewTransform 80004002
+vs qi IDCompositionTranslateTransform3D 80004002
+vs qi IDCompositionScaleTransform3D 80004002
+vs qi IDCompositionRotateTransform3D 80004002
+vs qi IDCompositionMatrixTransform3D 80004002
+vs qi IDCompositionAnimation 80004002
+vs qi IDXGISurface 80004002
+vs qi IDXGISwapChain1 80004002
+vs qi IDXGIDevice 80004002
+vs qi ID2D1Device 80004002
+vs QI IDCompositionSurface 00000000
+s add 3 release 2
+s qi IUnknown 00000000 release 2
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 2
+s qi IDCompositionVirtualSurface 00000000 release 2
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 3 release 2
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+draw 24 24
+s.BeginDraw 00000000
+offset 67 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+partial screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+partial print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+s.Scroll 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+scroll screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+scroll print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 00ff00 00ff00 00ff00 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+s.EndDraw 88980802
+vs.Trim 00000000
+vs.Resize 00000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 1
+vs release 0
+d release 7
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== tree
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene tree
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+factory.CreateSwapChainForComposition 00000000
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+sc add 2 release 1
+sc qi IUnknown 00000000 release 1
+sc qi IDCompositionDevice 80004002
+sc qi IDCompositionDevice2 80004002
+sc qi IDCompositionDesktopDevice 80004002
+sc qi IDCompositionDevice3 80004002
+sc qi IDCompositionVisual 80004002
+sc qi IDCompositionVisual2 80004002
+sc qi IDCompositionTarget 80004002
+sc qi IDCompositionSurface 80004002
+sc qi IDCompositionVirtualSurface 80004002
+sc qi IDCompositionSurfaceFactory 80004002
+sc qi IDCompositionClip 80004002
+sc qi IDCompositionRectangleClip 80004002
+sc qi IDCompositionEffect 80004002
+sc qi IDCompositionEffectGroup 80004002
+sc qi IDCompositionTransform 80004002
+sc qi IDCompositionTransform3D 80004002
+sc qi IDCompositionTranslateTransform 80004002
+sc qi IDCompositionScaleTransform 80004002
+sc qi IDCompositionRotateTransform 80004002
+sc qi IDCompositionMatrixTransform 80004002
+sc qi IDCompositionSkewTransform 80004002
+sc qi IDCompositionTranslateTransform3D 80004002
+sc qi IDCompositionScaleTransform3D 80004002
+sc qi IDCompositionRotateTransform3D 80004002
+sc qi IDCompositionMatrixTransform3D 80004002
+sc qi IDCompositionAnimation 80004002
+sc qi IDXGISurface 80004002
+sc qi IDXGISwapChain1 00000000 release 1
+sc qi IDXGIDevice 80004002
+sc qi ID2D1Device 80004002
+b.SetContent 00000000
+sc add 2 release 1
+b.SetOffsetX 00000000
+b.SetOffsetY 00000000
+root.AddVisual 00000000
+b add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+above-null screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+above-null print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+parent.AddVisual 80070057
+parent.RemoveVisual 80070057
+root.RemoveVisual 00000000
+b add 2 release 1
+root.AddVisual 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+below-null screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+below-null print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+root.RemoveVisual 00000000
+root.AddVisual 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+above-a screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+above-a print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+root.RemoveVisual 00000000
+root.AddVisual 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+below-a screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+below-a print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+root.RemoveVisual 00000000
+root.RemoveVisual 80070057
+parent.AddVisual 00000000
+root.AddVisual 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+reparent screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+reparent print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y48 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y70 000000 ff0000 ff0000 ff0000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+root.RemoveAllVisuals 00000000
+a add 2 release 1
+b add 2 release 1
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+sc release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== transform
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene transform
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+v.SetTransform 00000000
+v.SetClip 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+matrix-rect screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y24 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y48 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y70 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+matrix-rect print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y24 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y48 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y70 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+d.CreateTranslateTransform 00000000
+d.CreateScaleTransform 00000000
+move add 2 release 1
+move qi IUnknown 00000000 release 1
+move qi IDCompositionDevice 80004002
+move qi IDCompositionDevice2 80004002
+move qi IDCompositionDesktopDevice 80004002
+move qi IDCompositionDevice3 80004002
+move qi IDCompositionVisual 80004002
+move qi IDCompositionVisual2 80004002
+move qi IDCompositionTarget 80004002
+move qi IDCompositionSurface 80004002
+move qi IDCompositionVirtualSurface 80004002
+move qi IDCompositionSurfaceFactory 80004002
+move qi IDCompositionClip 80004002
+move qi IDCompositionRectangleClip 80004002
+move qi IDCompositionEffect 00000000 release 1
+move qi IDCompositionEffectGroup 80004002
+move qi IDCompositionTransform 00000000 release 1
+move qi IDCompositionTransform3D 00000000 release 1
+move qi IDCompositionTranslateTransform 00000000 release 1
+move qi IDCompositionScaleTransform 80004002
+move qi IDCompositionRotateTransform 80004002
+move qi IDCompositionMatrixTransform 80004002
+move qi IDCompositionSkewTransform 80004002
+move qi IDCompositionTranslateTransform3D 80004002
+move qi IDCompositionScaleTransform3D 80004002
+move qi IDCompositionRotateTransform3D 80004002
+move qi IDCompositionMatrixTransform3D 80004002
+move qi IDCompositionAnimation 80004002
+move qi IDXGISurface 80004002
+move qi IDXGISwapChain1 80004002
+move qi IDXGIDevice 80004002
+move qi ID2D1Device 80004002
+scale add 2 release 1
+scale qi IUnknown 00000000 release 1
+scale qi IDCompositionDevice 80004002
+scale qi IDCompositionDevice2 80004002
+scale qi IDCompositionDesktopDevice 80004002
+scale qi IDCompositionDevice3 80004002
+scale qi IDCompositionVisual 80004002
+scale qi IDCompositionVisual2 80004002
+scale qi IDCompositionTarget 80004002
+scale qi IDCompositionSurface 80004002
+scale qi IDCompositionVirtualSurface 80004002
+scale qi IDCompositionSurfaceFactory 80004002
+scale qi IDCompositionClip 80004002
+scale qi IDCompositionRectangleClip 80004002
+scale qi IDCompositionEffect 00000000 release 1
+scale qi IDCompositionEffectGroup 80004002
+scale qi IDCompositionTransform 00000000 release 1
+scale qi IDCompositionTransform3D 00000000 release 1
+scale qi IDCompositionTranslateTransform 80004002
+scale qi IDCompositionScaleTransform 00000000 release 1
+scale qi IDCompositionRotateTransform 80004002
+scale qi IDCompositionMatrixTransform 80004002
+scale qi IDCompositionSkewTransform 80004002
+scale qi IDCompositionTranslateTransform3D 80004002
+scale qi IDCompositionScaleTransform3D 80004002
+scale qi IDCompositionRotateTransform3D 80004002
+scale qi IDCompositionMatrixTransform3D 80004002
+scale qi IDCompositionAnimation 80004002
+scale qi IDXGISurface 80004002
+scale qi IDXGISwapChain1 80004002
+scale qi IDXGIDevice 80004002
+scale qi ID2D1Device 80004002
+move.SetOffsetX 00000000
+scale.SetScaleY 00000000
+d.CreateTransformGroup 00000000
+group add 2 release 1
+group qi IUnknown 00000000 release 1
+group qi IDCompositionDevice 80004002
+group qi IDCompositionDevice2 80004002
+group qi IDCompositionDesktopDevice 80004002
+group qi IDCompositionDevice3 80004002
+group qi IDCompositionVisual 80004002
+group qi IDCompositionVisual2 80004002
+group qi IDCompositionTarget 80004002
+group qi IDCompositionSurface 80004002
+group qi IDCompositionVirtualSurface 80004002
+group qi IDCompositionSurfaceFactory 80004002
+group qi IDCompositionClip 80004002
+group qi IDCompositionRectangleClip 80004002
+group qi IDCompositionEffect 00000000 release 1
+group qi IDCompositionEffectGroup 80004002
+group qi IDCompositionTransform 00000000 release 1
+group qi IDCompositionTransform3D 00000000 release 1
+group qi IDCompositionTranslateTransform 80004002
+group qi IDCompositionScaleTransform 80004002
+group qi IDCompositionRotateTransform 80004002
+group qi IDCompositionMatrixTransform 80004002
+group qi IDCompositionSkewTransform 80004002
+group qi IDCompositionTranslateTransform3D 80004002
+group qi IDCompositionScaleTransform3D 80004002
+group qi IDCompositionRotateTransform3D 80004002
+group qi IDCompositionMatrixTransform3D 80004002
+group qi IDCompositionAnimation 80004002
+group qi IDXGISurface 80004002
+group qi IDXGISwapChain1 80004002
+group qi IDXGIDevice 80004002
+group qi ID2D1Device 80004002
+v.SetTransformObject 00000000
+group add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+group2 screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+group2 print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+d.CreateEffectGroup 00000000
+d.CreateTranslateTransform3D 00000000
+d.CreateScaleTransform3D 00000000
+fx add 2 release 1
+fx qi IUnknown 00000000 release 1
+fx qi IDCompositionDevice 80004002
+fx qi IDCompositionDevice2 80004002
+fx qi IDCompositionDesktopDevice 80004002
+fx qi IDCompositionDevice3 80004002
+fx qi IDCompositionVisual 80004002
+fx qi IDCompositionVisual2 80004002
+fx qi IDCompositionTarget 80004002
+fx qi IDCompositionSurface 80004002
+fx qi IDCompositionVirtualSurface 80004002
+fx qi IDCompositionSurfaceFactory 80004002
+fx qi IDCompositionClip 80004002
+fx qi IDCompositionRectangleClip 80004002
+fx qi IDCompositionEffect 00000000 release 1
+fx qi IDCompositionEffectGroup 00000000 release 1
+fx qi IDCompositionTransform 80004002
+fx qi IDCompositionTransform3D 80004002
+fx qi IDCompositionTranslateTransform 80004002
+fx qi IDCompositionScaleTransform 80004002
+fx qi IDCompositionRotateTransform 80004002
+fx qi IDCompositionMatrixTransform 80004002
+fx qi IDCompositionSkewTransform 80004002
+fx qi IDCompositionTranslateTransform3D 80004002
+fx qi IDCompositionScaleTransform3D 80004002
+fx qi IDCompositionRotateTransform3D 80004002
+fx qi IDCompositionMatrixTransform3D 80004002
+fx qi IDCompositionAnimation 80004002
+fx qi IDXGISurface 80004002
+fx qi IDXGISwapChain1 80004002
+fx qi IDXGIDevice 80004002
+fx qi ID2D1Device 80004002
+depth add 2 release 1
+depth qi IUnknown 00000000 release 1
+depth qi IDCompositionDevice 80004002
+depth qi IDCompositionDevice2 80004002
+depth qi IDCompositionDesktopDevice 80004002
+depth qi IDCompositionDevice3 80004002
+depth qi IDCompositionVisual 80004002
+depth qi IDCompositionVisual2 80004002
+depth qi IDCompositionTarget 80004002
+depth qi IDCompositionSurface 80004002
+depth qi IDCompositionVirtualSurface 80004002
+depth qi IDCompositionSurfaceFactory 80004002
+depth qi IDCompositionClip 80004002
+depth qi IDCompositionRectangleClip 80004002
+depth qi IDCompositionEffect 00000000 release 1
+depth qi IDCompositionEffectGroup 80004002
+depth qi IDCompositionTransform 80004002
+depth qi IDCompositionTransform3D 00000000 release 1
+depth qi IDCompositionTranslateTransform 80004002
+depth qi IDCompositionScaleTransform 80004002
+depth qi IDCompositionRotateTransform 80004002
+depth qi IDCompositionMatrixTransform 80004002
+depth qi IDCompositionSkewTransform 80004002
+depth qi IDCompositionTranslateTransform3D 00000000 release 1
+depth qi IDCompositionScaleTransform3D 80004002
+depth qi IDCompositionRotateTransform3D 80004002
+depth qi IDCompositionMatrixTransform3D 80004002
+depth qi IDCompositionAnimation 80004002
+depth qi IDXGISurface 80004002
+depth qi IDXGISwapChain1 80004002
+depth qi IDXGIDevice 80004002
+depth qi ID2D1Device 80004002
+scale3 add 2 release 1
+scale3 qi IUnknown 00000000 release 1
+scale3 qi IDCompositionDevice 80004002
+scale3 qi IDCompositionDevice2 80004002
+scale3 qi IDCompositionDesktopDevice 80004002
+scale3 qi IDCompositionDevice3 80004002
+scale3 qi IDCompositionVisual 80004002
+scale3 qi IDCompositionVisual2 80004002
+scale3 qi IDCompositionTarget 80004002
+scale3 qi IDCompositionSurface 80004002
+scale3 qi IDCompositionVirtualSurface 80004002
+scale3 qi IDCompositionSurfaceFactory 80004002
+scale3 qi IDCompositionClip 80004002
+scale3 qi IDCompositionRectangleClip 80004002
+scale3 qi IDCompositionEffect 00000000 release 1
+scale3 qi IDCompositionEffectGroup 80004002
+scale3 qi IDCompositionTransform 80004002
+scale3 qi IDCompositionTransform3D 00000000 release 1
+scale3 qi IDCompositionTranslateTransform 80004002
+scale3 qi IDCompositionScaleTransform 80004002
+scale3 qi IDCompositionRotateTransform 80004002
+scale3 qi IDCompositionMatrixTransform 80004002
+scale3 qi IDCompositionSkewTransform 80004002
+scale3 qi IDCompositionTranslateTransform3D 80004002
+scale3 qi IDCompositionScaleTransform3D 00000000 release 1
+scale3 qi IDCompositionRotateTransform3D 80004002
+scale3 qi IDCompositionMatrixTransform3D 80004002
+scale3 qi IDCompositionAnimation 80004002
+scale3 qi IDXGISurface 80004002
+scale3 qi IDXGISwapChain1 80004002
+scale3 qi IDXGIDevice 80004002
+scale3 qi ID2D1Device 80004002
+depth.SetOffsetZ 00000000
+scale3.SetScaleX 00000000
+d.CreateTransform3DGroup 00000000
+g3 add 2 release 1
+g3 qi IUnknown 00000000 release 1
+g3 qi IDCompositionDevice 80004002
+g3 qi IDCompositionDevice2 80004002
+g3 qi IDCompositionDesktopDevice 80004002
+g3 qi IDCompositionDevice3 80004002
+g3 qi IDCompositionVisual 80004002
+g3 qi IDCompositionVisual2 80004002
+g3 qi IDCompositionTarget 80004002
+g3 qi IDCompositionSurface 80004002
+g3 qi IDCompositionVirtualSurface 80004002
+g3 qi IDCompositionSurfaceFactory 80004002
+g3 qi IDCompositionClip 80004002
+g3 qi IDCompositionRectangleClip 80004002
+g3 qi IDCompositionEffect 00000000 release 1
+g3 qi IDCompositionEffectGroup 80004002
+g3 qi IDCompositionTransform 80004002
+g3 qi IDCompositionTransform3D 00000000 release 1
+g3 qi IDCompositionTranslateTransform 80004002
+g3 qi IDCompositionScaleTransform 80004002
+g3 qi IDCompositionRotateTransform 80004002
+g3 qi IDCompositionMatrixTransform 80004002
+g3 qi IDCompositionSkewTransform 80004002
+g3 qi IDCompositionTranslateTransform3D 80004002
+g3 qi IDCompositionScaleTransform3D 80004002
+g3 qi IDCompositionRotateTransform3D 80004002
+g3 qi IDCompositionMatrixTransform3D 80004002
+g3 qi IDCompositionAnimation 80004002
+g3 qi IDXGISurface 80004002
+g3 qi IDXGISwapChain1 80004002
+g3 qi IDXGIDevice 80004002
+g3 qi ID2D1Device 80004002
+fx.SetTransform3D 00000000
+fx.SetOpacity 00000000
+v.SetEffect 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+group3-opacity screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y24 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y48 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+group3-opacity print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y24 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y48 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+d.CreateRectangleClip 00000000
+clip add 2 release 1
+clip qi IUnknown 00000000 release 1
+clip qi IDCompositionDevice 80004002
+clip qi IDCompositionDevice2 80004002
+clip qi IDCompositionDesktopDevice 80004002
+clip qi IDCompositionDevice3 80004002
+clip qi IDCompositionVisual 80004002
+clip qi IDCompositionVisual2 80004002
+clip qi IDCompositionTarget 80004002
+clip qi IDCompositionSurface 80004002
+clip qi IDCompositionVirtualSurface 80004002
+clip qi IDCompositionSurfaceFactory 80004002
+clip qi IDCompositionClip 00000000 release 1
+clip qi IDCompositionRectangleClip 00000000 release 1
+clip qi IDCompositionEffect 80004002
+clip qi IDCompositionEffectGroup 80004002
+clip qi IDCompositionTransform 80004002
+clip qi IDCompositionTransform3D 80004002
+clip qi IDCompositionTranslateTransform 80004002
+clip qi IDCompositionScaleTransform 80004002
+clip qi IDCompositionRotateTransform 80004002
+clip qi IDCompositionMatrixTransform 80004002
+clip qi IDCompositionSkewTransform 80004002
+clip qi IDCompositionTranslateTransform3D 80004002
+clip qi IDCompositionScaleTransform3D 80004002
+clip qi IDCompositionRotateTransform3D 80004002
+clip qi IDCompositionMatrixTransform3D 80004002
+clip qi IDCompositionAnimation 80004002
+clip qi IDXGISurface 80004002
+clip qi IDXGISwapChain1 80004002
+clip qi IDXGIDevice 80004002
+clip qi ID2D1Device 80004002
+clip.SetLeft 00000000
+clip.SetTop 00000000
+clip.SetBottom 00000000
+clip.SetRight 00000000
+clip.SetTopLeftRadiusX 00000000
+clip.SetTopLeftRadiusY 00000000
+v.SetClipObject 00000000
+v.SetBitmapInterpolationMode 00000000
+v.SetBorderMode 00000000
+v.SetCompositeMode 00000000
+clip release 0
+group release 0
+move release 0
+scale release 0
+g3 release 0
+depth release 0
+scale3 release 0
+fx release 0
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 800000 800000 800000 800000 000000 000000 000000 000000
+y24 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y48 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 800000 800000 800000 800000 000000 000000 000000 000000
+y24 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y48 000000 000000 800000 800000 800000 800000 800000 000000 000000 000000 000000
+y70 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== animation
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene animation
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.CreateAnimation 00000000
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 80004002
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 00000000 release 1
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+a.AddCubic 00000000
+a.AddCubic 80070057
+a.AddSinusoidal 00000000
+a.AddRepeat 00000000
+a.End 00000000
+a.AddCubic 80070057
+v.SetOffsetXAnimation 00000000
+a add 2 release 1
+a release 0
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+DwmFlush() 00000000
+DwmFlush() 00000000
+end screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y24 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y48 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y70 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+end print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y24 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y48 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y70 000000 000000 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== handle
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene handle
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+create(COMPOSITIONOBJECT_ALL_ACCESS,NULL,&h) 00000000
+factory QI IDXGIFactoryMedia 00000000
+media.CreateSwapChainForCompositionSurfaceHandle 00000000
+media release 5
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+d.CreateSurfaceFromHandle 00000000
+content add 2 release 1
+content qi IUnknown 00000000 release 1
+content qi IDCompositionDevice 80004002
+content qi IDCompositionDevice2 80004002
+content qi IDCompositionDesktopDevice 80004002
+content qi IDCompositionDevice3 80004002
+content qi IDCompositionVisual 80004002
+content qi IDCompositionVisual2 80004002
+content qi IDCompositionTarget 80004002
+content qi IDCompositionSurface 80004002
+content qi IDCompositionVirtualSurface 80004002
+content qi IDCompositionSurfaceFactory 80004002
+content qi IDCompositionClip 80004002
+content qi IDCompositionRectangleClip 80004002
+content qi IDCompositionEffect 80004002
+content qi IDCompositionEffectGroup 80004002
+content qi IDCompositionTransform 80004002
+content qi IDCompositionTransform3D 80004002
+content qi IDCompositionTranslateTransform 80004002
+content qi IDCompositionScaleTransform 80004002
+content qi IDCompositionRotateTransform 80004002
+content qi IDCompositionMatrixTransform 80004002
+content qi IDCompositionSkewTransform 80004002
+content qi IDCompositionTranslateTransform3D 80004002
+content qi IDCompositionScaleTransform3D 80004002
+content qi IDCompositionRotateTransform3D 80004002
+content qi IDCompositionMatrixTransform3D 80004002
+content qi IDCompositionAnimation 80004002
+content qi IDXGISurface 80004002
+content qi IDXGISwapChain1 80004002
+content qi IDXGIDevice 80004002
+content qi ID2D1Device 80004002
+a.SetContent 00000000
+content add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+content release 0
+s release 0
+bound release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== hwnd
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene hwnd
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.CreateSurfaceFromHwnd 00000000
+content add 2 release 1
+content qi IUnknown 00000000 release 1
+content qi IDCompositionDevice 80004002
+content qi IDCompositionDevice2 80004002
+content qi IDCompositionDesktopDevice 80004002
+content qi IDCompositionDevice3 80004002
+content qi IDCompositionVisual 80004002
+content qi IDCompositionVisual2 80004002
+content qi IDCompositionTarget 80004002
+content qi IDCompositionSurface 80004002
+content qi IDCompositionVirtualSurface 80004002
+content qi IDCompositionSurfaceFactory 80004002
+content qi IDCompositionClip 80004002
+content qi IDCompositionRectangleClip 80004002
+content qi IDCompositionEffect 80004002
+content qi IDCompositionEffectGroup 80004002
+content qi IDCompositionTransform 80004002
+content qi IDCompositionTransform3D 80004002
+content qi IDCompositionTranslateTransform 80004002
+content qi IDCompositionScaleTransform 80004002
+content qi IDCompositionRotateTransform 80004002
+content qi IDCompositionMatrixTransform 80004002
+content qi IDCompositionSkewTransform 80004002
+content qi IDCompositionTranslateTransform3D 80004002
+content qi IDCompositionScaleTransform3D 80004002
+content qi IDCompositionRotateTransform3D 80004002
+content qi IDCompositionMatrixTransform3D 80004002
+content qi IDCompositionAnimation 80004002
+content qi IDXGISurface 80004002
+content qi IDXGISwapChain1 80004002
+content qi IDXGIDevice 80004002
+content qi ID2D1Device 80004002
+a.SetContent 00000000
+content add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y24 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y48 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y70 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y24 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y48 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y70 000000 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+content release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== existing
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene existing
+factory.CreateSwapChainForHwnd 00000000
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff
+y15 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y24 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y48 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y70 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y92 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff
+first print ok=1
+y1 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff
+y15 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y24 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y48 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y70 0000ff ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0000ff 0000ff
+y92 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+existing release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== noredirect
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene noredirect
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 ababab 0c0c0c 0c0c0c 0c0c0c 0c0c0c 0c0c0c 757575 b5b5b5 0c0c0c 0c0c0c 0c0c0c
+y15 2e2e2e ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0c0c0c 0c0c0c
+y24 0c0c0c ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0c0c0c 0c0c0c
+y48 0c0c0c ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 0c0c0c 0c0c0c
+y70 0c0c0c ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 cccccc 8c8c8c
+y92 cccccc 0c0c0c cccccc 838383 b7b7b7 838383 0c0c0c 0c0c0c cccccc 0c0c0c cccccc
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== layered
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene layered
+layered 1
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== above-child
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene above-child
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== below-child
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene below-child
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y24 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y48 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y70 000000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 ff0000 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21
+== swap
+CoInitializeEx(NULL,COINIT_APARTMENTTHREADED) 00000000
+D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL,0,D3D11_SDK_VERSION,&gpu,NULL,&ctx) 00000000
+gpu QI IDXGIDevice 00000000
+D2D1CreateDevice(dx,NULL,&d2d) 00000000
+dx.GetAdapter 00000000
+adapter.GetParent 00000000
+adapter release 2
+scene swap
+create[0]((IUnknown *)dx,&IID_IDCompositionDevice,(void **)&d) 00000000
+d.CreateTargetForHwnd 00000000
+target add 2 release 1
+target qi IUnknown 00000000 release 1
+target qi IDCompositionDevice 80004002
+target qi IDCompositionDevice2 80004002
+target qi IDCompositionDesktopDevice 80004002
+target qi IDCompositionDevice3 80004002
+target qi IDCompositionVisual 80004002
+target qi IDCompositionVisual2 80004002
+target qi IDCompositionTarget 00000000 release 1
+target qi IDCompositionSurface 80004002
+target qi IDCompositionVirtualSurface 80004002
+target qi IDCompositionSurfaceFactory 80004002
+target qi IDCompositionClip 80004002
+target qi IDCompositionRectangleClip 80004002
+target qi IDCompositionEffect 80004002
+target qi IDCompositionEffectGroup 80004002
+target qi IDCompositionTransform 80004002
+target qi IDCompositionTransform3D 80004002
+target qi IDCompositionTranslateTransform 80004002
+target qi IDCompositionScaleTransform 80004002
+target qi IDCompositionRotateTransform 80004002
+target qi IDCompositionMatrixTransform 80004002
+target qi IDCompositionSkewTransform 80004002
+target qi IDCompositionTranslateTransform3D 80004002
+target qi IDCompositionScaleTransform3D 80004002
+target qi IDCompositionRotateTransform3D 80004002
+target qi IDCompositionMatrixTransform3D 80004002
+target qi IDCompositionAnimation 80004002
+target qi IDXGISurface 80004002
+target qi IDXGISwapChain1 80004002
+target qi IDXGIDevice 80004002
+target qi ID2D1Device 80004002
+d.CreateTargetForHwnd 88980800
+d.CreateTargetForHwnd 00000000
+d.CreateTargetForHwnd 80070005
+other add 2 release 1
+other qi IUnknown 00000000 release 1
+other qi IDCompositionDevice 80004002
+other qi IDCompositionDevice2 80004002
+other qi IDCompositionDesktopDevice 80004002
+other qi IDCompositionDevice3 80004002
+other qi IDCompositionVisual 80004002
+other qi IDCompositionVisual2 80004002
+other qi IDCompositionTarget 00000000 release 1
+other qi IDCompositionSurface 80004002
+other qi IDCompositionVirtualSurface 80004002
+other qi IDCompositionSurfaceFactory 80004002
+other qi IDCompositionClip 80004002
+other qi IDCompositionRectangleClip 80004002
+other qi IDCompositionEffect 80004002
+other qi IDCompositionEffectGroup 80004002
+other qi IDCompositionTransform 80004002
+other qi IDCompositionTransform3D 80004002
+other qi IDCompositionTranslateTransform 80004002
+other qi IDCompositionScaleTransform 80004002
+other qi IDCompositionRotateTransform 80004002
+other qi IDCompositionMatrixTransform 80004002
+other qi IDCompositionSkewTransform 80004002
+other qi IDCompositionTranslateTransform3D 80004002
+other qi IDCompositionScaleTransform3D 80004002
+other qi IDCompositionRotateTransform3D 80004002
+other qi IDCompositionMatrixTransform3D 80004002
+other qi IDCompositionAnimation 80004002
+other qi IDXGISurface 80004002
+other qi IDXGISwapChain1 80004002
+other qi IDXGIDevice 80004002
+other qi ID2D1Device 80004002
+other release 0
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+d.CreateVisual 00000000
+root add 2 release 1
+root qi IUnknown 00000000 release 1
+root qi IDCompositionDevice 80004002
+root qi IDCompositionDevice2 80004002
+root qi IDCompositionDesktopDevice 80004002
+root qi IDCompositionDevice3 80004002
+root qi IDCompositionVisual 00000000 release 1
+root qi IDCompositionVisual2 80004002
+root qi IDCompositionTarget 80004002
+root qi IDCompositionSurface 80004002
+root qi IDCompositionVirtualSurface 80004002
+root qi IDCompositionSurfaceFactory 80004002
+root qi IDCompositionClip 80004002
+root qi IDCompositionRectangleClip 80004002
+root qi IDCompositionEffect 80004002
+root qi IDCompositionEffectGroup 80004002
+root qi IDCompositionTransform 80004002
+root qi IDCompositionTransform3D 80004002
+root qi IDCompositionTranslateTransform 80004002
+root qi IDCompositionScaleTransform 80004002
+root qi IDCompositionRotateTransform 80004002
+root qi IDCompositionMatrixTransform 80004002
+root qi IDCompositionSkewTransform 80004002
+root qi IDCompositionTranslateTransform3D 80004002
+root qi IDCompositionScaleTransform3D 80004002
+root qi IDCompositionRotateTransform3D 80004002
+root qi IDCompositionMatrixTransform3D 80004002
+root qi IDCompositionAnimation 80004002
+root qi IDXGISurface 80004002
+root qi IDXGISwapChain1 80004002
+root qi IDXGIDevice 80004002
+root qi ID2D1Device 80004002
+a add 2 release 1
+a qi IUnknown 00000000 release 1
+a qi IDCompositionDevice 80004002
+a qi IDCompositionDevice2 80004002
+a qi IDCompositionDesktopDevice 80004002
+a qi IDCompositionDevice3 80004002
+a qi IDCompositionVisual 00000000 release 1
+a qi IDCompositionVisual2 80004002
+a qi IDCompositionTarget 80004002
+a qi IDCompositionSurface 80004002
+a qi IDCompositionVirtualSurface 80004002
+a qi IDCompositionSurfaceFactory 80004002
+a qi IDCompositionClip 80004002
+a qi IDCompositionRectangleClip 80004002
+a qi IDCompositionEffect 80004002
+a qi IDCompositionEffectGroup 80004002
+a qi IDCompositionTransform 80004002
+a qi IDCompositionTransform3D 80004002
+a qi IDCompositionTranslateTransform 80004002
+a qi IDCompositionScaleTransform 80004002
+a qi IDCompositionRotateTransform 80004002
+a qi IDCompositionMatrixTransform 80004002
+a qi IDCompositionSkewTransform 80004002
+a qi IDCompositionTranslateTransform3D 80004002
+a qi IDCompositionScaleTransform3D 80004002
+a qi IDCompositionRotateTransform3D 80004002
+a qi IDCompositionMatrixTransform3D 80004002
+a qi IDCompositionAnimation 80004002
+a qi IDXGISurface 80004002
+a qi IDXGISwapChain1 80004002
+a qi IDXGIDevice 80004002
+a qi ID2D1Device 80004002
+b add 2 release 1
+b qi IUnknown 00000000 release 1
+b qi IDCompositionDevice 80004002
+b qi IDCompositionDevice2 80004002
+b qi IDCompositionDesktopDevice 80004002
+b qi IDCompositionDevice3 80004002
+b qi IDCompositionVisual 00000000 release 1
+b qi IDCompositionVisual2 80004002
+b qi IDCompositionTarget 80004002
+b qi IDCompositionSurface 80004002
+b qi IDCompositionVirtualSurface 80004002
+b qi IDCompositionSurfaceFactory 80004002
+b qi IDCompositionClip 80004002
+b qi IDCompositionRectangleClip 80004002
+b qi IDCompositionEffect 80004002
+b qi IDCompositionEffectGroup 80004002
+b qi IDCompositionTransform 80004002
+b qi IDCompositionTransform3D 80004002
+b qi IDCompositionTranslateTransform 80004002
+b qi IDCompositionScaleTransform 80004002
+b qi IDCompositionRotateTransform 80004002
+b qi IDCompositionMatrixTransform 80004002
+b qi IDCompositionSkewTransform 80004002
+b qi IDCompositionTranslateTransform3D 80004002
+b qi IDCompositionScaleTransform3D 80004002
+b qi IDCompositionRotateTransform3D 80004002
+b qi IDCompositionMatrixTransform3D 80004002
+b qi IDCompositionAnimation 80004002
+b qi IDXGISurface 80004002
+b qi IDXGISwapChain1 80004002
+b qi IDXGIDevice 80004002
+b qi ID2D1Device 80004002
+target.SetRoot 00000000
+root add 2 release 1
+a.SetOffsetX 00000000
+a.SetOffsetY 00000000
+root.AddVisual 00000000
+a add 2 release 1
+d.CreateSurface 00000000
+s add 2 release 1
+s qi IUnknown 00000000 release 1
+s qi IDCompositionDevice 80004002
+s qi IDCompositionDevice2 80004002
+s qi IDCompositionDesktopDevice 80004002
+s qi IDCompositionDevice3 80004002
+s qi IDCompositionVisual 80004002
+s qi IDCompositionVisual2 80004002
+s qi IDCompositionTarget 80004002
+s qi IDCompositionSurface 00000000 release 1
+s qi IDCompositionVirtualSurface 80004002
+s qi IDCompositionSurfaceFactory 80004002
+s qi IDCompositionClip 80004002
+s qi IDCompositionRectangleClip 80004002
+s qi IDCompositionEffect 80004002
+s qi IDCompositionEffectGroup 80004002
+s qi IDCompositionTransform 80004002
+s qi IDCompositionTransform3D 80004002
+s qi IDCompositionTranslateTransform 80004002
+s qi IDCompositionScaleTransform 80004002
+s qi IDCompositionRotateTransform 80004002
+s qi IDCompositionMatrixTransform 80004002
+s qi IDCompositionSkewTransform 80004002
+s qi IDCompositionTranslateTransform3D 80004002
+s qi IDCompositionScaleTransform3D 80004002
+s qi IDCompositionRotateTransform3D 80004002
+s qi IDCompositionMatrixTransform3D 80004002
+s qi IDCompositionAnimation 80004002
+s qi IDXGISurface 80004002
+s qi IDXGISwapChain1 80004002
+s qi IDXGIDevice 80004002
+s qi ID2D1Device 80004002
+draw 64 64
+s.BeginDraw 00000000
+offset 1 1
+surface add 4 release 3
+surface QI ID3D11Texture2D 00000000
+tex release 3
+surface release 2
+s.EndDraw 00000000
+a.SetContent 00000000
+s add 2 release 1
+factory.CreateSwapChainForComposition 00000000
+sc.GetBuffer 00000000
+gpu.CreateRenderTargetView 00000000
+view release 0
+tex release 0
+sc.Present 00000000
+sc add 2 release 1
+sc add 2 release 1
+sc qi IUnknown 00000000 release 1
+sc qi IDCompositionDevice 80004002
+sc qi IDCompositionDevice2 80004002
+sc qi IDCompositionDesktopDevice 80004002
+sc qi IDCompositionDevice3 80004002
+sc qi IDCompositionVisual 80004002
+sc qi IDCompositionVisual2 80004002
+sc qi IDCompositionTarget 80004002
+sc qi IDCompositionSurface 80004002
+sc qi IDCompositionVirtualSurface 80004002
+sc qi IDCompositionSurfaceFactory 80004002
+sc qi IDCompositionClip 80004002
+sc qi IDCompositionRectangleClip 80004002
+sc qi IDCompositionEffect 80004002
+sc qi IDCompositionEffectGroup 80004002
+sc qi IDCompositionTransform 80004002
+sc qi IDCompositionTransform3D 80004002
+sc qi IDCompositionTranslateTransform 80004002
+sc qi IDCompositionScaleTransform 80004002
+sc qi IDCompositionRotateTransform 80004002
+sc qi IDCompositionMatrixTransform 80004002
+sc qi IDCompositionSkewTransform 80004002
+sc qi IDCompositionTranslateTransform3D 80004002
+sc qi IDCompositionScaleTransform3D 80004002
+sc qi IDCompositionRotateTransform3D 80004002
+sc qi IDCompositionMatrixTransform3D 80004002
+sc qi IDCompositionAnimation 80004002
+sc qi IDXGISurface 80004002
+sc qi IDXGISwapChain1 00000000 release 1
+sc qi IDXGIDevice 80004002
+sc qi ID2D1Device 80004002
+a.SetContent 00000000
+sc add 2 release 1
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+DwmFlush() 00000000
+first screen ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+first print ok=1
+y1 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+y15 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y24 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y48 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y70 000000 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff 000000 000000
+y92 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000 000000
+target.SetRoot 00000000
+d.Commit 00000000
+d.WaitForCommitCompletion 00000000
+d.GetFrameStatistics 00000000
+rate 10000000/156250 freq-positive 1 ordered 1
+d.CheckDeviceState 00000000
+valid 1
+root add 2 release 1
+parent release 0
+b release 0
+a release 0
+root release 0
+target release 0
+s release 0
+sc release 0
+d release 3
+factory release 2
+d2d release 0
+dx release 22
+ctx release 1
+gpu release 21

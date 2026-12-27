@@ -1,0 +1,60 @@
+From: Keainie contributors
+Subject: [PATCH] rsaenh: 导入明文和 RSA 密钥时按剩余字节数取数据
+
+依据 Learn PLAINTEXTKEYBLOB、RSA/Schannel Key BLOBs，见 docs/research/crypt.md（B143）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/rsaenh/rsaenh.c
++++ b/dlls/rsaenh/rsaenh.c
+@@ -3170,7 +3170,10 @@
+         SetLastError(NTE_BAD_DATA);
+         return FALSE;
+     }
+-    if (pRSAPubKey->magic != RSAENH_MAGIC_RSA2)
++    /* Learn RSA/Schannel Key BLOBs。位数要能放进传给 new_key 的高字。
++     * 传给后端的数据和长度同时跳过 BLOBHEADER 和 RSAPUBKEY。 */
++    if (!pRSAPubKey->bitlen || pRSAPubKey->bitlen > 0xffff || pRSAPubKey->bitlen % 8 ||
++        pRSAPubKey->magic != RSAENH_MAGIC_RSA2)
+     {
+         ERR("unexpected magic %08lx\n", pRSAPubKey->magic);
+         SetLastError(NTE_BAD_DATA);
+@@ -3192,7 +3195,8 @@
+     if (*phKey == (HCRYPTKEY)INVALID_HANDLE_VALUE) return FALSE;
+     setup_key(pCryptKey);
+     ret = import_private_key_impl((const BYTE*)(pRSAPubKey+1), &pCryptKey->context,
+-                                   pRSAPubKey->bitlen/8, dwDataLen, pRSAPubKey->pubexp);
++                                   pRSAPubKey->bitlen/8, dwDataLen - sizeof(*pBlobHeader) - sizeof(*pRSAPubKey),
++                                   pRSAPubKey->pubexp);
+     if (ret) {
+         if (dwFlags & CRYPT_EXPORTABLE)
+             pCryptKey->dwPermissions |= CRYPT_EXPORT;
+@@ -3254,6 +3258,7 @@
+     }
+ 
+     if ((dwDataLen < sizeof(BLOBHEADER) + sizeof(RSAPUBKEY)) ||
++        !pRSAPubKey->bitlen || pRSAPubKey->bitlen > 0xffff || pRSAPubKey->bitlen % 8 ||
+         (pRSAPubKey->magic != RSAENH_MAGIC_RSA1) ||
+         (dwDataLen < sizeof(BLOBHEADER) + sizeof(RSAPUBKEY) + (pRSAPubKey->bitlen >> 3)))
+     {
+@@ -3406,7 +3411,11 @@
+     const DWORD *pKeyLen = (const DWORD *)(pBlobHeader + 1);
+     const BYTE *pbKeyStream = (const BYTE*)(pKeyLen + 1);
+ 
+-    if (dwDataLen < sizeof(BLOBHEADER)+sizeof(DWORD)+*pKeyLen)
++    /* Learn PLAINTEXTKEYBLOB。头后是 DWORD 长度，再往后才是密钥。
++     * 先检查长度字段本身，普通密钥还得放得进固定的目标数组。 */
++    if (dwDataLen < sizeof(BLOBHEADER) + sizeof(DWORD) ||
++        *pKeyLen > dwDataLen - sizeof(BLOBHEADER) - sizeof(DWORD) ||
++        (!(dwFlags & CRYPT_IPSEC_HMAC_KEY) && *pKeyLen > sizeof(pCryptKey->abKeyValue)))
+     {
+         SetLastError(NTE_BAD_DATA); /* FIXME: error code */
+         return FALSE;
+@@ -3488,7 +3497,7 @@
+     if (dwDataLen < sizeof(BLOBHEADER) || 
+         pBlobHeader->bVersion != CUR_BLOB_VERSION)
+     {
+-        TRACE("bVersion = %d", pBlobHeader->bVersion);
++        if (dwDataLen >= sizeof(*pBlobHeader)) TRACE("bVersion = %d", pBlobHeader->bVersion);
+         SetLastError(NTE_BAD_DATA);
+         return FALSE;
+     }

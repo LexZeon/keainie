@@ -103,3 +103,222 @@ d3dparts.exe > parts.tsv
 本地两种位数带文件名跑各 1184 行，无参数各 221 行，分别逐字节一致。
 本地编译器无参数时两题答 `iface/compile 80004005`、`base/compile 80004005`，debug 也没有生成调试段。
 这些本地输出没有当成真答案。d3dparts 尚未登记分数，也没改两个拆段函数。
+
+## 第二轮，拆段（0280 到 0284）
+
+[d3dparts 真答案](../../tools/nt-answers/d3dparts/windows-2025.tsv) 在这个克隆里有 **282 行**，末行是
+`vsuav/refl`，没有题目自己打印的 `END`。照 small.sh，去回车，整行取交集，每行最多计真答案里那么多次。
+用带 0244、0245 的随题源码先编了一次，再换成本轮的两种位数 `wined3d.dll` 和 `d3dcompiler_47.dll`。
+只换后一份不会换掉编译器，Wine 的 `compiler.c` 把 D3DCompile2 交给 wined3d 导出的
+`vkd3d_D3DCompile2VKD3D`。两种位数的分数已记入 [small.txt](../../tools/nt-answers/small.txt)。
+
+```text
+baseline 相同 109 差 173 另有 112
+parts64 相同 219 差 63 另有 3
+Counter({'iface': 32, 'base': 31})
+parts32 相同 219 差 63 另有 3
+Counter({'iface': 32, 'base': 31})
+64 反射 575 575 True
+64 基类和接口 9 True
+64 其余按序 219 219 True
+32 反射 575 575 True
+32 基类和接口 9 True
+32 其余按序 219 219 True
+```
+
+多的三行是 `END` 和两行编译失败。另接 D3DCompile 的错误输出，两题都在第一句停了。
+所以拿不到 IFCE、程序和统计段。没有拿真答案里的字节充当编译结果。
+上面的 575 是旧卷回放，9 是下文另拼的两份，只把无参数现编的 219 行算进拆段成绩。
+另用 64 位现编旧卷，44 份中编成 33 份，这 33 份反射都成功。
+
+```text
+iface 80004005 <anonymous>:1:11: E5030: Unknown modifier "I".
+<anonymous>:1:1: E5030: Unknown modifier "interface".
+<anonymous>:1:13: E5000: syntax error, unexpected '{'
+
+base 80004005 <anonymous>:1:11: E5030: Unknown modifier "I".
+<anonymous>:1:1: E5030: Unknown modifier "interface".
+<anonymous>:1:13: E5000: syntax error, unexpected '{'
+```
+
+### 容器和程序
+
+- [0280](../../base/wine-patches/0280-dxbc-bounds.patch) 沿用 vkd3d 的 `dxbc.c` 和 `checksum.c`。
+  版本、总长、段数、偏移表和各段写完，从字节 20 起算 `VKD3D_MD5_DXBC`，填在字节 4 到 19。
+  编译、取签名、剥段和换私有数据都交给同一个序列化器。先按 64 位算总长，超过 32 位放不下就报错。
+  解析先核对总长、段表、段头和段数据总量，再逐段检查。两处签名读取器都按实际的六、七、八格验长度。
+  这些拒绝坏数据的条件是本地保护措施。校验对的含义是重算值一致，不能由段长相同推出整段字节或缓存键与真机相同。
+- [0283](../../base/wine-patches/0283-dxbc-hlsl.patch)、[0284](../../base/wine-patches/0284-dxbc-tpf.patch)
+  照 `plain`、`min`、`gs` 和旧卷 `cs40`、`min10` 写段。通常先 RDEF、输入、输出，再程序、可选的 SFI0、STAT。
+  5.0、计算和最低精度写 SHEX，其余普通 4.x 写 SHDR。域着色器在输入后写面片，外壳着色器在输出后写面片。
+  重复的面片语义名共用字符串。RDEF 的创建者保留实际的 Wine 和 vkd3d 版本，绑定表和缓冲区表共用缓冲区名。
+- 旧卷 `minprec` 的签名和寄存器扩展字都写最低精度。现在能保留标量和向量浮点输入输出的精度，
+  只在能确定的整寄存器上写扩展字，未补齐局部量和矩阵的最低精度运算。照 `minprec`、`ds50`，
+  在程序末尾省掉整向量搬运，连续乘加只在允许重排、旧积不再用时合并。照 `cs64uav` 把类型化存储的立即数写成四分量。
+  `vsuav/refl` 的功能位是 4，级别仍是 11_0。`stat22/refl` 确认改第 22 格后位运算数跟着变成 17。
+- `const91` 和 `low/legacy` 给出 Aon9 的空绑定表、内层程序和版本。对直接输出四分量常量的
+  `ps_4_0_level_9_1`、`ps_4_0_level_9_3`，用实际常量生成 def、两条 mov 和结束指令，
+  内层版本分别为 ffff0200、ffff0201。顺序是 Aon9、SHDR、STAT、RDEF、ISGN、OSGN。
+  需要纹理、输入或其它指令的 9.x 程序还没有通用的低版本后端。
+
+下面是同一份题重编前后的实测输出，先旧后新。程序长度按字节，未测绘制时间。
+
+```text
+plain/src	 680 ISGN=36 OSGN=44 RDEF=248 SHDR=112 STAT=148
+min/src	 548 ISGN=36 OSGN=44 RDEF=96 SHDR=132 STAT=148
+ds/src	 828 ISGN=36 OSGN=44 PCSG=172 RDEF=96 SHDR=228 STAT=148
+vsuav/src	 556 ISGN=36 OSGN=44 RDEF=132 SHDR=104 STAT=148
+plain/src	 656 RDEF=248 ISGN=36 OSGN=44 SHEX=88 STAT=148
+min/src	 14400 RDEF=100 ISG1=44 OSG1=52 SHEX=108 SFI0=8 STAT=148 SPDB=13824
+ds/src	 744 RDEF=100 ISGN=36 PCSG=140 OSGN=44 SHEX=172 STAT=148
+vsuav/src	 608 RDEF=136 ISGN=36 OSGN=44 SHEX=132 SFI0=8 STAT=148
+```
+
+### 取、剥和换
+
+[0281](../../base/wine-patches/0281-d3dcompiler-parts.patch) 照 `d3dparts` 的 0 到 12。合法编号缺段都答
+`80004005`。0、1、3 分别取输入、输出、面片签名，2 要前两种，4 要三种都在。
+`ds/get4` 按输入、输出、面片重新装成 DXBC，和原段序不同。老名及 ISG1、OSG1、PSG1、OSG5 都认。
+5 仍取 SDBG，不能用 SPDB 顶上。6、9、10 分别取 Aon9、SPDB、PRIV 的裸数据。
+7、8 沿用 Wine 的 XNAP、XNAS。11、12 本卷只有缺段，带根签名和调试名的取法待真机。
+
+按 `private/strip`，1 去 RDEF、STAT，2 去调试段，8 去 PRIV，组合按位叠加，保留段不换序。
+`iface/strip1` 留 IFCE。4 和 16 在本卷不删任何段。
+按 [D3DCOMPILER_STRIP_FLAGS](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/ne-d3dcompiler-d3dcompiler_strip_flags)
+和 vkd3d 的 `TAG_RTS0`，16 也处理 RTS0。4 所指的测试专用段没有正例，未猜段名。
+
+原题的 PRIV 是手工拼的，没有问过 Set。按 [D3DSetBlobPart](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3dsetblobpart)
+先实现编号 10 和零标志。没有就追加，有就替换，留下其它段。46、47 都导出。
+下列是 [more.c](../../tools/nt-answers/d3dparts/more.c) 在底座上的输出节选，两种位数一致。二次写入故意用奇数字节。
+
+```text
+set10/0/8/0	00000000 676 RDEF=248 ISGN=36 OSGN=44 SHEX=88 STAT=148 PRIV=8 get=00000000 same=1
+set10/0/3/1	00000000 671 RDEF=248 ISGN=36 OSGN=44 SHEX=88 STAT=148 PRIV=3 get=00000000 same=1
+set10/0/0/1	8876086c
+set10/1/3/0	8876086c
+```
+
+### 编译标志和调试库
+
+`debug` 和 `min` 在 STAT 后有 SPDB，`plain` 没有。按 [D3DCOMPILE 常量](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/d3dcompile-constants)
+和旧卷默认的 0x100，RDEF 记下请求的标志及 NO_PRESHADER。DEBUG 决定是否写 SPDB。
+跳过优化、O0、IEEE 严格都关闭本轮的末尾合并，IEEE 严格也不声明允许重排。
+普通严格和 O1 到 O3 不单独增删段。这些只管写段和本轮新增的合并，原编译器的其它优化和严格语法检查没有补全。
+
+照 [MSF](https://llvm.org/docs/PDB/MsfFile.html)、[PDB](https://llvm.org/docs/PDB/index.html) 和 Wine 的
+`include/wine/mscvpdb.h`、`tools/winedump/pdb.c` 写最小的空符号库。保留实测的 13824 字节，
+512 字节一页，9 页在用，其余在两份位图上都标为空闲。目录只列旧目录、信息、TPI、DBI、IPI，
+标识取程序段摘要。没有源码、行号或符号，不能单步调试。用同一份 Wine 编的 winedump
+以 `dump -j PDB,TPI,IPI,DBI` 读完，以下是节选，未实测微软调试器。
+
+```text
+Header (DS)
+	signature:        Microsoft C/C++ MSF 7.00
+	block_size:       00000200
+	free_list_block:  00000001
+	num_blocks:       0000001b
+	toc_size:         00000028
+	unknown2:         00000000
+	toc_block:        00000003
+		num_streams:    5
+```
+
+### 基类
+
+[0282](../../base/wine-patches/0282-d3dcompiler-base.patch) 照 `base/rdef`，B 在 0x248，第 5 格是
+0x1d8，指向 A，和成员 `$super` 的类型偏移相同。沿用原来的类型表和拒环检查。
+`GetBaseClass` 有基类时交出那个类型，没有时返回空。`IsOfType` 对自身和基类都答 S_OK。
+`base/bb` 的直接接口数为零。用 [fixtures.c](../../tools/nt-answers/d3dparts/fixtures.c)
+把两份真 RDEF 各自装进现编的普通容器，修段表和校验码，交给 d3dparts 回放。9 行都对，其中三行如下。
+
+```text
+iface/i	at=0 size=2 slots=0,1,4294967295 if=0 self=00000000
+iface/u	at=2 size=1 slots=2,4294967295,4294967295 if=0 self=00000000
+base/bb	at=16 size=20 slots=4294967295,4294967295,4294967295 if=0 self=00000000 base=00000000
+```
+
+### 谁读程序段
+
+- Wine 的 `dlls/wined3d/shader_sm4.c` 里，`wined3d_shader_extract_from_dxbc` 逐段交给
+  `shader_dxbc_process_section`，最高模型至少 4 时，SHDR、SHEX 共用同一分支。
+  内带 vkd3d 的 `libs/vkd3d-shader/dxbc.c` 也认两个名字。用自己现编的同一个像素程序改段名、重算校验，
+  走 D3DDisassemble 验过 vkd3d 读取，没有测 wined3d 画图。
+- [自研 D3D12](../../base/d3d12/dxil/dxil.cpp) 的 `translate_old` 按段名找程序和签名，
+  SHEX、SHDR 都交给 OldReader。把 7 个现编程序、改为 SHDR 的 plain、加 PRIV 的 debug
+  分别交给 `kdxil::translate`，9 份都返回真。只验翻译入口，未建 Metal 管线。
+- [打包脚本](../../base/pack.sh) 装的是 DXMT 的 d3d11、dxgi、winemetal。随题的
+  `dxmt-SOURCE.txt` 标 v0.81-k4，`dxmt-THIRD-PARTY.txt` 列了 DXBCParser。
+  目录里没有 DXMT 的读取器源码。`more.exe dxmt` 在 D3D11CreateDevice 就失败，
+  没到 CreatePixelShader，**DXMT 是否收 SHEX 待有 Metal 的机器验证**。同一题接着测了 vkd3d。
+
+```text
+err:   Not a DXMT adapter
+device	80070057
+SHEX	 D3DDisassemble=00000000
+SHDR	 D3DDisassemble=00000000
+失败=1
+debug.dxbc translate=1
+ds.dxbc translate=1
+gs.dxbc translate=1
+low.dxbc translate=1
+min.dxbc translate=1
+old.dxbc translate=1
+plain.dxbc translate=1
+private.dxbc translate=1
+vsuav.dxbc translate=1
+```
+
+### 坏容器和复现
+
+在独立的 KEAINIE_HOME 里用无窗口底座，64 位、32 位各跑一遍。fixtures.c 按 d3dparts.c 的命令编，
+给它本卷真答案文件名，输出 11 份。和解开的旧卷合在一起，共 55 份。d3dfuzz.c 对这份合卷逐字节截断、
+翻转、段内截短，在保护页两边读反射，再让子类型、基类分别指回自己。两种位数末行相同。
+
+```text
+原样=55 截断=79872 改坏=79872 段内截断=74560 自环=18 调用=470514 反射成功=229736
+```
+
+[asan.py](../../tools/nt-answers/d3dparts/asan.py) 从打完补丁的源码取出 vkd3d 的容器解析、序列化、校验、
+两处签名解析和 Wine 的拆段、剥段、换段函数，替换日志和 COM 分配外壳，在宿主用 Clang 的 ASan、UBSan。
+逐字节截断和异或 0xff，先直接喂，再修总长和校验后喂。每次都调 Get、Strip、Set，
+轮换编号和掩码，另逐段截短。用 dxbc-test.h 独立重算生成容器的 16 字节。
+消毒器退出码 0。这里没有给整个 PE 或反射代码插桩，反射另用上面的保护页测。
+
+```sh
+# 从仓库根目录运行。T 是本次独立工作目录，home/all.tsv 是上述合卷。
+T=target-cx/b158parts
+python3 tools/nt-answers/d3dparts/asan.py cx-things/wine > "$T/asan.c"
+nice clang -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Itools/nt-answers "$T/asan.c" -o "$T/asan"
+"$T/asan" "$T/home/all.tsv"
+```
+
+```text
+原样=55 截断=79872 翻转=79872 段内截断=74560 输出校验=336789
+git 正向 5 逐字节一致
+patch 正向 5 逐字节一致
+patch 逆向 5 逐字节一致
+```
+
+最后三行是补丁另测。用 git apply --check、git apply 和 patch -p1 分别打到开工时留的原件，
+和实测源码逐文件比，再用 patch -R 倒序撤回，比原件。另编过两种位数的 46、64 位的 43 和 d3d10 的
+reflection.o，没有跑这些版本。没跑全库检查。沙盒拒绝调优先级，nice 自己继续执行，底座另有跨进程句柄提示，
+DXMT 报缓存路径失败，均未提权或改权限。
+
+```text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+```
+
+### 待真机
+
+在真 Windows 用下列命令补问。原题只有默认和 DEBUG，没有调用 Set。
+要核对 0 到 12 各编号、非零 Flags、已有 PRIV 换成三字节或零字节的返回码和段长，
+以及各优化档、跳过优化、严格和调试组合的段表和 RDEF 标志。还需要真正含测试专用段、
+根签名和调试名的样本，核对 strip4、strip16、get11、get12 的正例。
+
+```sh
+cd tools/nt-answers
+gcc -O2 -static d3dparts/more.c -o more.exe -ld3dcompiler_47 -ldxguid -luuid -ld3d11
+more.exe > more.tsv
+```

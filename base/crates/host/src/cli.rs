@@ -67,6 +67,10 @@ fn environment(arguments: &[String]) -> Result<Option<i32>, Box<dyn std::error::
         return Ok(Some(0));
     }
     if let [what, ntdll] = arguments {
+        if what == "--pack-seed" {
+            crate::runtime_registry::prepare_in(&std::path::absolute(ntdll)?, true)?;
+            return Ok(Some(0));
+        }
         if what == "--prepare" {
             crate::runtime_registry::prepare(&std::path::absolute(ntdll)?)?;
             return Ok(Some(0));

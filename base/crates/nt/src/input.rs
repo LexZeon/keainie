@@ -368,7 +368,7 @@ pub fn key_lparam(key: &Key, alt: bool, was_down: bool) -> u64 {
 }
 
 /// 键盘：按键先经过它，换成消息
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Keyboard {
     /// 这一下以前按着的（几个进程合用的一份，[`crate::desk::Desk::held`]），这一下以后跟着变
     pub keys: KeyBits,

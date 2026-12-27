@@ -1,0 +1,255 @@
+From: Keainie contributors
+Subject: [PATCH] crypt32: 解码 PKCS8，检查保护数据里的长度，支持同进程内存保护
+
+依据 RFC 5208、Learn CryptProtectMemory、CryptUnprotectData、SP 800-38E，见 docs/research/crypt.md（B143）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/crypt32/decode.c
++++ b/dlls/crypt32/decode.c
+@@ -338,7 +338,16 @@
+                     if (itemLen == CMSG_INDEFINITE_LENGTH)
+                         itemEncodedLen = cbEncoded - (ptr - pbEncoded);
+                     else
++                    {
++                        /* X.690 8.1.3。子项头和内容都要在这一层的剩余字节内。 */
++                        DWORD left = cbEncoded - (ptr - pbEncoded);
++                        if (1 + itemLenBytes > left || itemLen > left - 1 - itemLenBytes)
++                        {
++                            SetLastError(CRYPT_E_ASN1_EOD);
++                            return FALSE;
++                        }
+                         itemEncodedLen = 1 + itemLenBytes + itemLen;
++                    }
+                     if (nextData && pvStructInfo && items[i].hasPointer)
+                     {
+                         TRACE("Setting next pointer to %p\n",
+@@ -5644,7 +5653,48 @@
+     TRACE("returning %d\n", ret);
+     return ret;
+ }
++
++/* RFC 5208 第 5 节，Learn CRYPT_PRIVATE_KEY_INFO。沿用本库的序列解码，
++ * 私钥是 OCTET STRING，算法和密钥内容的检查留给导入者。 */
++static BOOL CRYPT_DecodePrivateAttributes(const BYTE *src, DWORD len, DWORD flags,
++ void *out, DWORD *size, DWORD *used)
++{
++    CRYPT_ATTRIBUTES *attrs = out ? *(CRYPT_ATTRIBUTES **)out : NULL;
++    DWORD bytes = 0;
+ 
++    if (attrs)
++    {
++        if (*size < sizeof(attrs) + sizeof(*attrs)) return FALSE;
++        bytes = *size - sizeof(attrs);
++        attrs->rgAttr = (CRYPT_ATTRIBUTE *)(attrs + 1);
++    }
++    if (!CRYPT_AsnDecodePKCSAttributesInternal(src, len, flags, attrs, &bytes, used)) return FALSE;
++    if (bytes > MAXDWORD - sizeof(attrs)) return FALSE;
++    *size = bytes + sizeof(attrs);
++    return TRUE;
++}
++
++static BOOL WINAPI CRYPT_DecodePrivateKeyInfo(DWORD encoding, LPCSTR type, const BYTE *src,
++ DWORD len, DWORD flags, PCRYPT_DECODE_PARA para, void *out, DWORD *size)
++{
++    struct AsnDecodeSequenceItem items[] = {
++        { ASN_INTEGER, offsetof(CERT_PRIVATE_KEY_INFO, Version),
++          CRYPT_AsnDecodeIntInternal, sizeof(DWORD), FALSE, FALSE, 0, 0 },
++        { ASN_SEQUENCEOF, offsetof(CERT_PRIVATE_KEY_INFO, Algorithm),
++          CRYPT_AsnDecodeAlgorithmId, sizeof(CRYPT_ALGORITHM_IDENTIFIER), FALSE, TRUE,
++          offsetof(CERT_PRIVATE_KEY_INFO, Algorithm.pszObjId), 0 },
++        { ASN_OCTETSTRING, offsetof(CERT_PRIVATE_KEY_INFO, PrivateKey),
++          CRYPT_AsnDecodeOctets, sizeof(CRYPT_DER_BLOB), FALSE, TRUE,
++          offsetof(CERT_PRIVATE_KEY_INFO, PrivateKey.pbData), 0 },
++        { ASN_CONSTRUCTOR | ASN_CONTEXT, offsetof(CERT_PRIVATE_KEY_INFO, pAttributes),
++          CRYPT_DecodePrivateAttributes, sizeof(PCRYPT_ATTRIBUTES), TRUE, TRUE,
++          offsetof(CERT_PRIVATE_KEY_INFO, pAttributes), 0 }
++    };
++
++    return CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items), src, len, flags,
++                                   para, out, size, NULL, NULL);
++}
++
+ static BOOL CRYPT_AsnDecodePKCSSignerInfoInternal(const BYTE *pbEncoded,
+  DWORD cbEncoded, DWORD dwFlags, void *pvStructInfo, DWORD *pcbStructInfo,
+  DWORD *pcbDecoded)
+@@ -6797,6 +6847,9 @@
+         case LOWORD(RSA_CSP_PUBLICKEYBLOB):
+             decodeFunc = CRYPT_AsnDecodeRsaPubKey;
+             break;
++        case LOWORD(PKCS_PRIVATE_KEY_INFO):
++            decodeFunc = CRYPT_DecodePrivateKeyInfo;
++            break;
+         case LOWORD(PKCS_RSA_PRIVATE_KEY):
+             decodeFunc = CRYPT_AsnDecodeRsaPrivKey;
+             break;
+--- a/dlls/crypt32/main.c
++++ b/dlls/crypt32/main.c
+@@ -25,6 +25,7 @@
+ #include "winbase.h"
+ #include "winternl.h"
+ #include "wincrypt.h"
++#include "bcrypt.h"
+ #include "winreg.h"
+ #include "winuser.h"
+ #include "i_cryptasn1tls.h"
+@@ -34,6 +35,7 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(crypt);
+ 
+ static HCRYPTPROV hDefProv;
++static BCRYPT_KEY_HANDLE memory_key;
+ HINSTANCE hInstance;
+ 
+ static CRITICAL_SECTION prov_param_cs;
+@@ -61,6 +63,7 @@
+             break;
+         case DLL_PROCESS_DETACH:
+             if (pvReserved) break;
++            if (memory_key) BCryptDestroyKey(memory_key);
+             crypt_oid_free();
+             crypt_sip_free();
+             default_chain_engine_free();
+@@ -306,18 +309,55 @@
+ {
+     FIXME("(%08lx): stub\n", x);
+     return NULL;
++}
++
++/* Learn CryptProtectMemory：同进程、原地、长度为 16 的倍数。
++ * 这里只保护本进程的临时数据。选等长的 XTS，不落盘，不承诺完整性或跨进程可解。 */
++static BOOL protect_memory(void *data, DWORD len, DWORD flags, BOOL decrypt)
++{
++    BCRYPT_KEY_HANDLE key = InterlockedCompareExchangePointer(&memory_key, NULL, NULL);
++    BYTE tweak[16] = {0}, secret[64];
++    DWORD written;
++    NTSTATUS status;
++
++    if (flags != CRYPTPROTECTMEMORY_SAME_PROCESS)
++    {
++        SetLastError(ERROR_NOT_SUPPORTED);
++        return FALSE;
++    }
++    if (!data || !len || (len % CRYPTPROTECTMEMORY_BLOCK_SIZE))
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!key)
++    {
++        BCRYPT_KEY_HANDLE other;
++        status = BCryptGenRandom(NULL, secret, sizeof(secret), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
++        if (!status) status = BCryptGenerateSymmetricKey(BCRYPT_XTS_AES_ALG_HANDLE, &key, NULL, 0,
++                                                        secret, sizeof(secret), 0);
++        SecureZeroMemory(secret, sizeof(secret));
++        if (status) goto error;
++        if ((other = InterlockedCompareExchangePointer(&memory_key, key, NULL)))
++        {
++            BCryptDestroyKey(key);
++            key = other;
++        }
++    }
++    memcpy(tweak, &len, sizeof(len));
++    status = (decrypt ? BCryptDecrypt : BCryptEncrypt)(key, data, len, NULL, tweak, sizeof(tweak), data, len, &written, 0);
++    if (!status && written == len) return TRUE;
++error:
++    SetLastError(status ? RtlNtStatusToDosError(status) : ERROR_INVALID_DATA);
++    return FALSE;
+ }
+ 
+ BOOL WINAPI CryptProtectMemory(void *data, DWORD len, DWORD flags)
+ {
+-    static int fixme_once;
+-    if (!fixme_once++) FIXME("(%p %lu %08lx): stub\n", data, len, flags);
+-    return TRUE;
++    return protect_memory(data, len, flags, FALSE);
+ }
+ 
+ BOOL WINAPI CryptUnprotectMemory(void *data, DWORD len, DWORD flags)
+ {
+-    static int fixme_once;
+-    if (!fixme_once++) FIXME("(%p %lu %08lx): stub\n", data, len, flags);
+-    return TRUE;
++    return protect_memory(data, len, flags, TRUE);
+ }
+--- a/dlls/crypt32/protectdata.c
++++ b/dlls/crypt32/protectdata.c
+@@ -168,7 +168,7 @@
+ 
+     if (!ptr || !index || !value) return FALSE;
+ 
+-    if (*index+sizeof(DWORD)>size)
++    if (*index > size || sizeof(DWORD) > size - *index)
+     {
+         return FALSE;
+     }
+@@ -193,7 +193,7 @@
+             return FALSE;
+     }
+ 
+-    if (*index+len*width>size)
++    if (*index > size || !width || len > (size - *index) / width)
+     {
+         return FALSE;
+     }
+@@ -344,7 +344,7 @@
+ BOOL unserialize(const DATA_BLOB *pSerial, struct protect_data_t *pInfo)
+ {
+     BYTE * ptr;
+-    DWORD index;
++    DWORD index, desc_len;
+     DWORD size;
+     BOOL status=TRUE;
+ 
+@@ -396,7 +396,9 @@
+     
+     /* szDataDescr */
+     if (!unserialize_string(ptr,&index,size,0,sizeof(BYTE),TRUE,
+-                            (BYTE**)&pInfo->szDataDescr, NULL))
++                            (BYTE**)&pInfo->szDataDescr, &desc_len) ||
++        desc_len < sizeof(WCHAR) || desc_len % sizeof(WCHAR) ||
++        pInfo->szDataDescr[desc_len / sizeof(WCHAR) - 1])
+     {
+         ERR("reading szDataDescr failed!\n");
+         return FALSE;
+@@ -690,10 +692,13 @@
+         return FALSE;
+     }
+ 
+-    if ( one.cbData == two->cbData &&
+-         memcmp( one.pbData, two->pbData, one.cbData ) == 0 )
++    /* Learn CryptUnprotectData 要核对完整性。固定长度的摘要一律比完。 */
++    if (one.cbData == two->cbData)
+     {
+-        rc = TRUE;
++        volatile BYTE diff = 0;
++        DWORD i;
++        for (i = 0; i < one.cbData; i++) diff |= one.pbData[i] ^ two->pbData[i];
++        rc = !diff;
+     }
+ 
+     CryptMemFree(one.pbData);
+@@ -997,7 +1002,7 @@
+     BOOL rc = FALSE;
+ 
+     HCRYPTPROV hProv;
+-    struct protect_data_t protect_data;
++    struct protect_data_t protect_data = {0};
+     HCRYPTHASH hHash;
+     HCRYPTKEY hKey;
+     DWORD dwLength;
+@@ -1028,7 +1033,7 @@
+     {
+         SetLastError(ERROR_INVALID_DATA);
+         FIXME("%s\n",announce_bad_opaque_data);
+-        goto finished;
++        goto free_protect_data;
+     }
+ 
+     /* perform basic validation on the resulting structure */
+@@ -1077,6 +1082,7 @@
+     {
+         SetLastError(ERROR_INVALID_DATA);
+ 
++        SecureZeroMemory(pDataOut->pbData, protect_data.cipher.cbData);
+         LocalFree( pDataOut->pbData );
+         pDataOut->pbData = NULL;
+         pDataOut->cbData = 0;

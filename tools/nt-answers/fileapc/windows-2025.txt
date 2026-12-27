@@ -1,0 +1,86 @@
+异步句柄
+  WriteFileEx 1 答 1 错误 0 已来 0
+  回调 1 错误 0 字节 100 hEvent 1 Internal 00000000 High 100 同线程 1
+  零 SleepEx 192 来了 1
+  WriteFileEx 2 答 1 错误 0 已来 1
+  回调 2 错误 0 字节 70000 hEvent 2 Internal 00000000 High 70000 同线程 1
+  半 SleepEx 192 来了 1
+  WriteFileEx 3 答 1 错误 0 已来 2
+  普通 Sleep 以后来了 2
+  回调 3 错误 0 字节 0 hEvent 3 Internal 00000000 High 0 同线程 1
+  一 SleepEx 192 来了 1
+  二 SleepEx 0 来了 0
+  大小 70100 内部位置 0
+  ReadFileEx 1 答 1 错误 0 已来 0
+  ReadFileEx 2 答 1 错误 0 已来 0
+  ReadFileEx 3 答 1 错误 0 已来 0
+  ReadFileEx 4 答 1 错误 0 已来 0
+  ReadFileEx 5 答 1 错误 0 已来 0
+  回调 1 错误 0 字节 70100 hEvent 1 Internal 00000000 High 70100 同线程 1
+  回调 2 错误 0 字节 100 hEvent 2 Internal 00000000 High 100 同线程 1
+  回调 3 错误 38 字节 0 hEvent 3 Internal c0000011 High 0 同线程 1
+  回调 4 错误 38 字节 0 hEvent 4 Internal c0000011 High 0 同线程 1
+  回调 5 错误 0 字节 0 hEvent 5 Internal 00000000 High 0 同线程 1
+  读 SleepEx 192 来了 5
+  读完再等 SleepEx 0 来了 0
+  内容对 1 尾巴对 1
+同步句柄
+  WriteFileEx 1 答 1 错误 0 已来 0
+  回调 1 错误 0 字节 100 hEvent 1 Internal 00000000 High 100 同线程 1
+  零 SleepEx 192 来了 1
+  WriteFileEx 2 答 1 错误 0 已来 1
+  回调 2 错误 0 字节 70000 hEvent 2 Internal 00000000 High 70000 同线程 1
+  半 SleepEx 192 来了 1
+  WriteFileEx 3 答 1 错误 0 已来 2
+  普通 Sleep 以后来了 2
+  一 SleepEx 0 来了 0
+  二 SleepEx 0 来了 0
+  大小 70100 内部位置 70100
+  ReadFileEx 1 答 1 错误 0 已来 0
+  ReadFileEx 2 答 1 错误 0 已来 0
+  ReadFileEx 3 答 0 错误 38 已来 0
+  ReadFileEx 4 答 0 错误 38 已来 0
+  ReadFileEx 5 答 1 错误 0 已来 0
+  读 SleepEx 0 来了 0
+  读完再等 SleepEx 0 来了 0
+  内容对 1 尾巴对 1
+原生
+  0 成 1 等 192 来了 1 参数对 1 保留 0
+  1 成 1 等 192 来了 1 参数对 1 保留 0
+  2 成 1 等 192 来了 1 参数对 1 保留 0
+  3 成 1 等 192 来了 1 参数对 1 保留 0
+  4 成 1 等 192 来了 1 参数对 1 保留 0
+  5 成 1 等 192 来了 1 参数对 1 保留 0
+只读句柄写
+  WriteFileEx 1 答 0 错误 5 已来 0
+  只读 SleepEx 0 来了 0
+回调里再写
+  头一次 1
+  接力 1 错误 0 字节 10
+  再写 1
+  接力 2 错误 0 字节 10
+  再写 1
+  接力 3 错误 0 字节 10
+  再写 1
+  接力 4 错误 0 字节 10
+  再写 1
+  接力 5 错误 0 字节 10
+  接力一 SleepEx 192 来了 5
+  接力二 SleepEx 0 来了 0
+  大小 50
+挂着完成端口
+  WriteFileEx 1 答 0 错误 87 已来 0
+  端口 SleepEx 0 来了 0
+  端口 0 字节 0 键 0 是这一笔 0 错误 258
+关了句柄再等
+  WriteFileEx 1 答 1 错误 0 已来 0
+  回调 1 错误 0 字节 10 hEvent 1 Internal 00000000 High 10 同线程 1
+  关后 SleepEx 192 来了 1
+用别的办法等
+  WriteFileEx 1 答 1 错误 0 已来 0
+  回调 1 错误 0 字节 10 hEvent 1 Internal 00000000 High 10 同线程 1
+  WaitForSingleObjectEx 192 来了 1
+  WriteFileEx 2 答 1 错误 0 已来 1
+  回调 2 错误 0 字节 10 hEvent 2 Internal 00000000 High 10 同线程 1
+  MsgWait 192 来了 2
+END

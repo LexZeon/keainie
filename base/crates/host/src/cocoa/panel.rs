@@ -238,6 +238,28 @@ impl Window {
         self.order.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|&(_, view)| view as Id).collect()
     }
 
+    /// Learn：CreateTargetForHwnd 的 topmost。下层沿用客户区，上层另挂在子窗口层上面。
+    pub(crate) fn above_panels(self: &Arc<Self>) -> Id {
+        use std::sync::atomic::Ordering;
+        let window = self.clone();
+        on_main(move |runtime| {
+            let made = window.above.load(Ordering::Relaxed);
+            if made != 0 {
+                return made;
+            }
+            // 安全：主线程上，window 持有两个视图，和 panels 一起调整大小、拆掉。
+            unsafe {
+                let panels = window.panels(runtime);
+                let view = plain_view(runtime, answer_rect(runtime, panels, c"frame"));
+                with_integer(runtime, view, c"setAutoresizingMask:", FOLLOW_SIZE);
+                with_object(runtime, object(runtime, panels, c"superview"), c"addSubview:", view);
+                window.above.store(view as usize, Ordering::Relaxed);
+                view as usize
+            }
+        })
+        .unwrap_or(0) as Id
+    }
+
     /// 放子窗口那几块的一层：和客户区视图一样大，在它上面；头一回要时才建
     ///
     /// 安全：在主线程上

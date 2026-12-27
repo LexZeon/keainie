@@ -430,6 +430,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 说过「结束」的先交给主线程再忘掉：反过来，叫停的正好在中间看，两边都看不到它
         self.windows.thread_gone(me, main, self.end_told(me));
         self.end_forgets(me);
+        self.forget_keyboard_hooks(me);
         self.forget_event_hooks(me);
         self.windows.each(|w| w.joined = if w.joined == me { 0 } else { w.joined });
         let previous = self.input.previous(me);

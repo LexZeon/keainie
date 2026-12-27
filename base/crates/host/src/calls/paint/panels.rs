@@ -19,6 +19,19 @@ use super::*;
 pub(crate) type Drawn = std::collections::HashMap<u32, Option<std::sync::Arc<Panel>>>;
 
 impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Calls<H, P> {
+    /// dcomp 的 CreateTargetForHwnd：上下两边可以同时建。建交换链时临时用属性
+    /// 传线程号，只认当前线程，窗口本身的普通交换链不跟着变透明。
+    pub(crate) fn composition_side(&self, hwnd: u32) -> Option<bool> {
+        let tid = Self::thread_id();
+        for (name, above) in [("Wine.DComp.Above", true), ("Wine.DComp.Below", false)] {
+            let Ok(atom) = self.atoms.find(&name.encode_utf16().collect::<Vec<_>>()) else { continue };
+            if self.windows.with(hwnd.into(), |w| w.props.iter().any(|p| p.0 == atom && p.1 == tid))? {
+                return Some(above);
+            }
+        }
+        None
+    }
+
     /// 窗口 `hwnd` 在 Mac 上的那一半，没有就建：DXMT 借窗口记录时叫它。不认得的答 None
     pub fn mac_half(&self, hwnd: u32) -> Option<Half> {
         let child = self.windows.with(u64::from(hwnd), |w| w.style & WS_CHILD != 0)?;
@@ -91,8 +104,12 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
 
     /// 窗口 `hwnd` 的客户区，和 D3D 画在上面的露出来的那几块（都是屏幕坐标）；看不见的、不在的答 None
     pub(super) fn drawn_part(&self, hwnd: u32) -> Option<(Rect, Region)> {
+        self.layer_part(hwnd, false)
+    }
+
+    pub(super) fn layer_part(&self, hwnd: u32, above: bool) -> Option<(Rect, Region)> {
         let (client, clips) = self.windows.with(hwnd.into(), |w| (w.client, w.style & WS_CLIPCHILDREN != 0))?;
-        self.visible(hwnd.into()).then(|| (client, self.uncovered_part(hwnd, Region::rect(client), clips)))
+        self.visible(hwnd.into()).then(|| (client, self.uncovered_part(hwnd, Region::rect(client), clips && !above)))
     }
 
     fn panel_spot(&self, hwnd: u32) -> Option<Spot> {

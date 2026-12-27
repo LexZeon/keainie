@@ -201,6 +201,8 @@ where
         // DXMT 借窗口记录时找窗口在 Mac 上的那一半（ADR 0238）
         let calls = std::sync::Arc::downgrade(self);
         crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.mac_half(hwnd)));
+        let calls = std::sync::Arc::downgrade(self);
+        crate::macdrv::serve_composition(Box::new(move |hwnd| calls.upgrade()?.composition_side(hwnd)));
         crate::opengl::serve(Box::new(OpenGl(std::sync::Arc::downgrade(self))));
     }
 }

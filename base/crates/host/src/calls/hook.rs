@@ -8,7 +8,8 @@
 //! - WH_MOUSE：取走鼠标消息、问过点在哪以后（[`Calls::hardware_mouse`]），带 MOUSEHOOKSTRUCT；答非 0 的扔掉。
 //! - WH_GETMESSAGE：GetMessage、PeekMessage 答出一条以前，wParam 是取没取走，钩子改了 MSG 程序拿到的是改过的（`hook_getmessage*`）。
 //!
-//! 低级钩子（WH_MOUSE_LL、WH_KEYBOARD_LL）装得上、卸得掉，还没叫：要在装的那条线程上叫，等输入进队列前问它（`hook_mouse_ll*`）。
+//! Mac 的按键在改异步状态前问本进程的 WH_KEYBOARD_LL（文档「LowLevelKeyboardProc」），WH_MOUSE_LL 还没叫。
+mod keyboard;
 
 use super::*;
 use base_nt::hook::{self, Hook, Install, Refused};
@@ -41,7 +42,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             installed
         };
         match installed {
-            Ok(handle) => Status(handle as u32),
+            Ok(handle) => {
+                if id == hook::WH_KEYBOARD_LL {
+                    self.with_own_queue(|_| ());
+                }
+                Status(handle as u32)
+            }
             Err(Refused::Error(code)) => {
                 self.set_last_error(code);
                 Status(0)
@@ -81,6 +87,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .after(current.handle, Self::thread_id());
         let Some(next) = next else { return Status(0) };
+        if next.id == hook::WH_KEYBOARD_LL && next.owner != Self::thread_id() {
+            // 文档「CallNextHookEx」「KBDLLHOOKSTRUCT」：参数在这一层的回调栈上，先拷好再交出去。
+            let mut data = [0; 24];
+            if !self.memory.read(a.get(3), &mut data) {
+                return Status(0);
+            }
+            return wide(self.ask_keyboard_hook(next.owner, next.handle, a.get(2) as u32, &data) as u64);
+        }
         let result = self.call_hook(&next, a.get(1) as i32, a.get(2), a.get(3), &[]).map_or(0, |(result, _)| result);
         // 系统调用答 64 位：结果放 RAX
         wide(result as u64)
