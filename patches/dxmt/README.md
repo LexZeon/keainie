@@ -19,6 +19,8 @@
 | 0007-dxgi-factory7 | `IDXGIFactory7`：登记、撤掉「显卡变了」的事件。显卡列表照旧固定，事件不会响。真 Windows 2025 的答案见 `tools/nt-answers/factory7.c`。 |
 | 0008-dxgi-warp | 软件显卡（WARP）单独算一块：名字、编号照真 Windows，画的时候仍走 Metal。题：`tools/nt-answers/warp.c`。 |
 | 0009-d3d11-skip-draws-without-a-pipeline | 着色器两头对不上（像素着色器要的输入，前一段没给）时，管线建不出来，这一笔不画，后面照画。以前没有管线也画，整个程序被 Metal 停掉。依据：D3D11 的画没有返回值，对不上时调试层报错、画面未定义，程序不会没。题：`tools/nt-answers/d2dcustom.c` 用 `D2D_COORDS=0` 编。 |
+| 0010-d3d11-surface-dc | 按微软文档给 GDI 兼容的贴图和交换链后备缓冲取还 DC。保留画面时提交并等待读回，归还时整张写回：真 Windows 也不理脏区。DIB 和读回贴图按需创建、随表面复用。题见 `tools/nt-answers/dxgidc.c`、`d2dflush.c`，返回码照真 Windows。 |
+| 0011-d3d11-dxgi-device4 | D3D11 设备支持查询 `IDXGIDevice4`。记着交没交出去、检查参数，未实际回收内存，取回答 `OK`。题见 `tools/nt-answers/dxgidc.c`，返回码照真 Windows。 |
 
 ## 只给测试版的补丁
 
