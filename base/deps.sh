@@ -7,6 +7,7 @@
 # 每个包钉死版本和 sha256，从官方的地方下；许可证原文一起装到 <装到哪>/licenses，源码地址写进 <装到哪>/SOURCE.txt。
 set -euo pipefail
 trap 'echo "deps.sh 停在第 $LINENO 行"' ERR
+here=$(cd "$(dirname "$0")" && pwd)
 tars=${1:?源码包放哪} to=${2:?装到哪}
 [ ! -e "$to" ] || { echo "$to 已经有了"; exit 1; }
 mkdir -p "$tars" "$to"/{lib,licenses}
@@ -15,7 +16,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/keainie-deps.XXXXXX") || exit 1
 work=$(cd "$work" && pwd) # TMPDIR 末尾带斜杠时上面拼出两个，编出来的库里记的是一个，不理平后面对不上
 trap '[ -n "${KEEP:-}" ] && echo "留着 $work" || rm -rf "${work:?}"' EXIT
 jobs=${JOBS:-$(sysctl -n hw.ncpu)}
-flags="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-15.0}"
+# 要传给 configure：gmp 带的老 libtool 看不到它就当成 10.0，链成扁平名字空间，自己叫自己的函数也绕跳板。Xcode 16.4 的链接器
+# 还会把「跳进 mpn_mul_1 中间」改成「跳板 + 4」，一生成 RSA 密钥就崩（2026-12-26，GitHub 编的包里）
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0}
+flags="-arch x86_64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 root=$work/root
 export CC="clang $flags" CXX="clang++ $flags" CFLAGS="-O2" CXXFLAGS="-O2"
 export PKG_CONFIG_LIBDIR="$root/lib/pkgconfig" PKG_CONFIG_PATH=""
@@ -103,7 +107,14 @@ for file in "$to"/lib/*.dylib; do
     # 除了旁边的和系统的，谁也不许再要
     strange=$(otool -L "$file" | awk 'NR > 1 && $1 !~ "^(@loader_path/|/usr/lib/|/System/)" { print $1 }')
     [ -z "$strange" ] || { echo "$(basename "$file") 连着外面的库：$strange"; exit 1; }
+    [[ $(otool -hv "$file") = *TWOLEVEL* ]] || { echo "$(basename "$file") 链成了扁平名字空间，自己的函数会被别的库里同名的顶掉"; exit 1; }
 done
+
+# 编得出、装得上还不算：加密库真用一遍（deps-check.c）
+$CC -O1 -Wall -Wno-deprecated-declarations -I"$root/include" -o "$work/deps-check" "$here/deps-check.c" "$to/lib/libgnutls.30.dylib"
+install_name_tool -change "@loader_path/libgnutls.30.dylib" "$to/lib/libgnutls.30.dylib" "$work/deps-check" 2> /dev/null
+codesign --force --sign - "$work/deps-check" 2> /dev/null
+"$work/deps-check"
 cp "$work"/gmp-6.3.0/COPYING.LESSERv3 "$to/licenses/gmp-LGPL-3.0.txt"
 cp "$work"/gmp-6.3.0/COPYINGv3 "$to/licenses/GPL-3.0.txt"
 cp "$work"/nettle-4.0/COPYING.LESSERv3 "$to/licenses/nettle-LGPL-3.0.txt"
