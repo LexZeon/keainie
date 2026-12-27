@@ -32,6 +32,17 @@ pub use within::{Asked, Below, From, Within};
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
 pub(crate) const MOST_AT_ONCE: usize = 0x4000_0000;
 
+/// 每个文件至多是其中一种设备。
+#[derive(Debug)]
+pub(crate) enum Device {
+    /// \Nsi：等网卡、地址变
+    Changes(Arc<crate::adapters::Changes>),
+    /// \KeainieParked：等底座的 dll 做完
+    Parked(Arc<crate::parked::Parked>),
+    #[cfg(target_arch = "x86_64")]
+    Console(crate::conpty::Port),
+}
+
 /// 一个打开的 Mac 文件。当前位置由 macOS 记，和拿着同一个文件的别的程序共用。
 #[derive(Debug)]
 pub struct MacFile {
@@ -49,10 +60,8 @@ pub struct MacFile {
     pipe_root: Option<PipeRoot>,
     /// 套接字（`\Device\Afd`）：收发都归它
     socket: Option<std::sync::Arc<crate::net::Socket>>,
-    /// 设备 `\\.\Nsi`：等着网卡、地址变的（[`crate::adapters`]）
-    changes: Option<std::sync::Arc<crate::adapters::Changes>>,
-    /// 设备 `\\.\KeainieParked`：挂着等我们自己的 dll 来做完的（[`crate::parked`]）
-    parked: Option<std::sync::Arc<crate::parked::Parked>>,
+    /// 只有设备要的另放，不给普通文件添字段。
+    pub(crate) device: Option<Box<Device>>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
     /// 经只读挂着的文件夹、Fonts 里的链接开的（[`Found::read_only`]）：不能再给它起别的名字（[`link`]）
@@ -297,10 +306,10 @@ impl Drop for MacFile {
         if let Some(socket) = &self.socket {
             socket.close();
         }
-        if let Some(changes) = &self.changes {
+        if let Some(changes) = self.changes() {
             changes.close();
         }
-        if let Some(parked) = &self.parked {
+        if let Some(parked) = self.parked() {
             parked.cancel(|_| true);
         }
         if let Some(end) = &self.pipe {
@@ -646,8 +655,7 @@ fn wrap_with(
             pipe,
             pipe_root: None,
             socket: None,
-            changes: None,
-            parked: None,
+            device: None,
             root,
             guarded,
             hides_links,
@@ -2143,14 +2151,14 @@ pub fn wrap_socket(fd: OwnedFd, socket: std::sync::Arc<crate::net::Socket>) -> i
 /// 设备 `\\.\Nsi`：问网卡、地址、路由（[`crate::adapters`]）
 pub fn open_network(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     let mut mac = open_nul(how)?.into_storage();
-    mac.changes = Some(crate::adapters::Changes::new());
+    mac.device = Some(Box::new(Device::Changes(crate::adapters::Changes::new())));
     Ok(File::new(mac, Kind::Stream(Stream::Network)))
 }
 
 /// 设备 `\\.\KeainieParked`（[`crate::parked`]）。只收控制码，读写不行，和上面那个一样
 pub fn open_parked(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     let mut mac = open_nul(how)?.into_storage();
-    mac.parked = Some(Default::default());
+    mac.device = Some(Box::new(Device::Parked(Default::default())));
     Ok(File::new(mac, Kind::Stream(Stream::Network)))
 }
 
@@ -2879,12 +2887,31 @@ impl MacFile {
 
     /// 是 `\\.\Nsi` 的话
     pub(crate) fn changes(&self) -> Option<&std::sync::Arc<crate::adapters::Changes>> {
-        self.changes.as_ref()
+        match self.device.as_deref() {
+            Some(Device::Changes(value)) => Some(value),
+            _ => None,
+        }
     }
 
     /// 是 `\\.\KeainieParked` 的话
     pub(crate) fn parked(&self) -> Option<&std::sync::Arc<crate::parked::Parked>> {
-        self.parked.as_ref()
+        match self.device.as_deref() {
+            Some(Device::Parked(value)) => Some(value),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn pty(&self) -> Option<&crate::conpty::Port> {
+        match self.device.as_deref() {
+            Some(Device::Console(port)) => Some(port),
+            _ => None,
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn duplicate_fd(&self) -> Result<OwnedFd, Status> {
+        self.fd.try_clone().map_err(mac_error)
     }
 
     pub(crate) fn raw(&self) -> RawFd {
@@ -3006,6 +3033,14 @@ impl Storage for MacFile {
         // 安全：路径以 0 结尾，只问不改
         unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr().cast(), libc::W_OK, 0) == 0 }
     }
+    #[cfg(target_arch = "x86_64")]
+    fn write_stream(&self, data: u64, len: u32) -> Result<(), Status> {
+        if let Some(port) = self.pty() {
+            return port.write(data, len);
+        }
+        self.write_here(data, len)
+    }
+
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         if let Some(end) = &self.pipe {
             return end.now(1, data, len).map(drop);
@@ -3052,6 +3087,14 @@ impl Storage for MacFile {
         self.pipe.as_ref().is_some_and(|end| end.connected() == Err(Status::PIPE_LISTENING))
     }
 
+    #[cfg(target_arch = "x86_64")]
+    fn read_stream(&self, into: u64, len: u32) -> Result<u32, Status> {
+        if let Some(port) = self.pty() {
+            return port.read(into, len);
+        }
+        self.read_here(into, len)
+    }
+
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {
         if let Some(end) = &self.pipe {
             // 对面关了的答读到 0（[`base_nt::file::read`] 按种类换成答什么）
@@ -3085,7 +3128,7 @@ impl Storage for MacFile {
             return Ok(base_nt::pipe::standard(end.shape().quota(), readable.into()));
         }
         // Adapters/device_size_*
-        if self.changes.is_some() || self.parked.is_some() {
+        if matches!(self.device.as_deref(), Some(Device::Changes(_) | Device::Parked(_))) {
             return Err(Status::INVALID_DEVICE_REQUEST);
         }
         let stat = self.stat()?;

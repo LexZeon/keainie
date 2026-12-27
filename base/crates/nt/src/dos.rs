@@ -19,6 +19,8 @@ pub enum Target {
     Console(crate::console::Named),
     /// `\Device\Afd`、`\Device\Afd\随便什么`：套接字（Net/afd_open；libuv、wepoll、mio 在后面加自己的名字）
     Socket,
+    /// Wine 的 kernelbase 在 CreatePseudoConsole 里开的服务端
+    ConsoleServer,
     /// `\??\Nsi`：问网卡、地址、路由的设备（[`crate::adapters`]，Adapters/device_open_0）
     Network,
     /// `\??\KeainieParked`：我们自己的 dll 拿它当「能等、能撤」的句柄（host 的 `parked`）。真 Windows 没有这个名字
@@ -174,6 +176,9 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
         // 设备自己的名字，`\??\pipe`、`\??\NUL` 是指着它们的链接（piperoot.c 的 `open_device*`、`whole_device`、`null_device*`）
         if same_letters(device, "NamedPipe") {
             return Ok(Root::Other(pipes_after(after.split_first().map(|(_, name)| name))));
+        }
+        if same_letters(device, "ConDrv") && same_letters(after, r"\Server") {
+            return Ok(Root::Other(Target::ConsoleServer));
         }
         if same_letters(device, "Null") && after.len() <= 1 {
             return Ok(Root::Other(Target::Nul));

@@ -1,0 +1,24 @@
+PtyStd/none/quiet/not	CCC 81x26 437 437 1
+PtyStd/none/quiet/inherit	CCC 81x26 437 437 1
+PtyStd/none/said0/not	CCC 81x26 437 437 1
+PtyStd/none/said0/inherit	CCC 81x26 437 437 1
+PtyStd/none/saidpipe/not	CCC 81x26 437 437 1
+PtyStd/none/saidpipe/inherit	CPC 81x26 437 437 1
+PtyStd/pipe/quiet/not	PPP 81x26 437 437 1
+PtyStd/pipe/quiet/inherit	XXX 81x26 437 437 1
+PtyStd/pipe/said0/not	CCC 81x26 437 437 1
+PtyStd/pipe/said0/inherit	CCC 81x26 437 437 1
+PtyStd/pipe/saidpipe/not	CCC 81x26 437 437 1
+PtyStd/pipe/saidpipe/inherit	CPC 81x26 437 437 1
+PtyStd/nul/quiet/not	NNN 81x26 437 437 1
+PtyStd/nul/quiet/inherit	XXX 81x26 437 437 1
+PtyStd/nul/said0/not	CCC 81x26 437 437 1
+PtyStd/nul/said0/inherit	CCC 81x26 437 437 1
+PtyStd/nul/saidpipe/not	CCC 81x26 437 437 1
+PtyStd/nul/saidpipe/inherit	CPC 81x26 437 437 1
+PtyStd/console/quiet/not	CCC 81x26 437 437 1
+PtyStd/console/quiet/inherit	没写
+PtyStd/console/said0/not	CCC 81x26 437 437 1
+PtyStd/console/said0/inherit	CCC 81x26 437 437 1
+PtyStd/console/saidpipe/not	CCC 81x26 437 437 1
+PtyStd/console/saidpipe/inherit	CPC 81x26 437 437 1

@@ -3302,8 +3302,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let target = self.below_the_pipes(&file, name.text.as_deref(), false)?;
                 Ok(FileName { of: Named::Whole(target), flags })
             }
-            // 控制台、NUL 这些设备：没问过
-            Object::File(file) if !file.storage().is_on_a_disk() => Err(Status::NOT_IMPLEMENTED),
+            Object::File(file) if !file.storage().is_on_a_disk() => {
+                #[cfg(target_arch = "x86_64")]
+                if file.storage().pty().is_some() {
+                    // Wine kernelbase/console.c 的 create_console_reference：相对于 Server 打开。
+                    let of = if matches!(file.storage().pty(), Some(crate::conpty::Port::Connection))
+                        && name.text.as_deref().is_some_and(|s| s.iter().copied().eq("Connection".encode_utf16()))
+                    {
+                        // 同文件的 create_console_connection：子进程对自己的 ConsoleHandle 开连接。
+                        Named::Whole(base_nt::dos::Target::Console(base_nt::console::Named::This(
+                            base_nt::console::End::Input,
+                        )))
+                    } else {
+                        Named::Reference(crate::conpty::below(file.storage(), name.text.as_deref())?)
+                    };
+                    return Ok(FileName { of, flags });
+                }
+
+                Err(Status::NOT_IMPLEMENTED)
+            }
             Object::File(root) => {
                 let (parts, must_be_folder) = base_nt::dos::split_below(name.text.as_deref())?;
                 Ok(FileName { of: Named::Below(crate::files::Below { root, parts, must_be_folder }), flags })
@@ -3353,6 +3370,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Result<(base_nt::file::File<crate::files::MacFile>, u64), Status> {
         use crate::files::PipeRoot;
         use base_nt::dos::Target;
+        #[cfg(target_arch = "x86_64")]
+        if let Named::Reference(client) = &name.of {
+            return Ok((crate::conpty::reference(how, client.clone())?, file::FILE_OPENED));
+        }
         let Named::Whole(target) = &name.of else { return Err(Status::NOT_IMPLEMENTED) };
         Ok(match target {
             // NUL 设备只当它总在：除了打开的几种都没问过
@@ -3360,6 +3381,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::Nul => (crate::files::open_nul(how)?, 0),
             // 怎么建都行，说的都是「建了一个」（conopen.c 的 `native_*`）
             Target::Console(named) => (self.open_console(*named, how)?, file::FILE_CREATED),
+            #[cfg(target_arch = "x86_64")]
+            Target::ConsoleServer => (crate::conpty::server(how)?, file::FILE_OPENED),
+            #[cfg(not(target_arch = "x86_64"))]
+            Target::ConsoleServer => return Err(Status::NOT_IMPLEMENTED),
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
@@ -3501,6 +3526,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul
                 | base_nt::dos::Target::Console(_)
+                | base_nt::dos::Target::ConsoleServer
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
                 | base_nt::dos::Target::Parked
@@ -10059,6 +10085,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         use base_nt::console::{Given, Standards, ITS_CONSOLE};
         let told = launch.startup.told_standard_handles();
+        // 文档「Creating a Pseudoconsole session」：指定了会话，未指定标准句柄的客户
+        // 用会话的三端。不能把开终端时转去记日志的文件交给它。子孙照原来的继承规则。
+        #[cfg(target_arch = "x86_64")]
+        if !told
+            && matches!(self.handles.get(launch.console as Handle), Ok(Opened {object:Object::File(f),..})
+            if matches!(f.storage().pty(),Some(crate::conpty::Port::Reference(_))))
+        {
+            launch.standard = [ITS_CONSOLE; 3];
+            return;
+        }
         let rule = Standards { told, inherit, subsystem, console: launch.console };
         for place in &mut launch.standard {
             let (number, handle) = (*place, *place as Handle);
@@ -10188,6 +10224,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             startup,
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             console: u64_at(CONSOLE),
+            pseudo: 0,
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),
@@ -10852,7 +10889,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Named::Below(below) => &below.parts,
             Named::Whole(base_nt::dos::Target::File(path)) => &path.parts,
-            Named::Whole(_) => return Err(Status::ACCESS_DENIED),
+            _ => return Err(Status::ACCESS_DENIED),
         };
         let asked = name.asked().ok_or(Status::ACCESS_DENIED)?;
         Ok((crate::files::locate_target(&self.drives, asked)?, parts.last().cloned().unwrap_or_default()))
@@ -10898,6 +10935,8 @@ enum Named {
     Whole(base_nt::dos::Target),
     /// 照开着的写的
     Below(crate::files::Below),
+    #[cfg(target_arch = "x86_64")]
+    Reference(Arc<std::os::unix::net::UnixStream>),
 }
 
 impl FileName {
@@ -10905,6 +10944,8 @@ impl FileName {
     fn asked(&self) -> Option<crate::files::Asked<'_>> {
         let from = match &self.of {
             Named::Whole(base_nt::dos::Target::File(path)) => crate::files::From::Drive(path),
+            #[cfg(target_arch = "x86_64")]
+            Named::Reference(_) => return None,
             Named::Whole(_) => return None,
             Named::Below(below) => crate::files::From::Open(below),
         };
