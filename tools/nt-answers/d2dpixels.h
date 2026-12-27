@@ -59,10 +59,20 @@ static void readback(const char *name, HRESULT hr) {
     printf("%s/map\t%08lx\n",name,hr);
     if (FAILED(hr)) return;
     UINT hash = 2166136261u;
+#ifdef D2D_COUNT_COVERAGE
+    UINT covered=0, first_x=64, first_y=64;
+#endif
     char samples[64*17+1], *s = samples;
     for (UINT y=0; y<64; y++) {
         const BYTE *row = map.bits+y*map.pitch;
         for (UINT i=0; i<64*bytes; i++) hash = (hash ^ row[i])*16777619u;
+#ifdef D2D_COUNT_COVERAGE
+        // Map 读回整张 BGRA8 图，防止稀疏样点漏掉全部非透明像素。
+        for (UINT x=0; x<64; x++) if (row[4*x+3]) {
+            if (!covered) { first_x=x; first_y=y; }
+            covered++;
+        }
+#endif
         if (y%8!=4) continue;
         for (UINT x=4; x<64; x+=8) {
             const BYTE *p = row+x*bytes;
@@ -73,6 +83,9 @@ static void readback(const char *name, HRESULT hr) {
             }
         }
     }
+#ifdef D2D_COUNT_COVERAGE
+    printf("%s/coverage\t%u %u %u\n",name,covered,first_x,first_y);
+#endif
     hr = CALL(cpu,Unmap);
     printf("%s/pixels\t%s\n%s/fnv\t%08x\n%s/unmap\t%08lx\n",name,samples,name,hash,name,hr);
 }

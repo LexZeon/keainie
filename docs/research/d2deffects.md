@@ -1,12 +1,12 @@
 # Direct2D 特效的三份题（B151）
 
-[上次扫软件](sweep4.md)遇到问特效类别答 80070490。这次先问 Windows，暂不改绘图实现。
+[上次扫软件](sweep4.md)遇到问特效类别答 80070490。第一轮先问 Windows，本轮按答案改借来的 d2d1。
 题按 Microsoft Learn 的 [Built-in Effects](https://learn.microsoft.com/en-us/windows/win32/direct2d/built-in-effects)、
 [Custom Effects](https://learn.microsoft.com/en-us/windows/win32/direct2d/custom-effects)、
 [ID2D1Effect](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_1/nn-d2d1_1-id2d1effect)、
 [ID2D1Properties](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_1/nn-d2d1_1-id2d1properties)、
 [D2D1_PROPERTY](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_1/ne-d2d1_1-d2d1_property)
-和 MinGW 的公开接口写。离线按记忆列页名和算法，链接没联网核对。**还没有真 Windows 的答案。**
+和 MinGW 的公开接口写。离线按记忆列页名和算法，链接没联网核对。最初出题时没有真机答案。Server 2025 的答案和本次进度见文末。
 
 ## 怎么问
 
@@ -197,10 +197,162 @@ err:   Not a DXMT adapter
 硬件和 WARP 都没建成设备。只验证了工厂查询、编译和登记这几条路。
 实例属性和错误题、绘图、回调、计算与顶点路径，以及有设备时每题能否在 60 秒内完成，均待问。
 
-## 建议顺序
+## 第一轮建议顺序
 
 1. 先对登记表、工厂和实例的类别、属性和错误码。用同一份描述生成三处回答。
 2. 让 DrawImage 沿输入取图，先做包围盒、目标偏移、DPI、裁剪、命令列表和换输入后的失效。
 3. 用已知公式的单像素变换打通两种格式，再补合成、混合、查表、仿射变换和边界。
 4. 用真机样点定模糊、阴影、卷积、形态学、置换、光照和统计。噪声单独核对。
 5. 按回调记录接自定义图、直通与缓存，再做资源纹理、顶点和计算节点。
+
+## 收到 Server 2025 答案以后（2026-12-27）
+
+依据 [d2dprops](../../tools/nt-answers/d2dprops/windows-2025.tsv)、
+[d2ddraw](../../tools/nt-answers/d2ddraw/windows-2025.tsv) 和
+[d2dcustom](../../tools/nt-answers/d2dcustom/windows-2025.tsv)。保留三份原始答案。还是离线工作，公开公式按上面各节列的依据核对。
+
+### 为什么 pixel 的样点全零
+
+64×64 的 BGRA8 零图按题里的 FNV-1a 算是 `38699dc5`。旧题的输出摘录如下。
+
+~~~text
+pixel/first/fnv	39701706
+pixel/cached/fnv	39701706
+pixel/dirty/fnv	39701706
+pixel/changed/fnv	81ad3899
+resource/first/fnv	6645a047
+pair/first/fnv	71e07d9e
+chain/first/fnv	38699dc5
+pass/first/fnv	6bd0af88
+~~~
+
+所以 pixel 只有抽到的点全零。图里有非零字节，改 Gain 后还变了。回调的输入和输出都是 [0,0,32,32]。
+旧题给像素着色器的第一个参数只写了 TEXCOORD0，把它直接当输入 UV 用。用像素中心 (X,Y)
+取裁剪空间的 (2X/64−1, 1−2Y/64)，按点采样、越界取边缘，再乘资源纹理，逐字节重算 resource。
+pair 的第二个参数用场景位置。下面是题名、复算校验和、相同样点数和最大分量差。
+
+~~~text
+resource 6645a047 64 0
+pair 55d25c34 64 0
+~~~
+
+支持输入签名写错的判断。pair 整图仍不同，缓存时用的实际视口和 pixel 漏采的位置还不能确定。
+题里补了整图非零 alpha 的数量和第一个位置（coverage，空图位置记 64 64），把屏幕位置、场景位置、两个输入坐标分开写。
+用 Gain 为 1 的 pixel/first 与 pass/first 比，另看 chain/first。还没有真机确认哪种声明正确。
+上文旧题的编译命令现在默认编完整签名，要重现原题须加 `-DD2D_COORDS=0`。
+
+### 补丁和范围
+
+底座的 [Wine 补丁目录](../../base/wine-patches/)，按文件名前缀顺序应用。所有新补丁都是 LGPL-2.1-or-later。
+
+| 编号 | 依据和改动 |
+|---|---|
+| 0082 | d2dprops 实际列出的 65 个 CLSID、237 个属性和 220 条字段。工厂的 Default 和实例值共用声明，复制时分开存储。说明是另写的英文短句。 |
+| 0083 | d2ddraw 的 local/world。图内采用像素，返回 DIP 时按上下文 DPI 换算。世界矩形变换四角，不先按裁剪区缩小。单次 DrawImage 的命令列表保留内部偏移。 |
+| 0084 | DrawImage 的 13 种合成模式、裁剪、逆变换、源矩形和偏移。用 D3D11 纹理暂存每个结果，颜色与合成用像素着色器。 |
+| 0085 | 反推所需区域。点运算原样传，仿射取逆再补采样邻域，卷积和形态学按核外扩，平铺和边界要能从另一边取样。 |
+| 0086 | d2dcustom 的 SetInfo 在节点接入时调用。准备、正向、失效、反向和线程组计算独立于绘制。 |
+| 0087 | 程序给的字节码沿 Wine 的 LoadPixelShader、LoadVertexShader、LoadComputeShader 进 D3D11，图按连接顺序绘制，另接常数、资源纹理、顶点和无输入计算变换。 |
+| 0088 | Blend 除 Dissolve 外的 25 种模式。Histogram 读回 BGRA8，颜色去预乘，按像素总数归一化，透明像素进零桶。 |
+| 0089 | 依据浮点样点，Composite/9 钳位，mode/9 保留超过 1 的值。DisplacementMap 直接读预乘通道。硬边方向模糊沿角度取样。 |
+| 0090 | 点光和平行光按 alpha 的高度差分求法线。镜面项用最大通道作 alpha 再预乘。 |
+| 0091 | 按 resource 的坐标对照补边缘采样，缓存显式指定 8 位时区分精度与通道顺序，先确认图像来自本模块再读内部字段。 |
+
+单输入颜色链只在每步都只读同一坐标、没有显式中间精度或缓存要求时合成一段 HLSL，最多八步。
+每步读上一步的 RGBA，按原顺序去预乘、运算、钳位、再预乘，不挪动有非线性或 alpha 依赖的操作。
+不插入中间量化，是否与真机舍入一致待测。非点运算各自输出纹理。中间格式以目标为起点，输入为更高浮点精度时上调。
+属性、输入和位图写入从同一个递增计数器取版本。子图最大版本、求值区域和格式相同时复用上次结果。
+共享位图和绘制目标可能被别处改写，不跨次复用。自定义缓存失效后重算请求区，尚未按脏区局部重画。没有帧耗时或命中率实测。
+
+**已有 34 项全部或部分求值路径**，其中没有一项在这次沙盒里验过 GPU 像素。
+
+- 颜色和透明度有 ColorMatrix、Saturation、HueRotation、Grayscale、Invert、Exposure、GammaTransfer、LinearTransfer、
+  TableTransfer、DiscreteTransfer、Opacity、OpacityMetadata、Premultiply、UnPremultiply、AlphaMask。
+- 合成和几何有 ArithmeticComposite、Blend、Composite、Flood、Crop、Border、Tile、2DAffineTransform、Scale、DisplacementMap。
+- 滤波和分析有 GaussianBlur、DirectionalBlur、Morphology、ConvolveMatrix、DistantDiffuse、DistantSpecular、PointDiffuse、PointSpecular、Histogram。
+
+仍有以下限制，未支持的求值分支返回 E_NOTIMPL，不能按登记成功判断能画。
+
+- 只接最近邻和线性插值。高斯只接质量模式、标准差大于 0 到 10，方向模糊只接硬边平衡模式、标准差大于 0 到 30。
+  同一三倍标准差的离散核复算高斯速度模式时，BGRA8 有分量差 3，超过 2 的界限。软边的扩边随优化而变，另出题。
+  形态学只接奇数宽高，卷积只接单位步长、无偏移、不保留 alpha、至多 15×15 的奇数核。光照只接单位步长和线性采样。
+  查表受单趟常数缓冲限制。直方图只接 BGRA8 输入。Dissolve、三个以上输入的 Composite 和显式内建精度未接。
+- 没有求值实现的 31 项为 3DPerspectiveTransform、3DTransform、Atlas、BitmapSource、Brightness、ColorManagement、
+  DpiCompensation、LuminanceToAlpha、Shadow、SpotDiffuse、SpotSpecular、Turbulence、YCbCr、Contrast、RgbToHue、
+  HueToRgb、ChromaKey、Emboss、Posterize、Sepia、Sharpen、Straighten、TemperatureTint、Vignette、EdgeDetection、
+  HighlightsShadows、LookupTable3D、CrossFade、Tint、WhiteLevelAdjustment、HdrToneMap。Brightness 简单线性加钳位
+  在浮点样点上最大差 0.03955，已停用。带 Shadow 的 graph 也还不能画。
+- 列表只接题中的单图、默认变换、线性、Source Over。自定义图每节点最多两个输入，单个失效矩形，
+  内建变换接偏移、边界和双输入 Source Over。资源纹理只接匿名、静态、二维 RGBA8 的一个槽，不接更新。
+  顶点只接单缓冲静态布局，计算只接无输入、输出 u0。未覆盖任意嵌套、分块、跨设备和重入。没有复测原来遇到问题的程序。
+
+### 这次实际跑到哪里
+
+材料只有 Wine 的 dlls 和 include。用 MinGW 的 widl 生成 Wine 接口，按 d2d1.spec 导出，
+用本地链接辅助文件补缺少的接口号和空调试通道，dlltool 生成 D3D10CreateDevice1 导入库。
+内建着色器照 device.c 的做法把 HLSL 留在源码里，运行时 D3DCompile。没有完整 Wine 构建树和可直接在 Mac 上执行的着色器生成工具。
+用 `nice make -j 4`，三个 Cargo 开关为零，临时文件放在工作区的 target-cx/fx。
+两种位数的 DLL 放在各自的题旁边，没有换运行时。把补丁从 0082 到 0091 重新应用到未改的源文件，逐个 cmp 和编译用的文件一样。
+
+~~~text
+target-cx/fx/x86_64/d2d1.dll: PE32+ executable (DLL) (console) x86-64, for MS Windows
+target-cx/fx/i686/d2d1.dll: PE32 executable (DLL) (console) Intel 80386, for MS Windows
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+err:   Not a DXMT adapter
+device/hardware	80070057
+device/warp	80070057
+device/context	80070057
+registered	00000000 0 65
+~~~
+
+沙盒拒绝调优先级和进程间放句柄，原命令继续执行，未提权。下面是工作区 `python3 target-cx/fx/results` 的输出。
+按原始 TSV 的键和值比较，不计 END。三题的正式运行和没有设备的独立测试分开列。
+
+~~~text
+x86_64 d2dprops 511 651
+x86_64 cpu-props 518 651
+x86_64 d2ddraw 1 2117
+x86_64 HLSL 100 100 []
+x86_64 cpu-draw 208 228
+x86_64 d2dcustom 18 324
+x86_64 cpu-custom 187 187
+i686 d2dprops 507 651
+i686 cpu-props 514 651
+i686 d2ddraw 1 2117
+i686 HLSL 100 100 []
+i686 cpu-draw 208 228
+i686 d2dcustom 18 324
+i686 cpu-custom 187 187
+~~~
+
+- 正式 d2dprops 无设备时从工厂读声明，缺 72 行（65 行 /factory、unknown/create、4 行 invalid、2 行 null）。
+  65 行主项带 no-device，硬件、上下文和登记总数也不同。32 位另有四个接口指针的大小是 4，标准答案是 8。
+  题只列了 65 个 CLSID，总数 66 无法确定剩下的标识，未拿占位项凑数。作者原题只有长度，暂填 Microsoft Corporation，另问文字。
+- cpu-props 使用仅带工厂和引用计数的上下文调用真实 CreateEffect，跳过空地址子进程。64 位有 128 行只差自写说明的长度，
+  忽略该长度为 646/651，余下硬件、上下文、总数和两次 null。没有把这 646 行计进正式成绩。
+- cpu-draw 用两张 32×32 的位图尺寸和原题设置，经真实实例和命令记录调用包围盒，不建纹理。只比 BGRA8 那一组。
+  差的十对为 GaussianBlur/0、1，DirectionalBlur/0，Shadow/0，2DAffineTransform/2～5，Scale/1 和 graph，均答 80004001。
+  HLSL 是把生成的源码交给运行时 d3dcompiler 的编译次数，含重复组合。单独喂像素给分桶函数，输出如下。
+
+~~~text
+cpu/bins	 3e8f8000 3d480000 3d140000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000 3d480000
+~~~
+
+- cpu-custom 跳过 resource、vertex 和实际 Load 着色器，使用测试位图代替已缓存的纹理，跑真实节点登记、矩形计划和回调。
+  只比较余下九组带编号的事件和 count，去掉 Load 行。没有运行 Dispatch 或 Draw。没有跑完整 Wine 发布构建和跨工作区检查。
+
+### 下一次怎么问
+
+1. 在这份工作区的 Mac 上，沙盒外运行 `sh target-cx/fx/outside.sh`。脚本建新家目录，设置无窗口和单显示器，依次跑两种位数，
+   第一行给输出目录。回传两个子目录里的 diff.txt、.out 和有错的 .err。这个辅助脚本、测试程序和 DLL 只在本地 target-cx。
+   仓库里的 [d2dcheck.py](../../tools/nt-answers/d2dcheck.py) 可单独对一个位数运行，参数为放三份 .out 的目录。
+   BGRA8 每分量差最多 2，半精度按数值差最多 0.01，FNV 只用于严格比较。
+2. 真 Windows 解开本地的 `target-cx/fx/windows-b151.zip`，在解开的目录运行 `d2dmore.cmd`。包里只有 x86_64 的五个自编题和批处理，
+   不带 DLL。不要把工作区里的 d2d1.dll 放到真机题旁边。批处理在 Windows 上还没跑过。
+   只需 d2dprops.tsv 的 extra/ 和 author 行，d2dcustom.tsv、coords.tsv、pos.tsv 的 pixel、resource、pair、chain、pass
+   各阶段的 coverage、pixels、fnv、end 和编译失败行，以及 bounds.tsv 的 extent 行。也可以直接回五份 TSV。
+3. 从源码重建时沿用文首选项。d2dcustom.c 依次加 `-DD2D_COORDS=0`、`-DD2D_COORDS=1`、`-DD2D_COORDS=2`，
+   对应 d2dcustom.exe、coords.exe、pos.exe。d2ddraw.c 加 `-DD2D_MORE_BOUNDS` 编为 bounds.exe。
+   extent 题名依次是特效、优化、标准差乘二和角度。第 66 项、坐标签名和扩边确认后再更新真机答案。

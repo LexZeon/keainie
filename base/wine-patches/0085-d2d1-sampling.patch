@@ -1,0 +1,226 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按输入区域采样并处理查表和邻域滤波
+
+依据 d2ddraw 的 Crop、Border、Tile、Morphology、ConvolveMatrix、GaussianBlur 和转移函数。高斯仅接质量模式。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -122,8 +122,14 @@
+             if (fx_uint(e, e->kind == FX_Scale ? 3 : 1)) x = y = 0;
+             a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
+             break;
+-        case FX_GaussianBlur: case FX_DirectionalBlur:
+-            if (!fx_uint(e, e->kind == FX_GaussianBlur ? 2 : 3)) return E_NOTIMPL;
++        case FX_GaussianBlur:
++            if (fx_uint(e,2)) break;
++            if (fx_uint(e,1) != 2) return E_NOTIMPL;
++            x = 3*fx_float(e,0);
++            a = (D2D1_RECT_F){a.left-floorf(x),a.top-floorf(x),a.right+ceilf(x),a.bottom+ceilf(x)};
++            break;
++        case FX_DirectionalBlur:
++            if (!fx_uint(e,3)) return E_NOTIMPL;
+             break;
+         case FX_AlphaMask:
+             a = fx_intersect(a, in[1]);
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -242,6 +242,40 @@
+     return (D2D1_RECT_F){floorf(r.left),floorf(r.top),ceilf(r.right),ceilf(r.bottom)};
+ }
+ 
++/* Learn「MapOutputRectToInputRects」：逆变换后为滤波保留邻域。
++ * Border 和 Tile 要能从另一边取样，不能先把有限输入截到屏幕。 */
++static HRESULT fx_required(struct d2d_effect *e, D2D1_RECT_F out, unsigned int input, D2D1_RECT_F *r)
++{
++    D2D1_MATRIX_3X2_F m, inv;
++    float radius;
++    *r = out;
++    switch (e->kind)
++    {
++        case FX_2DAffineTransform: case FX_Scale:
++            m = fx_matrix(e);
++            if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
++            *r = fx_pad(d2d_graph_transform(out,&inv),1,1);
++            break;
++        case FX_Tile:
++            *r = fx_pad(fx_vector(e,0),1,1);
++            break;
++        case FX_Border:
++            return d2d_graph_bounds(e->inputs[input],r,0);
++        case FX_Morphology:
++            *r = fx_pad(out,fx_uint(e,1)/2,fx_uint(e,2)/2);
++            break;
++        case FX_ConvolveMatrix:
++            *r = fx_pad(out,fx_uint(e,2)/2,fx_uint(e,3)/2);
++            break;
++        case FX_GaussianBlur:
++            radius = ceilf(3*fx_float(e,0));
++            *r = fx_pad(out,radius,radius);
++            break;
++        default: break;
++    }
++    return S_OK;
++}
++
+ static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+         struct fx_surface *out, unsigned int depth)
+ {
+@@ -286,7 +320,11 @@
+     fx_init(s);
+     s->c[2][2] = out->rect.left; s->c[3][2] = out->rect.top;
+     for (i=0; i<node->input_count; ++i)
+-        if (FAILED(hr = fx_eval(ctx,node->inputs[i],out->rect,&in[i],depth+count))) goto done;
++    {
++        D2D1_RECT_F required;
++        if (FAILED(hr = fx_required(node,out->rect,i,&required))) goto done;
++        if (FAILED(hr = fx_eval(ctx,node->inputs[i],required,&in[i],depth+count))) goto done;
++    }
+     while (count)
+         if (FAILED(hr = fx_operation(s,chain[--count]))) goto done;
+     if (FAILED(hr = fx_append(s,"return a;}"))) goto done;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -40,6 +40,13 @@
+ static HRESULT fx_append(struct fx_program *s, const char *code)
+ {
+     if (strlen(s->source) + strlen(code) >= sizeof(s->source)) return E_NOTIMPL;
++    /* 常数数组的长度只取本趟实际用到的寄存器，避免编译器展开大量无用索引。 */
++    if (strstr(code,"return a;}"))
++    {
++        char digits[4];
++        sprintf(digits,"%3u",s->next);
++        memcpy(strstr(s->source,"c[256]")+2,digits,3);
++    }
+     strcat(s->source, code);
+     return S_OK;
+ }
+@@ -84,6 +91,128 @@
+ 
+     switch (e->kind)
+     {
++        case FX_HueRotation:
++        {
++            /* Learn「Hue rotation effect」的 RGB 旋转矩阵。 */
++            float angle = fx_float(e,0) * .01745329252f;
++            v[0][0] = cosf(angle); v[0][1] = sinf(angle);
++            code = "float3 l=dot(a.rgb,float3(.213,.715,.072));"
++                   "float3 h=float3(dot(a.rgb,float3(-.213,-.715,.928)),"
++                   "dot(a.rgb,float3(.143,.140,-.283)),dot(a.rgb,float3(-.787,.715,.072)));"
++                   "a.rgb=l+(a.rgb-l)*u.x+h*u.y;";
++            break;
++        }
++        case FX_TableTransfer: case FX_DiscreteTransfer:
++        {
++            /* d2ddraw/TableTransfer、DiscreteTransfer：先去预乘，alpha 也要查表。 */
++            static const char channels[] = "rgba";
++            if (FAILED(hr = fx_append(s,"a=straight(a);"))) return hr;
++            for (i=0; i<4; ++i)
++            {
++                struct d2d_effect_property *prop;
++                unsigned int base = s->next, entries;
++                char ch = channels[i];
++                if (fx_uint(e,2*i+1)) continue;
++                prop = d2d_effect_properties_get_property_by_index(&e->properties,2*i);
++                entries = prop->size / 4;
++                if (!entries || entries > ARRAY_SIZE(s->c)-base) return E_NOTIMPL;
++                for (j=0; j<entries; ++j)
++                    memcpy(s->c[s->next++],(BYTE *)prop->data.ptr+4*j,4);
++                if (e->kind == FX_TableTransfer)
++                    sprintf(buf,"{float q=saturate(a.%c)*%u;int k=(int)q;"
++                            "a.%c=lerp(c[%u+k].x,c[%u+min(k+1,%u)].x,frac(q));}",
++                            ch,entries-1,ch,base,base,entries-1);
++                else
++                    sprintf(buf,"a.%c=c[%u+min((int)(saturate(a.%c)*%u),%u)].x;",
++                            ch,base,ch,entries,entries-1);
++                if (FAILED(hr = fx_append(s,buf))) return hr;
++            }
++            code = fx_uint(e,8) ? "a=premul(saturate(a));" : "a=premul(a);";
++            break;
++        }
++        case FX_Border:
++        {
++            static const D3D11_TEXTURE_ADDRESS_MODE modes[] =
++                {D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_WRAP,D3D11_TEXTURE_ADDRESS_MIRROR};
++            i = fx_uint(e,0); j = fx_uint(e,1);
++            if (i >= ARRAY_SIZE(modes) || j >= ARRAY_SIZE(modes)) return E_INVALIDARG;
++            s->x = modes[i]; s->y = modes[j];
++            code = "";
++            break;
++        }
++        case FX_Tile:
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v,16);
++            if (!(v[0][2]>v[0][0] && v[0][3]>v[0][1])) return E_INVALIDARG;
++            code = "float2 size=u.zw-u.xy;a=readA(u.xy+frac((p-u.xy)/size)*size);";
++            break;
++        case FX_Crop:
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v,16);
++            code = fx_uint(e,1) ? "if(any(p<u.xy)||any(p>=u.zw))a=0;" :
++                    "float2 f=saturate(min(p+.5,u.zw)-max(p-.5,u.xy));a*=f.x*f.y;";
++            break;
++        case FX_2DAffineTransform: case FX_Scale:
++        {
++            D2D1_MATRIX_3X2_F m = fx_matrix(e), inv;
++            if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
++            mode = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
++            if (mode > 1) return E_NOTIMPL;
++            s->point = !mode;
++            if (fx_uint(e,e->kind == FX_Scale ? 3 : 1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            v[0][0] = inv._11; v[0][1] = inv._21; v[0][2] = inv._31;
++            v[1][0] = inv._12; v[1][1] = inv._22; v[1][2] = inv._32;
++            code = "a=readA(float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z));";
++            break;
++        }
++        case FX_Morphology:
++        {
++            unsigned int width = fx_uint(e,1), height = fx_uint(e,2);
++            if (!(width&1) || !(height&1) || width>99 || height>99) return E_NOTIMPL;
++            v[0][0] = width/2; v[0][1] = height/2;
++            sprintf(buf,"for(int j=-(int)u.y;j<=(int)u.y;++j)for(int i=-(int)u.x;i<=(int)u.x;++i)"
++                    "a=%s(a,readA(p+float2(i,j)));",fx_uint(e,0) ? "max" : "min");
++            code = buf;
++            break;
++        }
++        case FX_ConvolveMatrix:
++        {
++            struct d2d_effect_property *prop = d2d_effect_properties_get_property_by_index(&e->properties,4);
++            D2D1_RECT_F unit = fx_vector(e,0), offset = fx_vector(e,7);
++            unsigned int width = fx_uint(e,2), height = fx_uint(e,3);
++            if (!(width&1) || !(height&1) || width>15 || height>15 || prop->size != width*height*4
++                    || fx_uint(e,8) || unit.left!=1 || unit.top!=1 || offset.left || offset.top) return E_NOTIMPL;
++            if (fx_uint(e,9)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            v[0][0] = width; v[0][1] = height;
++            v[0][2] = fx_float(e,5); v[0][3] = fx_float(e,6);
++            if (!v[0][2]) return E_NOTIMPL;
++            for (i=0; i<width*height; ++i) memcpy(s->c[s->next++],(BYTE *)prop->data.ptr+4*i,4);
++            sprintf(buf,"a=0;for(int j=0;j<(int)u.y;++j)for(int i=0;i<(int)u.x;++i)"
++                    "a+=readA(p+float2(i,j)-(u.xy-1)*.5)*c[%u+j*(int)u.x+i].x;a=a/u.z+u.w;",n+6);
++            code = buf;
++            clamp = fx_uint(e,10);
++            break;
++        }
++        case FX_GaussianBlur:
++        {
++            /* Learn「Gaussian blur effect」：半径三倍标准差。d2ddraw/2、5 是质量模式。
++             * 速度、平衡的样点超出同一核的容差，暂不代用。 */
++            float sigma = fx_float(e,0), sum = 0;
++            unsigned int radius;
++            if (fx_uint(e,1)!=2 || !(sigma>0 && sigma<=10)) return E_NOTIMPL;
++            radius = floorf(sigma*3);
++            if (fx_uint(e,2)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            v[0][0] = radius;
++            for (i=0; i<=radius; ++i)
++            {
++                float weight = expf(-.5f*i*i/(sigma*sigma));
++                sum += i ? 2*weight : weight;
++                s->c[s->next++][0] = weight;
++            }
++            for (i=0; i<=radius; ++i) s->c[n+6+i][0] /= sum;
++            sprintf(buf,"a=0;for(int j=-(int)u.x;j<=(int)u.x;++j)for(int i=-(int)u.x;i<=(int)u.x;++i)"
++                    "a+=readA(p+float2(i,j))*c[%u+abs(i)].x*c[%u+abs(j)].x;",n+6,n+6);
++            code = buf;
++            break;
++        }
+         case FX_OpacityMetadata: code = ""; break;
+         case FX_Premultiply: code = "a=premul(a);"; break;
+         case FX_UnPremultiply: code = "a=straight(a);"; break;

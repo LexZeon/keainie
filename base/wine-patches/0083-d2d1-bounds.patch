@@ -1,0 +1,401 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按像素求特效图和单图命令列表的包围盒
+
+依据 d2ddraw 的 local、world、dpi192、matrix_clip、list。未确定扩边的核返回 E_NOTIMPL。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1101,3 +1101,52 @@
+     d2d_command_list_write_field(&data, &command->dst_rect, dst_rect, sizeof(*dst_rect));
+     d2d_command_list_write_field(&data, &command->src_rect, src_rect, sizeof(*src_rect));
+ }
++
++/* d2ddraw/list：一条 DrawImage 的列表可以直接沿用它的图和偏移。
++ * 命令缓冲扩容会搬家，可选参数从命令末尾按写入顺序读。 */
++HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset)
++{
++    struct d2d_command_list *list;
++    const struct d2d_command_draw_image *draw = NULL;
++    const D2D1_MATRIX_3X2_F *m;
++    size_t pos;
++
++    if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOTIMPL;
++    list = impl_from_ID2D1CommandList((ID2D1CommandList *)image);
++    if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
++    for (pos = 0; pos < list->size;)
++    {
++        const struct d2d_command *command = (const void *)((BYTE *)list->data + pos);
++        pos += command->size;
++        if (command->op == D2D_COMMAND_SET_TRANSFORM)
++        {
++            m = &((const struct d2d_command_set_transform *)command)->transform;
++            if (m->_11 != 1 || m->_22 != 1 || m->_12 || m->_21 || m->_31 || m->_32) return E_NOTIMPL;
++        }
++        else if (command->op == D2D_COMMAND_DRAW_IMAGE && !draw)
++        {
++            draw = (const struct d2d_command_draw_image *)command;
++            if (draw->image_rect || draw->composite_mode || draw->interpolation_mode != D2D1_INTERPOLATION_MODE_LINEAR)
++                return E_NOTIMPL;
++        }
++        else if (command->op >= D2D_COMMAND_CLEAR) return E_NOTIMPL;
++    }
++    if (!draw) return E_NOTIMPL;
++    *child = draw->image;
++    *offset = (D2D1_POINT_2F){0};
++    if (draw->target_offset) memcpy(offset, draw + 1, sizeof(*offset));
++    return S_OK;
++}
++
++HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
++{
++    D2D1_POINT_2F offset;
++    ID2D1Image *child;
++    HRESULT hr;
++
++    if (FAILED(hr = d2d_list_image(image, &child, &offset))) return hr;
++    if (FAILED(hr = d2d_graph_bounds(child, r, depth))) return hr;
++    r->left += offset.x; r->right += offset.x;
++    r->top += offset.y; r->bottom += offset.y;
++    return S_OK;
++}
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -818,14 +818,84 @@
+     struct list nodes;
+ };
+ 
++enum effect_kind
++{
++    FX_Custom,
++    FX_2DAffineTransform,
++    FX_3DPerspectiveTransform,
++    FX_3DTransform,
++    FX_ArithmeticComposite,
++    FX_Atlas,
++    FX_BitmapSource,
++    FX_Blend,
++    FX_Border,
++    FX_Brightness,
++    FX_ColorManagement,
++    FX_ColorMatrix,
++    FX_Composite,
++    FX_ConvolveMatrix,
++    FX_Crop,
++    FX_DirectionalBlur,
++    FX_DiscreteTransfer,
++    FX_DisplacementMap,
++    FX_DistantDiffuse,
++    FX_DistantSpecular,
++    FX_DpiCompensation,
++    FX_Flood,
++    FX_GammaTransfer,
++    FX_GaussianBlur,
++    FX_Scale,
++    FX_Histogram,
++    FX_HueRotation,
++    FX_LinearTransfer,
++    FX_LuminanceToAlpha,
++    FX_Morphology,
++    FX_OpacityMetadata,
++    FX_PointDiffuse,
++    FX_PointSpecular,
++    FX_Premultiply,
++    FX_Saturation,
++    FX_Shadow,
++    FX_SpotDiffuse,
++    FX_SpotSpecular,
++    FX_TableTransfer,
++    FX_Tile,
++    FX_Turbulence,
++    FX_UnPremultiply,
++    FX_YCbCr,
++    FX_Contrast,
++    FX_RgbToHue,
++    FX_HueToRgb,
++    FX_ChromaKey,
++    FX_Emboss,
++    FX_Exposure,
++    FX_Grayscale,
++    FX_Invert,
++    FX_Posterize,
++    FX_Sepia,
++    FX_Sharpen,
++    FX_Straighten,
++    FX_TemperatureTint,
++    FX_Vignette,
++    FX_EdgeDetection,
++    FX_HighlightsShadows,
++    FX_LookupTable3D,
++    FX_Opacity,
++    FX_AlphaMask,
++    FX_CrossFade,
++    FX_Tint,
++    FX_WhiteLevelAdjustment,
++    FX_HdrToneMap,
++};
++
+ struct d2d_effect
+ {
+     ID2D1Effect ID2D1Effect_iface;
+     ID2D1Image ID2D1Image_iface;
+     LONG refcount;
+ 
++    enum effect_kind kind;
+     BOOL builtin;
+-    CLSID id;
+     ID2D1EffectImpl *impl;
+     struct d2d_effect_properties properties;
+     struct d2d_effect_context *effect_context;
+@@ -835,6 +905,11 @@
+     size_t input_count;
+ };
+ 
++D2D1_RECT_F d2d_graph_transform(D2D1_RECT_F rect, const D2D1_MATRIX_3X2_F *m);
++struct d2d_effect *d2d_image_effect(ID2D1Image *image);
++HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
++HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset);
++HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
+ void d2d_effect_init_properties(struct d2d_effect *effect, struct d2d_effect_properties *properties);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2391,18 +2391,27 @@
+     }
+     else
+     {
+-        FIXME("Unable to get local bounds of image %p.\n", image);
+-
+-        return E_NOTIMPL;
++        HRESULT hr = d2d_graph_bounds(image, local_bounds, 0);
++        /* d2ddraw/dpi192：图里的矩形按像素传，返回时才换成设备上下文的单位。 */
++        if (SUCCEEDED(hr) && context->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS)
++        {
++            local_bounds->left *= 96 / context->desc.dpiX;
++            local_bounds->right *= 96 / context->desc.dpiX;
++            local_bounds->top *= 96 / context->desc.dpiY;
++            local_bounds->bottom *= 96 / context->desc.dpiY;
++        }
++        return hr;
+     }
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetImageWorldBounds(ID2D1DeviceContext6 *iface,
+         ID2D1Image *image, D2D1_RECT_F *world_bounds)
+ {
+-    FIXME("iface %p, image %p, world_bounds %p stub!\n", iface, image, world_bounds);
+-
+-    return E_NOTIMPL;
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D2D1_RECT_F local;
++    HRESULT hr = d2d_device_context_GetImageLocalBounds(iface, image, &local);
++    if (SUCCEEDED(hr)) *world_bounds = d2d_graph_transform(local, &context->drawing_state.transform);
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetGlyphRunWorldBounds(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -2761,7 +2761,12 @@
+ 
+     /* Create properties */
+     object->builtin = reg->builtin;
+-    object->id = reg->id;
++    if (reg->builtin)
++    {
++        unsigned int i;
++        for (i = 0; i < ARRAY_SIZE(builtin_effects); ++i)
++            if (IsEqualGUID(&builtin_effects[i].id, effect_id)) object->kind = FX_2DAffineTransform + i;
++    }
+     if (FAILED(hr = d2d_effect_duplicate_properties(object, &object->properties, reg->properties)))
+     {
+         ID2D1Effect_Release(&object->ID2D1Effect_iface);
+@@ -2811,3 +2816,5 @@
+ 
+     return S_OK;
+ }
++
++#include "effect_graph.h"
+--- /dev/null
++++ b/dlls/d2d1/effect_graph.h
+@@ -0,0 +1,179 @@
++#include <float.h>
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「ID2D1Transform」和 d2ddraw 的 local/world。只传像素坐标，不持有设备锁。 */
++struct d2d_effect *d2d_image_effect(ID2D1Image *image)
++{
++    return image && image->lpVtbl == &d2d_effect_image_vtbl ? impl_from_ID2D1Image(image) : NULL;
++}
++
++D2D1_RECT_F d2d_graph_transform(D2D1_RECT_F r, const D2D1_MATRIX_3X2_F *m)
++{
++    D2D1_RECT_F bounds = {FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
++    D2D1_POINT_2F p;
++    unsigned int i;
++    for (i = 0; i < 4; ++i)
++    {
++        d2d_point_transform(&p, m, i & 1 ? r.right : r.left, i & 2 ? r.bottom : r.top);
++        d2d_rect_expand(&bounds, &p);
++    }
++    return bounds;
++}
++
++static D2D1_RECT_F fx_pad(D2D1_RECT_F r, float x, float y)
++{
++    return (D2D1_RECT_F){r.left - x, r.top - y, r.right + x, r.bottom + y};
++}
++
++static D2D1_RECT_F fx_round(D2D1_RECT_F r)
++{
++    return (D2D1_RECT_F){floorf(r.left + .5f), floorf(r.top + .5f), ceilf(r.right - .5f), ceilf(r.bottom - .5f)};
++}
++
++static D2D1_RECT_F fx_union(D2D1_RECT_F a, D2D1_RECT_F b)
++{
++    return (D2D1_RECT_F){min(a.left,b.left), min(a.top,b.top), max(a.right,b.right), max(a.bottom,b.bottom)};
++}
++
++static D2D1_RECT_F fx_intersect(D2D1_RECT_F a, D2D1_RECT_F b)
++{
++    D2D1_RECT_F r = {max(a.left,b.left), max(a.top,b.top), min(a.right,b.right), min(a.bottom,b.bottom)};
++    if (r.left >= r.right || r.top >= r.bottom) return (D2D1_RECT_F){0};
++    return r;
++}
++
++static UINT32 fx_uint(struct d2d_effect *e, UINT32 i)
++{
++    UINT32 v = 0;
++    d2d_effect_get_value(e, i, D2D1_PROPERTY_TYPE_UNKNOWN, (BYTE *)&v, sizeof(v));
++    return v;
++}
++
++static float fx_float(struct d2d_effect *e, UINT32 i)
++{
++    float v = 0;
++    d2d_effect_get_value(e, i, D2D1_PROPERTY_TYPE_FLOAT, (BYTE *)&v, sizeof(v));
++    return v;
++}
++
++static D2D1_RECT_F fx_vector(struct d2d_effect *e, UINT32 i)
++{
++    D2D1_RECT_F v = {0};
++    UINT32 n = d2d_effect_properties_get_value_size(&e->properties, i);
++    if (n <= sizeof(v)) d2d_effect_get_value(e, i, D2D1_PROPERTY_TYPE_UNKNOWN, (BYTE *)&v, n);
++    return v;
++}
++
++static D2D1_MATRIX_3X2_F fx_matrix(struct d2d_effect *e)
++{
++    D2D1_MATRIX_3X2_F m;
++    if (e->kind == FX_Scale)
++    {
++        D2D1_RECT_F s = fx_vector(e, 0), c = fx_vector(e, 1);
++        m._11 = s.left; m._22 = s.top; m._12 = m._21 = 0;
++        m._31 = c.left * (1-s.left); m._32 = c.top * (1-s.top);
++    }
++    else
++        d2d_effect_get_value(e, 2, D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, sizeof(m));
++    return m;
++}
++
++/* d2ddraw 的 Crop、Morphology、DisplacementMap、ConvolveMatrix 和 2DAffineTransform。
++ * 仅按已知采样核计算外边界，其他核留待实测。 */
++static HRESULT fx_output_bounds(struct d2d_effect *e, const D2D1_RECT_F *in, D2D1_RECT_F *out)
++{
++    D2D1_RECT_F a = e->input_count ? in[0] : (D2D1_RECT_F){0}, b;
++    D2D1_MATRIX_3X2_F m;
++    float x, y;
++    unsigned int i;
++    switch (e->kind)
++    {
++        case FX_Tile: case FX_Border: case FX_Flood:
++            a = (D2D1_RECT_F){INT_MIN, INT_MIN, 2147483648.0f, 2147483648.0f};
++            break;
++        case FX_Turbulence:
++            a = fx_vector(e, 0); b = fx_vector(e, 1);
++            a.right = a.left + b.left; a.bottom = a.top + b.top;
++            break;
++        case FX_Crop:
++            b = fx_vector(e, 0);
++            b = (D2D1_RECT_F){floorf(b.left), floorf(b.top), ceilf(b.right), ceilf(b.bottom)};
++            a = fx_intersect(a, b);
++            break;
++        case FX_Morphology:
++            x = fx_uint(e, 0) ? 1 : -1;
++            a = fx_pad(a, x * (fx_uint(e, 1) / 2), x * (fx_uint(e, 2) / 2));
++            break;
++        case FX_DisplacementMap:
++            x = ceilf(fabsf(fx_float(e, 0)) / 2);
++            a = fx_pad(a, x, x);
++            break;
++        case FX_ConvolveMatrix:
++            if (!fx_uint(e, 9)) a = fx_pad(a, fx_uint(e, 2)/2, fx_uint(e, 3)/2);
++            break;
++        case FX_Histogram:
++            a = (D2D1_RECT_F){0};
++            break;
++        case FX_2DAffineTransform: case FX_Scale:
++            i = fx_uint(e, e->kind == FX_Scale ? 2 : 0);
++            m = fx_matrix(e);
++            if (i > 1) return E_NOTIMPL;
++            x = i ? .5f : 0;
++            y = x;
++            if (fx_uint(e, e->kind == FX_Scale ? 3 : 1)) x = y = 0;
++            a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
++            break;
++        case FX_GaussianBlur: case FX_DirectionalBlur:
++            if (!fx_uint(e, e->kind == FX_GaussianBlur ? 2 : 3)) return E_NOTIMPL;
++            break;
++        case FX_AlphaMask:
++            a = fx_intersect(a, in[1]);
++            break;
++        case FX_Blend: case FX_ArithmeticComposite: case FX_CrossFade: case FX_Composite:
++            for (i = 1; i < e->input_count; ++i)
++            {
++                unsigned int mode = e->kind == FX_Composite ? fx_uint(e, 0) : 0;
++                if (mode == 2 || mode == 3) a = fx_intersect(a, in[i]);
++                else if (mode == 4 || mode == 7 || mode == 10) a = in[i];
++                else if (mode != 5 && mode != 6) a = fx_union(a, in[i]);
++            }
++            break;
++        case FX_ColorMatrix: case FX_Brightness: case FX_GammaTransfer: case FX_LinearTransfer:
++        case FX_Saturation: case FX_Grayscale: case FX_Opacity: case FX_Premultiply:
++        case FX_UnPremultiply: case FX_Invert: case FX_Exposure: case FX_HueRotation:
++        case FX_TableTransfer: case FX_DiscreteTransfer: case FX_DistantDiffuse:
++        case FX_DistantSpecular: case FX_PointDiffuse: case FX_PointSpecular:
++        case FX_Tint: case FX_LuminanceToAlpha: case FX_OpacityMetadata:
++            break;
++        default:
++            return E_NOTIMPL;
++    }
++    *out = a;
++    return S_OK;
++}
++
++HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
++{
++    struct d2d_effect *e = d2d_image_effect(image);
++    D2D1_RECT_F *in;
++    ID2D1Bitmap *bitmap;
++    unsigned int i;
++    HRESULT hr = S_OK;
++
++    if (!image) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (depth >= 64) return D2DERR_CYCLIC_GRAPH;
++    if (!e)
++    {
++        if (FAILED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
++            return d2d_list_bounds(image, r, depth + 1);
++        D2D_SIZE_U size = ID2D1Bitmap_GetPixelSize(bitmap);
++        ID2D1Bitmap_Release(bitmap);
++        *r = (D2D1_RECT_F){0, 0, size.width, size.height};
++        return S_OK;
++    }
++    if (!(in = calloc(max(1, e->input_count), sizeof(*in)))) return E_OUTOFMEMORY;
++    for (i = 0; i < e->input_count; ++i)
++        if (FAILED(hr = d2d_graph_bounds(e->inputs[i], &in[i], depth + 1))) break;
++    if (SUCCEEDED(hr)) hr = fx_output_bounds(e, in, r);
++    free(in);
++    return hr;
++}

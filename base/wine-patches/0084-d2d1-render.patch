@@ -1,0 +1,676 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 用 D3D11 纹理求值并按合成模式画到目标
+
+依据 Learn 的 DrawImage、Composite、Blend 和各颜色效果页，以及 d2ddraw 的 mode、twice、replaced。只合并同坐标的单输入计算，传入的属性写进常数缓冲。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -179,6 +179,7 @@
+     ID3D11DeviceContext_Release(context);
+     ID3D11Device_Release(device);
+ 
++    dst_bitmap->revision = d2d_next_revision();
+     return S_OK;
+ }
+ 
+@@ -244,6 +245,7 @@
+     ID3D11DeviceContext_Release(context);
+     ID3D11Device_Release(device);
+ 
++    bitmap->revision = d2d_next_revision();
+     return S_OK;
+ }
+ 
+@@ -517,6 +519,7 @@
+     if ((*bitmap = calloc(1, sizeof(**bitmap))))
+     {
+         d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, size, desc);
++        (*bitmap)->owned = TRUE;
+         TRACE("Created bitmap %p.\n", *bitmap);
+     }
+     ID3D11Texture2D_Release(texture);
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -198,6 +198,8 @@
+         HDC hdc;
+     } target;
+     struct d2d_shape_resources shape_resources[D2D_SHAPE_TYPE_COUNT];
++    ID3D11VertexShader *effect_vs;
++    ID3D11PixelShader *effect_copy;
+     ID3D11Buffer *vs_cb;
+     ID3D11PixelShader *ps;
+     ID3D11Buffer *ps_cb;
+@@ -439,6 +441,8 @@
+     LONG refcount;
+ 
+     ID2D1Factory *factory;
++    BOOL owned;
++    LONG64 revision;
+     ID3D11ShaderResourceView *srv;
+     ID3D11RenderTargetView *rtv;
+     IDXGISurface *surface;
+@@ -894,6 +898,11 @@
+     ID2D1Image ID2D1Image_iface;
+     LONG refcount;
+ 
++    LONG64 revision, cached_revision;
++    struct d2d_bitmap *cached;
++    D2D1_RECT_F cached_rect;
++    ID3D11PixelShader *shader;
++    char *shader_source;
+     enum effect_kind kind;
+     BOOL builtin;
+     ID2D1EffectImpl *impl;
+@@ -907,6 +916,9 @@
+ 
+ D2D1_RECT_F d2d_graph_transform(D2D1_RECT_F rect, const D2D1_MATRIX_3X2_F *m);
+ struct d2d_effect *d2d_image_effect(ID2D1Image *image);
++LONG64 d2d_next_revision(void);
++HRESULT d2d_draw_graph(struct d2d_device_context *ctx, ID2D1Image *image, const D2D1_POINT_2F *offset,
++        const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE filter, D2D1_COMPOSITE_MODE mode);
+ HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset);
+ HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -279,6 +279,8 @@
+         ID3D11Buffer_Release(context->vb);
+         ID3D11Buffer_Release(context->ib);
+         ID3D11Buffer_Release(context->ps_cb);
++        if (context->effect_vs) ID3D11VertexShader_Release(context->effect_vs);
++        if (context->effect_copy) ID3D11PixelShader_Release(context->effect_copy);
+         ID3D11PixelShader_Release(context->ps);
+         ID3D11Buffer_Release(context->vs_cb);
+         for (i = 0; i < D2D_SHAPE_TYPE_COUNT; ++i)
+@@ -2003,11 +2005,9 @@
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
+-    if (context->target.type == D2D_TARGET_COMMAND_LIST)
+-    {
+-        FIXME("Unimplemented for command list target.\n");
+-        return E_NOTIMPL;
+-    }
++    /* d2ddraw/list/record：EndDraw 结束记录，Close 才封住命令列表。 */
++    if (context->target.type == D2D_TARGET_BITMAP)
++        context->target.bitmap->revision = d2d_next_revision();
+ 
+     if (tag1)
+         *tag1 = context->error.tag1;
+@@ -2635,10 +2635,8 @@
+         return;
+     }
+ 
+-    if (composite_mode != D2D1_COMPOSITE_MODE_SOURCE_OVER)
+-        FIXME("Unhandled composite mode %#x.\n", composite_mode);
+-
+-    if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
++    if (composite_mode == D2D1_COMPOSITE_MODE_SOURCE_OVER &&
++            SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
+     {
+         d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, image_rect, target_offset, NULL);
+ 
+@@ -2646,7 +2644,10 @@
+         return;
+     }
+ 
+-    FIXME("Unhandled image %p.\n", image);
++    {
++        HRESULT hr = d2d_draw_graph(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
++        if (FAILED(hr)) d2d_device_context_set_error(context, hr);
++    }
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGdiMetafile(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1486,6 +1486,7 @@
+     if (prop->get_function && !prop->set_function) return E_INVALIDARG;
+     if (prop->index < 0x80000000 && !prop->set_function && !effect->builtin) return E_INVALIDARG;
+ 
++    effect->revision = d2d_next_revision();
+     if (prop->set_function)
+         return prop->set_function((IUnknown *)effect->impl, value, size);
+ 
+@@ -1928,6 +1929,9 @@
+         if (effect->inputs[i])
+             ID2D1Image_Release(effect->inputs[i]);
+     }
++    if (effect->cached) ID2D1Bitmap1_Release(&effect->cached->ID2D1Bitmap1_iface);
++    if (effect->shader) ID3D11PixelShader_Release(effect->shader);
++    free(effect->shader_source);
+     free(effect->inputs);
+     ID2D1EffectContext_Release(&effect->effect_context->ID2D1EffectContext_iface);
+     if (effect->graph)
+@@ -2121,6 +2125,7 @@
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
+     effect->inputs[index] = input;
++    effect->revision = d2d_next_revision();
+ }
+ 
+ static HRESULT d2d_effect_set_input_count(struct d2d_effect *effect, UINT32 count)
+@@ -2152,6 +2157,7 @@
+         memset(&effect->inputs[effect->input_count], 0, sizeof(*effect->inputs) * (count - effect->input_count));
+     }
+     effect->input_count = count;
++    effect->revision = d2d_next_revision();
+ 
+     if (initialized)
+     {
+@@ -2818,3 +2824,4 @@
+ }
+ 
+ #include "effect_graph.h"
++#include "effect_render.h"
+--- /dev/null
++++ b/dlls/d2d1/effect_render.h
+@@ -0,0 +1,354 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「DrawImage」「ID2D1Transform」「Direct2D effects overview」。
++ * 图的中间值是纹理及其左上角在图中的像素坐标。 */
++#include "effect_shader.h"
++
++struct fx_surface
++{
++    struct d2d_bitmap *bitmap;
++    D2D1_RECT_F rect;
++};
++
++LONG64 d2d_next_revision(void)
++{
++    static LONG64 DECLSPEC_ALIGN(8) sequence;
++    return InterlockedIncrement64(&sequence);
++}
++
++static void fx_release(struct fx_surface *s)
++{
++    if (s->bitmap) ID2D1Bitmap1_Release(&s->bitmap->ID2D1Bitmap1_iface);
++}
++
++/* d2ddraw/twice、replaced：版本由同一计数器发出，任何上游修改都会超过旧的最大值。
++ * 可被外部改写的目标不跨次复用。 */
++static LONG64 fx_revision(ID2D1Image *image, unsigned int depth)
++{
++    struct d2d_effect *e = d2d_image_effect(image);
++    LONG64 revision, input;
++    unsigned int i;
++    ID2D1Bitmap *bitmap;
++    struct d2d_bitmap *b;
++
++    if (!image || depth >= 64) return d2d_next_revision();
++    if (!e)
++    {
++        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return d2d_next_revision();
++        b = unsafe_impl_from_ID2D1Bitmap(bitmap);
++        revision = (!b->owned || (b->options & D2D1_BITMAP_OPTIONS_TARGET)) ? d2d_next_revision() : b->revision;
++        ID2D1Bitmap_Release(bitmap);
++        return revision;
++    }
++    revision = e->revision;
++    for (i=0; i<e->input_count; ++i)
++    {
++        input = fx_revision(e->inputs[i],depth+1);
++        revision = max(revision,input);
++    }
++    return revision;
++}
++
++static HRESULT fx_compile(const char *source, const char *profile, ID3DBlob **blob)
++{
++    ID3DBlob *error = NULL;
++    HRESULT hr = D3DCompile(source,strlen(source),"effect",NULL,NULL,"main",profile,0,0,blob,&error);
++    if (error)
++    {
++        WARN("%s\n",(const char *)ID3D10Blob_GetBufferPointer(error));
++        ID3D10Blob_Release(error);
++    }
++    return hr;
++}
++
++static HRESULT fx_shaders(struct d2d_device_context *ctx, struct d2d_effect *e, const char *source,
++        ID3D11PixelShader **shader)
++{
++    ID3D11PixelShader **slot = e ? &e->shader : &ctx->effect_copy;
++    ID3DBlob *blob;
++    HRESULT hr;
++
++    if (!ctx->effect_vs)
++    {
++        if (FAILED(hr = fx_compile(fx_vs,"vs_4_0",&blob))) return hr;
++        hr = ID3D11Device1_CreateVertexShader(ctx->d3d_device,ID3D10Blob_GetBufferPointer(blob),
++                ID3D10Blob_GetBufferSize(blob),NULL,&ctx->effect_vs);
++        ID3D10Blob_Release(blob);
++        if (FAILED(hr)) return hr;
++    }
++    if (e && *slot && strcmp(e->shader_source,source))
++    {
++        ID3D11PixelShader_Release(*slot);
++        *slot = NULL;
++    }
++    if (!*slot)
++    {
++        if (e)
++        {
++            free(e->shader_source);
++            if (!(e->shader_source = strdup(source))) return E_OUTOFMEMORY;
++        }
++        if (FAILED(hr = fx_compile(source,"ps_4_0",&blob))) return hr;
++        hr = ID3D11Device1_CreatePixelShader(ctx->d3d_device,ID3D10Blob_GetBufferPointer(blob),
++                ID3D10Blob_GetBufferSize(blob),NULL,slot);
++        ID3D10Blob_Release(blob);
++        if (FAILED(hr)) return hr;
++    }
++    *shader = *slot;
++    return S_OK;
++}
++
++static HRESULT fx_blend_state(struct d2d_device_context *ctx, unsigned int mode, ID3D11BlendState **state)
++{
++    static const D3D11_BLEND factors[][2] =
++    {
++        {D3D11_BLEND_ONE,D3D11_BLEND_INV_SRC_ALPHA},
++        {D3D11_BLEND_INV_DEST_ALPHA,D3D11_BLEND_ONE},
++        {D3D11_BLEND_DEST_ALPHA,D3D11_BLEND_ZERO},
++        {D3D11_BLEND_ZERO,D3D11_BLEND_SRC_ALPHA},
++        {D3D11_BLEND_INV_DEST_ALPHA,D3D11_BLEND_ZERO},
++        {D3D11_BLEND_ZERO,D3D11_BLEND_INV_SRC_ALPHA},
++        {D3D11_BLEND_DEST_ALPHA,D3D11_BLEND_INV_SRC_ALPHA},
++        {D3D11_BLEND_INV_DEST_ALPHA,D3D11_BLEND_SRC_ALPHA},
++        {D3D11_BLEND_INV_DEST_ALPHA,D3D11_BLEND_INV_SRC_ALPHA},
++        {D3D11_BLEND_ONE,D3D11_BLEND_ONE},
++        {D3D11_BLEND_ONE,D3D11_BLEND_ZERO},
++        {D3D11_BLEND_ONE,D3D11_BLEND_ZERO},
++        {D3D11_BLEND_INV_DEST_COLOR,D3D11_BLEND_INV_SRC_ALPHA},
++    };
++    D3D11_BLEND_DESC desc = {0};
++    D3D11_RENDER_TARGET_BLEND_DESC *rt = desc.RenderTarget;
++    if (mode >= ARRAY_SIZE(factors)) return E_INVALIDARG;
++    rt->BlendEnable = TRUE;
++    rt->SrcBlend = rt->SrcBlendAlpha = factors[mode][0];
++    rt->DestBlend = rt->DestBlendAlpha = factors[mode][1];
++    if (mode == D2D1_COMPOSITE_MODE_MASK_INVERT)
++    {
++        rt->SrcBlendAlpha = D3D11_BLEND_ZERO;
++        rt->DestBlendAlpha = D3D11_BLEND_ONE;
++    }
++    rt->BlendOp = rt->BlendOpAlpha = D3D11_BLEND_OP_ADD;
++    rt->RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
++    return ID3D11Device1_CreateBlendState(ctx->d3d_device,&desc,state);
++}
++
++static HRESULT fx_pass(struct d2d_device_context *ctx, struct fx_program *s, struct fx_surface *in,
++        struct d2d_bitmap *out, ID3D11PixelShader *ps, unsigned int mode)
++{
++    D3D11_VIEWPORT viewport = {0,0,out->pixel_size.width,out->pixel_size.height,0,1};
++    D3D11_RECT clip = {0,0,out->pixel_size.width,out->pixel_size.height};
++    D3D11_BUFFER_DESC desc = {sizeof(s->c),D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
++    D3D11_SUBRESOURCE_DATA data = {s->c};
++    D3D11_SAMPLER_DESC sd = {0};
++    ID3D11ShaderResourceView *srv[2] = {0};
++    ID3D11SamplerState *samplers[2] = {0};
++    ID3D11BlendState *bs = NULL;
++    ID3D11Buffer *cb = NULL;
++    ID3D11DeviceContext1 *dc;
++    ID3DDeviceContextState *prev;
++    unsigned int i;
++    HRESULT hr;
++
++    if (!out->rtv) return D2DERR_INVALID_TARGET;
++    for (i=0; i<2; ++i)
++    {
++        struct d2d_bitmap *b = in[i].bitmap;
++        if (!b) continue;
++        if (!(srv[i] = b->srv) || b->resource == out->resource) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++        s->c[i][0] = in[i].rect.left; s->c[i][1] = in[i].rect.top;
++        s->c[i][2] = b->pixel_size.width; s->c[i][3] = b->pixel_size.height;
++    }
++    if (out == ctx->target.bitmap)
++    {
++        if (ctx->clip_stack.count)
++        {
++            const D2D1_RECT_F *r = &ctx->clip_stack.stack[ctx->clip_stack.count-1];
++            clip.left = ceilf(r->left-.5f); clip.top = ceilf(r->top-.5f);
++            clip.right = ceilf(r->right-.5f); clip.bottom = ceilf(r->bottom-.5f);
++        }
++        if (FAILED(hr = fx_blend_state(ctx,mode,&bs))) return hr;
++    }
++    sd.Filter = s->point ? D3D11_FILTER_MIN_MAG_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_LINEAR;
++    sd.AddressU = s->x; sd.AddressV = s->y; sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
++    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
++    sd.MaxAnisotropy = 1;
++    if (FAILED(hr = ID3D11Device1_CreateSamplerState(ctx->d3d_device,&sd,&samplers[0]))) goto done;
++    samplers[1] = samplers[0];
++    if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto done;
++
++    /* 同 device.c 的绘制路径。进入设备临界区以前已完成所有特效回调。 */
++    if (ctx->cs) EnterCriticalSection(ctx->cs);
++    ID3D11Device1_GetImmediateContext1(ctx->d3d_device,&dc);
++    ID3D11DeviceContext1_SwapDeviceContextState(dc,ctx->d3d_state,&prev);
++    ID3D11DeviceContext1_IASetInputLayout(dc,NULL);
++    ID3D11DeviceContext1_IASetPrimitiveTopology(dc,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++    ID3D11DeviceContext1_VSSetShader(dc,ctx->effect_vs,NULL,0);
++    ID3D11DeviceContext1_PSSetShader(dc,ps,NULL,0);
++    ID3D11DeviceContext1_PSSetConstantBuffers(dc,0,1,&cb);
++    ID3D11DeviceContext1_PSSetSamplers(dc,0,2,samplers);
++    ID3D11DeviceContext1_RSSetViewports(dc,1,&viewport);
++    ID3D11DeviceContext1_RSSetScissorRects(dc,1,&clip);
++    ID3D11DeviceContext1_RSSetState(dc,ctx->rs);
++    ID3D11DeviceContext1_OMSetBlendState(dc,bs,NULL,D3D11_DEFAULT_SAMPLE_MASK);
++    ID3D11DeviceContext1_OMSetRenderTargets(dc,1,&out->rtv,NULL);
++    ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
++    ID3D11DeviceContext1_Draw(dc,3,0);
++    srv[0] = srv[1] = NULL;
++    ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
++    ID3D11DeviceContext1_OMSetRenderTargets(dc,0,NULL,NULL);
++    ID3D11DeviceContext1_SwapDeviceContextState(dc,prev,NULL);
++    ID3DDeviceContextState_Release(prev);
++    ID3D11DeviceContext1_Release(dc);
++    if (ctx->cs) LeaveCriticalSection(ctx->cs);
++done:
++    if (samplers[0]) ID3D11SamplerState_Release(samplers[0]);
++    if (cb) ID3D11Buffer_Release(cb);
++    if (bs) ID3D11BlendState_Release(bs);
++    return hr;
++}
++
++static BOOL fx_point(enum effect_kind kind)
++{
++    switch (kind)
++    {
++        case FX_Saturation: case FX_ColorMatrix: case FX_Grayscale: case FX_Invert:
++        case FX_Premultiply: case FX_UnPremultiply: case FX_Opacity: case FX_Exposure:
++        case FX_LinearTransfer: case FX_GammaTransfer: case FX_Brightness: case FX_OpacityMetadata:
++            return TRUE;
++        default: return FALSE;
++    }
++}
++
++static HRESULT fx_allocate(struct d2d_device_context *ctx, struct fx_surface *in, struct fx_surface *out)
++{
++    D2D1_BITMAP_PROPERTIES1 props = {ctx->target.bitmap->format,96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
++    float w = out->rect.right-out->rect.left, h = out->rect.bottom-out->rect.top;
++    unsigned int i;
++
++    if (!(w > 0 && h > 0 && w <= 16384 && h <= 16384)) return E_NOTIMPL;
++    props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
++    for (i=0; i<2; ++i)
++    {
++        DXGI_FORMAT f;
++        if (!in[i].bitmap) continue;
++        f = in[i].bitmap->format.format;
++        if (f == DXGI_FORMAT_R32G32B32A32_FLOAT || (f == DXGI_FORMAT_R16G16B16A16_FLOAT &&
++                props.pixelFormat.format != DXGI_FORMAT_R32G32B32A32_FLOAT)) props.pixelFormat.format = f;
++    }
++    return d2d_bitmap_create(ctx,(D2D1_SIZE_U){w,h},NULL,0,&props,&out->bitmap);
++}
++
++static D2D1_RECT_F fx_cover(D2D1_RECT_F r)
++{
++    return (D2D1_RECT_F){floorf(r.left),floorf(r.top),ceilf(r.right),ceilf(r.bottom)};
++}
++
++static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
++        struct fx_surface *out, unsigned int depth)
++{
++    struct d2d_effect *e = d2d_image_effect(image), *chain[8], *node = e;
++    struct fx_surface in[2] = {0};
++    struct fx_program *s;
++    ID3D11PixelShader *ps;
++    ID2D1Bitmap *bitmap;
++    unsigned int i, count = 0;
++    LONG64 revision;
++    HRESULT hr;
++
++    if (!image || depth >= 64) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (FAILED(hr = d2d_graph_bounds(image,&out->rect,depth))) return hr;
++    if (!e)
++    {
++        if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return E_NOTIMPL;
++        out->bitmap = unsafe_impl_from_ID2D1Bitmap(bitmap);
++        return S_OK;
++    }
++    if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
++    out->rect = fx_intersect(out->rect,fx_cover(need));
++    revision = fx_revision(image,depth);
++    if (e->cached && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
++            && e->cached->format.format == ctx->target.bitmap->format.format)
++    {
++        out->bitmap = e->cached;
++        ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
++        return S_OK;
++    }
++    while (count+1 < ARRAY_SIZE(chain) && fx_point(node->kind))
++    {
++        struct d2d_effect *child = d2d_image_effect(node->inputs[0]);
++        if (!child || !fx_point(child->kind) || fx_uint(child,D2D1_PROPERTY_CACHED)
++                || fx_uint(child,D2D1_PROPERTY_PRECISION)) break;
++        chain[count++] = node;
++        node = child;
++    }
++    chain[count++] = node;
++    if (node->input_count > 2 || (node->kind == FX_Composite && node->input_count != 2)) return E_NOTIMPL;
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    s->c[2][2] = out->rect.left; s->c[3][2] = out->rect.top;
++    for (i=0; i<node->input_count; ++i)
++        if (FAILED(hr = fx_eval(ctx,node->inputs[i],out->rect,&in[i],depth+count))) goto done;
++    while (count)
++        if (FAILED(hr = fx_operation(s,chain[--count]))) goto done;
++    if (FAILED(hr = fx_append(s,"return a;}"))) goto done;
++    if (FAILED(hr = fx_shaders(ctx,e,s->source,&ps))) goto done;
++    if (FAILED(hr = fx_allocate(ctx,in,out))) goto done;
++    if (FAILED(hr = fx_pass(ctx,s,in,out->bitmap,ps,0)))
++    {
++        fx_release(out);
++        out->bitmap = NULL;
++        goto done;
++    }
++    if (e->cached) ID2D1Bitmap1_Release(&e->cached->ID2D1Bitmap1_iface);
++    e->cached = out->bitmap;
++    ID2D1Bitmap1_AddRef(&e->cached->ID2D1Bitmap1_iface);
++    e->cached_revision = revision;
++    e->cached_rect = out->rect;
++done:
++    fx_release(&in[0]); fx_release(&in[1]);
++    free(s);
++    return hr;
++}
++
++HRESULT d2d_draw_graph(struct d2d_device_context *ctx, ID2D1Image *image, const D2D1_POINT_2F *offset,
++        const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE filter, D2D1_COMPOSITE_MODE mode)
++{
++    struct fx_surface in[2] = {0};
++    D2D1_RECT_F view = {0,0,ctx->pixel_size.width,ctx->pixel_size.height}, need, bounds;
++    D2D1_MATRIX_3X2_F m = ctx->drawing_state.transform, inv;
++    float x = ctx->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS ? ctx->desc.dpiX/96 : 1;
++    float y = ctx->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS ? ctx->desc.dpiY/96 : 1;
++    D2D1_POINT_2F delta = {0};
++    ID2D1Image *child;
++    struct fx_program s;
++    ID3D11PixelShader *ps;
++    HRESULT hr;
++
++    if (filter > D2D1_INTERPOLATION_MODE_LINEAR || !image) return E_NOTIMPL;
++    if (SUCCEEDED(d2d_list_image(image,&child,&delta))) image = child;
++    if (FAILED(hr = d2d_graph_bounds(image,&bounds,0))) return hr;
++    m._31 *= x; m._32 *= y; m._12 *= y/x; m._21 *= x/y;
++    if (!d2d_matrix_invert(&inv,&m)) return S_OK;
++    inv._31 -= delta.x + (offset ? offset->x*x : 0);
++    inv._32 -= delta.y + (offset ? offset->y*y : 0);
++    if (rect)
++    {
++        D2D1_RECT_F src = {rect->left*x,rect->top*y,rect->right*x,rect->bottom*y};
++        bounds = fx_intersect(bounds,src);
++        inv._31 += src.left; inv._32 += src.top;
++    }
++    if (ctx->clip_stack.count) view = fx_intersect(view,ctx->clip_stack.stack[ctx->clip_stack.count-1]);
++    need = fx_pad(d2d_graph_transform(view,&inv),1,1);
++    fx_init(&s);
++    s.point = filter == D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
++    s.c[2][0] = inv._11; s.c[2][1] = inv._21; s.c[2][2] = inv._31;
++    s.c[3][0] = inv._12; s.c[3][1] = inv._22; s.c[3][2] = inv._32;
++    memcpy(s.c[4],&bounds,sizeof(bounds));
++    /* d2ddraw/mode 的 10 和 11 没给源矩形时校验和相同。 */
++    s.c[2][3] = rect && mode == D2D1_COMPOSITE_MODE_BOUNDED_SOURCE_COPY;
++    fx_append(&s,"if(any(p<c[4].xy)||any(p>=c[4].zw)){if(c[2].w>0)discard;return 0;}return a;}");
++    if (FAILED(hr = fx_shaders(ctx,NULL,s.source,&ps))) return hr;
++    if (FAILED(hr = fx_eval(ctx,image,need,&in[0],0))) return hr;
++    hr = fx_pass(ctx,&s,in,ctx->target.bitmap,ps,mode);
++    fx_release(&in[0]);
++    return hr;
++}
+--- /dev/null
++++ b/dlls/d2d1/effect_shader.h
+@@ -0,0 +1,150 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「Built-in Effects」中各效果同名页，d2ddraw 的两种目标。
++ * 和 device.c 内建着色器一样用 D3DCompile。只拼接本文件的片段，参数走常数缓冲。 */
++#include <stdio.h>
++#include "d3dcompiler.h"
++
++static const char fx_vs[] =
++    "float4 main(uint id:SV_VertexID):SV_POSITION {"
++    "return float4((id==1?3.0:-1.0),(id==2?-3.0:1.0),0,1);}";
++
++static const char fx_ps[] =
++    "Texture2D A:register(t0); Texture2D B:register(t1); SamplerState sam:register(s0);"
++    "cbuffer Params:register(b0){float4 c[256];};"
++    "float4 readA(float2 p){return A.SampleLevel(sam,(p-c[0].xy)/c[0].zw,0);}"
++    "float4 readB(float2 p){return B.SampleLevel(sam,(p-c[1].xy)/c[1].zw,0);}"
++    "float4 straight(float4 a){return float4(a.rgb/max(a.a,1e-20),a.a)*(a.a>0?1:0);}"
++    "float4 premul(float4 a){return float4(a.rgb*a.a,a.a);}"
++    "float4 main(float4 pos:SV_POSITION):SV_Target {"
++    "float2 p=float2(dot(c[2].xy,pos.xy),dot(c[3].xy,pos.xy))+float2(c[2].z,c[3].z);"
++    "float4 a=readA(p);float4 b=readB(p);";
++
++struct fx_program
++{
++    char source[12288];
++    float c[256][4];
++    unsigned int next;
++    D3D11_TEXTURE_ADDRESS_MODE x, y;
++    BOOL point;
++};
++
++static void fx_init(struct fx_program *s)
++{
++    memset(s, 0, sizeof(*s));
++    strcpy(s->source, fx_ps);
++    s->next = 5;
++    s->x = s->y = D3D11_TEXTURE_ADDRESS_BORDER;
++    s->c[2][0] = s->c[3][1] = 1;
++}
++
++static HRESULT fx_append(struct fx_program *s, const char *code)
++{
++    if (strlen(s->source) + strlen(code) >= sizeof(s->source)) return E_NOTIMPL;
++    strcat(s->source, code);
++    return S_OK;
++}
++
++/* Learn「Composite effect」的源是后一个输入。Mask Invert 保留底图的 alpha，
++ * RGB 逐通道用底色的补数乘源色，见 Composite/12 和 mode/12。 */
++static const char *const fx_composite[] =
++{
++    "a=b+a*(1-b.a);", "a=a+b*(1-a.a);", "a=b*a.a;", "a=a*b.a;",
++    "a=b*(1-a.a);", "a=a*(1-b.a);", "a=b*a.a+a*(1-b.a);", "a=a*b.a+b*(1-a.a);",
++    "a=b*(1-a.a)+a*(1-b.a);", "a=a+b;", "a=b;", "a=b;",
++    "a.rgb=b.rgb*(1-a.rgb)+a.rgb*(1-b.a);",
++};
++
++static const char *const fx_blend[] =
++{
++    "x*y", "x+y-x*y", "min(x,y)", "max(x,y)", NULL,
++    "1-saturate((1-x)/max(y,1e-20))", "max(0,x+y-1)", NULL, NULL,
++    "saturate(x/max(1-y,1e-20))", "min(1,x+y)",
++    "lerp(2*x*y,1-2*(1-x)*(1-y),step(0.5,x))", NULL,
++    "lerp(2*x*y,1-2*(1-x)*(1-y),step(0.5,y))", NULL,
++    "saturate(x+2*y-1)", "lerp(min(x,2*y),max(x,2*y-1),step(0.5,y))",
++    "step(1,x+y)", "abs(x-y)", "x+y-2*x*y", NULL, NULL, NULL, NULL,
++    "max(0,x-y)", "saturate(x/max(y,1e-20))",
++};
++
++/* 单像素运算只读上一步的 a，保留顺序和每步要求的去预乘、钳位、再预乘。
++ * 需要采样邻居、显式精度或独立缓存的边界由调用方拆开。 */
++static HRESULT fx_operation(struct fx_program *s, struct d2d_effect *e)
++{
++    unsigned int i, j, mode, n = s->next;
++    float (*v)[4] = s->c + n;
++    const char *code = NULL;
++    char buf[512];
++    BOOL clamp = FALSE;
++    HRESULT hr;
++
++    if (n + 6 > ARRAY_SIZE(s->c)) return E_NOTIMPL;
++    s->next += 6;
++    sprintf(buf, "{float4 u=c[%u],v=c[%u],w=c[%u],z=c[%u],t=c[%u];", n,n+1,n+2,n+3,n+4);
++    if (FAILED(hr = fx_append(s,buf))) return hr;
++
++    switch (e->kind)
++    {
++        case FX_OpacityMetadata: code = ""; break;
++        case FX_Premultiply: code = "a=premul(a);"; break;
++        case FX_UnPremultiply: code = "a=straight(a);"; break;
++        case FX_Opacity: v[0][0] = fx_float(e,0); code = "a*=u.x;"; break;
++        case FX_Exposure: v[0][0] = fx_float(e,0); code = "a.rgb*=exp2(u.x);"; break;
++        case FX_Invert: code = "a.rgb=a.aaa-a.rgb;"; break;
++        case FX_Grayscale: code = "a.rgb=dot(a.rgb,float3(0.299,0.587,0.114));"; break;
++        case FX_Saturation:
++            v[0][0] = fx_float(e,0);
++            code = "a.rgb=lerp(dot(a.rgb,float3(0.213,0.715,0.072)),a.rgb,u.x);";
++            break;
++        case FX_Brightness:
++            for (i=0; i<2; ++i)
++                d2d_effect_get_value(e,i,D2D1_PROPERTY_TYPE_VECTOR2,(BYTE *)v[i],8);
++            if (v[0][0] == v[1][0]) return E_NOTIMPL;
++            code = "a.rgb=saturate((straight(a).rgb-v.x)*(u.y-v.y)/(u.x-v.x)+v.y)*a.a;";
++            break;
++        case FX_ColorMatrix:
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_MATRIX_5X4,(BYTE *)v,80);
++            if (fx_uint(e,1) == 1 && FAILED(hr = fx_append(s,"a=straight(a);"))) return hr;
++            if (FAILED(hr = fx_append(s,"a=a.r*u+a.g*v+a.b*w+a.a*z+t;"))) return hr;
++            if (fx_uint(e,2) && FAILED(hr = fx_append(s,"a=saturate(a);"))) return hr;
++            code = fx_uint(e,1) == 1 ? "a=premul(a);" : "";
++            break;
++        case FX_LinearTransfer: case FX_GammaTransfer:
++            j = e->kind == FX_LinearTransfer ? 3 : 4;
++            for (i=0; i<4; ++i)
++            {
++                BOOL off = fx_uint(e,i*j+j-1);
++                v[0][i] = off ? 1 : fx_float(e,i*j+(j == 3));
++                v[1][i] = off || j == 3 ? 1 : fx_float(e,i*j+1);
++                v[2][i] = off ? 0 : fx_float(e,i*j+(j == 3 ? 0 : 2));
++            }
++            if (FAILED(hr = fx_append(s,j == 3 ? "a=straight(a)*u+w;" : "a=pow(straight(a),v)*u+w;"))) return hr;
++            code = fx_uint(e,4*j) ? "a=premul(saturate(a));" : "a=premul(a);";
++            break;
++        case FX_Flood:
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v,16);
++            code = "a=u;";
++            break;
++        case FX_AlphaMask: code = "a*=b.a;"; break;
++        case FX_ArithmeticComposite:
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v,16);
++            code = "a=u.x*a*b+u.y*a+u.z*b+u.w;";
++            clamp = fx_uint(e,1);
++            break;
++        case FX_Composite:
++            mode = fx_uint(e,0);
++            if (mode >= ARRAY_SIZE(fx_composite)) return E_INVALIDARG;
++            code = fx_composite[mode];
++            break;
++        case FX_Blend:
++            mode = fx_uint(e,0);
++            if (mode >= ARRAY_SIZE(fx_blend) || !fx_blend[mode]) return E_NOTIMPL;
++            sprintf(buf,"float3 x=straight(a).rgb,y=straight(b).rgb;"
++                    "float3 mixColor=%s;a=float4((1-b.a)*a.rgb+(1-a.a)*b.rgb+a.a*b.a*mixColor,a.a+b.a-a.a*b.a);",
++                    fx_blend[mode]);
++            code = buf;
++            break;
++        default: return E_NOTIMPL;
++    }
++    if (FAILED(hr = fx_append(s,code))) return hr;
++    return fx_append(s,clamp ? "a=saturate(a);}" : "}");
++}

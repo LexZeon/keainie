@@ -1,0 +1,66 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 用高度差分计算平行光和点光
+
+依据 Learn 的四种光照效果页和 d2ddraw 对应的浮点样点。只接单位步长的线性采样。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -328,6 +328,10 @@
+         case FX_ConvolveMatrix:
+             *r = fx_pad(out,fx_uint(e,2)/2,fx_uint(e,3)/2);
+             break;
++        case FX_DistantDiffuse: case FX_PointDiffuse:
++        case FX_DistantSpecular: case FX_PointSpecular:
++            *r = fx_pad(out,1,1);
++            break;
+         case FX_DisplacementMap:
+             radius = input ? 0 : ceilf(.5f*fabsf(fx_float(e,0)))+1;
+             *r = fx_pad(out,radius,radius);
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -239,6 +239,44 @@
+             break;
+         /* d2ddraw/Brightness 的浮点结果和简单直线不同，先不画。 */
+         case FX_Brightness: return E_NOTIMPL;
++        case FX_DistantDiffuse: case FX_PointDiffuse:
++        case FX_DistantSpecular: case FX_PointSpecular:
++        {
++            /* Learn「Distant/Point diffuse lighting」「Distant/Point specular lighting」。
++             * d2ddraw 的点光取像素中心；镜面项用最大通道作 alpha，再预乘。 */
++            BOOL point = e->kind == FX_PointDiffuse || e->kind == FX_PointSpecular;
++            BOOL specular = e->kind == FX_PointSpecular || e->kind == FX_DistantSpecular;
++            unsigned int k = (point ? 1 : 2) + specular;
++            D2D1_RECT_F unit = fx_vector(e,k+3);
++            if (unit.left != 1 || unit.top != 1 || fx_uint(e,k+4)!=1) return E_NOTIMPL;
++            if (point)
++                d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[0],12);
++            else
++            {
++                float az = fx_float(e,0)*.01745329252f, el = fx_float(e,1)*.01745329252f;
++                v[0][0] = cosf(az)*cosf(el);
++                v[0][1] = sinf(az)*cosf(el);
++                v[0][2] = sinf(el);
++            }
++            v[0][3] = fx_float(e,k+1);
++            d2d_effect_get_value(e,k+2,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[1],12);
++            v[1][3] = fx_float(e,k);
++            v[2][0] = specular ? fx_float(e,k-1) : 1;
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            if (FAILED(hr = fx_append(s,
++                    "float tl=readA(p+float2(-1,-1)).a,tr=readA(p+float2(1,-1)).a;"
++                    "float bl=readA(p+float2(-1,1)).a,br=readA(p+float2(1,1)).a;"
++                    "float dx=tl+bl-tr-br+2*(readA(p-float2(1,0)).a-readA(p+float2(1,0)).a);"
++                    "float dy=tl+tr-bl-br+2*(readA(p-float2(0,1)).a-readA(p+float2(0,1)).a);"
++                    "float3 N=normalize(float3(float2(dx,dy)*u.w*.25,1));"))) return hr;
++            if (FAILED(hr = fx_append(s,point ? "float3 L=normalize(u.xyz-float3(p,a.a*u.w));" :
++                    "float3 L=u.xyz;"))) return hr;
++            code = specular ?
++                    "float3 H=normalize(L+float3(0,0,1));float3 color=v.rgb*v.w*pow(saturate(dot(N,H)),w.x);"
++                    "a=premul(float4(color,high(color)));" :
++                    "a=float4(v.rgb*v.w*saturate(dot(N,L)),1);";
++            break;
++        }
+         case FX_DisplacementMap:
+         {
+             /* d2ddraw/DisplacementMap：直接读第二张图的通道，去预乘会偏移数个像素。 */

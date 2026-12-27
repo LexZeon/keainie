@@ -1,0 +1,373 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 把自定义图交给 D3D11 执行
+
+依据 d2dcustom 的 source、pair、chain、blend、border、offset、compute 和 vertex，直接绑定程序提供的着色器。默认顶点输出的坐标约定还待真机核对。
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/dlls/d2d1/effect_dispatch.h
+@@ -0,0 +1,174 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2dcustom/pixel 的缓存命中只求一次范围。重建时还有缓存的范围、输入和失效检查。
++ * chain 从输出回溯到叶子，绘制再沿相反方向。 */
++static HRESULT fx_plan(struct d2d_effect *e, D2D1_RECT_F requested)
++{
++    struct d2d_transform_node *node = e->graph->output;
++    D2D1_RECT_L r = fx_rect_l(requested);
++    HRESULT hr;
++    if (!node) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (node->render_info && node->render_info->cached)
++    {
++        D2D1_RECT_F bounds;
++        if (FAILED(hr = d2d_graph_bounds(&e->ID2D1Image_iface,&bounds,0))) return hr;
++        if (FAILED(hr = fx_backward(node,node->bounds,0))) return hr;
++        if (FAILED(hr = fx_backward(node,r,0))) return hr;
++    }
++    return fx_backward(node,r,0);
++}
++
++static void fx_store(struct d2d_effect *e, struct fx_surface *out, LONG64 revision)
++{
++    if (e->cached) ID2D1Bitmap1_Release(&e->cached->ID2D1Bitmap1_iface);
++    e->cached = out->bitmap;
++    ID2D1Bitmap1_AddRef(&e->cached->ID2D1Bitmap1_iface);
++    e->cached_revision = revision;
++    e->cached_rect = out->rect;
++}
++
++/* d2dcustom/compute：无输入变换，写 u0。用独立的 UAV，避免目标和输入同时绑定。 */
++static HRESULT fx_dispatch(struct d2d_device_context *ctx, struct d2d_transform_node *node,
++        struct d2d_bitmap *out, ID3D11ComputeShader *shader)
++{
++    D3D11_TEXTURE2D_DESC d = {0};
++    ID3D11Texture2D *texture;
++    ID3D11UnorderedAccessView *uav, *empty = NULL;
++    ID3D11DeviceContext1 *dc;
++    ID3DDeviceContextState *prev;
++    ID3D11Buffer *cb = NULL;
++    HRESULT hr;
++
++    if (out->format.format != DXGI_FORMAT_R8G8B8A8_UNORM && out->format.format != DXGI_FORMAT_R16G16B16A16_FLOAT)
++        return E_NOTIMPL;
++    d.Width = out->pixel_size.width; d.Height = out->pixel_size.height;
++    d.Format = out->format.format;
++    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
++    d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
++    if (FAILED(hr = ID3D11Device1_CreateTexture2D(ctx->d3d_device,&d,NULL,&texture))) return hr;
++    hr = ID3D11Device1_CreateUnorderedAccessView(ctx->d3d_device,(ID3D11Resource *)texture,NULL,&uav);
++    if (FAILED(hr)) goto done;
++    if (node->render_info->constant_size)
++    {
++        D3D11_BUFFER_DESC desc = {node->render_info->constant_size,D3D11_USAGE_IMMUTABLE,D3D11_BIND_CONSTANT_BUFFER};
++        D3D11_SUBRESOURCE_DATA data = {node->render_info->constants};
++        if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto drop_view;
++    }
++    if (ctx->cs) EnterCriticalSection(ctx->cs);
++    ID3D11Device1_GetImmediateContext1(ctx->d3d_device,&dc);
++    ID3D11DeviceContext1_SwapDeviceContextState(dc,ctx->d3d_state,&prev);
++    ID3D11DeviceContext1_CSSetShader(dc,shader,NULL,0);
++    ID3D11DeviceContext1_CSSetConstantBuffers(dc,0,1,&cb);
++    ID3D11DeviceContext1_CSSetUnorderedAccessViews(dc,0,1,&uav,NULL);
++    ID3D11DeviceContext1_Dispatch(dc,node->groups[0],node->groups[1],node->groups[2]);
++    ID3D11DeviceContext1_CSSetUnorderedAccessViews(dc,0,1,&empty,NULL);
++    ID3D11DeviceContext1_CopyResource(dc,out->resource,(ID3D11Resource *)texture);
++    ID3D11DeviceContext1_SwapDeviceContextState(dc,prev,NULL);
++    ID3DDeviceContextState_Release(prev);
++    ID3D11DeviceContext1_Release(dc);
++    if (ctx->cs) LeaveCriticalSection(ctx->cs);
++    if (cb) ID3D11Buffer_Release(cb);
++drop_view:
++    ID3D11UnorderedAccessView_Release(uav);
++done:
++    ID3D11Texture2D_Release(texture);
++    return hr;
++}
++
++/* d2dcustom 的 blend、border 与 d2ddraw 的 Composite/0、Border/1 整图相同。 */
++static HRESULT fx_concrete(struct d2d_transform_node *node, struct fx_program *s)
++{
++    static const D3D11_TEXTURE_ADDRESS_MODE modes[] =
++        {D3D11_TEXTURE_ADDRESS_CLAMP,D3D11_TEXTURE_ADDRESS_WRAP,D3D11_TEXTURE_ADDRESS_MIRROR};
++    struct d2d_transform *t = CONTAINING_RECORD(node->object,struct d2d_transform,ID2D1TransformNode_iface);
++    if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl)
++    {
++        s->c[2][2] -= t->offset.x;
++        s->c[3][2] -= t->offset.y;
++    }
++    else if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl)
++    {
++        if (t->border.mode_x >= ARRAY_SIZE(modes) || t->border.mode_y >= ARRAY_SIZE(modes)) return E_INVALIDARG;
++        s->x = modes[t->border.mode_x];
++        s->y = modes[t->border.mode_y];
++    }
++    else
++    {
++        const D2D1_BLEND_DESCRIPTION *b = &t->blend_desc;
++        if (b->sourceBlend != D2D1_BLEND_ONE || b->sourceBlendAlpha != D2D1_BLEND_ONE ||
++                b->destinationBlend != D2D1_BLEND_INV_SRC_ALPHA || b->destinationBlendAlpha != D2D1_BLEND_INV_SRC_ALPHA ||
++                b->blendOperation != D2D1_BLEND_OPERATION_ADD || b->blendOperationAlpha != D2D1_BLEND_OPERATION_ADD)
++            return E_NOTIMPL;
++        return fx_append(s,fx_composite[0]);
++    }
++    return S_OK;
++}
++
++static HRESULT fx_render_node(struct d2d_device_context *ctx, struct d2d_effect *e, struct d2d_transform_node *node,
++        struct fx_surface *out, unsigned int depth)
++{
++    struct fx_surface in[2] = {0};
++    struct d2d_render_info *info = node->render_info;
++    struct fx_program *s;
++    ID3D11PixelShader *ps;
++    IUnknown *object, *shader = NULL;
++    unsigned int i, j;
++    HRESULT hr = S_OK;
++
++    if (depth >= 64 || node->input_count > 2) return E_NOTIMPL;
++    for (i=0; i<node->input_count; ++i)
++    {
++        if (node->inputs[i])
++            hr = fx_render_node(ctx,e,node->inputs[i],&in[i],depth+1);
++        else if ((j = fx_port(e->graph,node,i)) < e->input_count)
++            hr = fx_eval(ctx,e->inputs[j],fx_rect_f(node->required[i]),&in[i],depth+1);
++        else hr = D2DERR_INVALID_GRAPH_CONFIGURATION;
++        if (FAILED(hr)) goto done;
++    }
++    out->rect = fx_rect_f(node->requested);
++    if (info && (info->compute || info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM))
++    {
++        D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED},
++                96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
++        float w = out->rect.right-out->rect.left, h = out->rect.bottom-out->rect.top;
++        if (!(w>0 && h>0 && w<=16384 && h<=16384)) { hr = E_NOTIMPL; goto done; }
++        hr = d2d_bitmap_create(ctx,(D2D1_SIZE_U){w,h},NULL,0,&props,&out->bitmap);
++    }
++    else hr = fx_allocate(ctx,in,out);
++    if (FAILED(hr)) goto done;
++    if (info)
++    {
++        if (!d2d_device_get_indexed_object(&ctx->device->shaders,&info->pixel_shader,&object))
++        {
++            hr = E_INVALIDARG;
++            goto done;
++        }
++        hr = IUnknown_QueryInterface(object,info->compute ? &IID_ID3D11ComputeShader : &IID_ID3D11PixelShader,(void **)&shader);
++        IUnknown_Release(object);
++        if (FAILED(hr)) goto done;
++        if (info->compute)
++        {
++            hr = fx_dispatch(ctx,node,out->bitmap,(ID3D11ComputeShader *)shader);
++            goto done;
++        }
++    }
++    if (!(s = malloc(sizeof(*s)))) { hr = E_OUTOFMEMORY; goto done; }
++    fx_init(s);
++    s->c[4][0] = s->c[2][2] = out->rect.left;
++    s->c[4][1] = s->c[3][2] = out->rect.top;
++    s->c[4][2] = out->bitmap->pixel_size.width;
++    s->c[4][3] = out->bitmap->pixel_size.height;
++    if (info) ps = (ID3D11PixelShader *)shader;
++    else if (SUCCEEDED(hr = fx_concrete(node,s)) && SUCCEEDED(hr = fx_append(s,"return a;}")))
++        hr = fx_shaders(ctx,e,s->source,&ps);
++    if (SUCCEEDED(hr)) hr = fx_pass(ctx,s,in,out->bitmap,ps,0,info);
++    free(s);
++done:
++    if (shader) IUnknown_Release(shader);
++    if (FAILED(hr) && out->bitmap)
++    {
++        fx_release(out);
++        out->bitmap = NULL;
++    }
++    fx_release(&in[0]); fx_release(&in[1]);
++    return hr;
++}
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -131,8 +131,18 @@
+     return ID3D11Device1_CreateBlendState(ctx->d3d_device,&desc,state);
+ }
+ 
++/* Learn「Custom effects」：不改程序的字节码。场景位置和两个输入分别传递。
++ * d2dcustom 的坐标对照题用来核对默认顶点输出的寄存器顺序。 */
++static const char fx_transform_vs[] =
++    "cbuffer Params:register(b0){float4 c[5];};"
++    "struct O{float4 pos:SV_POSITION;float4 scene:TEXCOORD0;float4 a:TEXCOORD1;float4 b:TEXCOORD2;};"
++    "O main(uint id:SV_VertexID){O o;float2 q=float2(id==1?2.0:0.0,id==2?2.0:0.0);"
++    "o.pos=float4(q*float2(2,-2)+float2(-1,1),0,1);o.scene=float4(c[4].xy+c[4].zw*q,0,1);"
++    "o.a=float4((o.scene.xy-c[0].xy)/c[0].zw,1/c[0].zw);"
++    "o.b=float4((o.scene.xy-c[1].xy)/c[1].zw,1/c[1].zw);return o;}";
++
+ static HRESULT fx_pass(struct d2d_device_context *ctx, struct fx_program *s, struct fx_surface *in,
+-        struct d2d_bitmap *out, ID3D11PixelShader *ps, unsigned int mode)
++        struct d2d_bitmap *out, ID3D11PixelShader *ps, unsigned int mode, struct d2d_render_info *info)
+ {
+     D3D11_VIEWPORT viewport = {0,0,out->pixel_size.width,out->pixel_size.height,0,1};
+     D3D11_RECT clip = {0,0,out->pixel_size.width,out->pixel_size.height};
+@@ -142,7 +152,11 @@
+     ID3D11ShaderResourceView *srv[2] = {0};
+     ID3D11SamplerState *samplers[2] = {0};
+     ID3D11BlendState *bs = NULL;
+-    ID3D11Buffer *cb = NULL;
++    ID3D11Buffer *cb = NULL, *params = NULL;
++    ID3D11VertexShader *vs = NULL;
++    struct d2d_vertex_buffer *vb = NULL;
++    UINT offset = 0;
++    static const float clear[4];
+     ID3D11DeviceContext1 *dc;
+     ID3DDeviceContextState *prev;
+     unsigned int i;
+@@ -175,15 +189,59 @@
+     samplers[1] = samplers[0];
+     if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&cb))) goto done;
+ 
++    if (info)
++    {
++        if (info->texture)
++        {
++            struct fx_texture *texture = (struct fx_texture *)info->texture;
++            if (srv[info->texture_index]) { hr = E_INVALIDARG; goto done; }
++            srv[info->texture_index] = texture->srv;
++        }
++        if (info->constant_size)
++        {
++            desc.ByteWidth = info->constant_size;
++            data.pSysMem = info->constants;
++            if (FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&desc,&data,&params))) goto done;
++        }
++        if (info->vertices)
++        {
++            IUnknown *object;
++            vb = impl_from_ID2D1VertexBuffer(info->vertices);
++            if (!d2d_device_get_indexed_object(&ctx->device->shaders,&info->vertex_shader,&object))
++            {
++                hr = E_INVALIDARG;
++                goto done;
++            }
++            hr = IUnknown_QueryInterface(object,&IID_ID3D11VertexShader,(void **)&vs);
++            IUnknown_Release(object);
++            if (FAILED(hr)) goto done;
++        }
++        else if (!ctx->transform_vs)
++        {
++            ID3DBlob *blob;
++            if (FAILED(hr = fx_compile(fx_transform_vs,"vs_4_0",&blob))) goto done;
++            hr = ID3D11Device1_CreateVertexShader(ctx->d3d_device,ID3D10Blob_GetBufferPointer(blob),
++                    ID3D10Blob_GetBufferSize(blob),NULL,&ctx->transform_vs);
++            ID3D10Blob_Release(blob);
++            if (FAILED(hr)) goto done;
++        }
++    }
++
+     /* 同 device.c 的绘制路径。进入设备临界区以前已完成所有特效回调。 */
+     if (ctx->cs) EnterCriticalSection(ctx->cs);
+     ID3D11Device1_GetImmediateContext1(ctx->d3d_device,&dc);
+     ID3D11DeviceContext1_SwapDeviceContextState(dc,ctx->d3d_state,&prev);
+-    ID3D11DeviceContext1_IASetInputLayout(dc,NULL);
++    ID3D11DeviceContext1_IASetInputLayout(dc,vb ? vb->layout : NULL);
++    if (vb)
++    {
++        ID3D11DeviceContext1_ClearRenderTargetView(dc,out->rtv,clear);
++        ID3D11DeviceContext1_IASetVertexBuffers(dc,0,1,&vb->buffer,&vb->stride,&offset);
++    }
++    ID3D11DeviceContext1_VSSetConstantBuffers(dc,0,1,&cb);
+     ID3D11DeviceContext1_IASetPrimitiveTopology(dc,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+-    ID3D11DeviceContext1_VSSetShader(dc,ctx->effect_vs,NULL,0);
++    ID3D11DeviceContext1_VSSetShader(dc,vs ? vs : info ? ctx->transform_vs : ctx->effect_vs,NULL,0);
+     ID3D11DeviceContext1_PSSetShader(dc,ps,NULL,0);
+-    ID3D11DeviceContext1_PSSetConstantBuffers(dc,0,1,&cb);
++    ID3D11DeviceContext1_PSSetConstantBuffers(dc,0,1,info ? &params : &cb);
+     ID3D11DeviceContext1_PSSetSamplers(dc,0,2,samplers);
+     ID3D11DeviceContext1_RSSetViewports(dc,1,&viewport);
+     ID3D11DeviceContext1_RSSetScissorRects(dc,1,&clip);
+@@ -191,7 +249,8 @@
+     ID3D11DeviceContext1_OMSetBlendState(dc,bs,NULL,D3D11_DEFAULT_SAMPLE_MASK);
+     ID3D11DeviceContext1_OMSetRenderTargets(dc,1,&out->rtv,NULL);
+     ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
+-    ID3D11DeviceContext1_Draw(dc,3,0);
++    if (vb) ID3D11DeviceContext1_Draw(dc,info->range.vertexCount,info->range.startVertex);
++    else ID3D11DeviceContext1_Draw(dc,3,0);
+     srv[0] = srv[1] = NULL;
+     ID3D11DeviceContext1_PSSetShaderResources(dc,0,2,srv);
+     ID3D11DeviceContext1_OMSetRenderTargets(dc,0,NULL,NULL);
+@@ -202,6 +261,8 @@
+ done:
+     if (samplers[0]) ID3D11SamplerState_Release(samplers[0]);
+     if (cb) ID3D11Buffer_Release(cb);
++    if (params) ID3D11Buffer_Release(params);
++    if (vs) ID3D11VertexShader_Release(vs);
+     if (bs) ID3D11BlendState_Release(bs);
+     return hr;
+ }
+@@ -277,6 +338,10 @@
+ }
+ 
+ static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
++        struct fx_surface *out, unsigned int depth);
++#include "effect_dispatch.h"
++
++static HRESULT fx_eval(struct d2d_device_context *ctx, ID2D1Image *image, D2D1_RECT_F need,
+         struct fx_surface *out, unsigned int depth)
+ {
+     struct d2d_effect *e = d2d_image_effect(image), *chain[8], *node = e;
+@@ -306,6 +371,17 @@
+         ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
+         return S_OK;
+     }
++    if (!e->builtin)
++    {
++        struct d2d_transform_graph *g = e->graph;
++        if (g->passthrough) return fx_eval(ctx,e->inputs[g->passthrough_input],need,out,depth+1);
++        if (FAILED(hr = fx_plan(e,out->rect))) return hr;
++        if (FAILED(hr = fx_render_node(ctx,e,g->output,out,depth+1))) return hr;
++        e->invalid = FALSE;
++        if (g->output->render_info && g->output->render_info->cached)
++            fx_store(e,out,revision);
++        return S_OK;
++    }
+     while (count+1 < ARRAY_SIZE(chain) && fx_point(node->kind))
+     {
+         struct d2d_effect *child = d2d_image_effect(node->inputs[0]);
+@@ -330,17 +406,13 @@
+     if (FAILED(hr = fx_append(s,"return a;}"))) goto done;
+     if (FAILED(hr = fx_shaders(ctx,e,s->source,&ps))) goto done;
+     if (FAILED(hr = fx_allocate(ctx,in,out))) goto done;
+-    if (FAILED(hr = fx_pass(ctx,s,in,out->bitmap,ps,0)))
++    if (FAILED(hr = fx_pass(ctx,s,in,out->bitmap,ps,0,NULL)))
+     {
+         fx_release(out);
+         out->bitmap = NULL;
+         goto done;
+     }
+-    if (e->cached) ID2D1Bitmap1_Release(&e->cached->ID2D1Bitmap1_iface);
+-    e->cached = out->bitmap;
+-    ID2D1Bitmap1_AddRef(&e->cached->ID2D1Bitmap1_iface);
+-    e->cached_revision = revision;
+-    e->cached_rect = out->rect;
++    fx_store(e,out,revision);
+ done:
+     fx_release(&in[0]); fx_release(&in[1]);
+     free(s);
+@@ -363,7 +435,11 @@
+ 
+     if (filter > D2D1_INTERPOLATION_MODE_LINEAR || !image) return E_NOTIMPL;
+     if (SUCCEEDED(d2d_list_image(image,&child,&delta))) image = child;
+-    if (FAILED(hr = d2d_graph_bounds(image,&bounds,0))) return hr;
++    if (!d2d_image_effect(image) || d2d_image_effect(image)->builtin)
++    {
++        if (FAILED(hr = d2d_graph_bounds(image,&bounds,0))) return hr;
++    }
++    else bounds = (D2D1_RECT_F){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
+     m._31 *= x; m._32 *= y; m._12 *= y/x; m._21 *= x/y;
+     if (!d2d_matrix_invert(&inv,&m)) return S_OK;
+     inv._31 -= delta.x + (offset ? offset->x*x : 0);
+@@ -386,7 +462,9 @@
+     fx_append(&s,"if(any(p<c[4].xy)||any(p>=c[4].zw)){if(c[2].w>0)discard;return 0;}return a;}");
+     if (FAILED(hr = fx_shaders(ctx,NULL,s.source,&ps))) return hr;
+     if (FAILED(hr = fx_eval(ctx,image,need,&in[0],0))) return hr;
+-    hr = fx_pass(ctx,&s,in,ctx->target.bitmap,ps,mode);
++    bounds = fx_intersect(bounds,in[0].rect);
++    memcpy(s.c[4],&bounds,sizeof(bounds));
++    hr = fx_pass(ctx,&s,in,ctx->target.bitmap,ps,mode,NULL);
+     fx_release(&in[0]);
+     return hr;
+ }

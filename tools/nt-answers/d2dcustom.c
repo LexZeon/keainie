@@ -2,6 +2,7 @@
 // Learn「Custom effects」「ID2D1EffectImpl」「ID2D1Transform」。每种图单独登记，
 // 回调次序和分块由 Direct2D 定，连一次也没调的也印计数。像素容差见 d2dpixels.h。
 // gcc -O2 -static d2dcustom.c -o d2dcustom.exe -ld2d1 -ld3d11 -ldxguid -lole32 -ld3dcompiler
+#define D2D_COUNT_COVERAGE
 #include "d2dpixels.h"
 #include "d2dauthor.h"
 
@@ -14,12 +15,31 @@ static const char *names[] = {"pixel","resource","pair","chain","source","pass",
 enum Shader { ONE, TEX, TWO, SOLID, CS, VS };
 #define INPUT0 "Texture2D a:register(t0); SamplerState sa:register(s0);"
 #define GAIN "cbuffer Params:register(b0){float4 gain;};"
+// Learn「Adding a pixel shader to a custom effect」：把屏幕位置、场景位置和输入坐标
+// 分开声明。旧题按裁剪坐标采样能重现 resource 的整图校验和 6645a047。
+// 默认问完整签名。D2D_COORDS=0 保留旧题，2 单独试只加屏幕位置。
+#ifndef D2D_COORDS
+#define D2D_COORDS 1
+#endif
+#if D2D_COORDS == 2
+#define POS "float4 screen:SV_POSITION,"
+#define UV0 "TEXCOORD0"
+#define UV1 "TEXCOORD1"
+#elif D2D_COORDS == 1
+#define POS "float4 screen:SV_POSITION,float4 scene:SCENE_POSITION,"
+#define UV0 "TEXCOORD0"
+#define UV1 "TEXCOORD1"
+#else
+#define POS ""
+#define UV0 "TEXCOORD0"
+#define UV1 "TEXCOORD1"
+#endif
 static const char *source[] = {
-    INPUT0 GAIN "float4 main(float4 uv:TEXCOORD0):SV_Target{return a.Sample(sa,uv.xy)*gain;}",
+    INPUT0 GAIN "float4 main(" POS "float4 uv:" UV0 "):SV_Target{return a.Sample(sa,uv.xy)*gain;}",
     INPUT0 GAIN "Texture2D lut:register(t1);"
-    "float4 main(float4 uv:TEXCOORD0):SV_Target{return a.Sample(sa,uv.xy)*lut.Load(int3(0,0,0))*gain;}",
+    "float4 main(" POS "float4 uv:" UV0 "):SV_Target{return a.Sample(sa,uv.xy)*lut.Load(int3(0,0,0))*gain;}",
     INPUT0 GAIN "Texture2D b:register(t1); SamplerState sb:register(s1);"
-    "float4 main(float4 u:TEXCOORD0,float4 v:TEXCOORD1):SV_Target"
+    "float4 main(" POS "float4 u:" UV0 ",float4 v:" UV1 "):SV_Target"
     "{return (a.Sample(sa,u.xy)+b.Sample(sb,v.xy))*0.5*gain;}",
     GAIN "float4 main():SV_Target{return float4(0.25,0.75,0.5,1)*gain;}",
     "RWTexture2D<float4> dst:register(u0); [numthreads(1,1,1)]"
