@@ -192,3 +192,12 @@ nice: setpriority: Operation not permitted
 2. `powershell -v`、`powershell -Version` 不带值、`powershell -v 5.1 -NoProfile -Command "exit 23"` 各怎样？若进入提示符，记下以后用 exit 退出。
 3. `powershell -NoProfile -Command "exit 23"`、`powershell -NoProfile -File - <nul`、`powershell -NoProfile -EncodedCommand AAAA` 各退多少？把长开关换成 -c、-f、-ec 再问一次。
 4. 在伪控制台里跑 `powershell -NoProfile -Command "Start-Sleep 30"`，发一次 Ctrl-C。命令是否结束、宿主是否仍在、退出码多少？在装有 7 的机器上对 pwsh 重复。
+
+## 真的 PowerShell 7 在底座上（2026-12-27）
+
+官方的 7.6.11（长期支持版，win-x64 压缩包 109,631,526 字节，sha256
+6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a，和发布页说的一致）放进运行时的 `share/wine/powershell/`，
+经自己写的 `powershell.exe` 转过去：头一回 7.7 秒，往后 1.3 秒。退出码、表格、颜色、报错、对象运算都对。
+
+十种命令行拿同一份题问了真 Windows Server 2025（7.4 起都带着 pwsh）：九种逐字一样，包括「前面是表格、后面紧跟 `exit 7`，表格印不出来」
+这种脾气。不一样的是没有终端时的代码页：那边的机器是 65001，我们是 1252（没有控制台时 `GetConsoleCP` 答 0，见 BACKLOG B152 前后几条）。
