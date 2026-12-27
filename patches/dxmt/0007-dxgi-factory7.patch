@@ -1,0 +1,125 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi: 支持 IDXGIFactory7 和适配器变更事件的登记
+
+依据 IDXGIFactory7 的两个公开方法。列表和 IsCurrent 一样固定。
+真 Windows 2025 的答案见 tools/nt-answers/factory7.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -8,13 +8,14 @@
+ #include "util_string.hpp"
+ #include "wsi_window.hpp"
+ #include "Metal.hpp"
++#include <new>
+ 
+ namespace dxmt {
+ 
+ Com<IMTLDXGIAdapter> CreateAdapter(WMT::Device Device,
+                                    IDXGIFactory2 *pFactory, Config &config);
+ 
+-class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory6> {
++class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {
+ 
+ public:
+   MTLDXGIFactory(UINT Flags) : flags_(Flags) {};
+@@ -28,9 +29,9 @@
+ 
+     if (riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) ||
+         riid == __uuidof(IDXGIFactory) || riid == __uuidof(IDXGIFactory1) ||
+-        riid == __uuidof(IDXGIFactory2) || riid == __uuidof(IDXGIFactory2) ||
+-        riid == __uuidof(IDXGIFactory3) || riid == __uuidof(IDXGIFactory4) ||
+-        riid == __uuidof(IDXGIFactory5) || riid == __uuidof(IDXGIFactory6)) {
++        riid == __uuidof(IDXGIFactory2) || riid == __uuidof(IDXGIFactory3) ||
++        riid == __uuidof(IDXGIFactory4) || riid == __uuidof(IDXGIFactory5) ||
++        riid == __uuidof(IDXGIFactory6) || riid == __uuidof(IDXGIFactory7)) {
+       *ppvObject = ref(this);
+       return S_OK;
+     }
+@@ -325,8 +326,85 @@
+       return hr;
+     return adapter->QueryInterface(riid, ppvAdapter);
+   };
++
++  // 文档「IDXGIFactory7::RegisterAdaptersChangedEvent」：只有适配器列表变化才通知。
++  // 和 IsCurrent 一致，这里列表固定。每次登记各留一份事件句柄，撤销或工厂销毁时放掉。
++  HRESULT STDMETHODCALLTYPE
++  RegisterAdaptersChangedEvent(HANDLE event, DWORD *cookie) final {
++    if (!event || !cookie)
++      return E_INVALIDARG;
++    auto item = new (std::nothrow) Registration{};
++    if (!item)
++      return E_OUTOFMEMORY;
++    if (!DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(),
++                         &item->event, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
++      auto error = GetLastError();
++      delete item;
++      return HRESULT_FROM_WIN32(error);
++    }
++
++    AcquireSRWLockExclusive(&lock_);
++    // 真 Windows 2025：同一个事件只能登记一次
++    for (auto other = events_; other; other = other->next)
++      if (other->given == event) {
++        ReleaseSRWLockExclusive(&lock_);
++        CloseHandle(item->event);
++        delete item;
++        return DXGI_ERROR_INVALID_CALL;
++      }
++    item->given = event;
++    do {
++      if (!++last_)
++        ++last_;
++    } while (*find(last_));
++    *cookie = item->cookie = last_;
++    item->next = events_;
++    events_ = item;
++    ReleaseSRWLockExclusive(&lock_);
++    return S_OK;
++  }
++
++  HRESULT STDMETHODCALLTYPE UnregisterAdaptersChangedEvent(DWORD cookie) final {
++    AcquireSRWLockExclusive(&lock_);
++    auto link = find(cookie);
++    auto item = *link;
++    if (item)
++      *link = item->next;
++    ReleaseSRWLockExclusive(&lock_);
++    if (!item)
++      return DXGI_ERROR_NOT_FOUND;
++    CloseHandle(item->event);
++    delete item;
++    return S_OK;
++  }
+ 
++  ~MTLDXGIFactory() override {
++    while (events_) {
++      auto item = events_;
++      events_ = item->next;
++      CloseHandle(item->event);
++      delete item;
++    }
++  }
++
+ private:
++  struct Registration {
++    HANDLE event;
++    HANDLE given;
++    DWORD cookie;
++    Registration *next;
++  };
++
++  Registration **find(DWORD cookie) {
++    auto link = &events_;
++    while (*link && (*link)->cookie != cookie)
++      link = &(*link)->next;
++    return link;
++  }
++
++  SRWLOCK lock_ = SRWLOCK_INIT;
++  DWORD last_ = 0;
++  Registration *events_ = nullptr;
+   UINT flags_;
+ 
+   HWND associated_window_ = nullptr;

@@ -76,6 +76,8 @@ pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Option<Inst
 
 /// 这样东西别的进程触发得了：几个进程共用的事件、信号量、互斥体，别的进程自己，作业。等它们的，就算这个进程里只剩一条线程，
 /// 也不是「没有谁能触发」（Python 的 multiprocessing 子进程就这样等父进程放信号量）
+/// 和 due 一样，确认要睡下去才查，别把这个分支放进已触发的等待。
+#[inline(never)]
 pub fn from_elsewhere<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> bool {
     handles.get(handle).is_ok_and(|opened| set_elsewhere(&opened.object))
 }
@@ -86,6 +88,10 @@ fn set_elsewhere<H: Host>(object: &Object<H>) -> bool {
         Object::Semaphore(s) => s.is_shared(),
         Object::Mutant(m) => m.is_shared(),
         Object::Process(_) | Object::Job(_) => true,
+        // 文档「Console Input Buffer」：终端在进程外面。ptyscreen.c 的单线程客户也能一直等键。
+        Object::File(f) => {
+            matches!(f.kind(), crate::file::Kind::Stream(crate::file::Stream::Console(crate::console::End::Input)))
+        }
         _ => false,
     }
 }

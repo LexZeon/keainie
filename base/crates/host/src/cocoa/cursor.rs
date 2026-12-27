@@ -118,6 +118,23 @@ unsafe fn make(runtime: &Runtime, look: Look) -> Option<(Id, bool)> {
 ///
 /// 安全：在主线程上
 unsafe fn picture(runtime: &Runtime, p: &Picture) -> Option<Id> {
+    let ns_image = image(runtime, p, Point { x: p.width as f64, y: p.height as f64 })?;
+    let hot = Point { x: f64::from(p.hot.0), y: f64::from(p.hot.1) };
+    let cursor = object(runtime, class(runtime, c"NSCursor"), c"alloc");
+    let cursor = send::<extern "C" fn(Id, Id, Id, Point) -> Id>(runtime)(
+        cursor,
+        sel(runtime, c"initWithImage:hotSpot:"),
+        ns_image,
+        hot,
+    );
+    object(runtime, ns_image, c"release");
+    (!cursor.is_null()).then_some(cursor)
+}
+
+/// AppKit 的 initWithCGImage:size:：像素数和点数分开给，托盘图用两倍像素。调用者释放。
+///
+/// 安全：在主线程上
+pub(super) unsafe fn image(runtime: &Runtime, p: &Picture, points: Point) -> Option<Id> {
     // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little（`CGImage.h`）：内存里 B、G、R、A
     const PREMULTIPLIED_FIRST_LITTLE: u32 = 2 | 2 << 12;
     let graphics = graphics()?;
@@ -149,33 +166,23 @@ unsafe fn picture(runtime: &Runtime, p: &Picture) -> Option<Id> {
     if image.is_null() {
         return None;
     }
-    let size = Point { x: p.width as f64, y: p.height as f64 };
     let ns_image = object(runtime, class(runtime, c"NSImage"), c"alloc");
     let ns_image = send::<extern "C" fn(Id, Id, Id, Point) -> Id>(runtime)(
         ns_image,
         sel(runtime, c"initWithCGImage:size:"),
         image,
-        size,
+        points,
     );
     (graphics.release)(image);
     if ns_image.is_null() {
         return None;
     }
-    let hot = Point { x: f64::from(p.hot.0), y: f64::from(p.hot.1) };
-    let cursor = object(runtime, class(runtime, c"NSCursor"), c"alloc");
-    let cursor = send::<extern "C" fn(Id, Id, Id, Point) -> Id>(runtime)(
-        cursor,
-        sel(runtime, c"initWithImage:hotSpot:"),
-        ns_image,
-        hot,
-    );
-    object(runtime, ns_image, c"release");
-    (!cursor.is_null()).then_some(cursor)
+    Some(ns_image)
 }
 
 /// CGImage 不要光标图的像素了
 unsafe extern "C" fn pixels_released(info: *mut c_void, _: *const c_void, _: usize) {
-    // 安全：info 是 [`picture`] 里 Box::into_raw 的，只放这一次
+    // 安全：info 是 [`image`] 里 Box::into_raw 的，只放这一次
     drop(unsafe { Box::from_raw(info.cast::<Vec<u32>>()) });
 }
 

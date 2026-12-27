@@ -729,6 +729,11 @@ impl Probe {
 
     /// 结束会话（ADR 0279）：在另一条线程上叫 `end_session`，这条线程一直 PeekMessage（系统给的事在取消息时做），到它答了为止
     fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
+        self.pump_session(reason, |_| {})
+    }
+
+    /// 单看投递的关闭命令：取走，不派给窗口过程（程序可以吃掉它）。系统给的事照办。
+    fn pump_session(&self, reason: base_nt::session::Reason, mut command: impl FnMut(u32)) -> Option<bool> {
         COUNT.store(0, Ordering::Relaxed);
         let calls = self.calls.clone();
         let session = std::thread::spawn(move || calls.end_session(reason));
@@ -740,7 +745,11 @@ impl Probe {
         let mut msg = [0u64; 6];
         while !session.is_finished() {
             // PM_REMOVE
-            thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1));
+            let found = thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1));
+            if found != 0 && msg[1] as u32 == base_nt::window::WM_SYSCOMMAND {
+                assert_eq!((msg[2], msg[3]), (u64::from(base_nt::window::SC_CLOSE), 0));
+                command(msg[0] as u32);
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         session.join().unwrap()
@@ -2362,8 +2371,94 @@ fn raw_input_registration_follows_windows() {
     assert_eq!((n, probe.last_error()), (0, 87));
 }
 
+/// 文档「WM_SYSCOMMAND」「WM_CLOSE」：能吃掉关闭命令。ADR 0324：再取消息、窗口还在，这次就不追；马上再按才强制。
+#[test]
+fn quit_posts_in_z_order_and_only_forces_after_refusal() {
+    use base_nt::session::{Reason::Quit, WM_ENDSESSION, WM_QUERYENDSESSION};
+    use base_nt::window::{WM_CLOSE, WS_VISIBLE};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let open = |visible| probe.create(WS_OVERLAPPEDWINDOW | visible, [60, 60, 240, 160], 0);
+    let p = open(WS_VISIBLE.into());
+    let q = open(WS_VISIBLE.into());
+    let hidden = open(0);
+    let mut commands = Vec::new();
+    let session = || {
+        probe
+            .messages()
+            .into_iter()
+            .filter(|m| [WM_QUERYENDSESSION, WM_ENDSESSION, WM_CLOSE].contains(&m.0))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(probe.pump_session(Quit, |w| commands.push(w)), Some(false));
+    assert_eq!(commands, [q, p]);
+    assert!(session().is_empty());
+    QUERY_ANSWER.store(ANSWER_ZERO, Ordering::Relaxed);
+    commands.clear();
+    assert_eq!(probe.pump_session(Quit, |w| commands.push(w)), Some(true));
+    assert!(commands.is_empty());
+    assert_eq!(
+        session(),
+        [(WM_QUERYENDSESSION, 0, 1); 3]
+            .into_iter()
+            .chain([(WM_ENDSESSION, 1, 1); 3])
+            .chain([(WM_CLOSE, 0, 0); 3])
+            .collect::<Vec<_>>()
+    );
+    for w in [p, q, hidden] {
+        assert_eq!(probe.hwnd(w, wine::CALL_HWND_IS_WINDOW), 0);
+    }
+}
+
+/// ADR 0279、0324：拒绝后注销和关机照常问，过了五秒再点退出重新试关。
+#[test]
+fn quit_expires_and_does_not_force_shutdown_or_logout() {
+    use base_nt::session::{Reason, WM_ENDSESSION, WM_QUERYENDSESSION};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let p = probe.create(WS_OVERLAPPEDWINDOW | u64::from(base_nt::window::WS_VISIBLE), [60, 60, 240, 160], 0);
+    QUERY_ANSWER.store(ANSWER_ZERO, Ordering::Relaxed);
+    let refuse = || {
+        let mut commands = Vec::new();
+        assert_eq!(probe.pump_session(Reason::Quit, |w| commands.push(w)), Some(false));
+        assert_eq!(commands, [p]);
+    };
+    refuse();
+    for reason in [Reason::ShutDown, Reason::LogOut] {
+        let mut commands = Vec::new();
+        assert_eq!(probe.pump_session(reason, |w| commands.push(w)), Some(false));
+        assert!(commands.is_empty());
+        let flags = u64::from(reason.flags());
+        let got = probe.messages().into_iter().filter(|m| [WM_QUERYENDSESSION, WM_ENDSESSION].contains(&m.0));
+        assert_eq!(got.collect::<Vec<_>>(), [(WM_QUERYENDSESSION, 0, flags), (WM_ENDSESSION, 0, flags)]);
+    }
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    refuse();
+}
+
+/// ADR 0324：卡住的线程没来取，第二次退出不能另开一轮。过 HUNG_AFTER 照 ADR 0279 走。
+#[test]
+fn quit_waits_for_a_hung_thread_and_ignores_a_second_quit() {
+    use base_nt::session::{Reason::Quit, HUNG_AFTER};
+    use std::time::{Duration, Instant};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.create(WS_OVERLAPPEDWINDOW | u64::from(base_nt::window::WS_VISIBLE), [60, 60, 240, 160], 0);
+    let calls = probe.calls.clone();
+    let start = Instant::now();
+    let first = std::thread::spawn(move || calls.end_session(Quit));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(probe.calls.end_session(Quit), None);
+    assert_eq!(first.join().unwrap(), Some(true));
+    assert!(start.elapsed() >= Duration::from_nanos(HUNG_AFTER * 100));
+    eprintln!("卡住的线程等了 {:?}", start.elapsed());
+}
+
 /// 文档「WM_QUERYENDSESSION」「WM_ENDSESSION」（ADR 0279）：DefWindowProc 对 WM_QUERYENDSESSION 答 TRUE，WM_ENDSESSION 答 0。
-/// 结束会话照真 Windows 2022、2025 的 `EndSession/*`：看得见的 p 先建、看不见的 q 后建（q 在上面），照 Z 序先问 q 再问 p（lParam 是原因）；
+/// 结束会话照真 Windows 2022、2025 的 `EndSession/*`：这里两扇都藏起来，直接问（ADR 0324）。p 先建、q 后建（q 在上面），照 Z 序先问 q 再问 p（lParam 是原因）；
 /// 都答应了照同样的次序发 WM_ENDSESSION(TRUE)，只关这个程序的再一个个发 WM_CLOSE（DefWindowProc 销毁窗口）；
 /// p 不答应时两个都发 WM_ENDSESSION(FALSE)，窗口都还在；注销的不发 WM_CLOSE。
 /// 只关这个程序的被拒绝以后马上再要退出：强制，照重启管理器强制关的（`refuse_force`）照样问、接着 WM_ENDSESSION(TRUE)、WM_CLOSE
@@ -2380,8 +2475,7 @@ fn ending_the_session_asks_the_windows_first() {
         probe.ask(MESSAGE, &[u64::from(hwnd), u64::from(message), wparam, lparam, 0, kind, 0])
     };
     let windows = || {
-        const WS_VISIBLE: u64 = 0x1000_0000;
-        let p = probe.create(WS_OVERLAPPEDWINDOW | WS_VISIBLE, [60, 60, 240, 160], 0);
+        let p = probe.create(WS_OVERLAPPEDWINDOW, [60, 60, 240, 160], 0);
         let q = probe.create(WS_OVERLAPPEDWINDOW, [80, 80, 240, 160], 0);
         assert!(p != 0 && q != 0);
         (p, q)
@@ -3447,4 +3541,45 @@ fn turned_text_follows_windows() {
     font(-20, 900, "Arial");
     assert_eq!(draw(SAME, (65, 62), &hill, true), [65, 36, 89, 63]);
     assert!(!probe.calls.told_not_done("NtGdiExtTextOutW", 1) && !probe.calls.told_not_done("NtGdiExtTextOutW", 2));
+}
+
+/// ADR 0325：按 Wine shell32 的 COPYDATASTRUCT 送。试关后藏到托盘，连按也不问结束；
+/// 毁掉主人就找不到图标。短包不能读到末尾的 GUID。
+#[test]
+fn quit_leaves_the_tray_until_its_window_goes() {
+    use base_nt::session::{Reason::Quit, WM_QUERYENDSESSION};
+    use base_nt::window::{SW_HIDE, WS_VISIBLE};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let owner = probe.create(WS_OVERLAPPEDWINDOW | u64::from(WS_VISIBLE), [60, 60, 240, 160], 0);
+    let name = text("Shell_TrayWnd");
+    let tray = probe.ask(FIND_WINDOW, &[0, 0, name.at(), 0, 0]);
+    assert_ne!(tray, 0);
+    let mut data = [0u32; 244];
+    data[0] = owner;
+    data[1] = 42;
+    let send = |op: u64, len: u64| {
+        let cds = [op, len, data.as_ptr() as u64];
+        probe.ask(
+            MESSAGE,
+            &[tray.into(), 0x4a, owner.into(), cds.as_ptr() as u64, 0, wine::MESSAGE_CALL_SEND_MESSAGE.into(), 0],
+        )
+    };
+    assert_eq!(send(0, 975), 0);
+    assert_eq!(send(0, 976), 1);
+    let mut closed = Vec::new();
+    assert_eq!(
+        probe.pump_session(Quit, |w| {
+            closed.push(w);
+            probe.call(probe.show_stub, [w.into(), SW_HIDE.into(), 0, 0]);
+        }),
+        Some(false)
+    );
+    assert_eq!(closed, [owner]);
+    assert!(!probe.messages().iter().any(|m| m.0 == WM_QUERYENDSESSION));
+    assert_eq!(probe.end_session(Quit), Some(false));
+    assert_eq!(send(1, 976), 1);
+    assert_eq!(probe.call(probe.destroy_stub, [owner.into(), 0, 0, 0]), 1);
+    assert_eq!(send(1, 976), 0);
 }

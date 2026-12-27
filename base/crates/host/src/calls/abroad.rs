@@ -586,7 +586,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 窗口是哪个进程、哪条线程开的，别的进程的也答；不在答 None
     pub(super) fn maker_of(&self, hwnd: u64) -> Option<(u32, u32)> {
-        if hwnd as u32 == base_nt::window::SHELL {
+        if matches!(hwnd as u32, base_nt::window::SHELL | base_nt::window::TRAY) {
             return Some((crate::progman::process(), crate::progman::THREAD));
         }
         if let Some(thread) = self.windows.with(hwnd, |w| w.thread) {

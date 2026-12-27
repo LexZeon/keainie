@@ -1,0 +1,845 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 文档「Creating a Pseudoconsole session」「SetConsoleMode」「Console Virtual Terminal Sequences」。
+//! 只有这一条线程碰屏幕；等一行的请求放在队里，输出管道满了照样收得着关闭信号。
+
+use crate::{
+    nls::{self, Ansi},
+    peer,
+};
+use std::path::{Path, PathBuf};
+
+use base_nt::{
+    console::{self, Console, End},
+    Status,
+};
+use std::{
+    collections::VecDeque,
+    io::{self, Read, Write},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+};
+
+mod grid;
+mod keys;
+mod vt;
+use grid::Grid;
+pub(super) const MAX_CELLS: u32 = 262144;
+const LIMIT: usize = 1 << 20;
+
+struct Page {
+    id: u32,
+    map: Ansi,
+}
+impl Page {
+    fn load(dir: &Path, id: u32) -> Result<Self, Status> {
+        let map = Ansi::load(id, || std::fs::read(dir.join(nls::file_name(11, id).ok()?)).ok())
+            .ok_or(Status::INVALID_PARAMETER)?;
+        Ok(Self { id, map })
+    }
+}
+
+// 文档「Console Code Pages」：管道始终 UTF-8。错误字节用替换字符，只有末尾还差的字节留给下一包。
+fn decode(page: &Ansi, part: &mut Vec<u8>, bytes: &[u8]) -> String {
+    part.extend(bytes);
+    let n = match page {
+        Ansi::Table(table) => table.complete(part),
+        Ansi::Utf8 => {
+            let mut pos = 0;
+            while let Err(e) = std::str::from_utf8(&part[pos..]) {
+                pos += e.valid_up_to();
+                let Some(n) = e.error_len() else { break };
+                pos += n;
+            }
+            if std::str::from_utf8(&part[pos..]).is_ok() {
+                part.len()
+            } else {
+                pos
+            }
+        }
+    };
+    let text = String::from_utf16_lossy(&page.decode(&part[..n]));
+    part.drain(..n);
+    text
+}
+
+struct Pending {
+    wake: u32,
+    initial: Vec<u16>,
+    reply: UnixStream,
+    code: u32,
+    room: usize,
+}
+
+struct Screen {
+    dir: PathBuf,
+    input_cp: Page,
+    output_cp: Page,
+    remainder: VecDeque<u8>,
+    console: Console,
+    pending_redraw: bool,
+    grid: Grid,
+    alt: Option<Grid>,
+    active: u32,
+    inactive: std::collections::HashMap<u32, (Grid, Option<Grid>)>,
+    leases: Vec<(u32, UnixStream)>,
+    events: VecDeque<[u8; 20]>,
+    seq: String,
+    signaled: bool,
+    history: VecDeque<String>,
+    history_at: usize,
+    title: Vec<u8>,
+    output: VecDeque<u8>,
+    line: String,
+    partial: Vec<u8>,
+    lines: VecDeque<VecDeque<u16>>,
+    readers: VecDeque<Pending>,
+    listeners: Vec<UnixStream>,
+}
+
+fn number(bytes: &[u8], at: usize) -> Result<u32, Status> {
+    bytes.get(at..).and_then(|b| b.first_chunk()).copied().map(u32::from_le_bytes).ok_or(Status::INVALID_PARAMETER)
+}
+fn wide(bytes: &[u8]) -> Vec<u16> {
+    bytes.as_chunks::<2>().0.iter().map(|v| u16::from_le_bytes(*v)).collect()
+}
+
+// Unicode UAX #11：先处理常用全角、汉字、假名和谚文；组合字符和表情簇还有待补齐。
+fn columns(c: char) -> u16 {
+    match c as u32 {
+        // 组合字符自己占一格、表情占两格，都是真 Windows 的答案（ptyvt.c）。
+        0x1100..=0x115f
+        | 0x2e80..=0xa4cf
+        | 0xac00..=0xd7a3
+        | 0xf900..=0xfaff
+        | 0xff01..=0xff60
+        | 0x1f300..=0x1f64f
+        | 0x1f680..=0x1f6ff
+        | 0x1f900..=0x1f9ff
+        | 0x20000..=0x3fffd => 2,
+        _ => 1,
+    }
+}
+
+impl Screen {
+    fn new((width, height): (u16, u16)) -> Self {
+        // conpty.c：新屏开了 ENABLE_VIRTUAL_TERMINAL_PROCESSING。普通控制台仍是 3。
+        let console = Console::default();
+        let _ = console.set_mode(End::Output, 7);
+        Self {
+            dir: PathBuf::new(),
+            input_cp: Page { id: 65001, map: Ansi::Utf8 },
+            output_cp: Page { id: 65001, map: Ansi::Utf8 },
+            remainder: VecDeque::new(),
+            pending_redraw: false,
+            grid: Grid::new(width, height),
+            alt: None,
+            active: 0,
+            inactive: Default::default(),
+            leases: Vec::new(),
+            events: VecDeque::new(),
+            seq: String::new(),
+            signaled: false,
+            history: VecDeque::new(),
+            history_at: 0,
+            console,
+            title: Vec::new(),
+            output: VecDeque::new(),
+            line: String::new(),
+            partial: Vec::new(),
+            lines: VecDeque::new(),
+            readers: VecDeque::new(),
+            listeners: Vec::new(),
+        }
+    }
+    fn resize(&mut self, w: u16, h: u16) -> Result<(), Status> {
+        self.grid.resize(w, h, true)?;
+        if let Some(alt) = &mut self.alt {
+            alt.resize(w, h, true)?
+        }
+        self.size_event();
+        self.pending_redraw = true;
+        self.repaint();
+        Ok(())
+    }
+    // 改大小和关闭走另一根管道。外面停读时合并重画，恢复后按最后一个尺寸发。
+    fn repaint(&mut self) {
+        if self.pending_redraw && self.output.len() < LIMIT {
+            self.pending_redraw = false;
+            self.redraw();
+        }
+    }
+    fn emit(&mut self, text: &str) {
+        self.output.extend(text.bytes());
+    }
+
+    fn swap(&mut self, id: u32) -> Result<(), Status> {
+        if id == self.active {
+            return Ok(());
+        }
+        let (grid, alt) = self.inactive.remove(&id).ok_or(Status::INVALID_HANDLE)?;
+        self.inactive
+            .insert(self.active, (std::mem::replace(&mut self.grid, grid), std::mem::replace(&mut self.alt, alt)));
+        self.active = id;
+        Ok(())
+    }
+
+    fn target(&mut self, id: u32, end: End, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
+        if end == End::Input {
+            return self.control(end, code, room, b);
+        }
+        let old = self.active;
+        if code == console::ACTIVATE && self.output.len() >= LIMIT {
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
+        self.swap(id)?;
+        if code == console::ACTIVATE {
+            self.redraw();
+            return Ok(Vec::new());
+        }
+        let len = self.output.len();
+        let result = self.control(end, code, room, b);
+        if old != id {
+            self.output.truncate(len);
+            self.swap(old)?;
+        }
+        result
+    }
+    fn control(&mut self, end: End, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
+        use console::*;
+        // 队列到 1 MiB 后不再接收产生输出的写入，查询、输入和关闭仍能通过。
+        // 最后一个请求最多再添一幅屏幕或一包文字（上限分别是 262144 格和 1 MiB）。
+        if self.output.len() >= LIMIT
+            && matches!(
+                code,
+                WRITE_CONSOLE | WRITE_FILE | SET_OUTPUT_INFO | FILL_OUTPUT | WRITE_OUTPUT | SCROLL | SET_TITLE
+            )
+        {
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
+        match (code, end) {
+            (GET_MODE, End::Output) => return Ok(self.grid.mode.to_le_bytes().to_vec()),
+            (GET_MODE, _) => return Ok(self.console.mode(end).to_le_bytes().to_vec()),
+            (SET_MODE, _) => {
+                let mode = number(b, 0)?;
+                self.console.set_mode(end, mode)?;
+                if end == End::Output {
+                    self.grid.mode = mode;
+                    self.grid.escape.clear();
+                }
+            }
+            (GET_INPUT_INFO, End::Input) => {
+                return Ok([self.input_cp.id, self.output_cp.id].into_iter().flat_map(u32::to_le_bytes).collect())
+            }
+            (SET_INPUT_INFO, End::Input) => match number(b, 0)? {
+                1 => {
+                    self.input_cp = Page::load(&self.dir, number(b, 4)?)?;
+                    self.remainder.clear();
+                }
+                2 => {
+                    self.output_cp = Page::load(&self.dir, number(b, 8)?)?;
+                    self.grid.tail.clear();
+                    if let Some(g) = &mut self.alt {
+                        g.tail.clear()
+                    }
+                    for (g, alt) in self.inactive.values_mut() {
+                        g.tail.clear();
+                        if let Some(g) = alt {
+                            g.tail.clear()
+                        }
+                    }
+                }
+                _ => return Err(Status::INVALID_PARAMETER),
+            },
+            (GET_INPUT_COUNT, End::Input) => return Ok((self.events.len() as u32).to_le_bytes().to_vec()),
+            (PEEK | READ_INPUT, End::Input) => {
+                let n = self.events.len().min(room / 20);
+                return Ok(if code == PEEK {
+                    self.events.iter().take(n).flatten().copied().collect()
+                } else {
+                    self.events.drain(..n).flatten().collect()
+                });
+            }
+            (WRITE_INPUT, End::Input) => {
+                if !b.len().is_multiple_of(20) || self.events.len() + b.len() / 20 > keys::MAX_EVENTS {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                self.events.extend(b.as_chunks::<20>().0);
+            }
+            (FLUSH, End::Input) => {
+                self.seq.clear();
+                self.events.clear();
+                self.lines.clear();
+                self.remainder.clear();
+                self.partial.clear();
+                self.line.clear();
+            }
+            (GET_OUTPUT_INFO, End::Output) => return Ok(self.info()),
+            (SET_OUTPUT_INFO, End::Output) => self.set(b)?,
+            (READ_OUTPUT | WRITE_OUTPUT | FILL_OUTPUT, End::Output) => {
+                let out = self.grid.transfer(code, room, b)?;
+                if code != READ_OUTPUT {
+                    self.redraw()
+                }
+                return Ok(out);
+            }
+            (SCROLL, End::Output) => {
+                self.grid.scroll(b)?;
+                self.redraw()
+            }
+            (WRITE_CONSOLE, End::Output) => self.print(&String::from_utf16_lossy(&wide(b))),
+            (WRITE_FILE, End::Output) => {
+                let text = decode(&self.output_cp.map, &mut self.grid.tail, b);
+                self.print(&text)
+            }
+            (SET_TITLE, End::Input) => {
+                let text = String::from_utf16_lossy(&wide(b));
+                let safe: String = text.chars().filter(|c| !c.is_control()).collect();
+                self.emit(&format!("\x1b]0;{safe}\x07"));
+                self.title = b.to_vec();
+            }
+            (GET_TITLE, End::Input) => {
+                // Wine condrv_title_params：buffer 在 4，结构有尾部填充，共 8 字节。
+                let mut out = ((self.title.len() / 2) as u32).to_le_bytes().to_vec();
+                out.extend(self.title.iter().take(room.saturating_sub(8) & !1));
+                out.extend([0; 4]);
+                return Ok(out);
+            }
+            _ => {
+                if crate::verbose() {
+                    eprintln!("底座：伪控制台还没做 {code:#x} {end:?}");
+                }
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+        }
+        Ok(Vec::new())
+    }
+    fn notify(&mut self, event: u8) {
+        self.listeners.retain_mut(|s| s.write_all(&[event]).is_ok());
+    }
+    fn deliver(&mut self) {
+        self.readers.retain(|r| connected(&r.reply));
+        while let Some(r) = self.readers.front_mut() {
+            if r.code == console::READ_INPUT {
+                if self.events.is_empty() {
+                    break;
+                }
+                let Some(r) = self.readers.pop_front() else { break };
+                let result = self.control(End::Input, r.code, r.room, &[]);
+                answer(r.reply, result);
+                continue;
+            }
+            if !r.initial.is_empty() {
+                self.line = String::from_utf16_lossy(&std::mem::take(&mut r.initial));
+            }
+            let wake = r.wake;
+            self.cook(wake);
+            let Some(line) = self.lines.front_mut() else { break };
+            let Some(r) = self.readers.pop_front() else { break };
+            let mut out = if r.code == console::READ_CONTROL { vec![0; 4] } else { Vec::new() };
+            if r.code == console::READ_FILE {
+                // 文档「ReadConsole」：A、W 共用输入。只转这次拿得走的字，末尾至多留下半个字的字节。
+                out.extend(self.remainder.drain(..r.room.min(self.remainder.len())));
+                while out.len() < r.room && !line.is_empty() {
+                    let mut n = (r.room - out.len()).min(line.len());
+                    if n < line.len()
+                        && (0xd800..=0xdbff).contains(&line[n - 1])
+                        && (0xdc00..=0xdfff).contains(&line[n])
+                    {
+                        n += 1
+                    }
+                    let bytes = self.input_cp.map.encode(&line.make_contiguous()[..n], usize::MAX);
+                    // 多字节编码只消耗本次缓冲区装得下的前缀。
+                    if bytes.len() <= r.room - out.len() {
+                        out.extend(bytes);
+                        line.drain(..n);
+                    } else {
+                        let mut count = 0;
+                        for c in char::decode_utf16(line.iter().copied().take(n)) {
+                            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+                            let unit = self.input_cp.map.encode(c.encode_utf16(&mut [0; 2]), usize::MAX);
+                            let fit = unit.len().min(r.room - out.len());
+                            out.extend_from_slice(&unit[..fit]);
+                            self.remainder.extend(&unit[fit..]);
+                            count += c.len_utf16();
+                            if out.len() == r.room {
+                                break;
+                            }
+                        }
+                        line.drain(..count);
+                    }
+                }
+            } else {
+                let n = line.len().min(r.room.saturating_sub(out.len()) / 2);
+                out.extend(line.drain(..n).flat_map(u16::to_le_bytes));
+            }
+            if line.is_empty() && self.remainder.is_empty() {
+                self.lines.pop_front();
+            }
+            answer(r.reply, Ok(out));
+        }
+        let ready = !self.events.is_empty() || !self.lines.is_empty();
+        if ready != self.signaled {
+            self.signaled = ready;
+            self.notify(if ready { 4 } else { 3 });
+        }
+    }
+    fn accept(&mut self, mut reply: UnixStream) -> io::Result<()> {
+        // 和 handoff 配对。还没收到请求，只有这一个字节，不会填满发送缓冲区。
+        reply.write_all(&[1])?;
+        self.request(reply)
+    }
+    fn request(&mut self, reply: UnixStream) -> io::Result<()> {
+        // SCM_RIGHTS 到了客户还可能停在发送途中。不能让整个会话陪它等，也不等停读的客户。
+        let limit = Some(std::time::Duration::from_millis(500));
+        reply.set_read_timeout(limit)?;
+        reply.set_write_timeout(limit)?;
+        let Some((data, _)) = peer::receive(&reply)? else { return Ok(()) };
+        if data.is_empty() {
+            // 一个命令行会话可能先后开几千个子进程，下次接入时收掉退出的通知通道。
+            self.listeners.retain(connected);
+            reply.set_nonblocking(true)?;
+            if self.signaled {
+                (&reply).write_all(&[4])?;
+            }
+            if self.listeners.len() < 256 {
+                self.listeners.push(reply);
+            }
+
+            return Ok(());
+        }
+        // 活动屏最后一个句柄关闭后仍显示，切走以后才释放。
+        self.leases.retain(|(_, s)| connected(s));
+        self.inactive.retain(|id, _| *id == 0 || self.leases.iter().any(|(live, _)| live == id));
+        if data == [2] {
+            if self.leases.len() >= 512 {
+                return Ok(());
+            }
+            (&reply).write_all(&self.active.to_le_bytes())?;
+            if self.active != 0 {
+                self.leases.push((self.active, reply))
+            }
+            return Ok(());
+        }
+        if data == [1] {
+            let Some(id) = (1u32..=16).find(|id| *id != self.active && !self.inactive.contains_key(id)) else {
+                return Ok(());
+            };
+            let mut reply = reply;
+            reply.write_all(&id.to_le_bytes())?;
+            let [l, t, r, d] = self.grid.win;
+            let mut new = Grid::new(r - l + 1, d - t + 1);
+            new.attr = self.grid.attr;
+            new.cells.fill((32, new.attr));
+            self.inactive.insert(id, (new, None));
+            self.leases.push((id, reply));
+            return Ok(());
+        }
+        let Some((head, b)) = data.split_first_chunk::<13>() else { return Err(io::ErrorKind::InvalidData.into()) };
+        let code = number(head, 0).unwrap_or_default();
+        let room = (number(head, 4).unwrap_or_default() as usize).min(1 << 19);
+        let end = if head[8] == 0 { End::Input } else { End::Output };
+        if end == End::Input
+            && matches!(code, console::READ_INPUT | console::READ_FILE | console::READ_CONSOLE | console::READ_CONTROL)
+            && room != 0
+        {
+            if self.readers.len() >= 256 {
+                answer(reply, Err(Status::INSUFFICIENT_RESOURCES));
+                return Ok(());
+            }
+            let (wake, initial) = if code == console::READ_CONTROL {
+                if b.len() < 4 || b.len() > 131076 || room <= 4 {
+                    answer(reply, Err(Status::INVALID_PARAMETER));
+                    return Ok(());
+                }
+                (number(b, 0).unwrap_or_default(), wide(&b[4..]))
+            } else {
+                (0, Vec::new())
+            };
+            self.readers.push_back(Pending { reply, code, room, wake, initial });
+        } else {
+            let result = self.target(number(head, 9).unwrap_or_default(), end, code, room, b);
+            answer(reply, result);
+        }
+        Ok(())
+    }
+}
+
+fn connected(s: &UnixStream) -> bool {
+    let mut fd = libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // 安全：通知通道只向客户写，读就绪说明对方走了。fd 在调用里有效，只查，不等。
+    unsafe { libc::poll(&mut fd, 1, 0) <= 0 }
+}
+
+fn answer(reply: UnixStream, result: Result<Vec<u8>, Status>) {
+    let (status, bytes) = match result {
+        Ok(b) => (Status::SUCCESS, b),
+        Err(s) => (s, Vec::new()),
+    };
+    let mut data = status.0.to_le_bytes().to_vec();
+    data.extend(bytes);
+    let _ = peer::send(&reply, &data, None);
+}
+
+/// 信号通道的帧由补丁 0065 定义，两个小端的正 SHORT。只重设显示面，VT 接收端自己知道窗口大小。
+pub fn run(
+    channel: UnixStream,
+    signal: OwnedFd,
+    input: OwnedFd,
+    output: OwnedFd,
+    size: (u16, u16),
+    ntdll: &Path,
+    oem: u32,
+) -> io::Result<()> {
+    let (mut signal, mut input, mut output) =
+        (std::fs::File::from(signal), std::fs::File::from(input), std::fs::File::from(output));
+    if !Grid::valid(size.0, size.1) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut screen = Screen::new(size);
+    screen.dir = nls::folder_next_to(ntdll).ok_or(io::ErrorKind::NotFound)?;
+    let load = || Page::load(&screen.dir, oem).map_err(|_| io::ErrorKind::InvalidData);
+    screen.input_cp = load()?;
+    screen.output_cp = load()?;
+    let mut frame = [0; 4];
+    let mut have = 0;
+    let mut closing = None;
+    let mut escape_start = None;
+    loop {
+        // 文档「ClosePseudoConsole」：发送 CTRL_CLOSE_EVENT 后仍允许处理函数写最后几句。
+        // 「HandlerRoutine」给的默认期限是 5 秒。不要因为输出没人读一直等。
+        if let Some(until) = closing {
+            screen.listeners.retain(connected);
+            if (screen.listeners.is_empty() && screen.output.is_empty()) || std::time::Instant::now() >= until {
+                break;
+            }
+        }
+        let poll = |fd, events| libc::pollfd { fd, events, revents: 0 };
+        screen.repaint();
+        let input_room = screen.events.len() <= keys::MAX_EVENTS - 8192;
+        let mut wait = [
+            poll(if closing.is_none() { signal.as_raw_fd() } else { -1 }, libc::POLLIN),
+            poll(channel.as_raw_fd(), libc::POLLIN),
+            poll(
+                if closing.is_none() && input_room { input.as_raw_fd() } else { -1 },
+                if input_room { libc::POLLIN } else { 0 },
+            ),
+            poll(output.as_raw_fd(), if screen.output.is_empty() { 0 } else { libc::POLLOUT }),
+        ];
+        // 安全：四个打开的 fd，数组和长度相符。
+        // Alt 和独立的 Esc 共享前缀。期间别的线程不断查询也要能等到单独的 Esc。
+        if screen.seq.is_empty() {
+            escape_start = None
+        } else if escape_start.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() >= 40 {
+            screen.flush_escape();
+            screen.deliver();
+            escape_start = None;
+        }
+        let timeout = if closing.is_some() {
+            10
+        } else if escape_start.is_some() {
+            40
+        } else if !screen.readers.is_empty() {
+            500
+        } else {
+            -1
+        };
+        if unsafe { libc::poll(wait.as_mut_ptr(), wait.len() as _, timeout) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+
+        if wait[0].revents != 0 {
+            let n = signal.read(&mut frame[have..])?;
+            if n == 0 {
+                screen.notify(2);
+                closing = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+                continue;
+            }
+            have += n;
+            if have == 4 {
+                let packed = u32::from_le_bytes(frame);
+                let _ = screen.resize(packed as u16, (packed >> 16) as u16);
+                have = 0;
+            }
+        }
+        if wait[1].revents != 0 {
+            let Some((_, Some(fd))) = peer::receive(&channel)? else { break };
+            let _ = screen.accept(fd.into());
+        }
+        if input_room && wait[2].revents != 0 {
+            let mut buf = [0; 4096];
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            screen.input(&buf[..n]);
+        }
+        screen.deliver();
+        if wait[3].revents != 0 {
+            let (part, _) = screen.output.as_slices();
+            if part.is_empty() {
+                break;
+            }
+            match output.write(&part[..part.len().min(4096)]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    screen.output.drain(..n);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    if closing.is_none() {
+        screen.notify(2);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangles_and_scroll() -> Result<(), Status> {
+        let mut s = Screen::new((4, 3));
+        let b = words(&[2, 1, 2, 3, 0x000a0041, 0x000b0042, 0x000c0043, 0x000d0044, 0x000e0045, 0x000f0046]);
+        let region = words(&[0x10002, 0x20003]);
+        assert_eq!(s.control(End::Output, console::WRITE_OUTPUT, 8, &b)?, region);
+        assert_eq!(
+            s.control(End::Output, console::READ_OUTPUT, 32, &b[..16])?,
+            words(&[0x10002, 0x20003, 0xa0041, 0xb0042, 0xd0044, 0xe0045])
+        );
+        s.control(End::Output, console::SCROLL, 0, &words(&[0x10002, 0x20003, 0x10001, 0, 0x20003, 0x70020]))?;
+        assert_eq!(s.control(End::Output, console::READ_OUTPUT, 6, &words(&[1, 1, 0, 0]))?, b"A\0B\0 \0");
+        Ok(())
+    }
+
+    #[test]
+    fn vt_split_and_restore() -> Result<(), Status> {
+        let mut s = Screen::new((5, 3));
+        for c in "\x1b[2;2H\x1b[31m中\x1b[?1049hY\x1b[?1049l\x1b[6n".chars() {
+            s.print(c.encode_utf8(&mut [0; 4]));
+        }
+        assert_eq!(number(&s.info(), 4)?, 0x10003);
+        assert_eq!(s.control(End::Output, console::READ_OUTPUT, 4, &words(&[1, 1, 1, 0]))?, [4, 1, 4, 2]);
+        assert!(!s.events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn keys_and_resize() -> Result<(), Status> {
+        let mut s = Screen::new((8, 4));
+        s.console.set_mode(End::Input, 8)?;
+        for b in b"\x1b[1;5A\x1bOP\x1ba\x1b[65;30;97;1;0;1_" {
+            s.input(&[*b]);
+        }
+        s.resize(7, 3)?;
+        let records = s.control(End::Input, console::PEEK, 400, &[])?;
+        // 带修饰键的多两条：修饰键自己的按下和松开（ptyvt.c）。
+        assert_eq!(records.len(), 240);
+        assert_eq!(number(&records, 8)? >> 16, 17);
+        assert_eq!(number(&records, 28)? >> 16, 38);
+        assert_eq!(number(&records, 36)? & 8, 8);
+        assert_eq!(number(&records, 88)? >> 16, 112);
+        assert_eq!(number(&records, 156)? & 2, 2);
+        assert_eq!(number(&records, 212)?, 0x61001e);
+        assert_eq!(number(&records, 224)?, 0x30007);
+        assert_eq!(s.control(End::Input, console::READ_INPUT, 400, &[])?, records);
+        assert!(s.events.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn output_has_a_ceiling() -> Result<(), Status> {
+        let mut s = Screen::new((80, 25));
+        let chunk = vec![b'a'; 65536];
+        for _ in 0..48 {
+            let _ = s.control(End::Output, console::WRITE_FILE, 0, &chunk);
+        }
+        assert!(s.output.len() <= LIMIT);
+        assert_eq!(s.control(End::Output, console::GET_MODE, 4, &[])?, words(&[7]));
+        s.resize(20, 4)?;
+        assert!(s.output.len() <= LIMIT);
+        s.output.clear();
+        s.repaint();
+        assert!(s.output.make_contiguous().starts_with(b"\x1b[0m\x1b[2J"));
+        assert_eq!(number(&s.info(), 8)?, 0x40014);
+        Ok(())
+    }
+
+    #[test]
+    fn switch_to_wide_between_characters() -> io::Result<()> {
+        let mut s = Screen::new((80, 25));
+        s.input("a中\r".as_bytes());
+        for (code, room, want) in [(console::READ_FILE, 1, vec![97]), (console::READ_CONSOLE, 2, vec![0x2d, 0x4e])] {
+            let (a, b) = UnixStream::pair()?;
+            a.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+            peer::send(&a, &[words(&[code, room]), vec![0; 5]].concat(), None)?;
+            s.request(b)?;
+            s.deliver();
+            let (bytes, _) = peer::receive(&a)?.ok_or(io::ErrorKind::UnexpectedEof)?;
+            assert_eq!(&bytes[4..], want);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn short_byte_reads() -> io::Result<()> {
+        let mut s = Screen::new((80, 25));
+        s.input("中a\r".as_bytes());
+        let mut out = Vec::new();
+        for _ in 0..6 {
+            let (a, b) = UnixStream::pair()?;
+            peer::send(&a, &[words(&[console::READ_FILE, 1]), vec![0; 5]].concat(), None)?;
+            s.request(b)?;
+            s.deliver();
+            let (data, _) = peer::receive(&a)?.ok_or(io::ErrorKind::UnexpectedEof)?;
+            out.extend_from_slice(&data[4..]);
+        }
+        assert_eq!(out, "中a\r\n".as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn resizing_and_overwriting_wide_chars() -> Result<(), Status> {
+        let mut s = Screen::new((2, 1));
+        s.print("中");
+        s.control(End::Output, console::WRITE_OUTPUT, 4, &words(&[0, 0, 0, 0, 0x420041]))?;
+        assert_eq!(s.grid.cells, [(65, 7), (66, 7)]);
+        s.print("\x1b[HA中");
+        s.resize(1, 1)?;
+        assert_eq!(s.grid.cells, [(32, 7)]);
+        assert!(s.resize(32767, 32767).is_err());
+        Ok(())
+    }
+    fn words(v: &[u32]) -> Vec<u8> {
+        v.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn repeated_handoff() -> io::Result<()> {
+        let (a, b) = UnixStream::pair()?;
+        let service = std::thread::spawn(move || -> io::Result<()> {
+            let mut s = Screen::new((80, 25));
+            while let Some((_, Some(fd))) = peer::receive(&b)? {
+                s.accept(fd.into())?;
+                s.deliver();
+            }
+            Ok(())
+        });
+        let query = [words(&[console::GET_MODE, 4]), vec![1, 0, 0, 0, 0]].concat();
+        for _ in 0..1000 {
+            let reply = super::super::handoff(&a, &query)?;
+            assert_eq!(peer::receive(&reply)?.map(|p| p.0), Some(words(&[0, 7])));
+        }
+        drop(a);
+        service.join().map_err(|_| io::Error::other("服务端退出"))?
+    }
+
+    #[test]
+    fn abandoned_reader() -> io::Result<()> {
+        let mut s = Screen::new((80, 25));
+        let (a, b) = UnixStream::pair()?;
+        peer::send(&a, &[words(&[console::READ_FILE, 1]), vec![0; 5]].concat(), None)?;
+        s.request(b)?;
+        drop(a);
+        s.deliver();
+        assert!(s.readers.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn stalled_sender() -> io::Result<()> {
+        let mut s = Screen::new((80, 25));
+        let (mut a, b) = UnixStream::pair()?;
+        a.write_all(&[1])?;
+        let keep = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            drop(a);
+        });
+        let start = std::time::Instant::now();
+        let _ = s.request(b);
+        assert!(start.elapsed().as_millis() < 1800);
+        let _ = keep.join();
+        Ok(())
+    }
+
+    #[test]
+    fn split_output() {
+        let mut s = Screen::new((80, 25));
+        for b in "中".bytes() {
+            assert!(s.control(End::Output, console::WRITE_FILE, 0, &[b]).is_ok());
+        }
+        assert_eq!(s.output.make_contiguous(), "中".as_bytes());
+        assert_eq!(s.console.mode(End::Output), 7);
+    }
+
+    #[test]
+    fn cursor_and_wide_text() {
+        let mut s = Screen::new((80, 25));
+        assert_eq!(s.set(&words(&[2, 0, 0x0002_0003])), Ok(()));
+        s.print("中a");
+        assert_eq!(number(&s.info(), 4), Ok(0x0002_0006));
+        assert_eq!(s.output.make_contiguous(), "\x1b[3;4H中a".as_bytes());
+        assert_eq!(s.set(&words(&[2, 0, 80])), Err(Status::INVALID_PARAMETER));
+    }
+
+    #[test]
+    fn colour_and_erase() {
+        let mut s = Screen::new((80, 25));
+        assert_eq!(s.set(&words(&[8, 0, 0, 0, 10])), Ok(()));
+        assert_eq!(s.console.colour(), 10);
+        assert_eq!(
+            s.control(End::Output, console::FILL_OUTPUT, 4, &words(&[0, 0, 0, 2000, 1, 32])),
+            Ok(words(&[2000]))
+        );
+        assert_eq!(s.output.make_contiguous(), b"\x1b[0;92m\x1b[0m\x1b[2J\x1b[0;92m\x1b[1;1H\x1b[?25h");
+    }
+
+    #[test]
+    fn resize_keeps_cursor_inside() {
+        let mut s = Screen::new((80, 25));
+        assert_eq!(s.set(&words(&[2, 0, 0x0018_004f])), Ok(()));
+        assert_eq!(s.resize(40, 12), Ok(()));
+        assert_eq!(number(&s.info(), 4), Ok(0x000b_0027));
+        assert_eq!(s.resize(0, 1), Err(Status::INVALID_PARAMETER));
+        assert_eq!(number(&s.info(), 8), Ok(0x000c_0028));
+        assert_eq!(s.resize(100, 32), Ok(()));
+        assert_eq!(number(&s.info(), 20), Ok(0x001f_0063));
+    }
+
+    #[test]
+    fn split_input_and_backspace() {
+        let mut s = Screen::new((80, 25));
+        for b in "中a\x7fb\r".bytes() {
+            s.input(&[b]);
+        }
+        s.cook(0);
+        let line: Vec<_> = s.lines.into_iter().flatten().collect();
+        assert_eq!(String::from_utf16_lossy(&line), "中b\r\n");
+        assert_eq!(s.output.make_contiguous(), "中a\x08 \x08b\r\n".as_bytes());
+    }
+
+    #[test]
+    fn malformed_bytes_and_short_parameters() {
+        let mut s = Screen::new((1, 1));
+        for i in 0..=255 {
+            let bytes = [i; 32];
+            s.input(&bytes);
+            for n in 0..=32 {
+                let part = &bytes[..n];
+                let _ = s.set(part);
+                let _ = s.control(End::Output, console::FILL_OUTPUT, 4, part);
+                let _ = s.control(End::Output, console::WRITE_CONSOLE, 0, part);
+                let _ = s.control(End::Output, console::WRITE_FILE, 0, part);
+            }
+        }
+        s.input(b"\r");
+        assert!(std::str::from_utf8(s.output.make_contiguous()).is_ok());
+    }
+}

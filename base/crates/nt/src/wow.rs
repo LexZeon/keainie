@@ -189,6 +189,20 @@ mod at {
     pub const EXTENDED: usize = 0xcc;
 }
 
+/// Wine 的 wow64/syscall.c 在 Wow64ApcRoutine 里用 CPU 区第 4 字节起的现场取 Esp。
+pub const CPU_ESP: u64 = 4 + at::ESP as u64;
+
+/// 真 Windows 的 specialapc/windows-2025-32.tsv 第四行：只要现场也按普通调用排队。
+/// Wine 的 apc_stack_layout32 从对齐的 Esp 下方 0x308 起，现场在 +0x14，最后四格 unk2 没有写。
+/// 在那里放文档「APC_CALLBACK_DATA」的参数、现场地址、两格保留，等 Wine 自己填好现场再回调。
+pub fn apc_data(esp: u32, argument: u32) -> Option<(u32, u32, [u8; 16])> {
+    let frame = (esp & !3).checked_sub(0x308)?;
+    let mut data = [0; 16];
+    data[..4].copy_from_slice(&argument.to_le_bytes());
+    data[4..8].copy_from_slice(&(frame + 0x14).to_le_bytes());
+    Some((frame, frame + 0x2f8, data))
+}
+
 /// 文档「WOW64_CONTEXT structure」的 ContextFlags
 pub const I386: u32 = 0x1_0000;
 const CONTROL: u32 = 1;
@@ -514,6 +528,15 @@ pub fn native_environment(given: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apc_points_to_the_narrow_context() {
+        assert_eq!(apc_data(0x307, 42), None);
+        assert_eq!(
+            apc_data(0x1234_030b, 0x8765_4321),
+            Some((0x1234_0000, 0x1234_02f8, [0x21, 0x43, 0x65, 0x87, 0x14, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0, 0]))
+        );
+    }
 
     fn word(bytes: &[u8], at: usize) -> u32 {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())

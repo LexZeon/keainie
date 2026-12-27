@@ -12,6 +12,7 @@
 //! 答什么照真 Windows 的答案（`tools/nt-answers/net.c`，题目写成 Net/题）和公开文档「Windows Sockets 2」各函数。
 
 mod leave;
+mod local;
 mod mac;
 mod poll;
 
@@ -174,6 +175,8 @@ const KNOCKS: u8 = 4;
 
 #[derive(Debug)]
 struct State {
+    local: Option<Box<local::Endpoint>>,
+    peer_pid: Option<u32>,
     create: Option<Create>,
     phase: Phase,
     nonblocking: bool,
@@ -260,6 +263,8 @@ impl Socket {
             id: next_number(),
             fd,
             state: Mutex::new(State {
+                local: None,
+                peer_pid: None,
                 create,
                 phase,
                 nonblocking: false,
@@ -731,6 +736,14 @@ impl Socket {
     /// 接到一个：照要的样子交出去
     fn accepted(self: &Arc<Self>, state: &mut State, (fd, peer): Incoming, one: Accepting) -> Status {
         let Some(create) = state.create else { return Status::INVALID_PARAMETER };
+        let peer_pid = if create.family == socket::AF_UNIX {
+            let Some(pid) = local::identity(fd.as_raw_fd()) else {
+                return one.request.finish(Status::ACCESS_DENIED, 0);
+            };
+            Some(pid)
+        } else {
+            None
+        };
         match one.into {
             Target::New(out) => {
                 let socket = Socket::with(fd.as_raw_fd(), Some(create), Phase::Connected);
@@ -738,6 +751,7 @@ impl Socket {
                     // 文档「accept function」：新套接字和听的那个性质一样，选的事件也算
                     let mut new = socket.state();
                     new.peer = peer;
+                    new.peer_pid = peer_pid;
                     new.nonblocking = state.nonblocking;
                     new.record = state.record.inherited();
                     new.event = state.event.clone();
@@ -768,6 +782,7 @@ impl Socket {
                 drop(fd);
                 theirs.phase = Phase::Connected;
                 theirs.peer = peer;
+                theirs.peer_pid = peer_pid;
                 theirs.bound = true;
                 theirs.connected_at = Some(Instant::now());
                 given.write_accepted(peer, out + u64::from(receive), local, room.saturating_sub(receive));
@@ -1315,6 +1330,7 @@ impl Socket {
     pub fn close(self: &Arc<Self>) {
         let mut state = self.state();
         state.closed = true;
+        let _local = state.local.take();
         state.knocking = None;
         engine::forget(self.id);
         if let Some(changes) = state.addresses.take() {
@@ -1738,6 +1754,9 @@ impl Socket {
         {
             let mut state = socket.state();
             state.peer = if from.connected { mac::peer(fd) } else { None };
+            if from.connected && from.create.family == socket::AF_UNIX {
+                state.peer_pid = local::identity(fd);
+            }
             state.bound = from.bound;
             state.nonblocking = from.nonblocking;
         }

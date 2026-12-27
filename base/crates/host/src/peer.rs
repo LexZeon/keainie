@@ -144,7 +144,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// 写一条消息：长度、内容，有 fd 的跟着头一个字节一起交（SCM_RIGHTS）
-fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::Result<()> {
+pub(crate) fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::Result<()> {
     let mut frame = Vec::with_capacity(4 + body.len());
     frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
     frame.extend_from_slice(body);
@@ -225,7 +225,7 @@ fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Resul
 
 /// 读一条消息。对方关了是 `Ok(None)`。底座自己发的（[`send`]）至多带一个 fd、跟着长度来；多了的、跟着内容来的是乱来，
 /// 都关掉，答错误（叫的人就断开这条连接）
-fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
+pub(crate) fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
     let (mut head, mut got, mut fds) = ([0u8; 4], 0, Vec::new());
     while got < head.len() {
         match take(from, &mut head[got..], &mut fds)? {

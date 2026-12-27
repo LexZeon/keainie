@@ -135,7 +135,7 @@ impl Metadata {
         self.0.st_ino
     }
     /// 是哪个文件：设备号、inode
-    pub(super) fn file(&self) -> (u64, u64) {
+    pub(crate) fn file(&self) -> (u64, u64) {
         (self.dev(), self.ino())
     }
 }

@@ -146,9 +146,25 @@ const fn code(function: u32, access: u32) -> u32 {
 const READ: u32 = 1;
 const WRITE: u32 = 2;
 /// 控制码（功能号、权限照 Wine 的 condrv.h）
+pub const GET_WINDOW: u32 = code(22, 0);
+pub const READ_INPUT: u32 = code(12, READ);
+pub const WRITE_INPUT: u32 = code(13, WRITE);
+pub const PEEK: u32 = code(14, READ);
+pub const READ_OUTPUT: u32 = code(32, READ);
+pub const WRITE_OUTPUT: u32 = code(33, WRITE);
+pub const ACTIVATE: u32 = code(36, WRITE);
+pub const SCROLL: u32 = code(38, WRITE);
 pub const GET_MODE: u32 = code(0, READ);
 pub const SET_MODE: u32 = code(1, WRITE);
 pub const READ_CONSOLE: u32 = code(10, READ);
+pub const READ_FILE: u32 = code(11, READ);
+pub const GET_INPUT_INFO: u32 = code(15, READ);
+pub const SET_INPUT_INFO: u32 = code(16, WRITE);
+pub const GET_TITLE: u32 = code(17, READ);
+pub const SET_TITLE: u32 = code(18, WRITE);
+pub const FLUSH: u32 = code(21, 0);
+pub const READ_CONTROL: u32 = code(24, READ);
+pub const FILL_OUTPUT: u32 = code(37, WRITE);
 pub const GET_INPUT_COUNT: u32 = code(25, READ);
 pub const WRITE_CONSOLE: u32 = code(30, WRITE);
 /// WriteConsoleA 用的：给的已经是控制台那一套字节，和 WriteFile 一样原样写
@@ -264,7 +280,7 @@ pub const DEFAULT_COLOUR: u16 = 7;
 const COLOUR_AT: usize = 12;
 
 /// 换成终端的转义（ECMA-48 的 SGR）。默认的浅灰、黑底用终端自己的字色、底色：人把终端设成白底黑字的，照样看得清
-fn paint(colour: u16) -> String {
+pub fn paint(colour: u16) -> String {
     const UNDERSCORE: u16 = 0x8000;
     const REVERSE: u16 = 0x4000;
     // Windows 从低位起是蓝、绿、红，终端是红、绿、蓝；第四位是加亮

@@ -14,9 +14,19 @@ use base_nt::input::{scan_code, Button};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 
+/// 菜单栏按钮的一次动作。双击的第一下是 Left，第二下是 Double（WM_LBUTTONDBLCLK）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TrayButton {
+    Left,
+    Right,
+    Double,
+}
+
 /// 换好的一次输入
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MacInput {
+    /// ADR 0325：图标本次登记的号，和菜单栏下沿的屏幕坐标
+    Tray { token: u64, button: TrayButton, x: i32, y: i32 },
     /// 一个键按下、松开：Mac 的键码
     Key { code: u16, up: bool },
     /// 直接送一个字（UTF-16 的一格），和 SendInput 的 KEYEVENTF_UNICODE 一样。和按键排同一条队：先按的回车先到
@@ -37,7 +47,7 @@ pub enum MacInput {
     Wheel { delta: i32, across: bool },
     /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
     Close { window: usize },
-    /// 要退出（ADR 0279）：Cmd-Q、Dock 的「退出」、注销、重启、关机，照 Windows 结束会话的规矩先问程序
+    /// Cmd-Q、Dock 的「退出」先试关窗口（ADR 0324），注销、重启、关机照结束会话的规矩问（ADR 0279）
     Quit { reason: base_nt::session::Reason },
 }
 
@@ -49,6 +59,7 @@ impl MacInput {
         const VK_CAPITAL: u8 = 0x14;
         let modifier = |vk: u8| (VK_LSHIFT..=VK_RMENU).contains(&vk) || vk == VK_CAPITAL;
         match *self {
+            MacInput::Tray { .. } => true,
             MacInput::Key { code, up: false } => key(code).is_some_and(|(vk, ..)| !modifier(vk) && !keys.down(vk)),
             MacInput::Unit { up, .. } | MacInput::Button { up, .. } => !up,
             _ => false,

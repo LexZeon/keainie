@@ -134,6 +134,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => return Status(0),
             },
         };
+        let mut named_tray = false;
         let class = match a.get(2) {
             0 => None,
             at => {
@@ -146,6 +147,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Some(buffer as u16)
                 } else {
                     let Ok(name) = self.unicode_string(at) else { return Status(0) };
+                    named_tray = name.len() == tray::CLASS.len() && fold(&name) == fold(&units(tray::CLASS));
                     // 这个进程没注册过的类：这边没有（没有哪个窗口的类是 0），别的进程里还要找
                     Some(self.user_atoms.find(&name).ok().filter(|_| !name.is_empty()).unwrap_or(0))
                 }
@@ -168,7 +170,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 这边没有的，别的进程里找（`find`、`find_message`）
         let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
         let title = title.as_deref();
+        // tray.c 的「窗口」：即使没有开任务栏也有接图标的地方。先找真的，记住这次
+        // Shell_NotifyIconW 找到的接收者，发 WM_COPYDATA 时留在本进程（ADR 0325）。
+        let tray = everywhere
+            && parent != HWND_MESSAGE
+            && !abroad::is_for_another()
+            && named_tray
+            && title.is_none_or(<[u16]>::is_empty)
+            && desktop == base_nt::winstation::INPUT_DESKTOP;
         let shell = || {
+            if tray {
+                return base_nt::window::TRAY;
+            }
             // 它在所有窗口下面，最后才轮到
             let here = everywhere && parent != HWND_MESSAGE && !abroad::is_for_another();
             let named =
@@ -181,14 +194,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
         };
-        Status(found.unwrap_or_else(|| {
+        let result = found.unwrap_or_else(|| {
             let other = if everywhere { self.find_abroad(a, desktop) } else { 0 };
             if other != 0 {
                 other
             } else {
                 shell()
             }
-        }))
+        });
+        if tray && result != base_nt::window::TRAY {
+            self.tray.receiver.store(result, Ordering::Relaxed);
+        }
+        Status(result)
     }
 
     /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」
@@ -268,6 +285,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口的类名：整数原子的是「#号」（自带的对话框类是 #32770，真 Windows 的 `Window/builtin_n32770`）
     fn class_name_of(&self, hwnd: u64) -> Option<Vec<u16>> {
+        if hwnd as u32 == base_nt::window::TRAY {
+            return Some(units(tray::CLASS));
+        }
         if hwnd as u32 == SHELL {
             return self.windows.card(hwnd).map(|_| units(crate::progman::CLASS));
         }

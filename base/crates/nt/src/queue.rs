@@ -347,7 +347,10 @@ fn seen_at_once(vk: u8) -> bool {
 /// 一条线程的队列
 #[derive(Default, Debug)]
 pub struct Queue {
-    posted: VecDeque<Message>,
+    /// 第二项只标 ADR 0324 这一趟投的关闭命令，程序自己投的一模一样也不算
+    posted: VecDeque<(Message, bool)>,
+    /// 最近一次取走这种命令时，取消息的时刻
+    close_taken: u64,
     /// 按键、鼠标（[`Queue::post_input`]），带着分左右的那个键（真 Windows：SendInput 只给 VK_RSHIFT 时消息里扫描码是 0，
     /// 取走以后 GetKeyState 照样分得清左右，`Window/input_rshift_state`）
     input: VecDeque<(Message, u8, Origin)>,
@@ -423,7 +426,32 @@ impl Queue {
 
     pub fn post(&mut self, message: Message) {
         self.changed |= posted_kind(&message);
-        self.posted.push_back(message);
+        self.posted.push_back((message, false));
+    }
+
+    /// ADR 0324：照 PostMessage 排队，卡住了能单撤这一回的。
+    pub fn post_for_quit(&mut self, message: Message) {
+        self.changed |= posted_kind(&message);
+        self.posted.push_back((message, true));
+    }
+
+    /// ADR 0324：这一趟的关闭命令还有没取走的。
+    fn close_pending(&self) -> bool {
+        self.posted.iter().any(|(_, closing)| *closing)
+    }
+
+    /// 文档「GetMessage」「PeekMessage」：PM_NOREMOVE 还没取走；刚取走也可能还没派给窗口。
+    /// 等它再睡下去等输入（包括对话框），或者消息循环又来取输入。
+    pub fn after_close(&self, waited: u64) -> bool {
+        // ADR 0324：一直在取、却只看不拿或只取一部分的，到点也收手。真卡住的由调用方先判。
+        if waited >= crate::session::HUNG_AFTER && (self.close_pending() || self.seen > self.close_taken) {
+            return true;
+        }
+        !self.close_pending() && (self.asleep.is_some_and(|look| look.some) || self.seen_all > self.close_taken)
+    }
+
+    pub fn cancel_close(&mut self) {
+        self.posted.retain(|(_, closing)| !closing);
     }
 
     /// 排着几条投递的
@@ -546,7 +574,7 @@ impl Queue {
         let sent = |e: &Event| e.sent() && (filter.is_some() || !matches!(e, Event::Replied { .. }));
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
-            let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
+            let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|(m, _)| filter.takes(m));
             let leaves = filter.leaves_front();
             let some = !filter.wants(QS_SENDMESSAGE);
             self.events.iter().position(|e| !(leaves && e.is_front()) && !(some && e.is_happened())).filter(|_| !posted)
@@ -890,13 +918,17 @@ impl Queue {
         // MsgWaitForMultipleObjects 不会醒，发的人一直等
         self.changed &= QS_SENDMESSAGE | !filter.looks_at();
         if filter.wants(QS_POSTMESSAGE) {
-            if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
+            if let Some(at) = self.posted.iter().position(|(m, _)| filter.takes(m)) {
                 self.source = (0, 0);
                 if remove {
                     self.typed = None;
                 }
                 let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
-                return found.map(|m| (m, false));
+                let (m, closing) = found?;
+                if remove && closing {
+                    self.close_taken = self.seen;
+                }
+                return Some((m, false));
             }
         }
         if filter.wants(QS_POSTMESSAGE) {
@@ -956,7 +988,7 @@ impl Queue {
             let message = timer.message(now);
             self.source = (0, 0);
             if !remove {
-                self.posted.push_back(message);
+                self.posted.push_back((message, false));
             }
             return Some((message, false));
         }
@@ -965,7 +997,7 @@ impl Queue {
 
     fn posted_kinds(&self) -> u32 {
         let quit = if self.quit.is_some() { QS_POSTMESSAGE } else { 0 };
-        self.posted.iter().fold(quit, |now, m| now | posted_kind(m))
+        self.posted.iter().fold(quit, |now, (m, _)| now | posted_kind(m))
     }
 
     /// 文档「GetQueueStatus」：高 16 位是队列里现在有的种类，低 16 位是上次问过以后新来、还在的；只答 `flags` 里的，
@@ -1015,7 +1047,7 @@ impl Queue {
             Event::Activate { hwnd: h, .. } | Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h != hwnd,
             _ => true,
         });
-        self.posted.retain(|m| m.hwnd != hwnd);
+        self.posted.retain(|(m, _)| m.hwnd != hwnd);
         self.input.retain(|(m, ..)| m.hwnd != hwnd);
         self.timers.retain(|t| t.hwnd != hwnd);
         self.paint.retain(|&h| h != hwnd);
@@ -1079,6 +1111,28 @@ mod tests {
         assert!(q.has_activation());
         q.forget_window(W);
         assert!(!q.has_activation());
+    }
+
+    /// ADR 0324：只看不取、刚取走都还不能说不关。卡住的只撤我们自己放的那一条。
+    #[test]
+    fn quit_waits_for_input_after_removal() {
+        let mut q = Queue::default();
+        let m = message(W, crate::window::WM_SYSCOMMAND);
+        let all = only(0, 0);
+        q.post_for_quit(m);
+        q.looked(1, Look::ALL);
+        assert_eq!(q.take(all, false), Some(m));
+        assert!(!q.after_close(0));
+        assert!(q.after_close(crate::session::HUNG_AFTER));
+        assert_eq!(q.take(all, true), Some(m));
+        assert!(!q.after_close(0));
+        q.looked(2, Look::ALL);
+        assert!(q.after_close(0));
+        q.post(m);
+        q.post_for_quit(m);
+        assert!(!q.after_close(0));
+        q.cancel_close();
+        assert_eq!(q.posted_count(), 1);
     }
 
     #[test]

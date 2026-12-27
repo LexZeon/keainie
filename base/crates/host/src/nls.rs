@@ -172,6 +172,25 @@ impl CodePage {
         Some(CodePage { words, single, pairs, back })
     }
 
+    /// 文档「IsDBCSLeadByteEx」：流末的头字节先留下，配上下次的尾字节再解码。
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn complete(&self, bytes: &[u8]) -> usize {
+        let Some(base) = self.pairs else { return bytes.len() };
+        let mut at = 0;
+        while let Some(&b) = bytes.get(at) {
+            if self.words[base + b as usize] != 0 {
+                if at + 1 == bytes.len() {
+                    break;
+                }
+                if bytes[at + 1] != 0 {
+                    at += 1;
+                }
+            }
+            at += 1;
+        }
+        at
+    }
+
     /// UTF-16 换成字节，最多 `room` 个；放不下整个字的停在那里，不放半个（`Window/menua_other_letters_cut`）。
     /// 换不了的字表里写着「?」（`Window/menua_other_letters`）；没有这张表的，ASCII 以外的都写「?」
     pub fn encode(&self, text: &[u16], room: usize) -> Vec<u8> {
@@ -287,6 +306,11 @@ mod code_page_tests {
     fn a_broken_byte_does_not_lose_the_rest() {
         for glyphs in [false, true] {
             let page = CodePage::parse(&bytes(&table(true, glyphs))).unwrap();
+            #[cfg(target_arch = "x86_64")]
+            {
+                assert_eq!(page.complete(b"x\x81"), 1);
+                assert_eq!(page.complete(b"x\x81\x81"), 3);
+            }
             assert_eq!(page.decode(b"x\x81ay"), "x中y");
             assert_eq!(page.decode(b"ab\x81"), "ab?");
             assert_eq!(page.decode(b"a\x81 \x81a"), "a?中", "后一个字节跟着没了");

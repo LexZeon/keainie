@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] msvcrt: tempnam keeps the whole prefix.
+
+_tempnam() went through GetTempFileName(), which only uses three characters of the prefix, adds .tmp and creates the file.
+Programs packed with PyInstaller put their process id in the prefix, make a directory with that name, and check the name
+when they start themselves again from it: every one of them stopped with "unexpected name of application's home directory".
+
+It also failed when TMP names a directory that is not there. The directory is TMP, else the argument, else the root.
+
+What Windows Server 2025 answers, for msvcrt.dll and for ucrtbase.dll: tools/nt-answers/temprefix.c.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/msvcrt/file.c
++++ b/dlls/msvcrt/file.c
+@@ -3508,20 +3508,38 @@
+  */
+ wchar_t * CDECL _wtempnam(const wchar_t *dir, const wchar_t *prefix)
+ {
+-  wchar_t tmpbuf[MAX_PATH];
+-  const wchar_t *tmp_dir = _wgetenv(L"TMP");
+-
+-  if (tmp_dir) dir = tmp_dir;
++  static LONG serial;
++  const wchar_t *dirs[3] = { _wgetenv(L"TMP"), dir, L"\\" };
++  size_t len, prefix_len;
++  wchar_t *name;
++  DWORD attr;
++  int i;
+ 
+   TRACE("dir (%s) prefix (%s)\n", debugstr_w(dir), debugstr_w(prefix));
+-  /* TODO: use whole prefix */
+-  if (GetTempFileNameW(dir,prefix,0,tmpbuf))
++
++  /* The first of these that is a directory: what TMP says, what the caller says, the root. */
++  for (i = 0; i < 2; i++)
+   {
+-    TRACE("got name (%s)\n", debugstr_w(tmpbuf));
+-    DeleteFileW(tmpbuf);
+-    return _wcsdup(tmpbuf);
++    if (!dirs[i] || !dirs[i][0]) continue;
++    attr = GetFileAttributesW(dirs[i]);
++    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) break;
+   }
+-  TRACE("failed (%ld)\n", GetLastError());
++  dir = dirs[i];
++  if (!prefix) prefix = L"";
++  len = wcslen(dir);
++  prefix_len = wcslen(prefix);
++  /* a backslash, ten digits and the terminator */
++  if (!(name = malloc((len + prefix_len + 12) * sizeof(*name)))) return NULL;
++  memcpy(name, dir, len * sizeof(*name));
++  if (name[len - 1] != '\\' && name[len - 1] != '/') name[len++] = '\\';
++  memcpy(name + len, prefix, prefix_len * sizeof(*name));
++  /* The whole prefix, then a number. Nothing is created. */
++  for (i = 0; i < TMP_MAX; i++)
++  {
++    _ultow(InterlockedIncrement(&serial), name + len + prefix_len, 10);
++    if (GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES) return name;
++  }
++  free(name);
+   return NULL;
+ }
+ 

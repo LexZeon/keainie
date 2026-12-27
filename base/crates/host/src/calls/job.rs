@@ -98,20 +98,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 作业、哪一类、放在哪、多大、实际多大放在哪（可以不要）。失败时什么都不写（JB/query_*）。
-    /// 作业是空的是问自己在的那个（文档「QueryInformationJobObject」），还没做
+    /// 文档「QueryInformationJobObject」：空句柄问自己所在的作业。目前只查 CPU 限额（含别的进程建的作业）。
     pub(super) fn query_job(&self, a: &Arguments) -> Status {
         let (class, length) = (a.get(1) as u32, a.get(3) as u32);
         let query = || {
-            if a.handle(0) == 0 {
-                return Err(Status::NOT_IMPLEMENTED);
-            }
-            let job = self.job(a.handle(0), job::JOB_OBJECT_QUERY)?;
-            let bytes = job.query(class, length)?;
+            let (bytes, short) = if a.handle(0) == 0
+                && class == job::CPU_RATE
+                && H::Process::this().ok_or(Status::NOT_IMPLEMENTED)?.in_a_job()?
+            {
+                (job::cpu_rate(length)?, false)
+            } else {
+                if a.handle(0) == 0 && class != job::CPU_RATE {
+                    return Err(Status::NOT_IMPLEMENTED);
+                }
+                // 只有在作业里的进程才能省略句柄。否则照 JB/bad_job 查句柄（空句柄的错误码待 jobcpu.c 核对）。
+                let job = self.job(a.handle(0), job::JOB_OBJECT_QUERY)?;
+                (job.query(class, length)?, job.list_is_short(class, length))
+            };
             let written = self.memory.write(a.get(2), &bytes)
                 && (a.get(4) == 0 || self.memory.write(a.get(4), &(bytes.len() as u32).to_le_bytes()));
             match written {
                 false => Err(Status::ACCESS_VIOLATION),
-                true if job.list_is_short(class, length) => Err(Status::BUFFER_OVERFLOW),
+                true if short => Err(Status::BUFFER_OVERFLOW),
                 true => Ok(()),
             }
         };

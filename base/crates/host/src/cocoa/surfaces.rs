@@ -52,6 +52,11 @@ fn metal() -> Option<(Id, Id)> {
     Some((device as Id, queue as Id))
 }
 
+/// CAMetalLayer.device 用和 OpenGL 上屏相同的默认设备。
+pub(crate) fn default_device() -> Option<Id> {
+    metal().map(|(device, _)| device)
+}
+
 /// 一边最多几个像素（Metal 的功能表：Mac 的显卡二维贴图最大 16384；OpenGL 的 GL_MAX_TEXTURE_SIZE 也是它）
 pub const MOST: u32 = 16384;
 

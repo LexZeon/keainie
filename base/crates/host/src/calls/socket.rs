@@ -106,6 +106,58 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
         self.socket_code(file, socket, &call).unwrap_or_else(|status| status)
     }
 
+    // 微软「Naming Files, Paths, and Namespaces」：相对路径按 Windows 当前目录找。
+    // 复用盘符、只读挂载、链接和独占创建的检查，不能把 程序给的字符串直接交给 Mac。
+    fn unix_file(&self, addr: &[u8]) -> Result<base_nt::dos::FilePath, Status> {
+        let path = socket::unix_path(addr)?.replace('/', "\\");
+        let full = if path.as_bytes().get(1) == Some(&b':') {
+            path
+        } else {
+            let read = |at| self.memory.read_i64(at).map(|v| v as u64).ok_or(Status::ACCESS_VIOLATION);
+            let params = read(self.this_process().peb + base_nt::start::PEB_PARAMETERS as u64)?;
+            let at = params.checked_add(parameters::CURRENT_DIRECTORY).ok_or(Status::ACCESS_VIOLATION)?;
+            let dir = self
+                .read_utf16(read(at.checked_add(8).ok_or(Status::ACCESS_VIOLATION)?)?, read(at)? & 65535)
+                .ok_or(Status::ACCESS_VIOLATION)?;
+            let dir = String::from_utf16_lossy(&dir);
+            if path.starts_with('\\') {
+                format!("{}{path}", dir.get(..2).ok_or(Status::INVALID_PARAMETER)?)
+            } else {
+                format!("{}\\{path}", dir.trim_end_matches('\\'))
+            }
+        };
+        let text = r"\??\".encode_utf16().chain(full.encode_utf16()).collect();
+        match base_nt::dos::parse(&Name { root: 0, text: Some(text), flags: 0 })? {
+            base_nt::dos::Target::File(file) if !file.must_be_folder && !file.parts.is_empty() => Ok(file),
+            _ => Err(Status::INVALID_PARAMETER),
+        }
+    }
+
+    fn bind_unix(&self, socket: &Socket, addr: &[u8]) -> Result<(), Status> {
+        use crate::files::{self, Place};
+        use base_nt::file::Storage;
+        if socket.info()?.family != socket::AF_UNIX {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let path = self.unix_file(addr)?;
+        let how = file::open_options(file::FILE_WRITE_DATA | file::DELETE, 7, file::FILE_NON_DIRECTORY_FILE)?;
+        let Place::Missing { folder, name, read_only, direct, within, .. } = files::locate_itself(&self.drives, &path)?
+        else {
+            return Err(status::IN_USE);
+        };
+        let inside = files::Inside { folder: &folder, direct, within: within.as_ref() };
+        let marker = files::make(inside, &name, read_only, how, true, 0).map_err(|e| {
+            if e == Status::OBJECT_NAME_COLLISION {
+                status::IN_USE
+            } else {
+                e
+            }
+        })?;
+        // FILE_DELETE_ON_CLOSE：绑定成功才留下文件，失败时只撤销自己新建的那份。
+        socket.bind_local(marker.storage())?;
+        marker.storage().delete_on_close(false)
+    }
+
     fn socket_code(
         &self,
         file: &base_nt::file::File<MacFile>,
@@ -138,6 +190,11 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
             }
             socket::BIND => {
                 let input = input()?;
+                if input.get(4..6) == Some(&[1, 0]) {
+                    self.bind_unix(socket, &input[4..])?;
+                    let n = (input.len() - 4).min(110).min(call.output.1 as usize);
+                    return answer(&input[4..4 + n]);
+                }
                 let bound = socket.bind(&Address::from_windows(input.get(4..).unwrap_or_default())?)?;
                 let bytes = bound.to_windows();
                 answer(&bytes[..bytes.len().min(call.output.1 as usize)])
@@ -152,7 +209,28 @@ impl<H: Host<File = MacFile>, P: ThisProcess> Calls<H, P> {
                 let socket::Create { family, kind, protocol } = socket.info()?;
                 answer(&[family, kind, protocol].map(i32::to_le_bytes).concat())
             }
-            socket::CONNECT => Ok(socket.connect(socket::Connect::read(&input()?)?, request()?)),
+            socket::UNIX_GETPEERPID => {
+                // afunix.c：写 DWORD，Information 仍是零。
+                let pid = socket.local_pid()?;
+                if call.output.1 < 4 || !self.memory.write(call.output.0, &pid.to_le_bytes()) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                answer(&[])
+            }
+            socket::CONNECT => {
+                let input = input()?;
+                if input.get(8..10) == Some(&[1, 0]) {
+                    let addr = input.get(8..8 + number(&input, 0)? as usize).ok_or(Status::ACCESS_VIOLATION)?;
+                    let path = self.unix_file(addr)?;
+                    let file = crate::files::find_itself(&self.drives, &path).map_err(|_| status::REFUSED)?;
+                    if file.folder || file.symlink {
+                        return Err(status::REFUSED);
+                    }
+                    socket.connect_local(file.metadata.file())?;
+                    return answer(&[]);
+                }
+                Ok(socket.connect(socket::Connect::read(&input)?, request()?))
+            }
             socket::ACCEPT => {
                 if call.output.1 < 4 || !self.memory.can_write(call.output.0, 4) {
                     return Err(Status::ACCESS_VIOLATION);

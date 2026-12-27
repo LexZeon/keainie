@@ -87,7 +87,13 @@ fn prepare(fd: &OwnedFd) {
 }
 
 pub fn socket(create: Create) -> Result<OwnedFd, Status> {
-    let family = if create.family == AF_INET6 { libc::AF_INET6 } else { libc::AF_INET };
+    let family = if create.family == base_nt::socket::AF_UNIX {
+        libc::AF_UNIX
+    } else if create.family == AF_INET6 {
+        libc::AF_INET6
+    } else {
+        libc::AF_INET
+    };
     let kind = if create.kind == SOCK_STREAM { libc::SOCK_STREAM } else { libc::SOCK_DGRAM };
     // 安全：参数都是数
     let fd = unsafe { libc::socket(family, kind, create.protocol) };

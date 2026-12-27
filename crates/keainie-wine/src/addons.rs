@@ -1,4 +1,4 @@
-//! 底座运行时的附件：Mono（.NET 程序要）和 Gecko（网页控件要）。
+//! 底座运行时的附件：Mono（.NET 程序要）和 Gecko（网页控件要），另有只按名字装的 PowerShell 7。
 //!
 //! 主包 69 MB，附件 125 MB，多数程序一样也用不到，所以主包装好马上能用，附件随后在后台补；开的程序正好要、又还没到，就先补齐再开。
 //! 三个包是 WineHQ 官方发布的原件（一个字节不改），放在 Keainie 自己的发布页上：用户只从一个地方装东西，摘要写死在这里。
@@ -18,7 +18,7 @@ use crate::Words;
 pub struct Addon {
     /// `share/wine` 下面的哪个文件夹
     pub sub: &'static str,
-    /// 包里就这一个文件夹
+    /// 装好后的文件夹名，WineHQ 的包里也就这一个文件夹
     pub name: &'static str,
     pub pin: Pin,
 }
@@ -69,6 +69,21 @@ pub const ADDONS: &[Addon] = &[
     ),
 ];
 
+// B150：PowerShell（MIT）官方原件 https://github.com/PowerShell/PowerShell/releases/tag/v7.6.0
+// 等维护者核对大小、摘要和发布页。单列，免得以后填了摘要就跟着后台补齐一起下。
+const POWERSHELL: Addon =
+    addon!("powershell", "PowerShell-7.6.0-win-x64", "PowerShell-7.6.0-win-x64.zip", "7.6.0", 0, "");
+
+fn choices(sub: Option<&str>) -> &'static [Addon] {
+    if sub == Some(POWERSHELL.sub) {
+        if POWERSHELL.pin.sha256.is_empty() || POWERSHELL.pin.size_bytes == 0 {
+            return &[];
+        }
+        return &[POWERSHELL];
+    }
+    ADDONS
+}
+
 /// 装好的运行时 `id` 的 `share/wine`；不是底座这种的答 `None`：默认运行时的附件装的时候就从 Gcenx 构建拷来了
 fn share_of(home: &Home, id: &str, w: &Words) -> Result<Option<PathBuf>> {
     let dir = home.runtimes().join(id);
@@ -76,9 +91,9 @@ fn share_of(home: &Home, id: &str, w: &Words) -> Result<Option<PathBuf>> {
     Ok((m.kind == RuntimeKind::Base).then(|| share_dir(&dir, &m.entry)))
 }
 
-/// 还缺哪几样。`sub` 给了就只看那一类（"mono"、"gecko"）
+/// 还缺哪几样。`sub` 给了就只看那一类（"mono"、"gecko"、"powershell"），不给只看前两类
 pub fn missing(home: &Home, id: &str, sub: Option<&str>, w: &Words) -> Result<Vec<&'static Addon>> {
-    missing_of(ADDONS, home, id, sub, w)
+    missing_of(choices(sub), home, id, sub, w)
 }
 
 fn missing_of<'a>(all: &'a [Addon], home: &Home, id: &str, sub: Option<&str>, w: &Words) -> Result<Vec<&'a Addon>> {
@@ -96,7 +111,7 @@ pub fn add(
     waits: &dyn Fn(),
     w: &Words,
 ) -> Result<Vec<&'static str>> {
-    add_from(ADDONS, home, id, sub, &|part, pin| download(part, pin, quiet, w), waits, w)
+    add_from(choices(sub), home, id, sub, &|part, pin| download(part, pin, quiet, w), waits, w)
 }
 
 pub(crate) fn add_from(
@@ -131,9 +146,17 @@ fn place(home: &Home, id: &str, addon: &Addon, package: &Package, waits: &dyn Fn
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
     keainie_core::paths::check_managed_path(home.root(), &share.join(addon.sub))?;
     let _cleanup = Staging::create(&staging, w)?;
-    package.untar(&staging, w)?;
     let from = staging.join(addon.name);
-    if !from.is_dir() {
+    // 官方 zip 在根目录放 pwsh.exe，macOS 的 tar 能直接解。也把许可证和第三方声明原样留下。
+    let valid = if addon.sub == POWERSHELL.sub {
+        std::fs::create_dir(&from).with_context(|| fill(&w.copy_failed, &[&from.display().to_string()]))?;
+        package.untar(&from, w)?;
+        from.join("pwsh.exe").is_file()
+    } else {
+        package.untar(&staging, w)?;
+        from.is_dir()
+    };
+    if !valid {
         bail!(fill(&w.copy_failed, &[&from.display().to_string()]));
     }
     // 锁过的 share/wine（ADR 0075 补充）先解锁，写完锁回去
@@ -348,6 +371,39 @@ mod tests {
         assert!(add(&|_| (), &gone).is_err());
         let left: Vec<_> = std::fs::read_dir(home.runtimes()).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn powershell_is_opt_in_and_a_zip_has_no_outer_directory() {
+        let home = home();
+        let w = Words::default();
+        let base = runtime(&home, "base", "base");
+        assert!(choices(None).iter().all(|a| a.sub != "powershell"));
+        assert!(POWERSHELL.pin.url.ends_with("/wine-addons-1/PowerShell-7.6.0-win-x64.zip"));
+        if POWERSHELL.pin.sha256.is_empty() {
+            assert!(add(&home, "base", Some("powershell"), true, &|| (), &w).unwrap().is_empty());
+        }
+
+        let archive = home.root().join("fake.zip");
+        std::fs::write(home.root().join("pwsh.exe"), "test").unwrap();
+        let status = Command::new("/usr/bin/tar")
+            .current_dir(home.root())
+            .args(["--format=zip", "-cf", "fake.zip", "pwsh.exe"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pin = Pin {
+            sha256: crate::install::sha256_file(&archive).unwrap().leak(),
+            size_bytes: archive.metadata().unwrap().len(),
+            ..POWERSHELL.pin
+        };
+        let addons = [Addon { pin, ..POWERSHELL }];
+        let get = |part: &Path, _: &Pin| Ok(std::fs::write(part, std::fs::read(&archive)?)?);
+        let install = || add_from(&addons, &home, "base", Some("powershell"), &get, &|| (), &w).unwrap();
+        assert_eq!(install(), [POWERSHELL.name]);
+        assert!(install().is_empty());
+        let exe = base.join("share/wine/powershell").join(POWERSHELL.name).join("pwsh.exe");
+        assert_eq!(std::fs::read_to_string(exe).unwrap(), "test");
     }
 
     #[test]

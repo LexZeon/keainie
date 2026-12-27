@@ -61,6 +61,10 @@ pub struct Launch {
     pub standard: [u64; 3],
     /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
     pub console: u64,
+    /// 伪控制台的私有通道，见 conpty 模块。0 没有，1 接入，其他是服务端的列数和行数
+    pub pseudo: u32,
+    /// 只有伪控制台服务端要父进程的 OEM 代码页（conpty.c）。
+    pub oem: u32,
     /// 它的令牌（[`base_nt::token::Token::encode`]）
     pub token: Vec<u8>,
     /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
@@ -102,6 +106,10 @@ impl Launch {
         for handle in self.standard.into_iter().chain([self.console]) {
             out.extend_from_slice(&handle.to_le_bytes());
         }
+        out.extend_from_slice(&self.pseudo.to_le_bytes());
+        if self.pseudo > 1 {
+            out.extend_from_slice(&self.oem.to_le_bytes());
+        }
         put(&mut out, &self.token);
         out.extend_from_slice(&self.parent.to_le_bytes());
         out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
@@ -128,6 +136,8 @@ impl Launch {
         }
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let console = from.wide()?;
+        let pseudo = from.number()?;
+        let oem = if pseudo > 1 { from.number()? } else { 0 };
         let token = from.piece()?.to_vec();
         let parent = from.number()?;
         let count = from.number()? as usize;
@@ -143,6 +153,8 @@ impl Launch {
             startup,
             standard,
             console,
+            pseudo,
+            oem,
             token,
             handles,
             look,
@@ -602,7 +614,12 @@ static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 
 /// `launch.handles` 里有几个带 fd 的
 fn with_fds(launch: &Launch) -> usize {
-    launch.handles.iter().filter(|inherited| inherited.what.has_fd()).count()
+    let extra = match launch.pseudo {
+        0 => 0,
+        1 => 1,
+        _ => 4,
+    };
+    launch.handles.iter().filter(|inherited| inherited.what.has_fd()).count() + extra
 }
 
 /// 子进程开头调：接上通道、读 START，拿到父进程交过来的 fd（`launch.handles` 里带 fd 的一项一个，ADR 0211「后来」）。
@@ -819,6 +836,8 @@ mod tests {
             },
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
             console: 0xffff_ffff_ffff_fffe,
+            pseudo: 1,
+            oem: 0,
             token: base_nt::token::Token::this_process().encode(),
             parent: 2004,
             look: Look::NEW.with_class(base_nt::tuning::CLASS_BELOW_NORMAL).unwrap(),

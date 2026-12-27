@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+#pragma code_page(65001)
+#include <windows.h>
+#include "powershell.h"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+FALLBACK RCDATA { "没有安装 PowerShell 7，改用命令提示符。\r\nPowerShell 7 is not installed. Switching to the command prompt.\r\n" }
+MISSING RCDATA { "PowerShell 7 is not installed. No command ran.\r\n" }
+CONSOLE_FILE RCDATA { "PowerShell 7 cannot load a Windows PowerShell -PSConsoleFile.\r\n" }
+ARGUMENTS RCDATA { "Cannot translate -EncodedArguments for PowerShell 7.\r\n" }
+VERSION_REQUEST RCDATA { "PowerShell 7 cannot select a Windows PowerShell engine with -Version.\r\n" }
+START_FAILED RCDATA { "Could not start or wait for the command interpreter.\r\n" }
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+MISSING RCDATA { "没有安装 PowerShell 7，未执行命令。\r\n" }
+CONSOLE_FILE RCDATA { "PowerShell 7 无法加载 Windows PowerShell 的 -PSConsoleFile。\r\n" }
+ARGUMENTS RCDATA { "无法把 -EncodedArguments 转给 PowerShell 7。\r\n" }
+VERSION_REQUEST RCDATA { "PowerShell 7 无法用 -Version 选择 Windows PowerShell 引擎。\r\n" }
+START_FAILED RCDATA { "启动命令解释器或等待它结束失败。\r\n" }

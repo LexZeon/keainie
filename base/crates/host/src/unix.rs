@@ -163,7 +163,6 @@ where
         let unix_file_name = names.iter().position(|name| *name == "ntdll_get_unix_file_name");
         let last_error = names.iter().position(|name| *name == "RtlSetLastWin32Error");
         let opengl = names.iter().position(|name| *name == "__wine_get_opengl_driver");
-        // Vulkan 还没有：答空的，winevulkan、opengl32 都认得
         let vulkan = names.iter().position(|name| *name == "__wine_get_vulkan_driver");
         let calls = std::sync::Arc::downgrade(self);
         crate::unix_libraries::serve(Box::new(move |index, arguments| {
@@ -175,7 +174,8 @@ where
                 return crate::opengl::driver(unsafe { *arguments } as u32) as u64;
             }
             if Some(index) == vulkan {
-                return 0;
+                // 安全：替身传来的第一个参数是 WINE_VULKAN_DRIVER_VERSION。
+                return crate::vulkan::driver(unsafe { *arguments } as u32) as u64;
             }
             let Some(calls) = calls.upgrade() else { return u64::from(Status::INVALID_HANDLE.0) };
             if Some(index) == last_error {

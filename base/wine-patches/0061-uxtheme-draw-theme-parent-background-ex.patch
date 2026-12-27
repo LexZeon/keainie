@@ -1,0 +1,124 @@
+From: Keainie contributors
+Subject: [PATCH] uxtheme: Add DrawThemeParentBackgroundEx.
+
+It was not exported, so MFC programs with themed controls stopped when they closed or drew one of them.
+
+DrawThemeParentBackground() also moved the origin by the corner of the rectangle it was given: the parent painted its
+background in the wrong place when only a part was asked for. Without a rectangle nothing is clipped, and without a
+parent window nothing is sent.
+
+What Windows Server 2025 answers, with and without version 6 of the common controls: tools/nt-answers/parentbg.c. The two
+flags about brushes made no difference there: the parent was never sent WM_CTLCOLORSTATIC.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -99,43 +99,51 @@
+  */
+ HRESULT WINAPI DrawThemeParentBackground(HWND hwnd, HDC hdc, RECT *prc)
+ {
+-    RECT rt;
+-    POINT org;
+-    HWND hParent;
++    return DrawThemeParentBackgroundEx(hwnd, hdc, 0, prc);
++}
++
++/***********************************************************************
++ *      DrawThemeParentBackgroundEx                         (UXTHEME.@)
++ */
++HRESULT WINAPI DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD flags, const RECT *prc)
++{
++    HWND parent = GetParent(hwnd);
++    POINT origin = {0, 0}, org;
+     HRGN clip = NULL;
+-    int hasClip = -1;
+-    
+-    TRACE("(%p,%p,%p)\n", hwnd, hdc, prc);
+-    hParent = GetParent(hwnd);
+-    if(!hParent)
+-        hParent = hwnd;
+-    if(prc) {
+-        rt = *prc;
+-        MapWindowPoints(hwnd, hParent, (LPPOINT)&rt, 2);
++    int has_clip = -1;
++    RECT rt;
+ 
+-        clip = CreateRectRgn(0,0,1,1);
+-        hasClip = GetClipRgn(hdc, clip);
+-        if(hasClip == -1)
+-            TRACE("Failed to get original clipping region\n");
+-        else
+-            IntersectClipRect(hdc, prc->left, prc->top, prc->right, prc->bottom);
++    TRACE("(%p,%p,%#lx,%s)\n", hwnd, hdc, flags, wine_dbgstr_rect(prc));
++
++    if (!parent) return S_OK;
++    if (flags & DTPB_WINDOWDC)
++    {
++        GetWindowRect(hwnd, &rt);
++        MapWindowPoints(NULL, parent, (POINT *)&rt, 2);
++        /* the left edge, also when the parent is mirrored */
++        origin.x = min(rt.left, rt.right);
++        origin.y = rt.top;
+     }
+-    else {
+-        GetClientRect(hwnd, &rt);
+-        MapWindowPoints(hwnd, hParent, (LPPOINT)&rt, 2);
+-    }
++    else MapWindowPoints(hwnd, parent, &origin, 1);
+ 
+-    OffsetViewportOrgEx(hdc, -rt.left, -rt.top, &org);
+-
+-    SendMessageW(hParent, WM_ERASEBKGND, (WPARAM)hdc, 0);
+-    SendMessageW(hParent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
++    if (prc)
++    {
++        clip = CreateRectRgn(0, 0, 1, 1);
++        has_clip = GetClipRgn(hdc, clip);
++        if (has_clip == -1) TRACE("Failed to get original clipping region\n");
++        else IntersectClipRect(hdc, prc->left, prc->top, prc->right, prc->bottom);
++    }
+ 
++    /* The parent paints where it is, whatever part was asked for, and is never asked for a brush. */
++    OffsetViewportOrgEx(hdc, -origin.x, -origin.y, &org);
++    SendMessageW(parent, WM_ERASEBKGND, (WPARAM)hdc, 0);
++    SendMessageW(parent, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+     SetViewportOrgEx(hdc, org.x, org.y, NULL);
+-    if(prc) {
+-        if(hasClip == 0)
+-            SelectClipRgn(hdc, NULL);
+-        else if(hasClip == 1)
+-            SelectClipRgn(hdc, clip);
++
++    if (prc)
++    {
++        if (has_clip == 0) SelectClipRgn(hdc, NULL);
++        else if (has_clip == 1) SelectClipRgn(hdc, clip);
+         DeleteObject(clip);
+     }
+     return S_OK;
+--- a/dlls/uxtheme/uxtheme.spec
++++ b/dlls/uxtheme/uxtheme.spec
+@@ -65,6 +65,7 @@
+ @ stdcall DrawThemeEdge(ptr ptr long long ptr long long ptr)
+ @ stdcall DrawThemeIcon(ptr ptr long long ptr ptr long)
+ @ stdcall DrawThemeParentBackground(ptr ptr ptr)
++@ stdcall DrawThemeParentBackgroundEx(ptr ptr long ptr)
+ @ stdcall DrawThemeText(ptr ptr long long wstr long long long ptr)
+ @ stdcall DrawThemeTextEx(ptr ptr long long wstr long long ptr ptr)
+ @ stdcall EnableThemeDialogTexture(ptr long)
+--- a/include/uxtheme.h
++++ b/include/uxtheme.h
+@@ -55,6 +55,12 @@
+ THEMEAPI DrawThemeEdge(HTHEME,HDC,int,int,const RECT*,UINT,UINT, RECT*);
+ THEMEAPI DrawThemeIcon(HTHEME,HDC,int,int,const RECT*,HIMAGELIST,int);
+ THEMEAPI DrawThemeParentBackground(HWND,HDC,RECT*);
++
++#define DTPB_WINDOWDC          0x00000001
++#define DTPB_USECTLCOLORSTATIC 0x00000002
++#define DTPB_USEERASEBKGND     0x00000004
++
++THEMEAPI DrawThemeParentBackgroundEx(HWND,HDC,DWORD,const RECT*);
+ THEMEAPI DrawThemeText(HTHEME,HDC,int,int,LPCWSTR,int,DWORD,DWORD, const RECT*);
+ 
+ #define DTT_GRAYED      0x1

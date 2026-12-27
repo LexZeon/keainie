@@ -17,30 +17,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 5 个参数：线程、函数、交给它的三个（Wine 的 winternl.h 是线索；文档「QueueUserAPC」：要 THREAD_SET_CONTEXT）。
     /// 结束了的线程答不成功（Window/apc_sleep 的 after_exit）；别的进程里的到那边去排（[`Calls::run_on_another`]）
     pub(super) fn queue_apc_thread(&self, a: &Arguments) -> Status {
-        self.queue_apc(a.handle(0), 0, Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
+        self.queue_apc(a.handle(0), 0, 0, Apc { function: a.get(1), arguments: [a.get(2), a.get(3), a.get(4)] })
     }
 
     /// 比 [`Self::queue_apc_thread`] 在线程后面多一个：预留的内存，或者几个标志（文档「QueueUserAPC2」的 QUEUE_USER_APC_FLAGS）。
-    /// 只做不给的；「特殊的」（不等到能被叫醒就跑）、别的进程里的还没做
     pub(super) fn queue_apc_thread_ex(&self, a: &Arguments) -> Status {
-        // 1 不是句柄，是「马上打断它跑」（Wine 的 winternl.h 里 QueueUserAPC2 的特殊调用走的那个数），没做
-        if a.get(1) == 1 {
-            return Status::NOT_IMPLEMENTED;
-        }
-        self.queue_apc(a.handle(0), a.handle(1), Apc { function: a.get(2), arguments: [a.get(3), a.get(4), a.get(5)] })
+        // Wine 的 winternl.h：1 是特殊调用，不是预留句柄。
+        let (reserve, flags) = match a.handle(1) {
+            1 => (0, 1),
+            h => (h, 0),
+        };
+        self.queue_apc(
+            a.handle(0),
+            reserve,
+            flags,
+            Apc { function: a.get(2), arguments: [a.get(3), a.get(4), a.get(5)] },
+        )
     }
 
     /// 线程、预留的内存、标志、函数、三个参数（QueueUserAPC2 走它）
     pub(super) fn queue_apc_thread_ex2(&self, a: &Arguments) -> Status {
-        if a.get(2) as u32 != 0 {
-            return Status::NOT_IMPLEMENTED;
-        }
-        self.queue_apc(a.handle(0), a.handle(1), Apc { function: a.get(3), arguments: [a.get(4), a.get(5), a.get(6)] })
+        self.queue_apc(
+            a.handle(0),
+            a.handle(1),
+            a.get(2) as u32,
+            Apc { function: a.get(3), arguments: [a.get(4), a.get(5), a.get(6)] },
+        )
     }
 
     /// `reserve` 是装它的预留（[`base_nt::reserve`]），0 是没给（NtQueueApcThreadEx/reserve、/io_reserve、/bad_reserve）。
     /// 先看预留再看线程结束了没有（/busy_reserve_to_ended）
-    fn queue_apc(&self, thread: Handle, reserve: Handle, apc: Apc) -> Status {
+    fn queue_apc(&self, thread: Handle, reserve: Handle, flags: u32, apc: Apc) -> Status {
+        // 文档「QueueUserAPC2」「QUEUE_USER_APC_FLAGS」：特殊调用只支持本机位数，WoW 不交给 32 位程序。
+        const SPECIAL: u32 = 1;
+        const DATA: u32 = 0x10000;
+        if flags & !(SPECIAL | DATA) != 0 {
+            return Status::INVALID_PARAMETER;
+        }
+        // specialapc/windows-2025-32.tsv：只要现场（0x10000）成功，带特殊位的两种都答 50。
+        if flags & SPECIAL != 0 && base_nt::wow::is_on() {
+            return Status::NOT_SUPPORTED;
+        }
         let thread = match base_nt::thread::target(&self.handles, thread, THREAD_SET_CONTEXT) {
             Ok(thread) => thread,
             Err(status) => return status,
@@ -59,7 +76,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         // 刚看完就结束了的，队列自己不收
-        match thread.apcs().push_with(apc, held) {
+        let data = flags & DATA != 0;
+        if flags & SPECIAL != 0 {
+            if !thread.queue_special(apc, data, held) {
+                return Status::UNSUCCESSFUL;
+            }
+            // 文档「QueueUserAPC2」：自己回程序前就跑。别的线程复用挂起用的信号，只改现场，不增加挂起次数。
+            if !Thread::current().is_some_and(|me| Arc::ptr_eq(&thread, &me)) {
+                crate::suspend::stop(&thread);
+            }
+            return Status::SUCCESS;
+        }
+        match thread.apcs().push_user(apc, data, held) {
             true => Status::SUCCESS,
             false => Status::UNSUCCESSFUL,
         }
@@ -73,11 +101,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 有排给这条线程的，这次系统调用答完、回程序以前把它们一个个跑完（跑的时候又排进来的也跑）；答有没有
     pub(super) fn run_apcs() -> bool {
-        let waiting = Thread::current().is_some_and(|me| !me.apcs().is_empty());
-        if waiting {
-            AFTER_CALL.set(AfterCall { apcs: true, ..AFTER_CALL.get() });
+        let Some(me) = Thread::current() else { return false };
+        if me.apcs().is_empty() {
+            // 特殊队列由回程序前的挂起检查单独处理，不能顺便拿走后来的普通调用。
+            return me.has_special();
         }
-        waiting
+        AFTER_CALL.set(AfterCall { apcs: true, ..AFTER_CALL.get() });
+        true
     }
 
     /// 能被叫醒的等待（`alertable` 是系统调用给的 BOOLEAN）每回先看一眼：有排着的就不等了，答 STATUS_USER_APC，回去以前跑它们。

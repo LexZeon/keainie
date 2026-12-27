@@ -52,6 +52,8 @@ enum Goes {
     Mouse(Option<Point>, Option<(u8, bool)>),
     /// 带头的自己
     Once,
+    /// 依次给图标编号，每个进程接着上一个的号往下数
+    Tray,
     /// 每个进程
     All,
 }
@@ -67,6 +69,7 @@ fn goes(line: &str) -> Goes {
         ["right", how @ ("down" | "up"), x, y] => mouse(x, y, Some((2, *how == "down"))),
         ["middle", how @ ("down" | "up"), x, y] => mouse(x, y, Some((4, *how == "down"))),
         ["wheel" | "hwheel", _] => Goes::Mouse(None, None),
+        ["tray" | "trayclick", ..] => Goes::Tray,
         ["wait", _] => Goes::Once,
         _ => Goes::All,
     }
@@ -77,7 +80,7 @@ struct Order {
     line: String,
     part: Part,
     at: Option<Point>,
-    done: Sender<()>,
+    done: Sender<u32>,
 }
 
 /// 盯着舞台的那条线程收 [`Order`] 的地方
@@ -105,8 +108,8 @@ where
         match orders.recv_timeout(LOOK_EVERY) {
             Ok(order) => {
                 let Some(calls) = weak.upgrade() else { continue };
-                calls.stage_part(&stage, &order.line, order.part, order.at);
-                let _ = order.done.send(());
+                let reply = calls.stage_part(&stage, &order.line, order.part, order.at);
+                let _ = order.done.send(reply);
             }
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
@@ -255,6 +258,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.stage_part(stage, line, Part::Does, None);
                 return;
             }
+            Goes::Tray => {
+                // 台子共用一个编号。用原来送位置的格子送前面有几个，答 1 加自己有几个。
+                let mut skip = self.stage_part(stage, line, Part::Does, None).saturating_sub(1);
+                let mut sorted = others;
+                sorted.sort_unstable();
+                for process in sorted {
+                    let reply = self.stage_request(process, line, Part::Does, Some((skip as i32, 0)), 0);
+                    skip = skip.saturating_add(reply.saturating_sub(1));
+                }
+                return;
+            }
             Goes::Once => None,
             Goes::Keys => self.stage_front(),
             Goes::Mouse(at, _) => {
@@ -341,7 +355,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 交给进程 `process` 一行，等它做完。`top` 是点在它的哪扇窗口上，0 是不看。它不在这个舞台上、那一点其实没落在 `top` 上的答假
     fn stage_hand(&self, process: u32, line: &str, part: Part, at: Option<Point>, top: u32) -> bool {
-        let Some((elsewhere, &(device, file))) = self.elsewhere.get().zip(FOLDER.get()) else { return false };
+        self.stage_request(process, line, part, at, top) == 1
+    }
+
+    fn stage_request(&self, process: u32, line: &str, part: Part, at: Option<Point>, top: u32) -> u32 {
+        let Some((elsewhere, &(device, file))) = self.elsewhere.get().zip(FOLDER.get()) else { return 0 };
         // 带着换行交：空的一行也有东西可指
         let bytes = format!("{line}\n").into_bytes();
         let (x, y) = at.unwrap_or_default();
@@ -361,9 +379,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let outcome = elsewhere.run_in(process, NAME, &parcel, true);
             drop(answered);
             match outcome {
-                Ok(outcome) => outcome.status == Status(1),
+                Ok(outcome) => outcome.status.0,
                 // 做到一半它没了（按的是 Alt+F4）：做过了
-                Err(_) => true,
+                Err(_) => 1,
             }
         })
     }
@@ -390,15 +408,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             done,
         };
         let _ = orders.send(order);
-        Status(finished.recv().is_ok().into())
+        Status(finished.recv().unwrap_or(0))
     }
 
     /// 做自己那一份，答写进 `out`。没有看得见的窗口的子进程不答，每个进程都做的那几条也不做
-    fn stage_part(&self, stage: &Stage, line: &str, part: Part, at: Option<Point>) {
+    fn stage_part(&self, stage: &Stage, line: &str, part: Part, at: Option<Point>) -> u32 {
+        if goes(line) == Goes::Tray {
+            let (count, answer) = self.tray.stage(line, at.map_or(0, |p| p.0 as u32));
+            if at.is_none() || !answer.is_empty() {
+                stage.say(line, &answer);
+            }
+            return count.saturating_add(1);
+        }
         let child = crate::child::is_child();
         let speaks = !child || self.windows.desktop_children(None).into_iter().any(|top| self.visible(u64::from(top)));
         let answer = match part {
-            Part::Does if !speaks && goes(line) == Goes::All => return,
+            Part::Does if !speaks && goes(line) == Goes::All => return 1,
             Part::Does => match line.trim_end().strip_prefix("shot ").filter(|_| child) {
                 Some(path) => self.stage_line(&format!("shot {path}.{}.bmp", std::process::id())),
                 None => self.stage_line(line),
@@ -414,6 +439,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if speaks {
             stage.say(line, &answer);
         }
+        1
     }
 }
 

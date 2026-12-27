@@ -100,12 +100,24 @@ pub const GET_PEER: u32 = wine(216);
 pub const DEFER: u32 = wine(217);
 /// SIO_TCP_INITIAL_RTO：我们自己加的（`base/wine-patches/0054`）
 pub const INITIAL_RTO: u32 = wine(400);
+/// 补丁 0066，SIO_AF_UNIX_GETPEERPID
+pub const UNIX_GETPEERPID: u32 = wine(401);
 pub const GET_INFO: u32 = wine(218);
 
 /// 这个码是不是套接字的
 pub fn is_socket_code(code: u32) -> bool {
-    matches!(code, BIND | LISTEN | DIRECT_RECEIVE | DIRECT_DATAGRAM | POLL | GET_NAME | EVENT_SELECT | GET_EVENTS)
-        || option_of(code).is_some()
+    matches!(
+        code,
+        UNIX_GETPEERPID
+            | BIND
+            | LISTEN
+            | DIRECT_RECEIVE
+            | DIRECT_DATAGRAM
+            | POLL
+            | GET_NAME
+            | EVENT_SELECT
+            | GET_EVENTS
+    ) || option_of(code).is_some()
         || { (CREATE..=GET_INFO).contains(&code) && code & 3 == 0 }
 }
 
@@ -245,6 +257,16 @@ pub fn option_of(code: u32) -> Option<(Opt, bool)> {
 
 /// 地址族、种类（文档「socket function (winsock2.h)」）
 pub const AF_INET: i32 = 2;
+pub const AF_UNIX: i32 = 1;
+
+/// 微软「AF_UNIX comes to Windows」和 afunix.c：路径是 UTF-8，填满 108 字节不用结尾零。
+/// 不放进 IP 地址，避免收发数据报也跟着搬 108 字节，更不能把原文送给 Mac 的 bind。
+pub fn unix_path(bytes: &[u8]) -> Result<&str, Status> {
+    let Some([1, 0, rest @ ..]) = bytes.get(..bytes.len().min(110)) else { return Err(Status::ACCESS_VIOLATION) };
+    let path = rest.split(|&b| b == 0).next().filter(|s| !s.is_empty()).ok_or(Status::INVALID_PARAMETER)?;
+    std::str::from_utf8(path).map_err(|_| Status::INVALID_PARAMETER)
+}
+
 pub const AF_INET6: i32 = 23;
 pub const SOCK_STREAM: i32 = 1;
 pub const SOCK_DGRAM: i32 = 2;
@@ -476,6 +498,10 @@ impl Create {
     pub fn read(bytes: &[u8]) -> Result<Create, Status> {
         let at = |i: usize| word(bytes, i * 4).map(|v| v as i32).ok_or(Status::INVALID_PARAMETER);
         let (family, kind, protocol) = (at(0)?, at(1)?, at(2)?);
+        // afunix.c：Windows 的本地流不用 IPPROTO_TCP。
+        if family == AF_UNIX && kind == SOCK_STREAM && protocol == 0 {
+            return Ok(Create { family, kind, protocol });
+        }
         if !matches!(family, AF_INET | AF_INET6) {
             return Err(status::win32(10047));
         }
@@ -852,6 +878,19 @@ mod tests {
         assert!(Address::any(AF_INET6).is_any() && Address::any(AF_INET).no_port() && !a.is_any() && !a.no_port());
     }
 
+    // 真 Windows Server 2025，afunix.c：协议是 0，路径的 108 个字节都用得上。
+    #[test]
+    fn unix_stream_and_path() {
+        let b = [1i32, 1, 0].map(i32::to_le_bytes).concat();
+        assert_eq!(Create::read(&b), Ok(Create { family: 1, kind: 1, protocol: 0 }));
+        let mut path = vec![1, 0];
+        path.extend([b'a'; 108]);
+        assert_eq!(unix_path(&path).map(str::len), Ok(108));
+        path[109] = 0;
+        assert_eq!(unix_path(&path).map(str::len), Ok(107));
+        assert!(unix_path(&path[..2]).is_err());
+        assert!(unix_path(&[1, 0, 255, 0]).is_err());
+    }
     /// Net/create_*
     #[test]
     fn which_sockets_there_are() {
