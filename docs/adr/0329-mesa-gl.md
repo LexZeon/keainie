@@ -49,3 +49,19 @@ GL_VERSION，苹果答 2.1 就不开了，强制 Mesa 可以开。按 Khronos �
   同尺寸画面，大小变了重取。只留一个待交位置。待交和正在编码的 IOSurface 不能覆盖，已提交的钉页仍等
   Metal 读完才复用。改回同步、拆图层先让线程退出。保留 `KEAINIE_BASE_GL_DIRECT=1` 量原来的同步调用。
   这不去掉 GL 栅栏，也不保证 GPU 过载时程序永不等待。
+
+## 真显卡上（2026-12-27，M2 Max，macOS 27.2.1）
+
+两种位数 40 项全过（`tools/nt-answers/glmesa.py`）。ImHex、WezTerm 去掉旁边自带的 OpenGL，默认规则下都开得了。
+
+| 毫秒 | 苹果 | Mesa |
+|---|---:|---:|
+| 不等屏幕换一千次画面（以前两边都是 8332） | 85 | 703 |
+| 头一个上下文 | 33 | 214 |
+| 换矩阵画 20 万次 | 263 | 718 |
+| 换 uniform 画 30 万次 | 409 | 979 |
+| 10 万个三角形画 100 次 | 49 | 42 |
+| D3D9 20 万笔（走 wined3d） | 297 | 418 |
+
+所以 wined3d 留在苹果。Mesa 每画一笔的开销八成在 KosmicKrisp 的 `kk_upload_descriptor_root` 和
+`kk_cmd_buffer_flush_push_descriptors`：每笔抄四五 KB 进新分的显存。

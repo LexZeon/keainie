@@ -513,3 +513,31 @@ base/wine-patches/0103-windowscodecs-profile.patch OK
 2. 真 Windows 把 target-cx/b152/windows-b151-r2.zip 解到空目录，在该目录运行 `windows.cmd`，回传四份 TSV。
    same 从工作区 d2dget.c 加了同值再写，d2dcolor1 问新版 DXGI 和 Simple 颜色接口，目前两者都还没实现。
    bounds 分开问扩边，d2dround2 问新增效果和曲线。包里不含 DLL，没在 Windows 上跑过。
+
+## 第二轮在真显卡和真 Windows 上（2026-12-27）
+
+| 题 | 64 位 | 32 位 |
+|---|---:|---:|
+| d2dcustom（自定义特效） | 339/339，采样 15/15 | 339/339，15/15 |
+| d2ddraw（画图） | 1841/2117，容差内 218/228 | 一样 |
+| d2dprops（属性） | 534/663 | 530/663 |
+| d2dget（取值回调、颜色配置） | 78/86，差的是 ICC 的字节数（自己生成的比微软的小）和 CMYK | 一样 |
+| d2dcolor1（新的颜色配置接口，补丁 0104） | 31/31 | 31/31 |
+| d2dround2（非默认值，新问的） | 703/1111 | 703/1111 |
+
+d2dcolor1、d2dround2 的真答案在同名文件夹里。paint.net 5.2 走到主窗口：先后过了工厂给的地址、颜色配置、`ID2D1ColorContext1` 三处，
+现在停在图形的 `GetBounds`（`geometry.c` 里还有 55 处没做）和动画库 `uianimation.dll`（54 处没做）。
+
+### .NET 程序不出声就退，怎么知道停在哪
+
+Mac 的环境变量传不进去，写一个 `C:\go.cmd`，用 `cmd.exe /c` 起：
+
+```bat
+set DOTNET_EnableEventPipe=1
+set DOTNET_EventPipeConfig=Microsoft-Windows-DotNETRuntime:0x8000:4
+set DOTNET_EventPipeOutputStreaming=1
+set DOTNET_EventPipeOutputPath=C:\app.nettrace
+"<程序>" > C:\so.txt 2> C:\se.txt
+```
+
+再从 `app.nettrace` 里抽 UTF-16 的字：异常名、消息、抛的和接的方法名都在里头。
