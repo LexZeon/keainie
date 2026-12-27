@@ -163,7 +163,7 @@ jobs:
           path: |
             ${{ runner.temp }}/deps
             ${{ runner.temp }}/deps-src
-          key: base-deps-${{ hashFiles('base/deps.sh') }}
+          key: base-deps-${{ hashFiles('base/deps.sh', 'base/deps-check.c') }}
 
       - name: 依赖库
         if: steps.deps.outputs.cache-hit != 'true'
