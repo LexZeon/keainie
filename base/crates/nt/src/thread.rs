@@ -126,9 +126,10 @@ const UNTOLD: u64 = 0;
 const LOOK: u64 = 1;
 const AGAIN: u64 = 2;
 
-/// [`Thread::pending`] 的两位
+/// [`Thread::pending`] 的三位
 pub const SUSPENDED: u8 = 1;
 const CHANGED: u8 = 2;
+pub const SPECIAL: u8 = 4;
 
 type Registers = Box<[u8; crate::context::SIZE]>;
 
@@ -178,6 +179,8 @@ impl std::fmt::Debug for Elsewhere {
 struct State {
     /// 挂起了几次（文档「SuspendThread」「ResumeThread」）
     suspended: u32,
+    /// 文档「QueueUserAPC2」：不能被叫醒的等待也要在回程序以前跑这一队。和挂起共用一把锁，互不清掉对方的标记。
+    special: std::collections::VecDeque<(crate::apc::Apc, bool, Option<crate::reserve::InUse>)>,
     /// 正有几处在取、换它的寄存器（[`Thread::hold`]）。也要它停着，可是程序看不见：不算进上面那个数里，挂起满 127 次的照样取得到
     /// （tools/nt-answers/stopping.c 的 `full`）
     held: u32,
@@ -354,6 +357,8 @@ impl Thread {
             if state.exit.is_some() {
                 return;
             }
+            state.special.clear();
+            self.pending.fetch_and(!SPECIAL, Ordering::Release);
             state.exit = Some(code);
         }
         drop(self.gated().take_if(|e| e.is_gate()));
@@ -507,20 +512,54 @@ impl Thread {
         state.held -= 1;
         self.let_go(&state);
     }
+    /// 文档「QueueUserAPC2」：特殊调用也叫醒能被叫醒的等待，普通调用仍留在原队列。
+    pub fn queue_special(&self, apc: crate::apc::Apc, data: bool, held: Option<crate::reserve::InUse>) -> bool {
+        let mut state = self.state();
+        if state.exit.is_some() {
+            return false;
+        }
+        state.special.push_back((apc, data, held));
+        self.pending.fetch_or(SPECIAL, Ordering::Release);
+        drop(state);
+        crate::wait::changed_at(self.apcs.key());
+        true
+    }
+
+    pub fn has_special(&self) -> bool {
+        self.pending.load(Ordering::Acquire) & SPECIAL != 0
+    }
+
+    pub fn take_special(&self) -> Option<(crate::apc::Apc, bool)> {
+        if !self.has_special() {
+            return None;
+        }
+        let mut state = self.state();
+        let (apc, data, _) = state.special.pop_front()?;
+        if state.special.is_empty() {
+            self.pending.fetch_and(!SPECIAL, Ordering::Release);
+        }
+        Some((apc, data))
+    }
+
+    /// 只在拿着 state 的锁时改这三位。
+    fn mark_stop(&self, state: &State, stop: u8) {
+        self.pending.store(if state.special.is_empty() { stop } else { stop | SPECIAL }, Ordering::Release);
+    }
+
     /// 要它停了（数还没加）：本来就要它停着的不动，答 false
     fn halt(&self, state: &State) -> bool {
         if state.halted() {
             return false;
         }
         self.call_at.store(UNTOLD, Ordering::Release);
-        self.pending.store(SUSPENDED, Ordering::Release);
+        self.mark_stop(state, SUSPENDED);
         true
     }
     /// 数减过了：不用再停着的让它跑
     fn let_go(&self, state: &State) {
         if !state.halted() {
             // 停在系统调用里、换过寄存器的：那次调用可能还要等很久，等它回去那一刻才换（context.c 的 redirect_after）
-            self.pending.store(if state.stop.changed() { CHANGED } else { 0 }, Ordering::Release);
+            self.mark_stop(state, if state.stop.changed() { CHANGED } else { 0 });
             self.call_at.store(UNTOLD, Ordering::Release);
         }
         if state.held == 0 {
@@ -551,7 +590,7 @@ impl Thread {
         let mut state = self.wait_let_go(state);
         state.stop.saved = None;
         state.stop.narrow_float = false;
-        self.pending.store(0, Ordering::Release);
+        self.mark_stop(&state, 0);
         let wanted = state.stop.wanted.take();
         if wanted.is_some() {
             left();
@@ -631,7 +670,7 @@ impl Thread {
         state.stop.narrow_float = false;
         let wanted = state.stop.wanted.take();
         if !state.halted() {
-            self.pending.store(0, Ordering::Release);
+            self.mark_stop(&state, 0);
         }
         wanted
     }
@@ -640,7 +679,7 @@ impl Thread {
         let mut state = self.state();
         state.stop.wanted.get_or_insert(wanted);
         if !state.halted() {
-            self.pending.store(CHANGED, Ordering::Release);
+            self.mark_stop(&state, CHANGED);
         }
     }
     /// 等挂起的线程停下来，最多等 `most`：停在哪、寄存器。换过的（[`Thread::want`]）答换过的那一份；停在系统调用里、没换过的答 None，
@@ -772,6 +811,8 @@ impl Thread {
             while state.held > 0 {
                 state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
+            state.special.clear();
+            self.pending.fetch_and(!SPECIAL, Ordering::Release);
             state.exit = Some(code);
             self.tell(LOOK);
         }
@@ -1031,6 +1072,21 @@ mod tests {
         t.started();
         t.exit(0);
         assert_eq!(t.suspend(), Err(Status::THREAD_IS_TERMINATING));
+    }
+
+    /// 文档「QueueUserAPC2」：特殊调用不等能被叫醒的等待，不能顺带取走普通调用。
+    #[test]
+    fn a_special_apc_survives_suspension_and_leaves_regular_ones_alone() {
+        let t = Thread::new(0);
+        let a = crate::apc::Apc { function: 1, arguments: [2, 3, 4] };
+        t.apcs().push(a);
+        assert!(t.queue_special(a, true, None));
+        assert_eq!(t.suspend(), Ok(0));
+        assert_eq!(t.resume(), 1);
+        assert!(t.pending() && t.has_special() && !t.is_suspended());
+        assert_eq!(t.take_special(), Some((a, true)));
+        assert!(!t.pending());
+        assert_eq!(t.apcs().pop(), Some(a));
     }
 
     /// 文档「SuspendThread」：最多挂起 MAXIMUM_SUSPEND_COUNT（127）次，再挂起答 STATUS_SUSPEND_COUNT_EXCEEDED，次数不变

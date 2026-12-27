@@ -51,6 +51,16 @@ const END_OF_JOB: u32 = 6;
 pub const PORT: u32 = 7;
 const ACCOUNTING_AND_IO: u32 = 8;
 const EXTENDED_LIMITS: u32 = 9;
+pub const CPU_RATE: u32 = 15;
+
+/// 文档「JOBOBJECT_CPU_RATE_CONTROL_INFORMATION」：没开启 CPU 限制，ControlFlags 是 0。
+/// 还不能设置这种限额，所有作业都一样。真 Windows 的 CL/job_15（两种位数）只收 8 字节。
+pub fn cpu_rate(length: u32) -> Result<Vec<u8>, Status> {
+    if length != 8 {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    Ok(vec![0; 8])
+}
 /// 文档里最后一个是 JobObjectNetRateControlInformation（32）；中间、后面没有公开的真 Windows 2025 也认（tools/nt-answers/nolen.c 的 job_*）
 const LAST_CLASS: u32 = 52;
 
@@ -244,6 +254,7 @@ impl<P: Process> Job<P> {
         let state = self.state();
         let exactly = |size: usize| if length as usize == size { Ok(()) } else { Err(Status::INFO_LENGTH_MISMATCH) };
         Ok(match class {
+            CPU_RATE => cpu_rate(length)?,
             ACCOUNTING => exactly(48).map(|()| state.accounting())?,
             // 后面的 IO_COUNTERS 没数，是 0
             ACCOUNTING_AND_IO => exactly(96).map(|()| [state.accounting(), vec![0; 48]].concat())?,
@@ -583,7 +594,7 @@ mod tests {
         let held = Held::<Fake>::new();
         let job = &held.job;
         let query = |class, length| job.query(class, length).map(|b| b.len());
-        for (class, size) in [(1, 48), (2, 64), (4, 4), (6, 4), (8, 96), (9, 144)] {
+        for (class, size) in [(1, 48), (2, 64), (4, 4), (6, 4), (8, 96), (9, 144), (15, 8)] {
             assert_eq!(query(class, size), Ok(size as usize));
             assert_eq!(query(class, size - 1), Err(Status::INFO_LENGTH_MISMATCH));
             assert_eq!(query(class, size + 1), Err(Status::INFO_LENGTH_MISMATCH));

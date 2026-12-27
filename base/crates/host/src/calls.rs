@@ -4406,7 +4406,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）。
         // 给的是桌面（GetDesktopWindow）：不是子窗口的没有主人，子窗口是桌面的孩子、位置从屏幕左上角算
         // （真 Windows 的 tools/nt-answers/chromium/deskparent.c 的 popup、overlapped、child）
-        let (parent, owner, origin) = if given_parent as u32 == DESKTOP {
+        // 文档「CreateWindowExW」：HWND_MESSAGE 指只收消息的窗口，带 WS_CHILD 也能先这样建，再 SetParent。
+        // 和桌面一样是特殊的父窗口，不在普通窗口表里（tools/nt-answers/viewbounds.c）。
+        let message = given_parent as u32 == HWND_MESSAGE as u32;
+        let (parent, owner, origin) = if given_parent as u32 == DESKTOP || message {
             (0, 0, (0, 0))
         } else if child {
             match self.windows.with(given_parent, |p| (p.client.left, p.client.top)) {
@@ -4420,7 +4423,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status(0);
                 }
             }
-        } else if given_parent == 0 || given_parent == HWND_MESSAGE {
+        } else if given_parent == 0 {
             (0, 0, (0, 0))
         } else {
             // 别的进程的窗口也能当主人（two/fore.c 的 `owned`）；两边的输入跟着连在一起还没做
@@ -4505,7 +4508,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             parked: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
-            message: !child && given_parent == HWND_MESSAGE,
+            message,
             dialog: 0,
             mdi_client: 0,
             last_popup: 0,

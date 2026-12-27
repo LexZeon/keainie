@@ -249,7 +249,8 @@ std::arch::global_asm!(
     "_keainie_base_jump:",
     "mov r11, gs:[0x30]",
     "mov r11, [r11 + {pending}]",
-    "cmp byte ptr [r11], 0",
+    // 启动时先让 ntdll 初始化，排队的调用从它第一次回程序的地方交。
+    "test byte ptr [r11], {stop}",
     ".globl _keainie_base_jump_out",
     ".alt_entry _keainie_base_jump_out",
     "_keainie_base_jump_out:",
@@ -262,6 +263,7 @@ std::arch::global_asm!(
     "_keainie_base_jump_end:",
     "2: ret",
     pending = const PENDING,
+    stop = const !base_nt::thread::SPECIAL,
 );
 
 extern "C" {
@@ -280,7 +282,7 @@ std::arch::global_asm!(
     "_keainie_base_resume:",
     "mov r11, gs:[0x30]",
     "mov r11, [r11 + {pending}]",
-    "cmp byte ptr [r11], 0",
+    "test byte ptr [r11], sil",
     ".globl _keainie_base_resume_out",
     ".alt_entry _keainie_base_resume_out",
     "_keainie_base_resume_out:",
@@ -318,7 +320,7 @@ std::arch::global_asm!(
 );
 
 extern "C" {
-    fn keainie_base_resume(context: *const Context);
+    fn keainie_base_resume(context: *const Context, check: u8);
     fn keainie_base_resume_out();
     fn keainie_base_resume_end();
 }
@@ -863,8 +865,12 @@ pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, shift: usize, m
             now = next;
         }
         let wanted = me.stop_in_program(Box::new(now));
-        if resuming || wanted.is_some() {
-            put_back(machine, shift, translated, &context::machine_of(wanted.as_deref().unwrap_or(&now)));
+        // 文档「QueueUserAPC2」：正在执行程序时当场打断。只摆好现场；信号返回、锁都放掉后才进程序。
+        let back = wanted.as_deref().unwrap_or(&now);
+        if let Some(next) = thread.special(me, &Context(*back)) {
+            put_back(machine, shift, translated, &context::machine_of(&next.0));
+        } else if resuming || wanted.is_some() {
+            put_back(machine, shift, translated, &context::machine_of(back));
         }
     });
 }
@@ -987,6 +993,8 @@ pub struct Thread<'p> {
     me: Cell<*const base_nt::thread::Thread>,
     /// 要停一停时不是 0 的那一格（[`base_nt::thread::Thread::pending_at`]）；还不是谁的指着 [`NEVER`]
     pending: Cell<*const u8>,
+    /// 从不能被叫醒的调用回去时，只跑特殊调用，不拿走普通的。
+    special_only: Cell<bool>,
     /// 最近一次从程序进来的调用（系统调用、unix 调用）的参数从哪里起（和 [`CALL`] 里的一样算），在 Mac 这一侧时停在它里面。
     /// 进来时换到 Mac 那一侧以前记，回去以后不清：不在里面的时候没人看它
     at: Cell<u64>,
@@ -1038,6 +1046,7 @@ impl<'p> Thread<'p> {
             narrow,
             me: Cell::new(std::ptr::null()),
             pending: Cell::new(&raw const NEVER),
+            special_only: Cell::new(false),
             at: Cell::new(0),
             process,
         };
@@ -1376,7 +1385,7 @@ impl<'p> Thread<'p> {
         // 上面看过以后才挂起的，回程序的最后几条指令自己看得到（entry.rs 的 `look`、keainie_base_resume）
         if resume {
             // 安全：上面抄好、查过；这时已经回到 Windows 那一侧，gs 和栈都是 Windows 的
-            unsafe { keainie_base_resume(self.resume.get()) }
+            unsafe { keainie_base_resume(self.resume.get(), u8::MAX) }
             // 回来了：挂起着
             self.mac(|| {
                 // 安全：自己线程上的格子，刚抄好
@@ -1464,8 +1473,13 @@ impl<'p> Thread<'p> {
                 drop(next);
                 self.drop_and_go(context)
             }
-        });
-        false
+            if self.me().is_some_and(|me| me.has_special()) {
+                self.special_only.set(true);
+                self.before_queued(at);
+                return true;
+            }
+            false
+        })
     }
 
     /// 不回到调用的地方，照 `next` 走（[`Thread::go`]）。在 [`Thread::mac`] 里面叫
@@ -1567,8 +1581,11 @@ impl<'p> Thread<'p> {
         // 要在摆那一整块以前，会盖掉
         // 安全：正在 Thread::mac 里面，那一格指着 keainie_base_switch 刚压好的
         self.windows_stack.set(unsafe { (self.windows_stack.get() as *const u64).read() });
-        let next = base_nt::thread::Thread::current().and_then(|me| me.apcs().pop());
-        let start = next.map(|apc| self.place_queued(&apc, &back));
+        if self.special_only.replace(false) {
+            self.go(back, outer)
+        }
+        let next = base_nt::thread::Thread::current().and_then(|me| me.apcs().pop_user());
+        let start = next.map(|(apc, data)| self.place_queued(&apc, &back, data, false));
         if matches!(start, Some(None)) {
             eprintln!("底座：排给线程的调用没跑成：没接 KiUserApcDispatcher，或者程序的栈放不下");
         }
@@ -1598,15 +1615,21 @@ impl<'p> Thread<'p> {
         self.go(Context(base_nt::apc::start(&back.0, dispatcher, at)), outer)
     }
 
+    /// 文档「QueueUserAPC2」：只取特殊队列。普通的还要等能叫醒的等待。
+    fn special(&self, me: &base_nt::thread::Thread, back: &Context) -> Option<Context> {
+        let (apc, data) = me.take_special()?;
+        self.place_queued(&apc, back, data, true)
+    }
+
     /// 摆好 `apc`，答从哪开始执行；没有接 `KiUserApcDispatcher`、栈放不下是 None
-    fn place_queued(&self, apc: &base_nt::apc::Apc, back: &Context) -> Option<Context> {
-        use base_nt::apc::{frame, place, start, FRAME_SIZE};
+    fn place_queued(&self, apc: &base_nt::apc::Apc, back: &Context, data: bool, special: bool) -> Option<Context> {
+        use base_nt::apc::{place, start, user_frame, FRAME_SIZE};
         let dispatcher = self.process.apc_dispatcher;
         let place = place(&back.0)?;
         if dispatcher == 0 || !self.room_on_stack(place, context::rsp_of(&back.0)) {
             return None;
         }
-        let bytes = frame(apc, &back.0);
+        let bytes = user_frame(apc, &back.0, place, data, special);
         // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在回去时的栈顶下面，没有人用
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), place as *mut u8, FRAME_SIZE) };
         Some(Context(start(&back.0, dispatcher, place)))
@@ -1618,17 +1641,26 @@ impl<'p> Thread<'p> {
     /// 别人改了寄存器的，照改过的
     fn go(&self, mut next: Context, outer: Call) -> ! {
         let me = crate::suspend::me();
+        let mut check = u8::MAX;
         loop {
             // 安全：自己线程上的格子，只有这条线程读写
             unsafe { *self.resume.get() = next };
             CALL.set(outer);
             self.enter();
             // 安全：back 查过（prepare_to_continue）或者是底座自己填的；gs 已经是 Windows 的
-            unsafe { keainie_base_resume(self.resume.get()) }
+            unsafe { keainie_base_resume(self.resume.get(), check) }
             self.leave();
             if let Some(mut changed) = me.and_then(|me| me.stop_in_program(Box::new(next.0))) {
                 if context::prepare_to_continue(&mut changed).is_ok() {
                     next = Context(*changed);
+                }
+            }
+            // 文档「QueueUserAPC2」允许嵌套。同一次等待里排好的先交队首，先后顺序待 specialapc.c 核对。
+            // 不把队列倒过来一口气全压在栈上。下次回程序（包括 NtContinueEx）再看，挂起仍然每次都看。
+            if check == u8::MAX {
+                if let Some(start) = me.and_then(|me| self.special(me, &next)) {
+                    next = start;
+                    check = !base_nt::thread::SPECIAL;
                 }
             }
         }

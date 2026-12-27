@@ -203,7 +203,7 @@ extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *m
     // 安全：here 记的，线程活着时一直在
     let me = unsafe { &*me };
     // 已经恢复了、信号才到。只是停在调用里时换过寄存器的，等那次调用回去才换，不在这里
-    if !me.is_suspended() {
+    if !me.is_suspended() && !me.has_special() {
         return;
     }
     stop_in_signal(me, context);
@@ -217,6 +217,10 @@ fn stop_in_signal(me: &Thread, context: *mut c_void) {
     let machine = unsafe { &mut *scene.uc_mcontext };
     let shift = crate::wow::float_shift(scene.uc_mcsize);
     if !crate::thread::in_windows_code() {
+        // 文档「QueueUserAPC2」：不打断系统调用，回程序前再跑。这里可能正拿着锁。
+        if !me.is_suspended() {
+            return;
+        }
         // 一次也没进来过的（刚开、还没进 Windows）没什么可说：要从哪起另有一份（[`Thread::begin_with`]），进去以前会停
         match crate::thread::parked_at() {
             0 => {}

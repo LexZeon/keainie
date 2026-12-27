@@ -434,3 +434,15 @@ toolbartext.c	toolbartext/windows-2025.tsv	7	-luser32
 toolbartext.c	toolbartext/windows-2025.tsv	7	-m32 -luser32
 parentbg.c	parentbg/windows-2025.tsv	94	-lgdi32 -luser32
 parentbg.c	parentbg/windows-2025.tsv	94	-m32 -lgdi32 -luser32
+factory7.c	factory7/windows-2025.tsv	5	-ldxgi -ldxguid
+factory7.c	factory7/windows-2025.tsv	5	-m32 -ldxgi -ldxguid
+jobcpu.c	jobcpu/windows-2025.tsv	4	-
+jobcpu.c	jobcpu/windows-2025.tsv	4	-m32
+shellmissing.c	shellmissing/windows-2025.tsv	4	-lshell32
+shellmissing.c	shellmissing/windows-2025.tsv	4	-m32 -lshell32
+viewbounds.c	viewbounds/windows-2025.tsv	4	-luser32
+viewbounds.c	viewbounds/windows-2025.tsv	4	-m32 -luser32
+viewhandler.c	viewhandler/windows-2025.tsv	5	-lole32 -luuid
+viewhandler.c	viewhandler/windows-2025.tsv	5	-m32 -lole32 -luuid
+specialapc.c	specialapc/windows-2025.tsv	8	-
+specialapc.c	specialapc/windows-2025-32.tsv	7	-m32

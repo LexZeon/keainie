@@ -31,7 +31,7 @@ pub struct Queue {
 #[derive(Debug, Default)]
 struct Waiting {
     /// 带着的是装它的预留（[`crate::reserve`]），拿走时放开
-    calls: VecDeque<(Apc, Option<InUse>)>,
+    calls: VecDeque<(Apc, bool, Option<InUse>)>,
     /// 线程结束了，不再收
     closed: bool,
 }
@@ -48,11 +48,16 @@ impl Queue {
 
     /// 同上，装在一个预留里。答收没收：线程结束了的不收，预留放开（NtQueueApcThreadEx/reserve_to_ended）
     pub fn push_with(&self, apc: Apc, reserve: Option<InUse>) -> bool {
+        self.push_user(apc, false, reserve)
+    }
+
+    /// 文档「QUEUE_USER_APC_FLAGS」：还可以要求把被打断的寄存器交给函数。
+    pub fn push_user(&self, apc: Apc, data: bool, reserve: Option<InUse>) -> bool {
         let mut waiting = self.lock();
         if waiting.closed {
             return false;
         }
-        waiting.calls.push_back((apc, reserve));
+        waiting.calls.push_back((apc, data, reserve));
         self.count.store(waiting.calls.len(), Ordering::Release);
         drop(waiting);
         wait::changed_at(self.key());
@@ -70,13 +75,17 @@ impl Queue {
 
     /// 拿走最前面的
     pub fn pop(&self) -> Option<Apc> {
+        self.pop_user().map(|(apc, _)| apc)
+    }
+
+    pub fn pop_user(&self) -> Option<(Apc, bool)> {
         if self.is_empty() {
             return None;
         }
         let mut waiting = self.lock();
         let first = waiting.calls.pop_front();
         self.count.store(waiting.calls.len(), Ordering::Release);
-        first.map(|(apc, _)| apc)
+        first.map(|(apc, data, _)| (apc, data))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -120,6 +129,23 @@ pub fn frame(apc: &Apc, back: &[u8; SIZE]) -> [u8; FRAME_SIZE] {
     put(MACHINE_FRAME, rip_of(back));
     put(MACHINE_FRAME + 0x18, rsp_of(back));
     frame
+}
+
+/// 文档「QUEUE_USER_APC_FLAGS」的 APC_CALLBACK_DATA。Wine 的 kernelbase/thread.c 里 call_user_apc
+/// 把第二个参数交给程序。把四格放在 Wine 的 KCONTINUE_ARGUMENT 和机器帧之间，ContextRecord 指着栈上的原现场。
+/// 特殊调用结束不能顺带跑普通队列（文档「QueueUserAPC2」）。
+pub fn user_frame(apc: &Apc, back: &[u8; SIZE], at: u64, data: bool, special: bool) -> [u8; FRAME_SIZE] {
+    let mut bytes = frame(apc, back);
+    if special {
+        bytes[CONTINUE_ARGUMENT + 4..CONTINUE_ARGUMENT + 8].fill(0);
+    }
+    if data {
+        const DATA: usize = MACHINE_FRAME - 32;
+        bytes[8..16].copy_from_slice(&at.wrapping_add(DATA as u64).to_le_bytes());
+        bytes[DATA..DATA + 8].copy_from_slice(&apc.arguments[1].to_le_bytes());
+        bytes[DATA + 8..DATA + 16].copy_from_slice(&at.to_le_bytes());
+    }
+    bytes
 }
 
 /// 开始跑时的寄存器：从 `dispatcher` 起，栈顶是摆好的那一整块（`place`），别的和 `back` 一样——该留着的寄存器、
@@ -200,6 +226,21 @@ mod tests {
         assert_eq!(at(CONTINUE_ARGUMENT), 3 << 32 | 1);
         // 前四格以外，回去时的寄存器一个字节也不差：整数的、浮点的都在里面
         assert!(frame[0x20..SIZE] == back[0x20..]);
+    }
+
+    // 文档「QUEUE_USER_APC_FLAGS」：参数和现场都在程序自己的栈上，普通队列不跟着跑。
+    #[test]
+    fn special_callback_data_points_back_into_the_frame() {
+        let back = back(0x7000, 0x8008);
+        let at = place(&back).unwrap();
+        let apc = one(10);
+        let bytes = user_frame(&apc, &back, at, true, true);
+        let word = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        let data = (word(8) - at) as usize;
+        assert_eq!((word(data), word(data + 8), word(data + 16), word(data + 24)), (12, at, 0, 0));
+        assert_eq!(word(CONTINUE_ARGUMENT) >> 32, 0);
+        assert_eq!(word(MACHINE_FRAME), 0x7000);
+        assert_eq!(user_frame(&apc, &back, at, false, false), frame(&apc, &back));
     }
 
     /// 只换了从哪起、栈顶在哪

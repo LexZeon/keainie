@@ -1857,6 +1857,8 @@ impl Windows {
             slots.level(parent).map(|(slot, _)| slot.z).max().map_or(CHILD_Z - 1, |z| z + 1)
         };
         let w = slots[index].window.as_mut()?;
+        // 文档「SetParent」：换到普通父窗口或桌面后，就不再挂在 HWND_MESSAGE 下。
+        w.message = false;
         let old = std::mem::replace(&mut w.parent, parent);
         slots[index].z = z;
         self.show(&slots[index]);
@@ -3362,6 +3364,11 @@ mod tests {
         assert_eq!(windows.with(u64::from(a), |w| w.parent), Some(0));
         assert!(windows.desktop_children(None).contains(&a));
         assert_eq!(windows.set_parent(0xdead, p1), None);
+
+        let view = windows.add(Window { message: true, style: WS_CHILD, ..plain() }).unwrap();
+        assert_eq!(windows.set_parent(view.into(), p1), Some(0));
+        assert_eq!(windows.with(view.into(), |w| w.message), Some(false));
+        assert_eq!(windows.children(p1), vec![view]);
     }
 
     /// 攒起来一起摆（文档「BeginDeferWindowPos」「DeferWindowPos」「EndDeferWindowPos」）：句柄不是 0、各不相同；

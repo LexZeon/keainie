@@ -1,0 +1,104 @@
+From: Keainie contributors
+Subject: [PATCH] directmanipulation: 管理视口事件处理程序的登记和撤销
+
+依据 IDirectManipulationViewport 的 AddEventHandler 和 RemoveEventHandler。
+只管登记，不产生手势。例题见 tools/nt-answers/viewhandler.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/directmanipulation/directmanipulation.c
++++ b/dlls/directmanipulation/directmanipulation.c
+@@ -382,10 +382,23 @@
+     content_GetOutputTransform,
+     content_GetContentTransform,
+     content_SyncContentTransform
++};
++
++/* 文档「IDirectManipulationViewport::AddEventHandler」：每次登记独立，回调要在窗口所属线程上做。
++ * 这里只管登记的寿命，手势输入和通知还没接。 */
++struct viewport_handler
++{
++    struct viewport_handler *next;
++    IDirectManipulationViewportEventHandler *handler;
++    HWND window;
++    DWORD cookie;
+ };
+ 
+ struct directviewport
+ {
++    SRWLOCK lock;
++    struct viewport_handler *handlers;
++    DWORD last_cookie;
+     IDirectManipulationViewport2 IDirectManipulationViewport2_iface;
+     LONG ref;
+ };
+@@ -432,6 +445,13 @@
+ 
+     if (!ref)
+     {
++        struct viewport_handler *item;
++        while ((item = This->handlers))
++        {
++            This->handlers = item->next;
++            IDirectManipulationViewportEventHandler_Release(item->handler);
++            free(item);
++        }
+         free(This);
+     }
+     return ref;
+@@ -616,15 +636,41 @@
+                     IDirectManipulationViewportEventHandler *eventHandler, DWORD *cookie)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %p, %p, %p\n", This, window, eventHandler, cookie);
+-    return E_NOTIMPL;
++    struct viewport_handler *item, *other;
++
++    if (!cookie || !eventHandler) return E_POINTER;
++    if (!window) return E_INVALIDARG;
++    if (!(item = malloc(sizeof(*item)))) return E_OUTOFMEMORY;
++    item->handler = eventHandler;
++    item->window = window;
++    IDirectManipulationViewportEventHandler_AddRef(eventHandler);
++    AcquireSRWLockExclusive(&This->lock);
++    do
++    {
++        if (!++This->last_cookie) ++This->last_cookie;
++        for (other = This->handlers; other && other->cookie != This->last_cookie; other = other->next) {}
++    } while (other);
++    *cookie = item->cookie = This->last_cookie;
++    item->next = This->handlers;
++    This->handlers = item;
++    ReleaseSRWLockExclusive(&This->lock);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_RemoveEventHandler(IDirectManipulationViewport2 *iface, DWORD cookie)
+ {
+     struct directviewport *This = impl_from_IDirectManipulationViewport2(iface);
+-    FIXME("%p, %ld\n", This, cookie);
+-    return E_NOTIMPL;
++    struct viewport_handler **link, *item;
++
++    AcquireSRWLockExclusive(&This->lock);
++    for (link = &This->handlers; (item = *link); link = &item->next)
++        if (item->cookie == cookie) break;
++    if (item) *link = item->next;
++    ReleaseSRWLockExclusive(&This->lock);
++    if (!item) return E_INVALIDARG;
++    IDirectManipulationViewportEventHandler_Release(item->handler);
++    free(item);
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI viewport_SetInputMode(IDirectManipulationViewport2 *iface, DIRECTMANIPULATION_INPUT_MODE mode)
+@@ -722,6 +768,9 @@
+     if(!object)
+         return E_OUTOFMEMORY;
+ 
++    InitializeSRWLock(&object->lock);
++    object->handlers = NULL;
++    object->last_cookie = 0;
+     object->IDirectManipulationViewport2_iface.lpVtbl = &viewportVtbl;
+     object->ref = 1;
+ 
