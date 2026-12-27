@@ -133,8 +133,17 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         let [_, ntdll, exe] = &arguments[..] else {
             return Err("用法：keainie-base --child <ntdll.dll> <程序.exe>".into());
         };
-        let (launch, mut fds) = crate::child::take_channel()?;
+        let (mut launch, mut fds) = crate::child::take_channel()?;
         crate::conpty::arrive(launch.pseudo, &mut fds, ntdll.as_ref(), launch.oem)?;
+        let view = if launch.pseudo == crate::conpty::VIEW {
+            let fd = fds.pop().ok_or("窗口没有收到通道")?;
+            let pipes = crate::conpty::view(fd, ntdll.as_ref(), launch.oem, &launch.startup)?;
+            launch.image = r"C:\windows\system32\keainie-console.exe".into();
+            launch.command_line = launch.image.clone();
+            Some(pipes)
+        } else {
+            None
+        };
         base_nt::tuning::PROCESS.start_as(launch.look);
         // 三个标准句柄是父进程给的号码，交过来了就照用（ADR 0211「后来」）
         let [input, output, error] = launch.standard.map(|handle| handle as i64);
@@ -152,6 +161,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         let token = base_nt::token::Token::decode(&launch.token).ok_or("父进程交过来的令牌不对")?;
         token.is_mine();
         let parent = crate::run::FromParent {
+            view,
             inherited: launch.handles.clone(),
             fds,
             desktop: launch.desktop.clone(),

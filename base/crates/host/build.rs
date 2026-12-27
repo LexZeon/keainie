@@ -11,7 +11,8 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     unix_side();
-    notifications();
+    cocoa_part("notifications");
+    cocoa_part("console");
     let target = ["CARGO_CFG_TARGET_OS", "CARGO_CFG_TARGET_ARCH"].map(|v| std::env::var(v).unwrap_or_default());
     if target != ["macos", "x86_64"] {
         return;
@@ -92,15 +93,15 @@ fn build(out: &Path, source: &str, name: &str, link: &[&str]) {
 }
 
 // UserNotifications 的异步接口收 Objective-C 的 block。让 clang 做捕获和生存期，不手拼运行时结构。
-fn notifications() {
+fn cocoa_part(name: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
     let Ok(target) = std::env::var("TARGET") else { return };
     let Some(out) = std::env::var_os("OUT_DIR").map(PathBuf::from) else { return };
-    let source = "src/cocoa/notifications.m";
+    let source = format!("src/cocoa/{name}.m");
     println!("cargo:rerun-if-changed={source}");
-    let obj = out.join("notifications.o");
+    let obj = out.join(format!("{name}.o"));
     let built = Command::new("clang")
         .args([
             "-target",
@@ -111,7 +112,7 @@ fn notifications() {
             "-Wall",
             "-Werror",
             "-c",
-            source,
+            &source,
             "-o",
         ])
         .arg(&obj)
@@ -119,15 +120,15 @@ fn notifications() {
     if !built.is_ok_and(|s| s.success())
         || !Command::new("ar")
             .arg("rcs")
-            .arg(out.join("libnotifications.a"))
+            .arg(out.join(format!("lib{name}.a")))
             .arg(obj)
             .status()
             .is_ok_and(|s| s.success())
     {
-        println!("cargo:error=编译 Mac 通知接口失败");
+        println!("cargo::error=编译 Mac 接口 {name} 失败");
         return;
     }
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=notifications");
+    println!("cargo:rustc-link-lib=static={name}");
     println!("cargo:rustc-link-lib=objc");
 }

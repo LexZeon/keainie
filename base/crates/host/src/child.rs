@@ -61,9 +61,9 @@ pub struct Launch {
     pub standard: [u64; 3],
     /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
     pub console: u64,
-    /// 伪控制台的私有通道，见 conpty 模块。0 没有，1 接入，其他是服务端的列数和行数
+    /// 控制台通道，见 conpty 模块。0 没有，1 接入伪控制台，2 开窗口，3 接入窗口，其余是伪控制台的列数和行数
     pub pseudo: u32,
-    /// 只有伪控制台服务端要父进程的 OEM 代码页（conpty.c）。
+    /// 控制台服务端要父进程的 OEM 代码页（conpty.c）。
     pub oem: u32,
     /// 它的令牌（[`base_nt::token::Token::encode`]）
     pub token: Vec<u8>,
@@ -616,7 +616,7 @@ static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 fn with_fds(launch: &Launch) -> usize {
     let extra = match launch.pseudo {
         0 => 0,
-        1 => 1,
+        1..=3 => 1,
         _ => 4,
     };
     launch.handles.iter().filter(|inherited| inherited.what.has_fd()).count() + extra

@@ -21,6 +21,7 @@ pub enum Target {
     Socket,
     /// Wine 的 kernelbase 在 CreatePseudoConsole 里开的服务端
     ConsoleServer,
+    ConsoleConnection,
     ConsoleBuffer,
     /// `\??\Nsi`：问网卡、地址、路由的设备（[`crate::adapters`]，Adapters/device_open_0）
     Network,
@@ -178,6 +179,18 @@ fn on_a_drive(text: &[u16], hops: u32) -> Result<Root<'_>, Status> {
         if same_letters(device, "NamedPipe") {
             return Ok(Root::Other(pipes_after(after.split_first().map(|(_, name)| name))));
         }
+        // Wine 的 AllocConsole 先建 Connection，接着才开两端，最后填 PEB。
+        if same_letters(device, "ConDrv") {
+            for (name, target) in [
+                (r"\Input", Target::Console(crate::console::Named::This(crate::console::End::Input))),
+                (r"\Output", Target::Console(crate::console::Named::This(crate::console::End::Output))),
+                (r"\Connection", Target::ConsoleConnection),
+            ] {
+                if same_letters(after, name) {
+                    return Ok(Root::Other(target));
+                }
+            }
+        }
         if same_letters(device, "ConDrv") && same_letters(after, r"\ScreenBuffer") {
             return Ok(Root::Other(Target::ConsoleBuffer));
         }
@@ -288,6 +301,11 @@ mod tests {
         assert_eq!(parse_str(r"\??\nul"), Ok(Target::Nul));
         // conopen.c：`device_conout`、`question_conout` 和 `CONOUT$` 一样，后面还有一段的是 C000003A（`conout_below`）
         let output = crate::console::Named::This(crate::console::End::Output);
+        // Wine 的 AllocConsole 和 AttachConsole 打开的三个设备名。
+        assert_eq!(parse_str(r"\Device\ConDrv\Connection"), Ok(Target::ConsoleConnection));
+        assert_eq!(parse_str(r"\Device\ConDrv\Output"), Ok(Target::Console(output)));
+        let input = crate::console::Named::This(crate::console::End::Input);
+        assert_eq!(parse_str(r"\Device\ConDrv\Input"), Ok(Target::Console(input)));
         assert_eq!(parse_str(r"\??\conout$"), Ok(Target::Console(output)));
         assert_eq!(parse_str(r"\??\CONOUT$\a"), Err(Status::OBJECT_PATH_NOT_FOUND));
         assert_eq!(parse_str(r"\??\NSI"), Ok(Target::Network));

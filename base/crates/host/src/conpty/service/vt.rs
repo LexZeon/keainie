@@ -298,7 +298,10 @@ impl Screen {
                 }
             }
         }
-        self.emit(&plain)
+        self.emit(&plain);
+        if self.hwnd.is_some() {
+            self.follow();
+        }
     }
 
     fn order(&mut self, seq: &str) -> bool {
@@ -347,9 +350,13 @@ impl Screen {
                 "25" => g.cursor = g.cursor & 65535 | u32::from(on) << 16,
                 "1049" => {
                     if on && self.alt.is_none() {
-                        let mut new = Grid::new(g.w, g.h);
+                        let [l, t, r, d] = g.win;
+                        let mut new =
+                            if self.hwnd.is_some() { Grid::new(r - l + 1, d - t + 1) } else { Grid::new(g.w, g.h) };
                         (new.x, new.y, new.attr, new.mode, new.cursor) =
                             (g.x.min(g.w - 1), g.y, g.attr, g.mode, g.cursor);
+                        new.x = new.x.min(new.w - 1);
+                        new.y = new.y.min(new.h - 1);
                         new.extra = g.extra;
                         new.cells.fill(g.blank());
                         self.alt = Some(std::mem::replace(g, new));

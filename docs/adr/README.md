@@ -283,6 +283,7 @@
 | [0326](0326-vulkan-through-kosmickrisp.md) | 底座的 Vulkan 直接接 Mesa 的 KosmicKrisp；OpenGL 的选择后来见 0329 | 已采纳 |
 | [0327](0327-file-drop.md) | 从访达拖入文件，窗口线程先问 OLE，没登记再投文件消息，松手才给新盘符 | 已采纳 |
 | [0329](0329-mesa-gl.md) | 底座按上下文选苹果 OpenGL 或随运行时带的 Mac 版 Mesa | 已采纳 |
+| [0330](0330-console-window.md) | 底座的控制台窗口和控制台服务同进程，借已有的 Win32 窗口表和 AppKit 输入法 | 试做 |
 | [0317](0317-other-processes-run-the-whole-call.md) | 底座碰别的进程的内存、句柄、窗口：整个调用打成一包交到那边，用同一个处理函数跑，不加常驻的服务进程；一次来回 20 到 100 微秒 | 已采纳 |
 | [0316](0316-own-h264-decoder.md) | 视频解码器自己写：先写 H.264（`base/media`，`msmpeg2vdec.dll`），Mac 那边用系统的 VideoToolbox，和自己写的 D3D12 一起随 App 发，不用另装 GStreamer | 已采纳 |
 | [0315](0315-own-d3d12-in-the-launcher.md) | 自己写的 D3D12 随 App 发，图形后端 `keainie-d3d12`，自己选才用；两份 dxgi 并存；能力只报到程序肯开的最低线；编好的着色器全机一份 | 已采纳 |

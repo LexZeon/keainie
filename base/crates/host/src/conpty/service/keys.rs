@@ -60,7 +60,7 @@ impl Screen {
             self.key(vk.into(), base_nt::input::scan_code(vk).0, 0, now, false, 1);
         }
     }
-    fn character(&mut self, c: char, alt: bool) {
+    pub(super) fn character(&mut self, c: char, alt: bool) {
         if c == '\x03' && self.console.mode(End::Input) & 1 != 0 {
             self.line.clear();
             self.notify(0);

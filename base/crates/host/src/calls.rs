@@ -3334,8 +3334,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 #[cfg(target_arch = "x86_64")]
                 if file.storage().pty().is_some() {
                     // Wine kernelbase/console.c 的 create_console_reference：相对于 Server 打开。
-                    let of = if matches!(file.storage().pty(), Some(crate::conpty::Port::Connection))
-                        && name.text.as_deref().is_some_and(|s| s.iter().copied().eq("Connection".encode_utf16()))
+                    let port = file.storage().pty();
+                    let connection =
+                        name.text.as_deref().is_some_and(|s| s.iter().copied().eq("Connection".encode_utf16()));
+                    let of = if let Some(crate::conpty::Port::Reference(line)) = port.filter(|_| connection) {
+                        Named::Bind(line.clone())
+                    } else if matches!(port, Some(crate::conpty::Port::Connection | crate::conpty::Port::Owner(_)))
+                        && connection
                     {
                         // 同文件的 create_console_connection：子进程对自己的 ConsoleHandle 开连接。
                         Named::Whole(base_nt::dos::Target::Console(base_nt::console::Named::This(
@@ -3399,6 +3404,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         use crate::files::PipeRoot;
         use base_nt::dos::Target;
         #[cfg(target_arch = "x86_64")]
+        if let Named::Bind(client) = &name.of {
+            return Ok((crate::conpty::bind(how, Some(client.clone()))?, file::FILE_OPENED));
+        }
+        #[cfg(target_arch = "x86_64")]
         if let Named::Reference(client) = &name.of {
             return Ok((crate::conpty::reference(how, client.clone())?, file::FILE_OPENED));
         }
@@ -3414,8 +3423,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Target::ConsoleBuffer => return Err(Status::OBJECT_PATH_NOT_FOUND),
             #[cfg(target_arch = "x86_64")]
             Target::ConsoleServer => (crate::conpty::server(how)?, file::FILE_OPENED),
+            #[cfg(target_arch = "x86_64")]
+            Target::ConsoleConnection => (crate::conpty::bind(how, None)?, file::FILE_OPENED),
             #[cfg(not(target_arch = "x86_64"))]
-            Target::ConsoleServer => return Err(Status::NOT_IMPLEMENTED),
+            Target::ConsoleServer | Target::ConsoleConnection => return Err(Status::NOT_IMPLEMENTED),
             Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
             Target::Network => (crate::files::open_network(how)?, file::FILE_OPENED),
             Target::Parked => (crate::files::open_parked(how)?, file::FILE_OPENED),
@@ -3559,6 +3570,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 | base_nt::dos::Target::Console(_)
                 | base_nt::dos::Target::ConsoleBuffer
                 | base_nt::dos::Target::ConsoleServer
+                | base_nt::dos::Target::ConsoleConnection
                 | base_nt::dos::Target::Socket
                 | base_nt::dos::Target::Network
                 | base_nt::dos::Target::Parked
@@ -7791,6 +7803,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         cocoa.insert(hwnd, window.clone());
         drop(cocoa);
+        #[cfg(target_arch = "x86_64")]
+        if mask & crate::cocoa::TITLED != 0 {
+            crate::cocoa::console::install(&window);
+        }
         self.settle_drawn(None);
         self.present_all(hwnd);
         self.check_covering();
@@ -10262,13 +10278,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         use base_nt::console::{Given, Standards, ITS_CONSOLE};
         let told = launch.startup.told_standard_handles();
+        let console = launch.console;
         // 真 Windows Server 2025，conptystd.c。只在明确指定 HPCON 时补空位，子孙照 stdgui.c。
         #[cfg(target_arch = "x86_64")]
-        let pseudo = matches!(self.handles.get(launch.console as Handle), Ok(Opened {object:Object::File(f),..})
-            if matches!(f.storage().pty(),Some(crate::conpty::Port::Reference(_))));
+        let pseudo = if let Ok(Opened { object: Object::File(f), .. }) = self.handles.get(launch.console as Handle) {
+            use crate::conpty::Port;
+            match f.storage().pty() {
+                Some(Port::Reference(line)) if !crate::conpty::is_window(line) => true,
+                // stdgui.c：窗口程序不接上父进程的控制台，仍照原来的 console 值分标准句柄。
+                Some(Port::Reference(_) | Port::Owner(_)) if subsystem != base_nt::console::SUBSYSTEM_CONSOLE => {
+                    launch.console = 0;
+                    false
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
         #[cfg(not(target_arch = "x86_64"))]
         let pseudo = false;
-        let rule = Standards { told, inherit, subsystem, console: launch.console };
+        let rule = Standards { told, inherit, subsystem, console };
         for place in &mut launch.standard {
             let (number, handle) = (*place, *place as Handle);
             let lent = self.handles.lend(handle);
@@ -11126,6 +11155,8 @@ enum Named {
     Below(crate::files::Below),
     #[cfg(target_arch = "x86_64")]
     Reference(Arc<std::os::unix::net::UnixStream>),
+    #[cfg(target_arch = "x86_64")]
+    Bind(Arc<std::os::unix::net::UnixStream>),
 }
 
 impl FileName {
@@ -11150,7 +11181,7 @@ impl FileName {
         let from = match &self.of {
             Named::Whole(base_nt::dos::Target::File(path)) => crate::files::From::Drive(path),
             #[cfg(target_arch = "x86_64")]
-            Named::Reference(_) => return None,
+            Named::Reference(_) | Named::Bind(_) => return None,
             Named::Whole(_) => return None,
             Named::Below(below) => crate::files::From::Open(below),
         };

@@ -25,6 +25,7 @@ mod grid;
 mod keys;
 mod mouse;
 mod vt;
+pub(super) mod window;
 use grid::Grid;
 pub(super) const MAX_CELLS: u32 = 262144;
 const LIMIT: usize = 1 << 20;
@@ -73,7 +74,9 @@ struct Pending {
     room: usize,
 }
 
-struct Screen {
+pub(super) struct Screen {
+    hwnd: Option<u32>,
+    dirty: bool,
     dir: PathBuf,
     input_cp: Page,
     output_cp: Page,
@@ -97,7 +100,7 @@ struct Screen {
     partial: Vec<u8>,
     lines: VecDeque<VecDeque<u16>>,
     readers: VecDeque<Pending>,
-    listeners: Vec<UnixStream>,
+    listeners: Vec<(u32, UnixStream)>,
 }
 
 fn number(bytes: &[u8], at: usize) -> Result<u32, Status> {
@@ -130,6 +133,8 @@ impl Screen {
         let console = Console::default();
         let _ = console.set_mode(End::Output, 7);
         Self {
+            hwnd: None,
+            dirty: false,
             dir: PathBuf::new(),
             input_cp: Page { id: 65001, map: Ansi::Utf8 },
             output_cp: Page { id: 65001, map: Ansi::Utf8 },
@@ -174,7 +179,11 @@ impl Screen {
         }
     }
     fn emit(&mut self, text: &str) {
-        self.output.extend(text.bytes());
+        if self.hwnd.is_some() {
+            self.dirty = true;
+        } else {
+            self.output.extend(text.bytes());
+        }
     }
 
     fn swap(&mut self, id: u32) -> Result<(), Status> {
@@ -213,6 +222,9 @@ impl Screen {
     }
     fn control(&mut self, end: End, code: u32, room: usize, b: &[u8]) -> Result<Vec<u8>, Status> {
         use console::*;
+        if self.hwnd.is_some() && matches!(code, SET_MODE | SET_OUTPUT_INFO | SET_TITLE) {
+            self.dirty = true
+        }
         // 队列到 1 MiB 后不再接收产生输出的写入，查询、输入和关闭仍能通过。
         // 最后一个请求最多再添一幅屏幕或一包文字（上限分别是 262144 格和 1 MiB）。
         if self.output.len() >= LIMIT
@@ -231,6 +243,13 @@ impl Screen {
             return Err(Status::INSUFFICIENT_RESOURCES);
         }
         match (code, end) {
+            (GET_WINDOW, End::Input) if self.hwnd.is_some() => {
+                return Ok(self.hwnd.unwrap_or_default().to_le_bytes().to_vec())
+            }
+            (PROCESS_LIST, End::Input) if self.hwnd.is_some() => {
+                self.listeners.retain(|(_, s)| connected(s));
+                return Ok(self.listeners.iter().map(|(id, _)| *id).rev().flat_map(u32::to_le_bytes).collect());
+            }
             (GET_MODE, End::Output) => return Ok(self.grid.mode.to_le_bytes().to_vec()),
             (GET_MODE, _) => return Ok(self.console.mode(end).to_le_bytes().to_vec()),
             (SET_MODE, _) => {
@@ -289,7 +308,14 @@ impl Screen {
                 self.partial.clear();
                 self.line.clear();
             }
-            (GET_OUTPUT_INFO, End::Output) => return Ok(self.info()),
+            (GET_OUTPUT_INFO, End::Output) => {
+                let mut info = self.info();
+                // Wine GetCurrentConsoleFontEx 在固定部分后面留了字体名的位置。
+                if self.hwnd.is_some() && room > info.len() {
+                    info.extend("Consolas".encode_utf16().flat_map(u16::to_le_bytes).take((room - info.len()) & !1));
+                }
+                return Ok(info);
+            }
             (SET_OUTPUT_INFO, End::Output) => self.set(b)?,
             (READ_OUTPUT | WRITE_OUTPUT | FILL_OUTPUT, End::Output) => {
                 let out = self.grid.transfer(code, room, b)?;
@@ -330,7 +356,7 @@ impl Screen {
         Ok(Vec::new())
     }
     fn notify(&mut self, event: u8) {
-        self.listeners.retain_mut(|s| s.write_all(&[event]).is_ok());
+        self.listeners.retain_mut(|(_, s)| s.write_all(&[event]).is_ok());
     }
     fn deliver(&mut self) {
         self.readers.retain(|r| connected(&r.reply));
@@ -410,15 +436,15 @@ impl Screen {
         reply.set_read_timeout(limit)?;
         reply.set_write_timeout(limit)?;
         let Some((data, _)) = peer::receive(&reply)? else { return Ok(()) };
-        if data.is_empty() {
+        if data.is_empty() || self.hwnd.is_some() && data.len() == 4 {
             // 一个命令行会话可能先后开几千个子进程，下次接入时收掉退出的通知通道。
-            self.listeners.retain(connected);
+            self.listeners.retain(|(_, s)| connected(s));
             reply.set_nonblocking(true)?;
             if self.signaled {
                 (&reply).write_all(&[4])?;
             }
             if self.listeners.len() < 256 {
-                self.listeners.push(reply);
+                self.listeners.push((number(&data, 0).unwrap_or_default(), reply));
             }
 
             return Ok(());
@@ -444,6 +470,9 @@ impl Screen {
             reply.write_all(&id.to_le_bytes())?;
             let [l, t, r, d] = self.grid.win;
             let mut new = Grid::new(r - l + 1, d - t + 1);
+            if self.hwnd.is_some() {
+                new.mode = console::DEFAULT_OUTPUT_MODE;
+            }
             new.attr = self.grid.attr;
             new.extra = self.grid.extra;
             new.cells.fill(self.grid.blank());
@@ -529,7 +558,7 @@ pub fn run(
         // 文档「ClosePseudoConsole」：发送 CTRL_CLOSE_EVENT 后仍允许处理函数写最后几句。
         // 「HandlerRoutine」给的默认期限是 5 秒。不要因为输出没人读一直等。
         if let Some(until) = closing {
-            screen.listeners.retain(connected);
+            screen.listeners.retain(|(_, s)| connected(s));
             if (screen.listeners.is_empty() && screen.output.is_empty()) || std::time::Instant::now() >= until {
                 break;
             }
@@ -630,6 +659,45 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 文档「SetConsoleWindowInfo」：只改可见部分，读回时仍能找到窗口外的字。
+    #[test]
+    fn window_viewport() -> Result<(), Status> {
+        let mut s = Screen::new((80, 50));
+        s.hwnd = Some(1);
+        s.print("你好");
+        let rect = |y: u32| words(&[16, 0, 0, 0, 0, y << 16, 59 | ((y + 17) << 16)]);
+        s.set(&rect(1))?;
+        assert_eq!((s.grid.w, s.grid.h, s.grid.win), (80, 50, [0, 1, 59, 18]));
+        assert_eq!(s.set(&rect(33)), Err(Status::INVALID_PARAMETER));
+        s.set(&rect(0))?;
+        assert_eq!(s.grid.cells[2].scalar, '好' as u32);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "手动量一万行，见 ADR 0330"]
+    fn window_cost() {
+        use std::time::Instant;
+        let start = Instant::now();
+        let mut s = Screen::new((80, 300));
+        s.hwnd = Some(1);
+        s.grid.win = [0, 0, 79, 24];
+        let made = start.elapsed();
+        for i in 0..10000 {
+            s.print("abcdefgh你好0123456789\r\n");
+            if i % 64 == 0 {
+                s.output.clear();
+            }
+        }
+        eprintln!(
+            "建屏 {:?} 一万行 {:?} 格子 {} B",
+            made,
+            start.elapsed() - made,
+            s.grid.cells.capacity() * std::mem::size_of::<grid::Cell>()
+        );
+        assert_eq!(s.grid.y, 299);
+    }
 
     #[test]
     fn redraw_keeps_originals_without_changing_char_info() -> Result<(), Status> {

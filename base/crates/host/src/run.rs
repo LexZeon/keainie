@@ -513,7 +513,7 @@ fn place_narrow_ntdll(calls: &Calls<Mac, Current>, system: &Path, block: u64) ->
     }
     let handle = crate::unix::NARROW_HANDLE.to_le_bytes();
     calls.patch(export("__wine_unixlib_handle")?, &handle).map_err(Error::Status)?;
-    let ctrl = if crate::conpty::attached() { export("__wine_ctrl_routine")? } else { 0 };
+    let ctrl = ntdll.export("__wine_ctrl_routine")?.unwrap_or_default();
     Ok((export("RtlUserThreadStart")?, ctrl))
 }
 
@@ -654,6 +654,7 @@ impl Places {
 #[derive(Default)]
 pub struct FromParent {
     pub inherited: Vec<Inherited>,
+    pub view: Option<[OwnedFd; 2]>,
     pub fds: Vec<OwnedFd>,
     /// 在哪个窗口站的哪个桌面上
     pub desktop: String,
@@ -739,6 +740,15 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     crate::calls::file_drop::start(&calls);
     crate::calls::stage::start(&calls);
     place_inherited(&calls, parent.inherited, parent.fds)?;
+    if let Some([input, output]) = parent.view {
+        let insert = |fd, rights| {
+            let file =
+                files::wrap(fd, true).map_err(Error::Memory)?.with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
+            Ok::<_, Error>(calls.handles.insert(Object::File(Arc::new(file)), base_nt::file::file_access(rights)))
+        };
+        start.input = insert(input, 0x80000000)?;
+        start.output = insert(output, 0x40000000)?;
+    }
     if crate::conpty::attached() {
         for h in [start.input, start.output, start.error] {
             if h > 0 && calls.handles.get(h).is_err() {
@@ -862,13 +872,26 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
     let (narrow_start, ctrl) = if narrow {
         place_narrow_ntdll(&calls, &system, export("LdrSystemDllInitBlock")?)?
-    } else if crate::conpty::attached() {
-        (0, export("__wine_ctrl_routine")?)
     } else {
-        (0, 0)
+        (0, ntdll.export("__wine_ctrl_routine")?.unwrap_or_default())
     };
 
-    standard_handles(&calls, &mut start, (!crate::child::is_child()).then_some(image.subsystem))?;
+    let console = base_nt::console::at_start(image.subsystem, parent.console);
+    let first = !crate::child::is_child();
+    // 文档「Creation of a Console」。只有真要另开时才问 Mac 的标准输出是不是终端。
+    let allocate = base_nt::console::needs_window(console, parent.console, start.output as u64, first && files::logged())
+        && !crate::conpty::attached()
+        // 安全：isatty 不改变描述符。
+        && unsafe { libc::isatty(1) } != 1;
+    if allocate {
+        for h in [&mut start.input, &mut start.output, &mut start.error] {
+            if first || *h as u64 == base_nt::console::ITS_CONSOLE {
+                *h = 0
+            }
+        }
+    } else {
+        standard_handles(&calls, &mut start, first.then_some(image.subsystem))?;
+    }
     let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
@@ -904,7 +927,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     let environment = base_nt::start::with_user(environment);
     let start = Start { environment: &environment, ..start };
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
-    calls.start_console(base_nt::console::at_start(image.subsystem, parent.console)).map_err(Error::Status)?;
+    calls.start_console(console, allocate).map_err(Error::Status)?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
     match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {
@@ -956,7 +979,14 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             fds.extend(fd);
         }
         let fds: Vec<BorrowedFd> = fds.iter().map(|fd| fd.as_fd()).chain(extra.iter().map(AsFd::as_fd)).collect();
-        let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
+        let view;
+        let program = if launch.pseudo == crate::conpty::VIEW {
+            view = ntdll_path.with_file_name("keainie-console.exe");
+            &view
+        } else {
+            &exe
+        };
+        let created = crate::child::create(&ntdll_path, program, &launch, &fds)?;
         let process = Arc::new(MacProcess::Child(created.process));
         // 主线程还挂着，程序的代码一句都没跑：进不了作业的，当没开过
         if let Err(status) = crate::jobs::place_new(&process, &into) {
@@ -998,36 +1028,48 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             main.impersonate(Some(Arc::new(token))).map_err(Error::Status)?;
         }
         if ctrl != 0 {
-            crate::conpty::listen(move |argument| {
-                // 文档「HandlerRoutine」：系统为通知另开线程。Wine ntdll/loader.c 的入口会自己退出。
-                let object = Arc::new(base_nt::thread::Thread::suspended(ctrl, 1));
-                object.register();
-                let new = crate::calls::NewThread {
-                    object: object.clone(),
-                    entry: ctrl,
-                    argument,
-                    reserve: 0,
-                    commit: 0,
-                    teb_flags: 0,
-                };
-                if crate::thread::spawn(process, init, thread_start, new).is_ok() {
-                    object.started();
-                    object.resume();
-                    if argument == 2 {
-                        // 文档「HandlerRoutine」：CTRL_CLOSE_EVENT 的处理函数返回或超过
-                        // 默认的 5 秒期限后结束本进程。平常 Wine 自己在处理函数里退出。
-                        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                        while object.about().over.is_none() && std::time::Instant::now() < until {
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                        }
-                        exit_now(0);
-                    }
-                }
-            })
-            .map_err(Error::Memory)?;
+            crate::conpty::handler(Control { process, init, thread_start, ctrl }).map_err(Error::Memory)?;
         }
         thread.start_in_ntdll(init, &first)
     })
+}
+
+// 文档「HandlerRoutine」。没接控制台时只存四个字，AllocConsole 时才开通知线程。
+pub(crate) struct Control {
+    process: &'static Process,
+    init: u64,
+    thread_start: u64,
+    ctrl: u64,
+}
+
+impl Control {
+    pub(crate) fn notify(&self, argument: u64) {
+        let Self { process, init, thread_start, ctrl } = *self;
+        // 文档「HandlerRoutine」：系统为通知另开线程。Wine ntdll/loader.c 的入口会自己退出。
+        let object = Arc::new(base_nt::thread::Thread::suspended(ctrl, 1));
+        object.register();
+        let new = crate::calls::NewThread {
+            object: object.clone(),
+            entry: ctrl,
+            argument,
+            reserve: 0,
+            commit: 0,
+            teb_flags: 0,
+        };
+        if crate::thread::spawn(process, init, thread_start, new).is_ok() {
+            object.started();
+            object.resume();
+            if argument == 2 {
+                // 文档「HandlerRoutine」：CTRL_CLOSE_EVENT 的处理函数返回或超过
+                // 默认的 5 秒期限后结束本进程。平常 Wine 自己在处理函数里退出。
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while object.about().over.is_none() && std::time::Instant::now() < until {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                exit_now(0);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -85,6 +85,8 @@ const WATCH_THREAD: u8 = 17;
 const READ_LAYER: u8 = 18;
 /// afunix.c：客户即将从 connect 返回，请监听者记住刚排队的连接。只传占位文件的设备号、inode。
 const LOCAL_CONNECTED: u8 = 19;
+#[cfg(target_arch = "x86_64")]
+const CONSOLE_LINE: u8 = 20;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -1037,6 +1039,13 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
                 return;
             }
+            #[cfg(target_arch = "x86_64")]
+            Some(CONSOLE_LINE) => {
+                // 文档「AttachConsole」。只在同一环境的进程之间交会话端，不交任意编号的句柄。
+                let client = crate::conpty::window_line();
+                let _ = send(&line, &[], client.as_ref().map(|s| std::os::fd::AsFd::as_fd(s.as_ref())));
+                return;
+            }
             Some(LOCAL_CONNECTED) => {
                 if let (Some(dev), Some(ino)) = (from.wide(), from.wide()) {
                     crate::net::remember_clients((dev, ino));
@@ -1445,6 +1454,21 @@ pub(crate) fn local_connected(mac: u32, id: (u64, u64)) -> io::Result<()> {
     line.set_write_timeout(limit)?;
     send(&line, &Body::default().byte(LOCAL_CONNECTED).wide(id.0).wide(id.1).0, None)?;
     receive(&line).map(|_| ())
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn console_line(id: u32) -> io::Result<UnixStream> {
+    use base_nt::process::{mac_from_id, parent_id};
+    let id = if id == u32::MAX { parent_id() } else { id };
+    if id == 0 || id % 4 != 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let line = connect(mac_from_id(id))?;
+    send(&line, &[CONSOLE_LINE], None)?;
+    let (_, Some(fd)) = receive(&line)?.ok_or(io::ErrorKind::NotConnected)? else {
+        return Err(io::ErrorKind::NotConnected.into());
+    };
+    Ok(fd.into())
 }
 
 fn connect(mac: u32) -> io::Result<UnixStream> {

@@ -320,6 +320,15 @@ impl Screen {
                 if l > r || t > d || r - l >= 32767 || d - t >= 32767 {
                     return Err(BAD);
                 }
+                // 文档「SetConsoleWindowInfo」：右下角也在缓冲区里面；普通窗口不丢窗外的行。
+                if self.hwnd.is_some() {
+                    if r >= g.w || d >= g.h {
+                        return Err(BAD);
+                    }
+                    g.win = [l, t, r, d];
+                    self.dirty = true;
+                    return Ok(());
+                }
                 // ptyvt.c：伪控制台里缓冲区跟着窗口走，挪开也还从左上角算；一样大就不算改过。
                 let (w, h) = (r - l + 1, d - t + 1);
                 if (w, h) == (g.w, g.h) {
@@ -337,6 +346,10 @@ impl Screen {
     // 文档「Console Virtual Terminal Sequences」：格子里的控制字符不能当作程序发来的指令。
     // 一次重画最多 262144 格，输入的原始属性再乱也只生成固定范围的 SGR。
     pub(super) fn redraw(&mut self) {
+        if self.hwnd.is_some() {
+            self.dirty = true;
+            return;
+        }
         let g = &self.grid;
         let [l, t, r, d] = g.win;
         let mut out = String::from("\x1b[0m\x1b[2J");

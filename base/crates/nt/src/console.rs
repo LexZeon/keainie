@@ -54,7 +54,7 @@ impl Named {
 pub const PARAMETER: u64 = 0x10;
 /// 借来的 kernelbase 认的几个号（Wine 的 include/wine/condrv.h）：开子进程时填的「给它一个新的」「给它一个看不见的」；
 /// 「有一个，不用再连」
-const GIVE_NEW: u32 = -1i32 as u32;
+pub const GIVE_NEW: u32 = -1i32 as u32;
 const GIVE_HIDDEN: u32 = -2i32 as u32;
 /// IMAGE_SUBSYSTEM_WINDOWS_CUI：命令行程序（文档「PE Format」）
 pub const SUBSYSTEM_CONSOLE: u16 = 3;
@@ -139,6 +139,16 @@ pub fn at_start(subsystem: u16, given: Option<u64>) -> Start {
     }
 }
 
+/// 真 Windows 的 stdgui.c 和文档「Process Creation Flags」。只在没有终端和伪控制台时用。
+/// 子进程的输出已经过 Standards::give。第一个程序的输出只有 Keainie 的日志才是替控制台接的。
+pub fn needs_window(start: Start, given: Option<u64>, output: u64, logged: bool) -> bool {
+    start == Start::Terminal
+        && match given {
+            Some(value) => value as u32 == GIVE_NEW && output == ITS_CONSOLE,
+            None => logged,
+        }
+}
+
 /// 文档「Specifying Device Types」：控制台是 0x50；`CTL_CODE` 的摆法见文档「Defining I/O Control Codes」
 const fn code(function: u32, access: u32) -> u32 {
     (0x50 << 16) | (access << 14) | (function << 2)
@@ -146,6 +156,9 @@ const fn code(function: u32, access: u32) -> u32 {
 const READ: u32 = 1;
 const WRITE: u32 = 2;
 /// 控制码（功能号、权限照 Wine 的 condrv.h）
+// Wine condrv.h 的连接命令。语义见 AttachConsole 和 GetConsoleProcessList。
+pub const BIND_PID: u32 = code(51, 0);
+pub const PROCESS_LIST: u32 = code(23, 0);
 pub const GET_WINDOW: u32 = code(22, 0);
 pub const READ_INPUT: u32 = code(12, READ);
 pub const WRITE_INPUT: u32 = code(13, WRITE);
@@ -357,6 +370,21 @@ mod tests {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    // stdgui.c 和 Process Creation Flags。只有给了新控制台、并且没有接管输出时才给窗口。
+    #[test]
+    fn when_to_open_a_window() {
+        let fresh = Some(u64::MAX);
+        let wants = |given, output, logged| needs_window(at_start(3, given), given, output, logged);
+        assert!(wants(None, 0, true));
+        assert!(!wants(None, 0, false));
+        assert!(wants(fresh, ITS_CONSOLE, false));
+        assert!(!wants(fresh, 12, true));
+        assert!(!wants(Some(ATTACHED), ITS_CONSOLE, true));
+        assert!(!wants(Some(0), ITS_CONSOLE, true));
+        assert!(!wants(Some(GIVE_HIDDEN.into()), ITS_CONSOLE, true));
+        assert!(!needs_window(at_start(2, fresh), fresh, ITS_CONSOLE, true));
     }
 
     #[test]

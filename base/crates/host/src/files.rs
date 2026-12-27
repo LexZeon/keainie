@@ -2541,7 +2541,7 @@ pub fn link(file: &File<MacFile>, to: Place, how: LinkHow) -> Result<(), Status>
 }
 
 /// Keainie 把这个环境里程序的输出接去记日志了（双击开的）：没有终端，Mac 这边的标准输入输出只顶替控制台
-fn logged() -> bool {
+pub(crate) fn logged() -> bool {
     static SAID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SAID.get_or_init(|| std::env::var_os("KEAINIE_BASE_LOGGED").is_some_and(|said| said == "1"))
 }
