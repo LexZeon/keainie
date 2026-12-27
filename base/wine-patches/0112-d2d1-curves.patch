@@ -1,0 +1,374 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 用真机二分点和端点切线计算曲线与扩边
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -20,6 +20,7 @@
+     geom_pt p;
+     unsigned int segment, flags;
+     BOOL begin, hollow, close;
++    geom_pt tangent0, tangent1;
+ };
+ 
+ struct geom_path
+@@ -32,7 +33,8 @@
+     double tol;
+     D2D1_RECT_F *bounds;
+     geom_sink *sink;
+-    BOOL cubics;
++    BOOL cubics, include_hollow, dense;
++    const geom_matrix *metric;
+ };
+ 
+ static geom_pt gp(double x, double y) { return (geom_pt){x, y}; }
+@@ -96,7 +98,7 @@
+         return;
+     }
+     if (begin) f->start = f->n;
+-    f->v[f->n++] = (struct geom_vertex){p, f->segment, f->flags, begin, hollow, close};
++    f->v[f->n++] = (struct geom_vertex){p, f->segment, f->flags, begin, hollow, close, {0}, {0}};
+ }
+ 
+ static void geom_line(struct geom_path *f, geom_pt p) { geom_put(f, p, FALSE, FALSE, FALSE); }
+@@ -113,17 +115,43 @@
+     if (close) ++f->segment;
+ }
+ 
+-/* 线性插值余项 ≤ max|P''| h²/8。三次曲线的二阶导在两端之间线性变化。
+- * 超出预算时报告失败，不能截短后声称达到了误差。 */
+-static unsigned int geom_steps(struct geom_path *f, double bound)
++static geom_pt geom_unit(geom_pt p, geom_pt fallback)
+ {
+-    double n = ceil(sqrt(bound / (8 * f->tol)));
+-    if (!(n <= GEOM_LIMIT - f->n))
++    double length = gnorm(p);
++    return length ? gmul(p,1/length) : fallback;
++}
++
++static geom_pt geom_tangent(const struct geom_vertex *v, double t, geom_pt chord)
++{
++    return geom_unit(gadd(gmul(v->tangent0,1-t),gmul(v->tangent1,t)),chord);
++}
++
++/* 真机 curve、ellipse、flat 的 lines：参数落在二分点，按两端二阶差分的
++ * 最大坐标分量判定。第 4、5 组每条非直三次最多 1024 步。用 de Casteljau
++ * 逐半拆开，同时留下两端切线供 widen0 和 at 使用。 */
++static void geom_split(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c, unsigned int depth)
++{
++    geom_pt u = gsub(a,p), v = gsub(b,a), w = gsub(c,b);
++    geom_pt x = gsub(v,u), y = gsub(w,v);
++    if (FAILED(f->hr)) return;
++    if (f->metric) { x = gvec(f->metric,x); y = gvec(f->metric,y); }
++    if (depth < 10 && (fabs(x.x) > f->tol || fabs(x.y) > f->tol ||
++            fabs(y.x) > f->tol || fabs(y.y) > f->tol))
+     {
+-        f->hr = E_OUTOFMEMORY;
+-        return 0;
++        geom_pt l = gmul(gadd(p,a),.5), m = gmul(gadd(a,b),.5), r = gmul(gadd(b,c),.5);
++        geom_pt s = gmul(gadd(l,m),.5), t = gmul(gadd(m,r),.5), mid = gmul(gadd(s,t),.5);
++        geom_split(f,p,l,s,mid,depth+1);
++        f->flags |= D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN;
++        geom_split(f,mid,t,r,c,depth+1);
++        return;
+     }
+-    return n > 1 ? (unsigned int)n : 1;
++    geom_line(f,c);
++    if (!f->sink && SUCCEEDED(f->hr))
++    {
++        struct geom_vertex *end = &f->v[f->n-1];
++        end->tangent0 = geom_unit(u,geom_unit(v,w));
++        end->tangent1 = geom_unit(w,geom_unit(v,u));
++    }
+ }
+ 
+ static geom_pt geom_eval(geom_pt p, geom_pt a, geom_pt b, geom_pt c, double t)
+@@ -145,7 +173,7 @@
+ static void geom_cubic(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c)
+ {
+     geom_pt u = gsub(a,p), v = gsub(gsub(b,a),u), w = gsub(gsub(c,b),gsub(b,a));
+-    unsigned int i, n;
++    unsigned int flags = f->flags;
+     if (!gfinite(a) || !gfinite(b) || !gfinite(c)) { f->hr = E_INVALIDARG; return; }
+     if (f->bounds)
+     {
+@@ -161,39 +189,29 @@
+     }
+     else
+     {
+-        n = geom_steps(f, 6*fmax(gnorm(v),gnorm(w)));
+-        for (i = 1; i <= n && SUCCEEDED(f->hr); ++i)
+-            geom_line(f, geom_eval(p,a,b,c,(double)i/n));
++        geom_split(f,p,a,b,c,0);
++        f->flags = flags;
+     }
+ }
+ 
+-/* SVG 2 附录 Implementation Notes，椭圆写成 o + u cos(t) + v sin(t)。
+- * x、y 的驻点各相隔 π。弧的二阶导模不超过两根轴的长度之和。 */
++/* arc/0/cubics、bounds：等角分成不超过四分之一圈的三次段。 */
+ static void geom_sweep(struct geom_path *f, geom_pt o, geom_pt u, geom_pt v,
+-        double start, double span, geom_pt end)
++        double start, double span, geom_pt p, geom_pt end)
+ {
+     unsigned int i, n;
+-    if (!gfinite(end) || !isfinite(start) || !isfinite(span)) { f->hr = E_INVALIDARG; return; }
+-    if (f->bounds)
++    double k;
++    if (!isfinite(span) || !isfinite(start)) { f->hr = E_INVALIDARG; return; }
++    n = max(1,(int)ceil(fabs(span)*2/GEOM_PI));
++    k = 4./3*tan(span/n*.25);
++    for (i = 0; i < n && SUCCEEDED(f->hr); ++i)
+     {
+-        for (i = 0; i < 4; ++i)
+-        {
+-            double a = (i & 1 ? atan2(v.y,u.y) : atan2(v.x,u.x)) + (i >= 2 ? GEOM_PI : 0);
+-            double delta = fmod((span < 0 ? start-a : a-start) + 8*GEOM_PI, 2*GEOM_PI);
+-            if (delta <= fabs(span))
+-                geom_line(f, gadd(o,gadd(gmul(u,cos(a)),gmul(v,sin(a)))));
+-        }
+-    }
+-    else
+-    {
+-        n = geom_steps(f, span*span*(gnorm(u)+gnorm(v)));
+-        for (i = 1; i < n && SUCCEEDED(f->hr); ++i)
+-        {
+-            double a = start + span*i/n;
+-            geom_line(f, gadd(o,gadd(gmul(u,cos(a)),gmul(v,sin(a)))));
+-        }
++        double t = start + span*i/n, s = start + span*(i+1)/n;
++        geom_pt q = i+1 == n ? end : gadd(o,gadd(gmul(u,cos(s)),gmul(v,sin(s))));
++        geom_pt a = gadd(p,gmul(gsub(gmul(v,cos(t)),gmul(u,sin(t))),k));
++        geom_pt b = gsub(q,gmul(gsub(gmul(v,cos(s)),gmul(u,sin(s))),k));
++        geom_cubic(f,p,a,b,q);
++        p = q;
+     }
+-    geom_line(f,end);
+ }
+ 
+ static void geom_arc(struct geom_path *f, const geom_matrix *m, geom_pt p, const D2D1_ARC_SEGMENT *arc)
+@@ -218,18 +236,22 @@
+     span = atan2(-y+k*x,-x-k*y) - start;
+     if (arc->sweepDirection && span < 0) span += 2*GEOM_PI;
+     if (!arc->sweepDirection && span > 0) span -= 2*GEOM_PI;
+-    geom_sweep(f,gmap(m,o),gvec(m,u),gvec(m,v),start,span,gmap(m,q));
++    geom_sweep(f,gmap(m,o),gvec(m,u),gvec(m,v),start,span,gmap(m,p),gmap(m,q));
+ }
+ 
+ static void geom_path_commands(struct geom_path *f, const struct d2d_geometry *g, const geom_matrix *m)
+ {
+     geom_pt p = {0}, q, a;
++    BOOL skip = FALSE;
+     size_t i;
+     if (g->u.path.state != D2D_GEOMETRY_STATE_CLOSED) { f->hr = D2DERR_WRONG_STATE; return; }
+     for (i = 0; i < g->u.path.command_count && SUCCEEDED(f->hr); ++i)
+     {
+         const struct geom_command *v = &g->u.path.commands[i];
+         if (++f->visits > GEOM_LIMIT) { f->hr = E_OUTOFMEMORY; return; }
++        /* hollow/0/bounds 不计空心，wide10 仍计入。 */
++        if (v->kind == GEOM_MOVE) skip = f->bounds && !f->include_hollow && v->mode;
++        if (skip) continue;
+         f->flags = v->flags;
+         switch (v->kind)
+         {
+@@ -267,35 +289,37 @@
+     }
+ }
+ 
++/* round、ellipse、flat 的 cubics：左侧起向上，四段弧之间保留零长直线。 */
++static void geom_rounded(struct geom_path *f, double l, double t, double h, double b,
++        double rx, double ry, const geom_matrix *m)
++{
++    const double k = .5522847498307934;
++    geom_pt p[] = {{l,t+ry},{h-rx,t},{h,b-ry},{l+rx,b}};
++    geom_pt q[] = {{l+rx,t},{h,t+ry},{h-rx,b},{l,b-ry}};
++    geom_pt d[] = {{0,-ry},{rx,0},{0,ry},{-rx,0}};
++    unsigned int i;
++    f->flags = D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN;
++    for (i = 0; i < 4; ++i)
++    {
++        geom_put(f,gmap(m,p[i]),!i,FALSE,FALSE);
++        geom_cubic(f,gmap(m,p[i]),gmap(m,gadd(p[i],gmul(d[i],k))),
++                gmap(m,gsub(q[i],gmul(d[(i+1)%4],k))),gmap(m,q[i]));
++    }
++    geom_end(f,TRUE);
++}
++
+ static void geom_box(struct geom_path *f, D2D1_RECT_F r, double rx, double ry, const geom_matrix *m)
+ {
+     double l = fmin(r.left,r.right), t = fmin(r.top,r.bottom);
+     double h = fmax(r.left,r.right), b = fmax(r.top,r.bottom);
+-    geom_pt u, v;
+     if (!geom_valid((D2D1_POINT_2F){r.left,r.top}) || !geom_valid((D2D1_POINT_2F){r.right,r.bottom})
+             || !isfinite(rx) || !isfinite(ry)) { f->hr = E_INVALIDARG; return; }
+-    rx = fmin(fabs(rx),(h-l)*.5);
+-    ry = fmin(fabs(ry),(b-t)*.5);
+-    if (!rx || !ry)
+-    {
+-        geom_put(f,gmap(m,gp(l,t)),TRUE,FALSE,FALSE);
+-        geom_line(f,gmap(m,gp(h,t)));
+-        geom_line(f,gmap(m,gp(h,b)));
+-        geom_line(f,gmap(m,gp(l,b)));
+-    }
+-    else
+-    {
+-        u = gvec(m,gp(rx,0)); v = gvec(m,gp(0,ry));
+-        geom_put(f,gmap(m,gp(l+rx,t)),TRUE,FALSE,FALSE);
+-        geom_line(f,gmap(m,gp(h-rx,t)));
+-        geom_sweep(f,gmap(m,gp(h-rx,t+ry)),u,v,-GEOM_PI/2,GEOM_PI/2,gmap(m,gp(h,t+ry)));
+-        geom_line(f,gmap(m,gp(h,b-ry)));
+-        geom_sweep(f,gmap(m,gp(h-rx,b-ry)),u,v,0,GEOM_PI/2,gmap(m,gp(h-rx,b)));
+-        geom_line(f,gmap(m,gp(l+rx,b)));
+-        geom_sweep(f,gmap(m,gp(l+rx,b-ry)),u,v,GEOM_PI/2,GEOM_PI/2,gmap(m,gp(l,b-ry)));
+-        geom_line(f,gmap(m,gp(l,t+ry)));
+-        geom_sweep(f,gmap(m,gp(l+rx,t+ry)),u,v,GEOM_PI,GEOM_PI/2,gmap(m,gp(l+rx,t)));
+-    }
++    if (rx && ry)
++        return geom_rounded(f,l,t,h,b,fmin(fabs(rx),(h-l)*.5),fmin(fabs(ry),(b-t)*.5),m);
++    geom_put(f,gmap(m,gp(l,t)),TRUE,FALSE,FALSE);
++    geom_line(f,gmap(m,gp(h,t)));
++    geom_line(f,gmap(m,gp(h,b)));
++    geom_line(f,gmap(m,gp(l,b)));
+     geom_end(f,TRUE);
+ }
+ 
+@@ -331,19 +355,10 @@
+             geom_line(f,gsub(o,d));
+             geom_line(f,gadd(o,d));
+         }
+-        else if (!e->radiusX || !e->radiusY)
+-        {
+-            /* 零半轴的椭圆退成线段。两边共用端点，仿射变换也不产生细缝。 */
+-            geom_pt axis = e->radiusX ? u : v;
+-            geom_put(f,gadd(o,axis),TRUE,FALSE,FALSE);
+-            geom_line(f,gsub(o,axis));
+-            geom_end(f,TRUE);
+-        }
+         else
+         {
+-            geom_put(f,gadd(o,u),TRUE,FALSE,FALSE);
+-            geom_sweep(f,o,u,v,0,2*GEOM_PI,gadd(o,u));
+-            geom_end(f,TRUE);
++            double x = fabs(e->radiusX), y = fabs(e->radiusY);
++            geom_rounded(f,e->point.x-x,e->point.y-y,e->point.x+x,e->point.y+y,x,y,m);
+         }
+     }
+     else if (GEOM_IS(g,rectangle_geometry))
+@@ -368,7 +383,7 @@
+     }
+     f->mode = GEOM_IS(root,path_geometry) ? root->u.path.fill_mode :
+             GEOM_IS(root,geometry_group) ? root->u.group.fill_mode : D2D1_FILL_MODE_ALTERNATE;
+-    f->tol = tol > 0 ? tol : .25;
++    f->tol = tol > 0 ? tol : f->dense ? 0 : .25;
+     if (GEOM_IS(root,path_geometry) && root->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
+         return f->hr = D2DERR_WRONG_STATE;
+     if (f->sink) ID2D1SimplifiedGeometrySink_SetFillMode(f->sink,f->mode);
+@@ -401,6 +416,7 @@
+     if (!sink) return E_POINTER;
+     if (option > D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES) return E_INVALIDARG;
+     f.sink = sink;
++    f.dense = TRUE;
+     f.cubics = option == D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES;
+     return geom_flat(&f,g,m,tol);
+ }
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -19,7 +19,7 @@
+  * 内角经过原顶点，外角按样式补点。每段虚线分别回到起点，以 OPEN 结束。 */
+ struct geom_piece
+ {
+-    geom_pt a, b, dir;
++    geom_pt a, b, dir, end;
+     unsigned int flags;
+ };
+ 
+@@ -69,8 +69,14 @@
+     geom_pt a = geom_right(pen,u), b = geom_right(pen,v);
+     D2D1_LINE_JOIN join = flags & D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN ?
+             D2D1_LINE_JOIN_ROUND : pen->join;
+-    if (dot > 0 && !cross) return;
+-    if (cross < 0)
++    if (dot > 0 && fabs(cross) < 1e-12) return;
++    /* flat/0/widen0：折返的一边过中心，另一边补半圆。 */
++    if (dot < 0 && !cross && join == D2D1_LINE_JOIN_ROUND && pen->shape.tol < pen->r)
++    {
++        geom_cap(pen,p,u,D2D1_CAP_STYLE_ROUND);
++        return;
++    }
++    if (cross < 0 || (!cross && dot < 0))
+         geom_pen_line(pen,p);
+     else if (join == D2D1_LINE_JOIN_ROUND)
+     {
+@@ -111,20 +117,20 @@
+     geom_cap(pen,v->a,gmul(v->dir,-1),start);
+     for (i = 0; i < pen->n; ++i)
+     {
+-        if (i) geom_join(pen,v[i].a,v[i-1].dir,v[i].dir,v[i].flags);
+-        geom_pen_line(pen,gadd(v[i].b,geom_right(pen,v[i].dir)));
++        if (i) geom_join(pen,v[i].a,v[i-1].end,v[i].dir,v[i].flags);
++        geom_pen_line(pen,gadd(v[i].b,geom_right(pen,v[i].end)));
+     }
+     if (seam)
+     {
+-        geom_join(pen,last->b,last->dir,seam->dir,seam->flags);
++        geom_join(pen,last->b,last->end,seam->dir,seam->flags);
+         geom_cap(pen,last->b,seam->dir,D2D1_CAP_STYLE_FLAT);
+-        geom_join(pen,last->b,gmul(seam->dir,-1),gmul(last->dir,-1),seam->flags);
++        geom_join(pen,last->b,gmul(seam->dir,-1),gmul(last->end,-1),seam->flags);
+     }
+-    else geom_cap(pen,last->b,last->dir,end);
++    else geom_cap(pen,last->b,last->end,end);
+     for (i = pen->n; i; --i)
+     {
+         geom_pen_line(pen,gsub(v[i-1].a,geom_right(pen,v[i-1].dir)));
+-        if (i > 1) geom_join(pen,v[i-1].a,gmul(v[i-1].dir,-1),gmul(v[i-2].dir,-1),v[i-1].flags);
++        if (i > 1) geom_join(pen,v[i-1].a,gmul(v[i-1].dir,-1),gmul(v[i-2].end,-1),v[i-1].flags);
+     }
+     geom_end(&pen->shape,FALSE);
+     pen->n = 0;
+@@ -209,7 +215,8 @@
+                         (i > 1 && !pos && (v[i-1].flags & D2D1_PATH_SEGMENT_FORCE_UNSTROKED) ? pen->start : pen->dash);
+                 if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                     return E_OUTOFMEMORY;
+-                pen->pieces[pen->n++] = (struct geom_piece){a,b,dir,v[i].flags};
++                pen->pieces[pen->n++] = (struct geom_piece){a,b,geom_tangent(v+i,pos/len,dir),
++                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags};
+                 if (initial) { first = pen->pieces[0]; deferred = TRUE; }
+                 if (finish && (step < len-pos || i+1 < n))
+                     geom_run(pen,cap,pen->dash,NULL);
+@@ -389,7 +396,14 @@
+     }
+     if (!width)
+     {
+-        if (bounds) return geom_GetBounds(g,m,bounds);
++        if (bounds)
++        {
++            path.bounds = bounds;
++            path.include_hollow = TRUE;
++            hr = geom_flat(&path,g,m,tol);
++            geom_finish_bounds(bounds);
++            return hr;
++        }
+         if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+         /* rect/0、2、3、4、5 的 stroke10-1/2/3：命中范围随容差变化。 */
+         if (hit && !style && tol && GEOM_IS(g,rectangle_geometry))
+@@ -398,7 +412,8 @@
+     }
+     if (!style && !sink && (GEOM_IS(g,ellipse_geometry) || GEOM_IS(g,rectangle_geometry)))
+         return geom_solid(g,m,width*.5,bounds,hit,p);
+-    /* Frobenius 范数给出放大率上界。两次拉直各用一半预算。 */
++    /* ellipse/1/widen0 的分点和同组 lines 一致。按世界坐标判误差，本地偏移。 */
++    path.metric = m;
+     pen.shape.tol = (tol > 0 ? tol : .25)*.5 / fmax(1,sqrt((double)m->_11*m->_11 +
+             (double)m->_12*m->_12 + (double)m->_21*m->_21 + (double)m->_22*m->_22));
+     if (FAILED(hr = geom_pen_init(&pen,style,width))) goto done;
+@@ -418,7 +433,7 @@
+             hr = D2DERR_BAD_NUMBER;
+             goto done;
+         }
+-        if (FAILED(hr = geom_flat(&path,g,NULL,pen.shape.tol))) goto done;
++        if (FAILED(hr = geom_flat(&path,g,NULL,tol))) goto done;
+         if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+         for (i = 0; i < path.n; i = j)
+         {

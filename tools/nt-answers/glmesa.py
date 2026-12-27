@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-def picture(path, resized):
+def picture(path, resized, gray=0):
     # 台子给的 24 位 BMP 是从下往上。三角形下宽上窄，另取两个不对称的点查方向。
     if not path.is_file():
         return False
@@ -25,6 +25,9 @@ def picture(path, resized):
         i = 54 + (h - 1 - y) * ((3 * w + 3) & ~3) + x * 3
         return data[i:i + 3][::-1].hex()
 
+    if gray:
+        p = bytes.fromhex(rgb(128, 128))
+        return len(p) == 3 and all(abs(c - gray) <= 2 for c in p)
     if resized:
         return rgb(259, 213) == rgb(65, 65) == "00ff00"
     return (rgb(128, 128), rgb(65, 65), rgb(150, 96), rgb(150, 160)) == (
@@ -35,7 +38,7 @@ def run(exe, mode, backend="auto"):
     stage = exe.parent / (mode + "-" + backend)
     stage.mkdir()
     env = dict(os.environ, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_STAGE=str(stage),
-               KEAINIE_HOME=str(work / "home"), KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_RT=str(rt))
+               KEAINIE_HOME=str(exe.parent / "home"), KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_RT=str(rt))
     env.pop("KEAINIE_BASE_HOME", None)
     env.pop("KEAINIE_BASE_GL", None)
     env.pop("KEAINIE_BASE_GL_DIRECT", None)
@@ -49,7 +52,7 @@ def run(exe, mode, backend="auto"):
     with out.open("wb") as output, (stage / "log").open("wb") as log:
         child = subprocess.Popen(cmd, cwd=stage, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=log)
         (stage / "pid").write_text(str(child.pid))
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + (360 if mode == "formats" else 120)
         asked = False
         while child.poll() is None:
             if not asked and b"present ok" in out.read_bytes():
@@ -96,6 +99,17 @@ def check(cpu, exe):
         else:
             report(name, ok)
     for backend, expected in (("apple", "2.1"), ("mesa", "4.5")):
+        ok, lines, shot = run(exe, "formats", backend)
+        ok = ok and f"initial={expected}" in lines
+        total = re.search(r"formats=(\d+) paired=16 parallel=1 legacy=\d+", lines)
+        tested = re.findall(r"^format=(\d+) .* ok$", lines, re.M)
+        report(backend + " 像素格式、解析、灰阶、DC、改大小和双线程共享",
+               ok and total and list(map(int, tested)) == list(range(1, int(total[1]) + 1))
+               and "shared=1 worker=0" in lines and "FAIL" not in lines,
+               total[0] if ok and total else str(shot.parent / "stdout"))
+        report(backend + " sRGB 半灰上屏", ok and (picture(shot, False, gray=188)
+                                                    # 苹果的驱动：多重采样时清屏不编码（glnew.c）
+                                                    or backend == "apple" and picture(shot, False, gray=128)))
         ok, lines, shot = run(exe, "old", backend)
         ms = re.search(r"1000 swaps ms=([.0-9]+)", lines)
         report(backend + " 连换一千次", ok and ms and f"initial={expected}" in lines and picture(shot, False),
@@ -114,7 +128,7 @@ if __name__ == "__main__":
     for arch in ("x86_64", "i686"):
         folder = Path(tempfile.mkdtemp(prefix=arch + "-", dir=work))
         print(folder, flush=True)
-        (work / "home").mkdir(exist_ok=True)
+        (folder / "home").mkdir()
         exe = folder / "glnew.exe"
         cmd = ["nice", arch + "-w64-mingw32-gcc", "-O1", "-static", "-Wall", "-Wextra", "-Werror",
                Path(__file__).with_name("glnew.c"), "-lopengl32", "-lgdi32", "-luser32", "-o", exe]

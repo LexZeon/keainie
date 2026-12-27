@@ -15,7 +15,10 @@ typedef void (WINAPI *Unused)(void);
 
 struct ContextMethods {
     IUnknownVtbl base;
-    Unused dpi, effect, level, node;
+    Unused dpi;
+    HRESULT (WINAPI *CreateEffect)(Context *,REFCLSID,ID2D1Effect **);
+    Unused level;
+    HRESULT (WINAPI *CreateTransformNodeFromEffect)(Context *,ID2D1Effect *,Node **);
     HRESULT (WINAPI *CreateBlendTransform)(Context *,UINT,const D2D1_BLEND_DESCRIPTION *,ID2D1BlendTransform **);
     HRESULT (WINAPI *CreateBorderTransform)(Context *,D2D1_EXTEND_MODE,D2D1_EXTEND_MODE,ID2D1BorderTransform **);
     HRESULT (WINAPI *CreateOffsetTransform)(Context *,D2D1_POINT_2L,ID2D1OffsetTransform **);
@@ -31,6 +34,12 @@ struct ContextMethods {
                                           const D2D1_CUSTOM_VERTEX_BUFFER_PROPERTIES *,Vertices **);
 };
 struct ID2D1EffectContext { const struct ContextMethods *lpVtbl; };
+
+struct NodeMethods {
+    IUnknownVtbl base;
+    UINT (WINAPI *GetInputCount)(Node *);
+};
+struct ID2D1TransformNode { const struct NodeMethods *lpVtbl; };
 
 struct GraphMethods {
     IUnknownVtbl base;

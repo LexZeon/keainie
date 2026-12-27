@@ -526,7 +526,22 @@ base/wine-patches/0103-windowscodecs-profile.patch OK
 | d2dround2（非默认值，新问的） | 703/1111 | 703/1111 |
 
 d2dcolor1、d2dround2 的真答案在同名文件夹里。paint.net 5.2 走到主窗口：先后过了工厂给的地址、颜色配置、`ID2D1ColorContext1` 三处，
-现在停在图形的 `GetBounds`（`geometry.c` 里还有 55 处没做）和动画库 `uianimation.dll`（54 处没做）。
+停在图形的 `GetBounds` 和动画库；这两样接上以后（补丁 0105 到 0129）主窗口开出来了，画布和面板都在，
+接着缺的是 `IDXGIDevice4`、表面取 DC（patches/dxmt 0010、0011）。
+
+### 开始、结束、Flush，渐变，虚线（补丁 0130 到 0133）
+
+先问真 Windows：`d2dflush.c`（53 行）、`d2dgrad.c`（288 行）、`dxgidc.c`（142 行），答案在同名文件夹。
+
+- 没在画的时候 `Flush` 答 88990001，带着当时的标记；没开始就画的错留到下一次 `Flush` 或 `BeginDraw` 才报。
+  画的中间出错只报一次。裁剪没退完，`EndDraw` 答 88990016。
+- 渐变以前不理平铺方式和颜色空间。真的：老接口的伽马 1.0 是进来先转线性、在线性里插值、出去再转回；
+  位置先夹到 0 到 1，再平铺；色带按位置排好。288 行差 1 行。
+- `DrawGeometry` 带样式时先扩成轮廓再填，虚线、圆头、圆角这才画得出来，以前全是实线。
+- `IDXGISurface1::ReleaseDC` 的脏区在真 Windows 上只是提示：给空矩形也整张写回。
+- `OfferResources1` 交出去的贴图取不了 DC、不能再交；`ReclaimResources1` 不给结果表答参数错，贴图还算交着。
+
+Direct2D 的题一条命令全跑：`bash tools/nt-answers/d2d.sh <运行时> <新的工作夹>`（要显卡，不开窗口），低于底就红。
 
 ### .NET 程序不出声就退，怎么知道停在哪
 
@@ -541,3 +556,181 @@ set DOTNET_EventPipeOutputPath=C:\app.nettrace
 ```
 
 再从 `app.nettrace` 里抽 UTF-16 的字：异常名、消息、抛的和接的方法名都在里头。
+
+## B151 第三轮，动手前的清单（2026-12-27）
+
+以工作区已打补丁的 dlls/d2d1 为准，逐个看方法体里的 E_NOTIMPL 和 FIXME。
+括号里注明只缺一部分的，重载按最早声明它的接口列。只在坏参数或未知枚举上打日志的不算桩。
+
+| 接口（省 ID2D1） | 方法 |
+|---|---|
+| Factory1 | CreateGdiMetafile |
+| Bitmap1 | GetColorContext |
+| RenderTarget | IsSupported，FillMesh、FillOpacityMask、PushLayer、PopLayer（能录命令），DrawBitmap（透视） |
+| DeviceContext | IsDxgiFormatSupported、GetGlyphRunWorldBounds、SetRenderingControls、GetRenderingControls、DrawGdiMetafile、GetEffectRequiredInputRectangles，PushLayer、FillOpacityMask（能录），CreateColorContextFromWicColorContext（部分 Exif 和未知类型），GetImageLocalBounds、GetImageWorldBounds、DrawImage（特效和列表有限制），InvalidateEffectInputRectangle、GetEffectInvalidRectangleCount、GetEffectInvalidRectangles（部分图） |
+| DeviceContext1 | DrawGeometryRealization（已有转交图形的实现，仍报 semi-stub） |
+| DeviceContext2 | CreateInk、CreateInkStyle、CreateGradientMesh、CreateImageSourceFromWic、CreateImageSourceFromDxgi、GetGradientMeshWorldBounds、DrawInk、DrawGradientMesh、DrawGdiMetafile、CreateTransformedImageSource |
+| DeviceContext3 | CreateSpriteBatch、DrawSpriteBatch |
+| DeviceContext4 | CreateSvgGlyphStyle、DrawText、DrawTextLayout、DrawColorBitmapGlyphRun、DrawSvgGlyphRun、GetColorBitmapGlyphImage、GetSvgGlyphImage |
+| DeviceContext5、6 | CreateSvgDocument、DrawSvgDocument、BlendImage |
+| Device | CreatePrintControl、SetMaximumTextureMemory、GetMaximumTextureMemory、ClearResources |
+| Device1、2、4 | GetRenderingPriority、SetRenderingPriority、FlushDeviceContexts、SetMaximumColorGlyphCacheMemory、GetMaximumColorGlyphCacheMemory |
+| CommandList | Close（已有状态检查），Stream（已有基础命令和混合模式，缺新版绘制） |
+| GdiInteropRenderTarget | GetDC、ReleaseDC 共用的取表面函数只认部分目标 |
+| VertexBuffer、ResourceTexture | Map、Unmap，Update |
+| BlendTransform、BorderTransform | 各自的 SetOutputBuffer、SetCached |
+| EffectContext | GetMaximumSupportedFeatureLevel、CreateTransformNodeFromEffect、FindResourceTexture、CreateResourceTexture（具名或特殊布局）、CreateVertexBuffer（部分布局） |
+| DrawInfo、ComputeInfo | SetInputDescription（多级），DrawInfo 另有 SetOutputBuffer、SetResourceTexture、SetVertexProcessing（部分参数）、SetInstructionCountHint |
+
+内部的 E_NOTIMPL 还分布在 d2d_list_image 和 effect_*.h 的区域反推、图连接与求值、着色器生成、噪声、
+统计及资源分配。具体效果的限制沿用上两轮记录。WIC 目标的未知格式原本答 88982f80，不在 E_NOTIMPL 里。
+
+### 第三轮怎么问
+
+[新题 d2drest.c](../../tools/nt-answers/d2drest.c) 按 Microsoft Learn 的
+[Supported Pixel Formats and Alpha Modes](https://learn.microsoft.com/en-us/windows/win32/direct2d/supported-pixel-formats-and-alpha-modes)、
+[Native Pixel Formats Overview](https://learn.microsoft.com/en-us/windows/win32/wic/-wic-codec-native-pixel-formats)、
+ID2D1DeviceContext 到 5、ID2D1CommandList、ID2D1CommandSink 到 3、ID2D1PrintControl、ID2D1SvgDocument 和 ID2D1SvgElement 出题。
+按公开接口和同目录 d2dcolor1 的办法调用 MinGW 没有 C 写法的方法。沿用前两轮的离线条件，页名和链接没联网复核。
+本轮还没有真 Windows 答案。
+
+真 Windows 在空目录解开本工作区的 `target-cx/rest/windows-d2drest.zip`，运行 `windows.cmd`，回传
+`d2drest-x86_64.tsv` 和 `d2drest-i686.tsv`。包里只有两份题和批处理。手工编译可用
+
+~~~bat
+x86_64-w64-mingw32-gcc -O2 -static -Wall -Wextra -Werror d2drest.c -o d2drest.exe -ld2d1 -ldxguid -luuid -lole32 -lwindowscodecs -ldwrite
+d2drest.exe > d2drest.tsv
+~~~
+
+- 不主动建 D3D 设备。profile 问 WIC 配置类型和长度，wic 问建图，target 问建目标、实际格式、透明度模式、
+  EndDraw、CopyPixels 和 (4,4) 的原始字节。图宽 33，专门让 A8 行尾不对齐。0 自动，1 指定忽略透明度，2 明写 A8 预乘。
+  真机尤其要看直通和预乘的 64、128 位格式、A8 默认透明度和显式不匹配的答案。
+- 其余问题在 PBGRA 目标上要 DeviceContext5。只有 context5 成功才有这部分。
+  bounds 的 0、1 问 DIP 的局部和世界范围，2、3 换像素。矩阵 (1,0.25,−0.5,2,3,4)。
+  图像源另问 192×144 DPI、顺时针旋转、源的保留和缓存。glyph 用本机字体集合第一族的正常字形，三种度量分别问
+  正向、反向、侧排、零字形。不同字体的数值不能直接判对错。
+- image、sprites、round、square、patch、replay、gradient、changed、bgr 印 EndDraw 和 16 个 BGRA 小端字。
+  从 (4,4) 横纵每隔 8 取一点，先横后竖。stream 记录外部接收器看到的调用，extended 还问笔画、网格和精灵。
+  另问默认缓存、优先级、分块、格式支持、Exif 65535 和 CMYK。打印的空目标另运行 `d2drest.exe print`，
+  可能触发异常，批处理不自动做，不接打印机。
+- 在能画图的 Mac 上用含本轮补丁的完整运行时运行 `bash tools/nt-answers/d2d.sh <运行时> <新夹>`。原题、判卷和分数底线都没有改。
+  新题没有分数底线，独立运行。要一起更新 windowscodecs 才能看见新的 CMYK 配置。
+
+### 本轮补丁
+
+[base/wine-patches](../../base/wine-patches) 按编号顺序应用。沿用 LGPL-2.1-or-later，题是 MIT。工作区的 cx-things/wine 已应用。
+
+| 编号 | 依据和改动 |
+|---|---|
+| 0160、0172 | WIC 原生通道与 DXGI 对应。增加 A8、RGBA16 整数和半精度、RGBA32 浮点的预乘格式及无 alpha 的 RGB 格式，逐行检查容量。D3D10 不支持直接画 A8 时取 BGRA8 的透明通道。补 WIC 的 Alpha 和预乘半精度格式登记。 |
+| 0161、0173 | 按 GetGlyphRunOutline 取轮廓，先移基线再求变换后极值。按列表内各条命令的矩阵合并边界，含子图、矩形、线段、几何、字形、精灵、墨迹、曲面和矩形裁剪。命令缓冲扩容后修正可变长字段的内部指针。 |
+| 0162、0174 | 按 ID2D1ImageSourceFromWic 保留或释放源、按需整图缓存。按 D2D1_ORIENTATION 旋转翻转，叠加缩放和偏移。不能直接上传时尝试 IWICFormatConverter。 |
+| 0163 | 按 SpriteBatch 的字节步长复制和局部更新，每项保存源、目标、颜色、变换。白色走位图，其他颜色复用 Tint。 |
+| 0164、0165、0175 | 按 D2D1_INK_BEZIER_SEGMENT 对位置和半径做三次插值，连续两个笔尖取凸包，同绕向合填。按 D2D1_GRADIENT_MESH_PATCH 做双三次曲面和四角颜色插值。范围查询把笔尖投影或曲面投影分割到控制点上界接近已知下界，预算用完保留上界。 |
+| 0166、0167 | 按 CommandSink2、3 记录和转交新绘制，嵌套回放保存外层变换和裁剪。打印只检查参数，保留封口后的页列表和大小，Close 后不再接页，不输出打印数据。 |
+| 0168 | d2dget 的 32bppCMYK 要 WIC 配置类型 1。按 ICC.1 写通用输入配置和 16 个查表端点。CreateColorContextFromWicColorContext 原有的配置分支保留原字节，按 CUSTOM、ICC 返回。没有配置时按 CSS Color 5 的简单公式 R=(1−C)(1−K)，其余两通道同理。Bitmap1 可取回传入的颜色上下文。 |
+| 0169、0170 | 按 SVG 2 和 CSS Transforms 1 用 XmlLite 读元素，支持字符串和浮点属性、按 id 查找、父子关系、分组、viewBox、矩阵和常用变换。矩形、圆、椭圆、直线、折线、多边形和路径 M/L/H/V/C/S/Q/T/A/Z 交给原有几何。支持部分颜色名、十六进制、rgb、填充、描边和本地线性、径向渐变。 |
+| 0171 | 按 Device 的设置接口保留纹理、彩色字形缓存上限和优先级。ClearResources 零时限尝试 IDXGIDevice3::Trim。FlushDeviceContexts 提交共用即时上下文。格式支持还查 D3D11，渲染控制可以写入读回。 |
+
+### 实测边界
+
+沿用上次独立构建的头文件和链接辅助文件，两个架构均用 nice make -j 4，三个 Cargo 开关为 0，CARGO_TARGET_DIR 在工作区 target-cx。
+临时材料在 target-cx/rest。WIC 的 regsvr.c 编成目标文件。info.c 遇到 Wine 与 MinGW 的临界区调试字段不同，
+只在临时副本中去掉四处调试标记后编成目标文件。没有链接或替换 windowscodecs.dll。
+底座使用 cx-things/rt，KEAINIE_BASE_HEADLESS=1，KEAINIE_HOME 是本轮新建的 home-cx。题旁放本次单独构建的 d2d1.dll。
+没有运行完整 Wine、仓库 Rust、安装检查、真显卡题或实际应用。沙盒拒绝的操作未重试或提权，原命令仍继续，原始输出摘录如下。
+
+~~~text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+info:  Failed to set Metal cache path, fallback to system default
+err:   Not a DXMT adapter
+target-cx/rest/x86_64/d2d1.dll:    PE32+ executable (DLL) (console) x86-64, for MS Windows
+target-cx/rest/i686/d2d1.dll:      PE32 executable (DLL) (console) Intel 80386, for MS Windows
+base/wine-patches/0174-d2d1-source-convert.patch OK
+base/wine-patches/0175-d2d1-bezier-bounds.patch OK
+一致
+~~~
+
+最后三行来自 `bash target-cx/rest/replay.sh`，从改前文件重放 0160 到 0175 后逐文件 cmp。
+
+用 d2dscore.py 直接判原始输出。前后各一次，以下为题名、逐字节比较、改前和改后分数。
+主卷印 13484 行，判卷按键合并，所以总数和第一轮报告不同。
+
+~~~text
+x86_64 d2dgeom
+identical
+13392 13481
+13392 13481
+x86_64 d2dgeom2
+identical
+227 409
+227 409
+i686 d2dgeom
+identical
+13392 13481
+13392 13481
+i686 d2dgeom2
+identical
+227 409
+227 409
+~~~
+
+d2dgrad 和 d2dflush 都只到建目标。d2dflush 用临时副本去掉了末尾会开窗口的 hwnd(f)，源文件没改。
+改前改后输出相同，退出码分别为 0 和 1，不能用来判断像素回归。d2drest 两种位数输出相同，15 个 WIC 位图都能建，
+45 个目标都失败。这里的工厂先调 D3D10CreateDevice1，失败时还没进新格式表。profile 一行来自原运行时的 WIC。
+
+~~~text
+目标 80070057
+END
+建目标 80070057
+wic/8bppAlpha	00000000
+target/8bppAlpha/0	80070057
+profile/32bppCMYK	88982f81 0 0
+~~~
+
+另在 target-cx/rest/offline.c 里用只设置工厂、单位、DPI 和变换的测试上下文，直接调新方法。
+格式解析和 ICC 生成函数从改后源码原样取出。墨迹流给几何接收器后求面积，子列表画 200 次迫使缓冲扩容。
+新题里的外部接收器接墨迹和曲面，打印页直接交给内存对象，SVG 用字符串接口和题里的方法序号分别改色。
+这里没创建设备，没向目标画图，也没问到真 Windows。两种位数退出码都为 0，完整标准输出相同。
+
+~~~text
+format 00000000 65 1
+format 00000000 11 1
+format 00000000 10 1
+format 00000000 2 1
+sprite 2 5 8 range 80070057
+ink -1 1 34 32 area 349.387
+mesh 0 -4 30 30
+list 1 2 202 4
+ begin ink=3 mesh=1 end 00000000
+extended -1 -4 34 32
+pages 1 closed 1
+icc 0 512 CMYK
+svg #00f #fffsvg slots 00000000 #00ff00
+ area 600
+image 0 0 12 32
+END
+~~~
+
+原题 d2dgeom.exe bench 各 20 万次，交替跑三遍，以下为毫秒中位数。只测未使用新功能的几何查询。
+原有位图直接绘制分支没有加新功能的查询，图像源和嵌套回放仅在原绘制路径失败后尝试。没有测到 GPU 帧耗时。
+
+| 架构 | 矩形改前 | 矩形改后 | 椭圆改前 | 椭圆改后 |
+|---|---:|---:|---:|---:|
+| x86_64 | 7.5234 | 7.5795 | 9.1646 | 9.1001 |
+| i686 | 112.301 | 113.311 | 149.694 | 148.791 |
+
+### 还要核对的地方
+
+- 不能由本轮结果推断应用已经能启动。字形用轮廓，三种度量暂时没有区分像素对齐。图像源整图缓存，
+  部分区域裁剪缓存、禁用 DPI 缩放选项和作为任意特效输入还没接全。直接变换的图像只试了范围。
+- 精灵逐张画，图集子矩形边缘钳位未单独实现。墨迹圆笔尖用 32 边形，每段最多 256 步。
+  曲面每片 32×32 格，浮点暂存最多 16777216 像素，未区分边缘抗锯齿模式，重叠处只留后画的采样。
+- 列表回放支持常用图形、位图、图像、字形、墨迹、曲面、精灵和矩形裁剪。Clear、层、透明度遮罩、普通 Mesh、
+  GDI 图元以及整组非默认合成仍有限制。录制后的可变资源、跨设备、错误码顺序和 DPI 变化需补对照。
+- CMYK 是自建的通用输入配置，与系统配置的长度和设备特性不同。未实现通用 ICC 转换，Exif 1、2 以外仍待问。
+  缓存上限和渲染控制可以读回，未做按预算淘汰或分块调度，非零年龄的清理没有逐项计时。
+- SVG 不画文字和滤镜，不取外部资源。没有完整 CSS、组透明度离屏合成、完整渐变坐标系统、
+  序列化、独立属性对象和浮点以外的类型化属性。接口次序、默认属性、非法输入及绘制误差仍待核对。
+  清单里的其他桩，如 DXGI 图像源、彩色字形、特效资源和 GDI 图元，本轮未补。

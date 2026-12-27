@@ -1,0 +1,295 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：用变半径三次曲线的笔尖包络画墨迹
+
+依据：Learn ID2D1Ink 和 ID2D1InkStyle。笔尖间取凸包，沿用已有的路径填充。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3199,20 +3199,34 @@
+     }
+ }
+ 
++#include "rest_ink.h"
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateInk(ID2D1DeviceContext6 *iface,
+         const D2D1_INK_POINT *start_point, ID2D1Ink **ink)
+ {
+-    FIXME("iface %p, start_point %p, ink %p stub!\n", iface, start_point, ink);
+-
+-    return E_NOTIMPL;
++    struct rest_ink *v;
++    if (!ink) return E_POINTER;
++    *ink = NULL;
++    if (!start_point) return E_INVALIDARG;
++    if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
++    REST_INIT(v,rest_ink,impl_from_ID2D1DeviceContext(iface));
++    v->start = *start_point;
++    *ink = &v->iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateInkStyle(ID2D1DeviceContext6 *iface,
+         const D2D1_INK_STYLE_PROPERTIES *ink_style_properties, ID2D1InkStyle **ink_style)
+ {
+-    FIXME("iface %p, ink_style_properties %p, ink_style %p stub!\n", iface, ink_style_properties, ink_style);
+-
+-    return E_NOTIMPL;
++    struct rest_style *v;
++    if (!ink_style) return E_POINTER;
++    *ink_style = NULL;
++    if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
++    REST_INIT(v,rest_style,impl_from_ID2D1DeviceContext(iface));
++    v->props = ink_style_properties ? *ink_style_properties :
++            (D2D1_INK_STYLE_PROPERTIES){D2D1_INK_NIB_SHAPE_ROUND,{1,0,0,1,0,0}};
++    *ink_style = &v->iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateGradientMesh(ID2D1DeviceContext6 *iface,
+@@ -3376,7 +3390,24 @@
+ static void STDMETHODCALLTYPE d2d_device_context_DrawInk(ID2D1DeviceContext6 *iface, ID2D1Ink *ink,
+         ID2D1Brush *brush, ID2D1InkStyle *ink_style)
+ {
+-    FIXME("iface %p, ink %p, brush %p, ink_style %p stub!\n", iface, ink, brush, ink_style);
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    ID2D1PathGeometry *path;
++    ID2D1GeometrySink *sink;
++    HRESULT hr;
++    if (!d2d_device_context_can_draw(ctx)) return;
++    if (!ink || !brush) { d2d_device_context_set_error(ctx,E_INVALIDARG); return; }
++    if (SUCCEEDED(hr = ID2D1Factory_CreatePathGeometry(ctx->factory,&path)))
++    {
++        if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path,&sink)))
++        {
++            hr = ID2D1Ink_StreamAsGeometry(ink,ink_style,NULL,.25f,(ID2D1SimplifiedGeometrySink *)sink);
++            if (SUCCEEDED(hr)) hr = ID2D1GeometrySink_Close(sink);
++            ID2D1GeometrySink_Release(sink);
++            if (SUCCEEDED(hr)) d2d_device_context_FillGeometry(iface,(ID2D1Geometry *)path,brush,NULL);
++        }
++        ID2D1PathGeometry_Release(path);
++    }
++    if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGradientMesh(ID2D1DeviceContext6 *iface,
+--- /dev/null
++++ b/dlls/d2d1/rest_ink.h
+@@ -0,0 +1,215 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn ID2D1InkStyle、ID2D1Ink。控制点的第三个分量是半径，和位置一起做三次插值。 */
++#include <float.h>
++struct rest_style
++{
++    ID2D1InkStyle iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    D2D1_INK_STYLE_PROPERTIES props;
++};
++static void rest_style_free(struct rest_style *v) {}
++REST_RESOURCE(rest_style,ID2D1InkStyle,FALSE)
++static void WINAPI ink_set_matrix(ID2D1InkStyle *obj, const D2D1_MATRIX_3X2_F *m)
++{
++    ((struct rest_style *)obj)->props.nibTransform = *m;
++}
++static void WINAPI ink_get_matrix(ID2D1InkStyle *obj, D2D1_MATRIX_3X2_F *m)
++{
++    *m = ((struct rest_style *)obj)->props.nibTransform;
++}
++static void WINAPI ink_set_shape(ID2D1InkStyle *obj, D2D1_INK_NIB_SHAPE shape)
++{
++    ((struct rest_style *)obj)->props.nibShape = shape;
++}
++static D2D1_INK_NIB_SHAPE WINAPI ink_get_shape(ID2D1InkStyle *obj)
++{
++    return ((struct rest_style *)obj)->props.nibShape;
++}
++static const ID2D1InkStyleVtbl rest_style_vtbl =
++{
++    REST_BASE(rest_style), ink_set_matrix, ink_get_matrix, ink_set_shape, ink_get_shape
++};
++struct rest_ink
++{
++    ID2D1Ink iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    D2D1_INK_POINT start;
++    UINT count;
++    size_t capacity;
++    D2D1_INK_BEZIER_SEGMENT *segments;
++};
++static void rest_ink_free(struct rest_ink *v) { free(v->segments); }
++REST_RESOURCE(rest_ink,ID2D1Ink,FALSE)
++static void WINAPI ink_start(ID2D1Ink *obj, const D2D1_INK_POINT *p) { ((struct rest_ink *)obj)->start = *p; }
++static D2D1_INK_POINT *WINAPI ink_read_start(ID2D1Ink *obj, D2D1_INK_POINT *p)
++{
++    *p = ((struct rest_ink *)obj)->start;
++    return p;
++}
++static HRESULT WINAPI ink_add(ID2D1Ink *obj, const D2D1_INK_BEZIER_SEGMENT *p, UINT n)
++{
++    struct rest_ink *v = (struct rest_ink *)obj;
++    if (!n) return S_OK;
++    if (!p) return E_INVALIDARG;
++    if (n > UINT_MAX-v->count || !d2d_array_reserve((void **)&v->segments,&v->capacity,
++            v->count+n,sizeof(*p))) return E_OUTOFMEMORY;
++    memcpy(v->segments+v->count,p,n*sizeof(*p));
++    v->count += n;
++    return S_OK;
++}
++static HRESULT WINAPI ink_remove(ID2D1Ink *obj, UINT n)
++{
++    struct rest_ink *v = (struct rest_ink *)obj;
++    if (n > v->count) return E_INVALIDARG;
++    v->count -= n;
++    return S_OK;
++}
++static HRESULT WINAPI ink_set(ID2D1Ink *obj, UINT first, const D2D1_INK_BEZIER_SEGMENT *p, UINT n)
++{
++    struct rest_ink *v = (struct rest_ink *)obj;
++    if (first > v->count || n > v->count-first || (n && !p)) return E_INVALIDARG;
++    if (n) memcpy(v->segments+first,p,n*sizeof(*p));
++    return S_OK;
++}
++static HRESULT WINAPI ink_last(ID2D1Ink *obj, const D2D1_INK_BEZIER_SEGMENT *p)
++{
++    return ink_set(obj,((struct rest_ink *)obj)->count-1,p,1);
++}
++static UINT WINAPI ink_count(ID2D1Ink *obj) { return ((struct rest_ink *)obj)->count; }
++static HRESULT WINAPI ink_get(ID2D1Ink *obj, UINT first, D2D1_INK_BEZIER_SEGMENT *p, UINT n)
++{
++    struct rest_ink *v = (struct rest_ink *)obj;
++    if (first > v->count || n > v->count-first || (n && !p)) return E_INVALIDARG;
++    if (n) memcpy(p,v->segments+first,n*sizeof(*p));
++    return S_OK;
++}
++
++static int __cdecl ink_compare(const void *a, const void *b)
++{
++    const D2D1_POINT_2F *p = a, *q = b;
++    if (p->x != q->x) return (p->x > q->x) - (p->x < q->x);
++    return (p->y > q->y) - (p->y < q->y);
++}
++static float ink_cross(D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c)
++{
++    return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
++}
++static void rest_extend(D2D1_RECT_F *r, D2D1_POINT_2F p)
++{
++    r->left = min(r->left,p.x); r->top = min(r->top,p.y);
++    r->right = max(r->right,p.x); r->bottom = max(r->bottom,p.y);
++}
++static D2D1_POINT_2F rest_point(D2D1_POINT_2F p, const D2D1_MATRIX_3X2_F *m)
++{
++    return m ? (D2D1_POINT_2F){p.x*m->_11+p.y*m->_21+m->_31,p.x*m->_12+p.y*m->_22+m->_32} : p;
++}
++
++/* Andrew 单调链。两个同形笔尖之间直线扫过的区域是它们的凸包。各段同绕向，只填一次。 */
++static void ink_hull(ID2D1SimplifiedGeometrySink *sink, D2D1_POINT_2F *p, int n)
++{
++    D2D1_POINT_2F h[257];
++    int i,k=0,t;
++    qsort(p,n,sizeof(*p),ink_compare);
++    for (i=0;i<n;i++)
++    {
++        while (k>=2 && ink_cross(h[k-2],h[k-1],p[i])<=0) k--;
++        h[k++] = p[i];
++    }
++    for (i=n-2,t=k+1;i>=0;i--)
++    {
++        while (k>=t && ink_cross(h[k-2],h[k-1],p[i])<=0) k--;
++        h[k++] = p[i];
++    }
++    if (k<4) return;
++    ID2D1SimplifiedGeometrySink_BeginFigure(sink,h[0],D2D1_FIGURE_BEGIN_FILLED);
++    ID2D1SimplifiedGeometrySink_AddLines(sink,h+1,k-2);
++    ID2D1SimplifiedGeometrySink_EndFigure(sink,D2D1_FIGURE_END_CLOSED);
++}
++static void rest_weights(float t, float w[4])
++{
++    float u = 1-t;
++    w[0]=u*u*u; w[1]=3*u*u*t; w[2]=3*u*t*t; w[3]=t*t*t;
++}
++
++static HRESULT ink_walk(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *world,
++        float tolerance, ID2D1SimplifiedGeometrySink *sink, D2D1_RECT_F *bounds)
++{
++    struct rest_ink *v = (struct rest_ink *)obj;
++    D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
++    BOOL square = FALSE;
++    D2D1_POINT_2F nib[64], prev[64], pair[128];
++    D2D1_INK_POINT a;
++    D2D1_INK_BEZIER_SEGMENT *copy = NULL;
++    UINT i,j,k,n,count;
++    if (style)
++    {
++        ID2D1InkStyle_GetNibTransform(style,&m);
++        square = ID2D1InkStyle_GetNibShape(style)==D2D1_INK_NIB_SHAPE_SQUARE;
++    }
++    a = v->start;
++    count = v->count;
++    /* 接收器可以改原来的笔画。 */
++    if (count)
++    {
++        if (!(copy = malloc(count*sizeof(*copy)))) return E_OUTOFMEMORY;
++        memcpy(copy,v->segments,count*sizeof(*copy));
++    }
++    if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
++    if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    if (!(tolerance>0)) tolerance = .25f;
++    n = square ? 4 : 32;
++    for (i=0;i<n;i++)
++    {
++        float t = 6.283185307f*i/n;
++        D2D1_POINT_2F p = square ? (D2D1_POINT_2F){(i&1)?1:-1,(i&2)?1:-1} :
++                (D2D1_POINT_2F){cosf(t),sinf(t)};
++        nib[i] = rest_point(p,&m);
++    }
++    for (i=0;i<=count;i++)
++    {
++        D2D1_INK_BEZIER_SEGMENT s = i ? copy[i-1] : (D2D1_INK_BEZIER_SEGMENT){a,a,a};
++        D2D1_INK_POINT c[4] = {a,s.point1,s.point2,s.point3};
++        float len=0;
++        UINT steps;
++        for (k=1;k<4;k++) len += hypotf(c[k].x-c[k-1].x,c[k].y-c[k-1].y)+fabsf(c[k].radius-c[k-1].radius);
++        steps = (UINT)fminf(256,fmaxf(1,ceilf(sqrtf(len/tolerance))));
++        for (j=1;j<=steps;j++)
++        {
++            float w[4];
++            D2D1_INK_POINT b = {0};
++            rest_weights((float)j/steps,w);
++            for (k=0;k<4;k++)
++            {
++                b.x += w[k]*c[k].x; b.y += w[k]*c[k].y; b.radius += w[k]*c[k].radius;
++            }
++            for (k=0;k<n;k++)
++            {
++                D2D1_POINT_2F p = {b.x+b.radius*nib[k].x,b.y+b.radius*nib[k].y};
++                p = rest_point(p,world);
++                if (bounds) rest_extend(bounds,p);
++                pair[k] = i ? prev[k] : p;
++                pair[k+n] = prev[k] = p;
++            }
++            if (sink && (i || !count)) ink_hull(sink,pair,2*n);
++        }
++        a = s.point3;
++    }
++    free(copy);
++    return S_OK;
++}
++static HRESULT WINAPI ink_stream(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *m,
++        float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    return sink ? ink_walk(obj,style,m,tolerance,sink,NULL) : E_INVALIDARG;
++}
++static HRESULT WINAPI ink_bounds(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *out)
++{
++    return out ? ink_walk(obj,style,m,.01f,NULL,out) : E_POINTER;
++}
++static const ID2D1InkVtbl rest_ink_vtbl =
++{
++    REST_BASE(rest_ink), ink_start, ink_read_start, ink_add, ink_remove, ink_set, ink_last,
++    ink_count, ink_get, ink_stream, ink_bounds
++};

@@ -1,0 +1,1040 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按填充规则扫描交点之间的带，求面积、网格和布尔轮廓
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3482,6 +3482,7 @@
+ }
+ 
+ #include "geom_flat.h"
++#include "geom_scan.h"
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetBounds(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+@@ -3586,33 +3587,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_FillContainsPoint(ID2D1PathGeometry1 *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-    D2D1_MATRIX_3X2_F g_i;
+-
+-    TRACE("iface %p, point %s, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    if (transform)
+-    {
+-        if (!d2d_matrix_invert(&g_i, transform))
+-            return D2DERR_UNSUPPORTED_OPERATION;
+-        d2d_point_transform(&point, &g_i, point.x, point.y);
+-    }
+-
+-    *contains = !!d2d_path_geometry_point_inside(geometry, &point, FALSE);
+-
+-    TRACE("-> %#x.\n", *contains);
+-
+-    return S_OK;
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_CompareWithGeometry(ID2D1PathGeometry1 *iface,
+         ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Simplify(ID2D1PathGeometry1 *iface,
+@@ -3622,150 +3603,29 @@
+     return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+-static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
+-        float tolerance, ID2D1PathGeometry **ret)
+-{
+-    ID2D1PathGeometry *path_geometry = NULL;
+-    ID2D1GeometrySink *geometry_sink = NULL;
+-    ID2D1Factory *factory;
+-    HRESULT hr;
+-
+-    *ret = NULL;
+-
+-    ID2D1Geometry_GetFactory(geometry, &factory);
+-
+-    hr = ID2D1Factory_CreatePathGeometry(factory, &path_geometry);
+-    if (SUCCEEDED(hr))
+-        hr = ID2D1PathGeometry_Open(path_geometry, &geometry_sink);
+-    if (SUCCEEDED(hr))
+-    {
+-        hr = ID2D1Geometry_Simplify(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES,
+-                transform, tolerance, (ID2D1SimplifiedGeometrySink *)geometry_sink);
+-    }
+-    if (SUCCEEDED(hr))
+-        hr = ID2D1GeometrySink_Close(geometry_sink);
+-    if (geometry_sink)
+-        ID2D1GeometrySink_Release(geometry_sink);
+-
+-    if (SUCCEEDED(hr))
+-    {
+-        *ret = path_geometry;
+-        ID2D1PathGeometry_AddRef(*ret);
+-    }
+-
+-    if (path_geometry)
+-        ID2D1PathGeometry_Release(path_geometry);
+-    ID2D1Factory_Release(factory);
+-
+-    return hr;
+-}
+-
+-static HRESULT d2d_geometry_tessellate(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
+-        float tolerance, ID2D1TessellationSink *sink)
+-{
+-    ID2D1PathGeometry *path_geometry;
+-    HRESULT hr;
+-
+-    if (SUCCEEDED(hr = d2d_geometry_get_simplified(geometry, transform, tolerance, &path_geometry)))
+-    {
+-        struct d2d_geometry *path_impl = unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path_geometry);
+-        D2D1_TRIANGLE t;
+-
+-        for (size_t i = 0; i < path_impl->fill.face_count; ++i)
+-        {
+-            const struct d2d_face *face = &path_impl->fill.faces[i];
+-
+-            t.point1 = path_impl->fill.vertices[face->v[0]];
+-            t.point2 = path_impl->fill.vertices[face->v[1]];
+-            t.point3 = path_impl->fill.vertices[face->v[2]];
+-            ID2D1TessellationSink_AddTriangles(sink, &t, 1);
+-        }
+-
+-        ID2D1PathGeometry_Release(path_geometry);
+-    }
+-
+-    return hr;
+-}
+-
+-static float d2d_triangle_area(const D2D1_TRIANGLE *triangle)
+-{
+-    D2D1_POINT_2F point2, point3;
+-
+-    /* Translate one vertex to origin */
+-    point2.x = triangle->point2.x - triangle->point1.x;
+-    point2.y = triangle->point2.y - triangle->point1.y;
+-    point3.x = triangle->point3.x - triangle->point1.x;
+-    point3.y = triangle->point3.y - triangle->point1.y;
+-
+-    return 0.5f * fabsf(point2.x * point3.y - point3.x * point2.y);
+-}
+-
+-static HRESULT d2d_geometry_compute_area(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
+-        float tolerance, float *ret)
+-{
+-    ID2D1PathGeometry *path_geometry;
+-    float area = 0.0f;
+-    HRESULT hr;
+-
+-    if (SUCCEEDED(hr = d2d_geometry_get_simplified(geometry, transform, tolerance, &path_geometry)))
+-    {
+-        struct d2d_geometry *path_impl = unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path_geometry);
+-        D2D1_TRIANGLE t;
+-
+-        for (size_t i = 0; i < path_impl->fill.face_count; ++i)
+-        {
+-            const struct d2d_face *face = &path_impl->fill.faces[i];
+-
+-            t.point1 = path_impl->fill.vertices[face->v[0]];
+-            t.point2 = path_impl->fill.vertices[face->v[1]];
+-            t.point3 = path_impl->fill.vertices[face->v[2]];
+-            area += d2d_triangle_area(&t);
+-        }
+-
+-        *ret = area;
+-
+-        ID2D1PathGeometry_Release(path_geometry);
+-    }
+-
+-    return hr;
+-}
+-
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Tessellate(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+-
+-    return d2d_geometry_tessellate(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_CombineWithGeometry(ID2D1PathGeometry1 *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Outline(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeArea(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    return d2d_geometry_compute_area(&geometry->ID2D1Geometry_iface, transform, tolerance, area);
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeLength(ID2D1PathGeometry1 *iface,
+@@ -3973,19 +3833,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_FillContainsPoint(ID2D1EllipseGeometry *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, transform %p, tolerance %.8e, contains %p stub!\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_CompareWithGeometry(ID2D1EllipseGeometry *iface,
+         ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Simplify(ID2D1EllipseGeometry *iface,
+@@ -3998,39 +3852,26 @@
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Tessellate(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+-
+-    return d2d_geometry_tessellate(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_CombineWithGeometry(ID2D1EllipseGeometry *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Outline(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_ComputeArea(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    return d2d_geometry_compute_area(&geometry->ID2D1Geometry_iface, transform, tolerance, area);
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_ComputeLength(ID2D1EllipseGeometry *iface,
+@@ -4305,39 +4146,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_FillContainsPoint(ID2D1RectangleGeometry *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-    D2D1_RECT_F *rect = &geometry->u.rectangle.rect;
+-    float dx, dy;
+-
+-    TRACE("iface %p, point %s, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    if (transform)
+-    {
+-        D2D1_MATRIX_3X2_F g_i;
+-
+-        if (!d2d_matrix_invert(&g_i, transform))
+-            return D2DERR_UNSUPPORTED_OPERATION;
+-        d2d_point_transform(&point, &g_i, point.x, point.y);
+-    }
+-
+-    if (tolerance == 0.0f)
+-        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
+-
+-    dx = max(fabsf((rect->right  + rect->left) / 2.0f - point.x) - (rect->right  - rect->left) / 2.0f, 0.0f);
+-    dy = max(fabsf((rect->bottom + rect->top)  / 2.0f - point.y) - (rect->bottom - rect->top)  / 2.0f, 0.0f);
+-
+-    *contains = tolerance * tolerance > (dx * dx + dy * dy);
+-    return S_OK;
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_CompareWithGeometry(ID2D1RectangleGeometry *iface,
+         ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Simplify(ID2D1RectangleGeometry *iface,
+@@ -4350,58 +4165,26 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Tessellate(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+-
+-    return d2d_geometry_tessellate(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_CombineWithGeometry(ID2D1RectangleGeometry *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Outline(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_ComputeArea(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-    const D2D_RECT_F *rect = &geometry->u.rectangle.rect;
+-    D2D1_TRIANGLE triangle;
+-    D2D1_MATRIX_3X2_F m;
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    if (transform)
+-    {
+-        m = *transform;
+-        m._31 = m._32 = 0.0f;
+-
+-        d2d_point_transform(&triangle.point1, &m, rect->left, rect->bottom);
+-        d2d_point_transform(&triangle.point2, &m, rect->left, rect->top);
+-        d2d_point_transform(&triangle.point3, &m, rect->right, rect->top);
+-
+-        *area = 2 * d2d_triangle_area(&triangle);
+-    }
+-    else
+-    {
+-        *area = fabsf((rect->right - rect->left) * (rect->bottom - rect->top));
+-    }
+-
+-    return S_OK;
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_ComputeLength(ID2D1RectangleGeometry *iface,
+@@ -4621,20 +4404,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_FillContainsPoint(ID2D1RoundedRectangleGeometry *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, transform %p, tolerance %.8e, contains %p stub!\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_CompareWithGeometry(
+         ID2D1RoundedRectangleGeometry *iface, ID2D1Geometry *geometry,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static inline void d2d_point_translate(D2D1_POINT_2F *point, float x, float y)
+@@ -4660,39 +4437,26 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Tessellate(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+-
+-    return d2d_geometry_tessellate(&geometry->ID2D1Geometry_iface, transform, tolerance, sink);
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_CombineWithGeometry(
+         ID2D1RoundedRectangleGeometry *iface, ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Outline(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_ComputeArea(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    return d2d_geometry_compute_area(&geometry->ID2D1Geometry_iface, transform, tolerance, area);
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_ComputeLength(ID2D1RoundedRectangleGeometry *iface,
+@@ -4947,26 +4711,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_FillContainsPoint(ID2D1TransformedGeometry *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, point %s, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    g = geometry->transform;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+-    return ID2D1Geometry_FillContainsPoint(geometry->u.transformed.src_geometry, point, &g, tolerance, contains);
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_CompareWithGeometry(ID2D1TransformedGeometry *iface,
+         ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Simplify(ID2D1TransformedGeometry *iface,
+@@ -4979,49 +4730,26 @@
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Tessellate(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+-
+-    g = geometry->transform;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+-    return ID2D1Geometry_Tessellate(geometry->u.transformed.src_geometry, transform, tolerance, sink);
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_CombineWithGeometry(ID2D1TransformedGeometry *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Outline(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    g = geometry->transform;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+-    return ID2D1Geometry_ComputeArea(geometry->u.transformed.src_geometry, &g, tolerance, area);
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeLength(ID2D1TransformedGeometry *iface,
+@@ -5202,19 +4930,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_FillContainsPoint(ID2D1GeometryGroup *iface,
+         D2D1_POINT_2F point, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, transform %p, tolerance %.8e, contains %p stub!.\n",
+-            iface, debug_d2d_point_2f(&point), transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_FillContainsPoint((struct d2d_geometry *)iface, point, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_CompareWithGeometry(ID2D1GeometryGroup *iface,
+         ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_GEOMETRY_RELATION *relation)
+ {
+-    FIXME("iface %p, geometry %p, transform %p, tolerance %.8e, relation %p stub!\n",
+-            iface, geometry, transform, tolerance, relation);
+-
+-    return E_NOTIMPL;
++    return geom_CompareWithGeometry((struct d2d_geometry *)iface, geometry, transform, tolerance, relation);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Simplify(ID2D1GeometryGroup *iface,
+@@ -5227,35 +4949,26 @@
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Tessellate(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Tessellate((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_CombineWithGeometry(ID2D1GeometryGroup *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_CombineWithGeometry((struct d2d_geometry *)iface, geometry, combine_mode, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Outline(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Outline((struct d2d_geometry *)iface, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_ComputeArea(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, area %p stub!\n", iface, transform, tolerance, area);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeArea((struct d2d_geometry *)iface, transform, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_ComputeLength(ID2D1GeometryGroup *iface,
+--- /dev/null
++++ b/dlls/d2d1/geom_scan.h
+@@ -0,0 +1,448 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「ID2D1Geometry」「D2D1_FILL_MODE」「D2D1_COMBINE_MODE」。
++ * 扫描带的思路见 Vatti, A generic solution to polygon clipping (1992)。
++ * 顶点和交点都切带。开口只在填充时闭合，水平边不改变绕数。 */
++struct geom_edge
++{
++    geom_pt a, b;
++    int winding, set;
++};
++
++struct geom_crossing
++{
++    const struct geom_edge *edge;
++    double x;
++};
++
++struct geom_side
++{
++    geom_pt a, b;
++    BOOL used;
++};
++
++struct geom_row
++{
++    geom_pt p;
++    int delta;
++};
++
++struct geom_scan
++{
++    double *y;
++    size_t ny, cy;
++    struct geom_side *sides;
++    size_t ns, cs;
++    double area;
++    struct d2d_geometry *target;
++    size_t vertices;
++    unsigned int regions;
++    ID2D1TessellationSink *mesh;
++    geom_sink *sink;
++};
++
++static int geom_cmp(double a, double b) { return (a > b) - (a < b); }
++static int geom_order(geom_pt a, geom_pt b)
++{
++    return a.y == b.y ? geom_cmp(a.x,b.x) : geom_cmp(a.y,b.y);
++}
++static int __cdecl geom_compare_y(const void *a, const void *b)
++{
++    return geom_cmp(*(const double *)a,*(const double *)b);
++}
++static int __cdecl geom_compare_edge(const void *a, const void *b)
++{
++    return geom_order(((const struct geom_edge *)a)->a,((const struct geom_edge *)b)->a);
++}
++static int __cdecl geom_compare_crossing(const void *a, const void *b)
++{
++    return geom_cmp(((const struct geom_crossing *)a)->x,((const struct geom_crossing *)b)->x);
++}
++static int __cdecl geom_compare_row(const void *a, const void *b)
++{
++    return geom_order(((const struct geom_row *)a)->p,((const struct geom_row *)b)->p);
++}
++static int __cdecl geom_compare_side(const void *a, const void *b)
++{
++    return geom_order(((const struct geom_side *)a)->a,((const struct geom_side *)b)->a);
++}
++
++static BOOL geom_inside(int winding, D2D1_FILL_MODE mode)
++{
++    return mode == D2D1_FILL_MODE_ALTERNATE ? winding & 1 : winding != 0;
++}
++
++/* Jordan 射线法，顶点只计较低坐标的一端。 */
++static BOOL geom_hit(const struct geom_path *f, geom_pt p)
++{
++    size_t i, j;
++    int w = 0;
++    for (i = 0; i < f->n; i = j)
++    {
++        geom_pt a = f->v[i].p;
++        for (j = i+1; j < f->n && !f->v[j].begin; ++j) ;
++        if (!f->v[i].hollow)
++        {
++            size_t k;
++            for (k = i+1; k <= j; ++k)
++            {
++                geom_pt b = f->v[k == j ? i : k].p;
++                double d = gcross(gsub(b,a),gsub(p,a));
++                if (a.y <= p.y && p.y < b.y && d > 0) ++w;
++                if (b.y <= p.y && p.y < a.y && d < 0) --w;
++                if (!d && (a.x != b.x || a.y != b.y) && (p.x-a.x)*(p.x-b.x) <= 0
++                        && (p.y-a.y)*(p.y-b.y) <= 0) return TRUE;
++                a = b;
++            }
++        }
++    }
++    return geom_inside(w,f->mode);
++}
++
++static size_t geom_edges(const struct geom_path *f, struct geom_edge *out, int set)
++{
++    size_t i, j, n = 0;
++    for (i = 0; i < f->n; i = j)
++    {
++        size_t k;
++        geom_pt a = f->v[i].p;
++        for (j = i+1; j < f->n && !f->v[j].begin; ++j) ;
++        if (f->v[i].hollow) continue;
++        for (k = i+1; k <= j; ++k)
++        {
++            geom_pt b = f->v[k == j ? i : k].p;
++            if (a.y < b.y) out[n++] = (struct geom_edge){a,b,1,set};
++            if (a.y > b.y) out[n++] = (struct geom_edge){b,a,-1,set};
++            a = b;
++        }
++    }
++    return n;
++}
++
++static BOOL geom_event(struct geom_scan *s, double y)
++{
++    if (s->ny >= GEOM_LIMIT || !d2d_array_reserve((void **)&s->y,&s->cy,s->ny+1,sizeof(*s->y)))
++        return FALSE;
++    s->y[s->ny++] = y;
++    return TRUE;
++}
++
++static double geom_x(const struct geom_edge *e, double y)
++{
++    if (y == e->a.y) return e->a.x;
++    if (y == e->b.y) return e->b.x;
++    return e->a.x + (e->b.x-e->a.x)*((y-e->a.y)/(e->b.y-e->a.y));
++}
++
++static BOOL geom_side_add(struct geom_scan *s, geom_pt a, geom_pt b)
++{
++    /* 回调只收单精度，拼接也按同一精度认端点。 */
++    a = gpt(gfloat(a));
++    b = gpt(gfloat(b));
++    if (!geom_order(a,b)) return TRUE;
++    if (s->ns >= GEOM_LIMIT || !d2d_array_reserve((void **)&s->sides,&s->cs,s->ns+1,sizeof(*s->sides)))
++        return FALSE;
++    s->sides[s->ns++] = (struct geom_side){a,b,FALSE};
++    return TRUE;
++}
++
++/* 左右边已按内部在右定向。逐行抵消相反的端点，剩下的区间就是水平轮廓。
++ * 由此去掉梯形间的接缝，否则二次描边会画出内部横线。 */
++static HRESULT geom_contours(struct geom_scan *s)
++{
++    struct geom_row *rows;
++    size_t i, n = s->ns * 2;
++    size_t from = 0, to = 0;
++    if (!n) return S_OK;
++    if (!(rows = malloc(n*sizeof(*rows)))) return E_OUTOFMEMORY;
++    for (i = 0; i < s->ns; ++i)
++    {
++        rows[2*i] = (struct geom_row){s->sides[i].a,-1};
++        rows[2*i+1] = (struct geom_row){s->sides[i].b,1};
++    }
++    qsort(rows,n,sizeof(*rows),geom_compare_row);
++    /* 转成 float 后几个相邻的扫描带可能落在同一行。
++     * 每个入点配一个出点，不能把重数压成一个布尔值。 */
++    for (i = 0; i < n/2; ++i)
++    {
++        while (from < n && rows[from].delta < 0) ++from;
++        while (to < n && rows[to].delta > 0) ++to;
++        if (from == n || to == n || rows[from].p.y != rows[to].p.y)
++        {
++            free(rows);
++            return E_FAIL;
++        }
++        if (!geom_side_add(s,rows[from++].p,rows[to++].p))
++        {
++            free(rows);
++            return E_OUTOFMEMORY;
++        }
++    }
++    free(rows);
++    qsort(s->sides,s->ns,sizeof(*s->sides),geom_compare_side);
++    ID2D1SimplifiedGeometrySink_SetFillMode(s->sink,D2D1_FILL_MODE_WINDING);
++    for (i = 0; i < s->ns; ++i)
++    {
++        size_t k = i;
++        geom_pt start = s->sides[i].a, prev = start, p;
++        if (s->sides[i].used) continue;
++        ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(start),D2D1_FIGURE_BEGIN_FILLED);
++        for (;;)
++        {
++            size_t lo = 0, hi = s->ns;
++            D2D1_POINT_2F q;
++            p = s->sides[k].b;
++            s->sides[k].used = TRUE;
++            if (!geom_order(p,start)) break;
++            while (lo < hi)
++            {
++                size_t mid = (lo+hi)/2;
++                if (geom_order(s->sides[mid].a,p) < 0) lo = mid+1;
++                else hi = mid;
++            }
++            while (lo < s->ns && s->sides[lo].used && !geom_order(s->sides[lo].a,p)) ++lo;
++            if (lo == s->ns || geom_order(s->sides[lo].a,p)) return E_FAIL;
++            k = lo;
++            if (!gcross(gsub(p,prev),gsub(s->sides[k].b,p))) continue;
++            q = gfloat(p);
++            ID2D1SimplifiedGeometrySink_AddLines(s->sink,&q,1);
++            prev = p;
++        }
++        ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_CLOSED);
++    }
++    return S_OK;
++}
++
++static BOOL geom_strip(struct geom_scan *s, const struct geom_edge *left, const struct geom_edge *right,
++        double y, double z)
++{
++    geom_pt a = gp(geom_x(left,y),y), b = gp(geom_x(right,y),y);
++    geom_pt c = gp(geom_x(right,z),z), d = gp(geom_x(left,z),z);
++    /* 相交处用两边坐标尺度估计插值的舍入误差。端点须共用同一横坐标，
++     * 避免把零宽的尖端输出成一小截水平边。 */
++    double scale = fmax(fmax(fabs(left->a.x),fabs(left->b.x)),fmax(fabs(right->a.x),fabs(right->b.x)));
++    double epsilon = 16*DBL_EPSILON*scale;
++    if (b.x-a.x <= epsilon) a.x = b.x = fabs(a.x) < fabs(b.x) ? a.x : b.x;
++    if (c.x-d.x <= epsilon) d.x = c.x = fabs(d.x) < fabs(c.x) ? d.x : c.x;
++    s->area += ((b.x-a.x)+(c.x-d.x))*(z-y)*.5;
++    if (s->mesh || s->target)
++    {
++        D2D1_TRIANGLE t[2];
++        unsigned int n = 0;
++        a = gpt(gfloat(a)); b = gpt(gfloat(b));
++        c = gpt(gfloat(c)); d = gpt(gfloat(d));
++        if (a.y == c.y) return TRUE;
++        if (a.x < b.x) t[n++] = (D2D1_TRIANGLE){gfloat(a),gfloat(b),gfloat(c)};
++        if (d.x < c.x) t[n++] = (D2D1_TRIANGLE){gfloat(a),gfloat(c),gfloat(d)};
++        if (n && s->mesh) ID2D1TessellationSink_AddTriangles(s->mesh,t,n);
++        if (n && s->target)
++        {
++            struct d2d_geometry *g = s->target;
++            unsigned int i;
++            if (g->fill.vertex_count + 3*n > UINT16_MAX
++                    || !d2d_array_reserve((void **)&g->fill.vertices,&s->vertices,
++                            g->fill.vertex_count + 3*n,sizeof(*g->fill.vertices))
++                    || !d2d_array_reserve((void **)&g->fill.faces,&g->fill.faces_size,
++                            g->fill.face_count + n,sizeof(*g->fill.faces))) return FALSE;
++            for (i = 0; i < n; ++i)
++            {
++                unsigned int j = g->fill.vertex_count;
++                g->fill.vertices[j] = t[i].point1;
++                g->fill.vertices[j+1] = t[i].point2;
++                g->fill.vertices[j+2] = t[i].point3;
++                d2d_face_set(&g->fill.faces[g->fill.face_count++],j,j+1,j+2);
++                g->fill.vertex_count += 3;
++            }
++        }
++    }
++    return !s->sink || (geom_side_add(s,d,a) && geom_side_add(s,b,c));
++}
++
++static HRESULT geom_scan_paths(struct geom_scan *s, const struct geom_path *a, const struct geom_path *b,
++        D2D1_COMBINE_MODE op)
++{
++    /* 位 1、2、3 分别表示只在 A、只在 B、同时在两者。 */
++    static const unsigned int mask[] = {14,8,6,2};
++    struct geom_edge *edges = NULL;
++    struct geom_crossing *active = NULL;
++    size_t n = a->n + b->n, i, j, next = 0, count = 0, budget = 32000000;
++    HRESULT hr = E_OUTOFMEMORY;
++    if (op > D2D1_COMBINE_MODE_EXCLUDE) return E_INVALIDARG;
++    if (!n) return S_OK;
++    if (!(edges = malloc(n*sizeof(*edges))) || !(active = malloc(n*sizeof(*active)))) goto done;
++    n = geom_edges(a,edges,0);
++    n += geom_edges(b,edges+n,1);
++    qsort(edges,n,sizeof(*edges),geom_compare_edge);
++    for (i = 0; i < n; ++i)
++    {
++        const struct geom_edge *e = edges+i;
++        if (!geom_event(s,e->a.y) || !geom_event(s,e->b.y)) goto done;
++        for (j = i+1; j < n && edges[j].a.y < e->b.y; ++j)
++        {
++            const struct geom_edge *q = edges+j;
++            double y = q->a.y, z = fmin(e->b.y,q->b.y);
++            double u = geom_x(e,y)-q->a.x, v = geom_x(e,z)-geom_x(q,z);
++            if (!budget--) goto done;
++            if (u*v < 0 && !geom_event(s,y+(z-y)*(u/(u-v)))) goto done;
++        }
++    }
++    if (s->ny) qsort(s->y,s->ny,sizeof(*s->y),geom_compare_y);
++    for (i = 1; i < s->ny; ++i)
++    {
++        double y = s->y[i-1], z = s->y[i], middle = (y+z)*.5;
++        const struct geom_edge *left = NULL;
++        int winding[2] = {0};
++        size_t k = 0;
++        if (y == z) continue;
++        while (next < n && edges[next].a.y <= y) active[count++].edge = edges+next++;
++        if (budget < count) goto done;
++        budget -= count;
++        for (j = 0; j < count; ++j)
++        {
++            const struct geom_edge *e = active[j].edge;
++            if (e->b.y > y) active[k++] = (struct geom_crossing){e,geom_x(e,middle)};
++        }
++        count = k;
++        qsort(active,count,sizeof(*active),geom_compare_crossing);
++        for (j = 0; j < count;)
++        {
++            const struct geom_edge *e = active[j].edge;
++            unsigned int region;
++            double x = active[j].x;
++            do
++            {
++                const struct geom_edge *q = active[j++].edge;
++                winding[q->set] += q->winding;
++            } while (j < count && active[j].x == x);
++            region = geom_inside(winding[0],a->mode) + 2*geom_inside(winding[1],b->mode);
++            if (region && j < count) s->regions |= 1u << region;
++            if (mask[op] & (1u << region))
++            {
++                if (!left) left = e;
++            }
++            else if (left)
++            {
++                if (!geom_strip(s,left,e,y,z)) goto done;
++                left = NULL;
++            }
++        }
++    }
++    hr = s->sink ? geom_contours(s) : S_OK;
++done:
++    free(edges);
++    free(active);
++    free(s->sides);
++    free(s->y);
++    return hr;
++}
++
++/* 变换前后面积相差 |det|。反变换查询点可直接代入椭圆方程或矩形区间。 */
++static HRESULT geom_primitive(struct d2d_geometry *g, const geom_matrix *m, float *area, geom_pt p, BOOL *hit)
++{
++    double det, value;
++    geom_pt q = {0};
++    BOOL inside;
++    if (!m) m = &identity;
++    if (!geom_matrix_ok(m) || !gfinite(p)) return E_INVALIDARG;
++    det = (double)m->_11*m->_22 - (double)m->_12*m->_21;
++    p = gsub(p,gp(m->_31,m->_32));
++    if (det && hit)
++        q = gp((p.x*m->_22-p.y*m->_21)/det,(p.y*m->_11-p.x*m->_12)/det);
++    if (GEOM_IS(g,rectangle_geometry))
++    {
++        D2D1_RECT_F r = g->u.rectangle.rect;
++        value = fabs(((double)r.right-r.left)*((double)r.bottom-r.top));
++        inside = (q.x-r.left)*(q.x-r.right) <= 0 && (q.y-r.top)*(q.y-r.bottom) <= 0;
++    }
++    else
++    {
++        const D2D1_ELLIPSE *e = &g->u.ellipse.ellipse;
++        value = GEOM_PI*fabs((double)e->radiusX*e->radiusY);
++        if (!geom_valid(e->point)) return E_INVALIDARG;
++        q = gsub(q,gpt(e->point));
++        inside = value && q.x*q.x/((double)e->radiusX*e->radiusX)
++                + q.y*q.y/((double)e->radiusY*e->radiusY) <= 1;
++    }
++    if (!isfinite(value)) return E_INVALIDARG;
++    if (hit) *hit = det && value && inside;
++    if (area) *area = value*fabs(det);
++    return S_OK;
++}
++
++static HRESULT geom_FillContainsPoint(struct d2d_geometry *g, D2D1_POINT_2F p, const geom_matrix *m,
++        float tol, BOOL *hit)
++{
++    struct geom_path f = {0};
++    HRESULT hr;
++    if (!hit) return E_POINTER;
++    if (!geom_valid(p) || !isfinite(tol)) return E_INVALIDARG;
++    if (GEOM_IS(g,rectangle_geometry) || GEOM_IS(g,ellipse_geometry))
++        return geom_primitive(g,m,NULL,gpt(p),hit);
++    hr = geom_flat(&f,g,m,tol);
++    if (SUCCEEDED(hr)) *hit = geom_hit(&f,gpt(p));
++    free(f.v);
++    return hr;
++}
++
++static HRESULT geom_boolean(struct d2d_geometry *g, ID2D1Geometry *other, const geom_matrix *m,
++        float tol, D2D1_COMBINE_MODE op, struct geom_scan *scan)
++{
++    struct geom_path a = {0}, b = {0};
++    HRESULT hr = geom_flat(&a,g,other ? NULL : m,tol);
++    if (SUCCEEDED(hr) && other) hr = geom_flat(&b,(struct d2d_geometry *)other,m,tol);
++    if (SUCCEEDED(hr)) hr = geom_scan_paths(scan,&a,&b,op);
++    free(a.v);
++    free(b.v);
++    return hr;
++}
++
++static HRESULT geom_ComputeArea(struct d2d_geometry *g, const geom_matrix *m, float tol, float *area)
++{
++    struct geom_scan s = {0};
++    HRESULT hr;
++    if (!area) return E_POINTER;
++    if (!isfinite(tol)) return E_INVALIDARG;
++    if (GEOM_IS(g,rectangle_geometry) || GEOM_IS(g,ellipse_geometry))
++        return geom_primitive(g,m,area,gp(0,0),NULL);
++    hr = geom_boolean(g,NULL,m,tol,0,&s);
++    if (SUCCEEDED(hr)) *area = s.area;
++    return hr;
++}
++
++static HRESULT geom_Tessellate(struct d2d_geometry *g, const geom_matrix *m, float tol, ID2D1TessellationSink *sink)
++{
++    struct geom_scan s = {0};
++    if (!sink) return E_POINTER;
++    s.mesh = sink;
++    return geom_boolean(g,NULL,m,tol,0,&s);
++}
++
++static HRESULT geom_Outline(struct d2d_geometry *g, const geom_matrix *m, float tol, geom_sink *sink)
++{
++    struct geom_scan s = {0};
++    if (!sink) return E_POINTER;
++    s.sink = sink;
++    return geom_boolean(g,NULL,m,tol,0,&s);
++}
++
++static HRESULT geom_CombineWithGeometry(struct d2d_geometry *g, ID2D1Geometry *other,
++        D2D1_COMBINE_MODE op, const geom_matrix *m, float tol, geom_sink *sink)
++{
++    struct geom_scan s = {0};
++    if (!sink || !other) return E_POINTER;
++    s.sink = sink;
++    return geom_boolean(g,other,m,tol,op,&s);
++}
++
++static HRESULT geom_CompareWithGeometry(struct d2d_geometry *g, ID2D1Geometry *other, const geom_matrix *m,
++        float tol, D2D1_GEOMETRY_RELATION *relation)
++{
++    struct geom_scan s = {0};
++    HRESULT hr;
++    if (!other || !relation) return E_POINTER;
++    hr = geom_boolean(g,other,m,tol,0,&s);
++    if (SUCCEEDED(hr))
++        *relation = !(s.regions & 8) ? D2D1_GEOMETRY_RELATION_DISJOINT :
++                !(s.regions & 2) ? D2D1_GEOMETRY_RELATION_IS_CONTAINED :
++                !(s.regions & 4) ? D2D1_GEOMETRY_RELATION_CONTAINS : D2D1_GEOMETRY_RELATION_OVERLAP;
++    return hr;
++}

@@ -1,0 +1,183 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：保存和绘制精灵批次
+
+依据：Learn ID2D1SpriteBatch。处理字节步长、局部更新、颜色调制和变换。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3411,21 +3411,29 @@
+     return S_OK;
+ }
+ 
++#include "rest_sprite.h"
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSpriteBatch(ID2D1DeviceContext6 *iface,
+         ID2D1SpriteBatch **sprite_batch)
+ {
+-    FIXME("iface %p, sprite_batch %p stub!\n", iface, sprite_batch);
+-
+-    return E_NOTIMPL;
++    struct rest_batch *b;
++    if (!sprite_batch) return E_POINTER;
++    *sprite_batch = NULL;
++    if (!(b = calloc(1,sizeof(*b)))) return E_OUTOFMEMORY;
++    REST_INIT(b,rest_batch,impl_from_ID2D1DeviceContext(iface));
++    *sprite_batch = &b->iface;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawSpriteBatch(ID2D1DeviceContext6 *iface,
+         ID2D1SpriteBatch *sprite_batch, UINT32 start_index, UINT32 sprite_count, ID2D1Bitmap *bitmap,
+         D2D1_BITMAP_INTERPOLATION_MODE interpolation_mode, D2D1_SPRITE_OPTIONS sprite_options)
+ {
+-    FIXME("iface %p, sprite_batch %p, start_index %u, sprite_count %u, bitmap %p, interpolation_mode %u,"
+-            "sprite_options %u stub!\n", iface, sprite_batch, start_index, sprite_count, bitmap,
+-            interpolation_mode, sprite_options);
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    HRESULT hr;
++    if (!d2d_device_context_can_draw(ctx)) return;
++    hr = rest_sprites(ctx,sprite_batch,start_index,sprite_count,bitmap,interpolation_mode,sprite_options);
++    if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSvgGlyphStyle(ID2D1DeviceContext6 *iface,
+--- /dev/null
++++ b/dlls/d2d1/rest_sprite.h
+@@ -0,0 +1,134 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn ID2D1SpriteBatch。Add 的缺省值和 Set 的不修改分开处理。步长是字节，允许零步长。 */
++struct rest_sprite
++{
++    D2D1_RECT_F dst;
++    D2D1_RECT_U src;
++    D2D1_COLOR_F color;
++    D2D1_MATRIX_3X2_F transform;
++};
++struct rest_batch
++{
++    ID2D1SpriteBatch iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    struct rest_sprite *items;
++    size_t capacity;
++    UINT count;
++};
++static void rest_batch_free(struct rest_batch *b) { free(b->items); }
++REST_RESOURCE(rest_batch,ID2D1SpriteBatch,FALSE)
++
++#define REST_SPRITE_ARGS UINT n, const D2D1_RECT_F *dst, const D2D1_RECT_U *src, const D2D1_COLOR_F *color, \
++        const D2D1_MATRIX_3X2_F *transform, UINT ds, UINT ss, UINT cs, UINT ts
++static HRESULT WINAPI rest_set(ID2D1SpriteBatch *obj, UINT first, REST_SPRITE_ARGS)
++{
++    struct rest_batch *b = (struct rest_batch *)obj;
++    size_t i;
++    if (first > b->count || n > b->count-first) return E_INVALIDARG;
++    for (i=0; i<n; i++)
++    {
++        struct rest_sprite *p = b->items+first+i;
++#define FIELD(f,stride) if (f) memcpy(&p->f,(const BYTE *)f+i*stride,sizeof(*f))
++        FIELD(dst,ds);
++        FIELD(src,ss);
++        FIELD(color,cs);
++        FIELD(transform,ts);
++#undef FIELD
++    }
++    return S_OK;
++}
++static HRESULT WINAPI rest_add(ID2D1SpriteBatch *obj, REST_SPRITE_ARGS)
++{
++    struct rest_batch *b = (struct rest_batch *)obj;
++    UINT first = b->count, i;
++    if (n && !dst) return E_INVALIDARG;
++    if (n > UINT_MAX-first || !d2d_array_reserve((void **)&b->items,&b->capacity,first+n,sizeof(*b->items)))
++        return E_OUTOFMEMORY;
++    b->count += n;
++    for (i=first; i<b->count; i++)
++        b->items[i] = (struct rest_sprite){{0},{0,0,UINT_MAX,UINT_MAX},{1,1,1,1},{1,0,0,1,0,0}};
++    return rest_set(obj,first,n,dst,src,color,transform,ds,ss,cs,ts);
++}
++#undef REST_SPRITE_ARGS
++static HRESULT WINAPI rest_get(ID2D1SpriteBatch *obj, UINT first, UINT n, D2D1_RECT_F *dst,
++        D2D1_RECT_U *src, D2D1_COLOR_F *color, D2D1_MATRIX_3X2_F *transform)
++{
++    struct rest_batch *b = (struct rest_batch *)obj;
++    UINT i;
++    if (first > b->count || n > b->count-first) return E_INVALIDARG;
++    for (i=0; i<n; i++)
++    {
++        const struct rest_sprite *p = b->items+first+i;
++        if (dst) dst[i] = p->dst;
++        if (src) src[i] = p->src;
++        if (color) color[i] = p->color;
++        if (transform) transform[i] = p->transform;
++    }
++    return S_OK;
++}
++static UINT WINAPI rest_count(ID2D1SpriteBatch *obj) { return ((struct rest_batch *)obj)->count; }
++static void WINAPI rest_clear(ID2D1SpriteBatch *obj) { ((struct rest_batch *)obj)->count = 0; }
++static const ID2D1SpriteBatchVtbl rest_batch_vtbl =
++{
++    REST_BASE(rest_batch), rest_add, rest_set, rest_get, rest_count, rest_clear
++};
++
++/* Learn DrawSpriteBatch，源矩形按像素，目标按上下文单位。颜色调制沿用 d2ddraw 的 Tint。 */
++static HRESULT rest_sprites(struct d2d_device_context *ctx, ID2D1SpriteBatch *obj, UINT start,
++        UINT n, ID2D1Bitmap *bitmap, D2D1_BITMAP_INTERPOLATION_MODE mode, D2D1_SPRITE_OPTIONS options)
++{
++    static const GUID tint = {0x36312b17,0xf7dd,0x4014,{0x91,0x5d,0xff,0xca,0x76,0x8c,0xf2,0x11}};
++    D2D1_MATRIX_3X2_F save = ctx->drawing_state.transform;
++    ID2D1DeviceContext6 *dc = &ctx->ID2D1DeviceContext6_iface;
++    D2D1_SIZE_U size;
++    UINT total, i;
++    HRESULT hr;
++    if (!obj || !bitmap || mode > 1 || options > 1) return E_INVALIDARG;
++    total = ID2D1SpriteBatch_GetSpriteCount(obj);
++    if (start > total || n > total-start) return E_INVALIDARG;
++    size = ID2D1Bitmap_GetPixelSize(bitmap);
++    for (i=0; i<n; i++)
++    {
++        struct rest_sprite s;
++        D2D1_RECT_F r;
++        if (FAILED(hr = ID2D1SpriteBatch_GetSprites(obj,start+i,1,&s.dst,&s.src,&s.color,&s.transform))) return hr;
++        r = (D2D1_RECT_F){s.src.left,s.src.top,min(size.width,s.src.right),min(size.height,s.src.bottom)};
++        if (r.left >= r.right || r.top >= r.bottom) continue;
++        d2d_matrix_multiply(&s.transform,&save);
++        if (s.color.r == 1 && s.color.g == 1 && s.color.b == 1)
++        {
++            D2D1_SIZE_F dip = ID2D1Bitmap_GetSize(bitmap);
++            r.left *= dip.width/size.width; r.right *= dip.width/size.width;
++            r.top *= dip.height/size.height; r.bottom *= dip.height/size.height;
++            ctx->drawing_state.transform = s.transform;
++            d2d_device_context_draw_bitmap(ctx,bitmap,&s.dst,s.color.a,(D2D1_INTERPOLATION_MODE)mode,&r,NULL,NULL);
++            ctx->drawing_state.transform = save;
++        }
++        else
++        {
++            ID2D1Effect *e;
++            ID2D1Image *img;
++            float x = ctx->drawing_state.unitMode ? 1 : 96/ctx->desc.dpiX;
++            float y = ctx->drawing_state.unitMode ? 1 : 96/ctx->desc.dpiY;
++            D2D1_MATRIX_3X2_F m = {(s.dst.right-s.dst.left)/((r.right-r.left)*x),0,
++                    0,(s.dst.bottom-s.dst.top)/((r.bottom-r.top)*y),s.dst.left,s.dst.top};
++            if (FAILED(hr = ID2D1DeviceContext6_CreateEffect(dc,&tint,&e))) return hr;
++            hr = ID2D1Effect_SetValue(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)&s.color,sizeof(s.color));
++            if (SUCCEEDED(hr))
++            {
++                ID2D1Effect_SetInput(e,0,(ID2D1Image *)bitmap,TRUE);
++                ID2D1Effect_GetOutput(e,&img);
++                d2d_matrix_multiply(&m,&s.transform);
++                r.left *= x; r.right *= x; r.top *= y; r.bottom *= y;
++                ctx->drawing_state.transform = m;
++                d2d_device_context_DrawImage(dc,img,NULL,&r,(D2D1_INTERPOLATION_MODE)mode,0);
++                ctx->drawing_state.transform = save;
++                ID2D1Image_Release(img);
++            }
++            ID2D1Effect_Release(e);
++            if (FAILED(hr)) return hr;
++        }
++    }
++    return S_OK;
++}

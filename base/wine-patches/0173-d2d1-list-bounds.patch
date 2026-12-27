@@ -1,0 +1,205 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：合并裁剪、字形和新版绘制命令的范围
+
+依据：Learn GetImageLocalBounds。直接查询和列表查询共用字形和曲面算法。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1234,8 +1234,10 @@
+ {
+     D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
+     struct d2d_command_list *list;
++    D2D1_RECT_F clips[64];
++    UINT clip_count = 0;
+     BOOL empty = TRUE;
+-    HRESULT hr;
++    HRESULT hr = S_OK;
+     size_t pos;
+ 
+     if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl)
+@@ -1247,6 +1249,7 @@
+     {
+         const struct d2d_command *cmd = (const void *)((BYTE *)list->data + pos);
+         D2D1_RECT_F b;
++        BOOL transformed = FALSE;
+         float pad = 0;
+         pos += cmd->size;
+         switch (cmd->op)
+@@ -1278,6 +1281,55 @@
+                 b = c->dst_rect ? *c->dst_rect : (D2D1_RECT_F){0,0,size.width,size.height};
+                 break;
+             }
++            case D2D_COMMAND_DRAW_GLYPH_RUN:
++            {
++                const struct d2d_command_draw_glyph_run *c = (const void *)cmd;
++                if (FAILED(hr = d2d_glyph_bounds(list->factory,m,c->origin,&c->run,c->measuring_mode,&b))) return hr;
++                transformed = TRUE;
++                break;
++            }
++            case D2D_COMMAND_PUSH_CLIP:
++            {
++                const struct d2d_command_push_clip *c = (const void *)cmd;
++                if (clip_count == ARRAY_SIZE(clips)) return E_OUTOFMEMORY;
++                clips[clip_count++] = d2d_graph_transform(c->rect,&m);
++                continue;
++            }
++            case D2D_COMMAND_POP_CLIP:
++                if (!clip_count) return D2DERR_PUSH_POP_UNBALANCED;
++                clip_count--;
++                continue;
++            case D2D_COMMAND_EXTENDED:
++            {
++                /* Learn DrawSpriteBatch 的逐项矩阵先于上下文矩阵。墨迹和曲面和直接查询共用算法。 */
++                const struct rest_draw *d = &((const struct rest_extended *)cmd)->draw;
++                if (d->ink) hr = ID2D1Ink_GetBounds(d->ink,d->style,&m,&b);
++                else if (d->mesh) hr = d2d_mesh_bounds(d->mesh,&m,&b);
++                else
++                {
++                    UINT i,total = ID2D1SpriteBatch_GetSpriteCount(d->batch);
++                    if (d->start > total || d->count > total-d->start) return E_INVALIDARG;
++                    if (!d->count) continue;
++                    for (i=0;i<d->count;i++)
++                    {
++                        D2D1_RECT_F dst;
++                        D2D1_MATRIX_3X2_F t;
++                        hr = ID2D1SpriteBatch_GetSprites(d->batch,d->start+i,1,&dst,NULL,NULL,&t);
++                        if (FAILED(hr)) return hr;
++                        d2d_matrix_multiply(&t,&m);
++                        dst = d2d_graph_transform(dst,&t);
++                        if (!i) b = dst;
++                        else
++                        {
++                            b.left = min(b.left,dst.left); b.top = min(b.top,dst.top);
++                            b.right = max(b.right,dst.right); b.bottom = max(b.bottom,dst.bottom);
++                        }
++                    }
++                }
++                if (FAILED(hr)) return hr;
++                transformed = TRUE;
++                break;
++            }
+             case D2D_COMMAND_FILL_RECTANGLE:
+                 b = ((const struct d2d_command_fill_rectangle *)cmd)->rect;
+                 break;
+@@ -1311,7 +1363,13 @@
+                 continue;
+         }
+         b.left -= pad; b.top -= pad; b.right += pad; b.bottom += pad;
+-        b = d2d_graph_transform(b,&m);
++        if (!transformed) b = d2d_graph_transform(b,&m);
++        for (UINT i=0;i<clip_count;i++)
++        {
++            b.left = max(b.left,clips[i].left); b.top = max(b.top,clips[i].top);
++            b.right = min(b.right,clips[i].right); b.bottom = min(b.bottom,clips[i].bottom);
++        }
++        if (b.left > b.right || b.top > b.bottom) continue;
+         if (empty) { *r = b; empty = FALSE; }
+         else
+         {
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -1031,6 +1031,9 @@
+ HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw draw);
+ HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
+         const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite);
++HRESULT d2d_mesh_bounds(ID2D1GradientMesh *mesh, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *r);
++HRESULT d2d_glyph_bounds(ID2D1Factory *factory, D2D1_MATRIX_3X2_F m, D2D1_POINT_2F baseline_origin,
++        const DWRITE_GLYPH_RUN *glyph_run, DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds);
+ BOOL d2d_list_closed(ID2D1CommandList *obj);
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2772,16 +2772,21 @@
+         D2D1_POINT_2F baseline_origin, const DWRITE_GLYPH_RUN *glyph_run,
+         DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds)
+ {
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    return d2d_glyph_bounds(ctx->factory,ctx->drawing_state.transform,baseline_origin,glyph_run,measuring_mode,bounds);
++}
++
++HRESULT d2d_glyph_bounds(ID2D1Factory *factory, D2D1_MATRIX_3X2_F m, D2D1_POINT_2F baseline_origin,
++        const DWRITE_GLYPH_RUN *glyph_run, DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds)
++{
+     /* Learn GetGlyphRunWorldBounds、GetGlyphRunOutline。先平移基线，再对轮廓求世界坐标极值。 */
+-    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
+-    D2D1_MATRIX_3X2_F m = ctx->drawing_state.transform;
+     ID2D1PathGeometry *path;
+     ID2D1GeometrySink *sink;
+     HRESULT hr;
+ 
+     if (!bounds || !glyph_run || !glyph_run->fontFace || measuring_mode > DWRITE_MEASURING_MODE_GDI_NATURAL)
+         return E_INVALIDARG;
+-    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(ctx->factory, &path))) return hr;
++    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(factory, &path))) return hr;
+     if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
+     {
+         hr = IDWriteFontFace_GetGlyphRunOutline(glyph_run->fontFace, glyph_run->fontEmSize,
+@@ -3406,7 +3411,7 @@
+         ID2D1GradientMesh *gradient_mesh, D2D1_RECT_F *bounds)
+ {
+     if (!bounds) return E_POINTER;
+-    return mesh_walk(impl_from_ID2D1DeviceContext(iface),gradient_mesh,bounds);
++    return d2d_mesh_bounds(gradient_mesh,&impl_from_ID2D1DeviceContext(iface)->drawing_state.transform,bounds);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawInk(ID2D1DeviceContext6 *iface, ID2D1Ink *ink,
+@@ -3450,7 +3455,7 @@
+         if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
+         return;
+     }
+-    if (FAILED(hr = mesh_walk(ctx,gradient_mesh,NULL))) d2d_device_context_set_error(ctx,hr);
++    if (FAILED(hr = mesh_walk(ctx,gradient_mesh))) d2d_device_context_set_error(ctx,hr);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext2_DrawGdiMetafile(
+--- a/dlls/d2d1/rest_mesh.h
++++ b/dlls/d2d1/rest_mesh.h
+@@ -64,7 +64,24 @@
+ }
+ 
+ /* 求范围和画图共用细分点。画图时先转到设备像素，限制临时位图在目标内。 */
+-static HRESULT mesh_walk(struct d2d_device_context *ctx, ID2D1GradientMesh *obj, D2D1_RECT_F *bounds)
++HRESULT d2d_mesh_bounds(ID2D1GradientMesh *obj, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *bounds)
++{
++    UINT i,j,k,count;
++    HRESULT hr;
++    if (!obj || !bounds) return E_INVALIDARG;
++    *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    count = ID2D1GradientMesh_GetPatchCount(obj);
++    for (i=0;i<count;i++)
++    {
++        D2D1_GRADIENT_MESH_PATCH patch;
++        if (FAILED(hr = ID2D1GradientMesh_GetPatches(obj,i,&patch,1))) return hr;
++        for (j=0;j<=32;j++) for (k=0;k<=32;k++)
++            rest_extend(bounds,mesh_eval(&patch,k/32.f,j/32.f,m).p);
++    }
++    return S_OK;
++}
++
++static HRESULT mesh_walk(struct d2d_device_context *ctx, ID2D1GradientMesh *obj)
+ {
+     D2D1_MATRIX_3X2_F save = ctx->drawing_state.transform, m = save;
+     D2D1_BITMAP_PROPERTIES props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
+@@ -74,8 +91,6 @@
+     HRESULT hr = S_OK;
+     if (!obj) return E_INVALIDARG;
+     count = ID2D1GradientMesh_GetPatchCount(obj);
+-    if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+-    else
+     {
+         if (!w || !h) return D2DERR_WRONG_STATE;
+         if ((UINT64)w*h > 16777216 || !(pixels = calloc(w*h,16))) return E_OUTOFMEMORY;
+@@ -97,8 +112,7 @@
+             for (k=0;k<=32;k++)
+             {
+                 a[k] = mesh_eval(&patch,k/32.f,j/32.f,&m);
+-                if (bounds) rest_extend(bounds,a[k].p);
+-                else if (j && k)
++                if (j && k)
+                 {
+                     mesh_triangle(pixels,w,h,b[k-1],b[k],a[k]);
+                     mesh_triangle(pixels,w,h,b[k-1],a[k],a[k-1]);

@@ -483,3 +483,48 @@ MESA: error: ZINK: failed to choose pdev
 MESA-EGL: warning: egl: failed to create dri2 screen
 glprofile=3
 ```
+
+## B149 窗口像素格式和解析（0140）
+
+### 依据和取舍
+
+- [WGL_ARB_pixel_format](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_pixel_format.txt)
+  的属性表和 [WGL_ARB_multisample](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_multisample.txt)
+  的新增属性规定了匹配方式。借来的 wgl.c 已按下限筛选采样缓冲数、采样数，按相等筛选 sRGB 能力、像素类型。
+  同条件取小的采样数，最后照编号排。旧 ChoosePixelFormat 只取最前面的 16 项，不触发完整枚举。
+  DescribePixelFormat 和 ARB 接口看完整表。按 [WGL_ARB_pixel_format_float](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_pixel_format_float.txt)
+  增加 RGBA 各 16 位的浮点类型，只给线性附件。
+- [ARB_framebuffer_object](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_framebuffer_object.txt)
+  的 RenderbufferStorageMultisample 允许向上取整。第一次完整枚举时用临时上下文查 MAX_SAMPLES，
+  再拿 4×4 的颜色和深度模板试 2、4、8，只留 RENDERBUFFER_SAMPLES 正好相等且帧缓冲完整的组合。
+  自动选择时取可用宿主的交集，同一 DC 换上下文不换编号。强制选一条时以那条为准。
+- 同一规格的 ReadPixels、BlitFramebuffer 和附件查询条文。默认对象本身用多样本存储，
+  SAMPLES 和 SAMPLE_BUFFERS 由驱动回答。读像素或从默认对象拷出时，先按原来大小解析选中的读缓冲。
+  交帧单独取要显示的一面。改大小、销毁时先拆解析对象，再拆源。GetPixel、BitBlt 从已提交的正面按行距读。
+  0140 让 0071 的两种宿主各有普通表、多样本表，普通表里的 ReadPixels、BlitFramebuffer 仍直达宿主。
+- [ARB_framebuffer_sRGB](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_framebuffer_sRGB.txt)
+  的颜色编码查询和写入转换。sRGB 用 SRGB8_ALPHA8，由驱动按 FRAMEBUFFER_SRGB 转换。
+  内部解析和上屏时关掉转换和裁剪，用完恢复。程序自己的拷贝按它的状态做。
+
+### 真机复测
+
+用这版底座和带 0140 的底座 Wine 重新拼运行时，含两种位数的 opengl32.dll、共用的 opengl32.so、
+Mesa 和 KosmicKrisp。假定拼好的目录是 target-cx/rt-b149。在仓库根目录运行一条命令。
+
+```sh
+python3 tools/nt-answers/glmesa.py target-cx/rt-b149 target-cx/gpu-b149
+```
+
+每种位数分别强制苹果和 Mesa。看 formats-apple、formats-mesa 的 stdout，每个编号一行。
+检查斜边中间色、从 0 号缩小拷贝、0.5 灰（关时约 128，开时只有 sRGB 约 188）、DC 读回和改大小后右上角。
+取第一个双缓冲多样本 sRGB 格式再查截图和两线程共享纹理。没有这种格式会报没过。老题的换帧计时照留。
+这里没显卡，未测画面和快慢。给定运行时没有这次改的文件，Mesa 目录也缺 libvulkan_kosmickrisp.dylib。
+
+### pbuffer 留到下一轮
+
+[WGL_ARB_pbuffer](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_pbuffer.txt)
+有创建、取 DC、还 DC、查询、销毁五个入口。现在 DC 必须找到窗口，客户区定大小，窗口销毁收图层。
+离屏要另管句柄、DC 引用、尺寸上限、丢失状态和仍绑定时的销毁，估计 300～450 行。
+[WGL_ARB_render_texture](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_render_texture.txt)
+另有绑定、释放、改属性三个入口。需要纹理附件、共享组同步、立方体面和 mip 层选择，估计再加 250～400 行。
+两种位数的生命周期和纹理采样题另估 150～250 行。这轮不报这两个扩展，DRAW_TO_PBUFFER 仍为假。

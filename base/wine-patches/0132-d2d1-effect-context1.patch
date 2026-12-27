@@ -1,0 +1,227 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：特效和设备上下文都能建三维查找表
+
+依据：微软 Learn「ID2D1EffectContext1::CreateLookupTable3D」「ID2D1DeviceContext2::CreateLookupTable3D」。
+设备上下文的同名方法原来也是空桩。两处共用一份实现，检查行距、层距和长度，
+把数据交给不可变的三维贴图，资源跟着表走。这里只做建表，不加新的特效绘制路径。
+接口号和边界条件待 tools/nt-answers/dxgidc.c 在真 Windows 上核对。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3206,14 +3206,107 @@
+     return E_NOTIMPL;
+ }
+ 
++/* Learn「ID2D1LookupTable3D」：只派生自 ID2D1Resource。用不可变的三维贴图
++ * 保存调用者给的 RGBA 表，创建完就不再借用它的内存。 */
++struct d2d_lookup_table
++{
++    ID2D1LookupTable3D iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    ID3D11Texture3D *texture;
++};
++
++static HRESULT WINAPI lookup_query(ID2D1LookupTable3D *iface, REFIID iid, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualGUID(iid, &IID_IUnknown) && !IsEqualGUID(iid, &IID_ID2D1Resource)
++            && !IsEqualGUID(iid, &IID_ID2D1LookupTable3D)) return E_NOINTERFACE;
++    ID2D1LookupTable3D_AddRef(iface);
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI lookup_add(ID2D1LookupTable3D *iface)
++{
++    return InterlockedIncrement(&((struct d2d_lookup_table *)iface)->refs);
++}
++
++static ULONG WINAPI lookup_drop(ID2D1LookupTable3D *iface)
++{
++    struct d2d_lookup_table *table = (struct d2d_lookup_table *)iface;
++    ULONG refs = InterlockedDecrement(&table->refs);
++
++    if (!refs)
++    {
++        ID3D11Texture3D_Release(table->texture);
++        ID2D1Factory_Release(table->factory);
++        free(table);
++    }
++    return refs;
++}
++
++static void WINAPI lookup_factory(ID2D1LookupTable3D *iface, ID2D1Factory **out)
++{
++    *out = ((struct d2d_lookup_table *)iface)->factory;
++    ID2D1Factory_AddRef(*out);
++}
++
++static const ID2D1LookupTable3DVtbl lookup_vtbl = {lookup_query, lookup_add, lookup_drop, lookup_factory};
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateLookupTable3D(ID2D1DeviceContext6 *iface,
+         D2D1_BUFFER_PRECISION precision, const UINT32 *extents, const BYTE *data,
+         UINT32 data_count, const UINT32 *strides, ID2D1LookupTable3D **lookup_table)
+ {
+-    FIXME("iface %p, precision %u, extents %p, data %p, data_count %u, strides %p, lookup_table %p stub!\n",
+-            iface, precision, extents, data, data_count, strides, lookup_table);
+-
+-    return E_NOTIMPL;
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D3D11_TEXTURE3D_DESC desc = {0};
++    D3D11_SUBRESOURCE_DATA initial;
++    struct d2d_lookup_table *table;
++    UINT64 row, plane;
++    HRESULT hr;
++
++    if (!lookup_table) return E_POINTER;
++    *lookup_table = NULL;
++    if (!extents || !data || !strides || !extents[0] || !extents[1] || !extents[2])
++        return E_INVALIDARG;
++
++    /* Learn「ID2D1DeviceContext2::CreateLookupTable3D」：两个步长分别跨行、跨层。
++     * 逐级验算最后一个有效字节，末行、末层不必带对齐填充。 */
++    desc.Width = extents[0];
++    desc.Height = extents[1];
++    desc.Depth = extents[2];
++    desc.MipLevels = 1;
++    desc.Usage = D3D11_USAGE_IMMUTABLE;
++    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
++    switch (precision)
++    {
++        case D2D1_BUFFER_PRECISION_8BPC_UNORM: desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; row = 4; break;
++        case D2D1_BUFFER_PRECISION_8BPC_UNORM_SRGB: desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; row = 4; break;
++        case D2D1_BUFFER_PRECISION_16BPC_UNORM: desc.Format = DXGI_FORMAT_R16G16B16A16_UNORM; row = 8; break;
++        case D2D1_BUFFER_PRECISION_16BPC_FLOAT: desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; row = 8; break;
++        case D2D1_BUFFER_PRECISION_32BPC_FLOAT: desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; row = 16; break;
++        default: return E_INVALIDARG;
++    }
++    row *= desc.Width;
++    if (row > strides[0]) return E_INVALIDARG;
++    plane = row + (UINT64)(desc.Height - 1) * strides[0];
++    if (plane > strides[1] || plane + (UINT64)(desc.Depth - 1) * strides[1] > data_count)
++        return E_INVALIDARG;
++
++    if (!(table = malloc(sizeof(*table)))) return E_OUTOFMEMORY;
++    initial.pSysMem = data;
++    initial.SysMemPitch = strides[0];
++    initial.SysMemSlicePitch = strides[1];
++    if (FAILED(hr = ID3D11Device1_CreateTexture3D(context->d3d_device, &desc, &initial, &table->texture)))
++    {
++        free(table);
++        return hr;
++    }
++    table->iface.lpVtbl = &lookup_vtbl;
++    table->refs = 1;
++    ID2D1DeviceContext6_GetFactory(iface, &table->factory);
++    *lookup_table = &table->iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateImageSourceFromDxgi(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1601,11 +1601,18 @@
+     return CONTAINING_RECORD(iface, struct d2d_effect_context, ID2D1EffectContext_iface);
+ }
+ 
++/* Learn「ID2D1EffectContext1」：Wine 的 IDL 到初版为止，派生接口共用同一个
++ * IUnknown，在原表之后追加方法。接口号和顺序由 dxgidc.c 的 Initialize 核对。 */
++static const GUID effect_context1_iid =
++        {0x84ab595a,0xfc81,0x4546,{0xba,0xcd,0xe8,0xef,0x4d,0x8a,0xbe,0x7a}};
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_QueryInterface(ID2D1EffectContext *iface, REFIID iid, void **out)
+ {
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
++    if (!out) return E_POINTER;
+     if (IsEqualGUID(iid, &IID_ID2D1EffectContext)
++            || IsEqualGUID(iid, &effect_context1_iid)
+             || IsEqualGUID(iid, &IID_IUnknown))
+     {
+         ID2D1EffectContext_AddRef(iface);
+@@ -1921,37 +1928,54 @@
+             precision);
+ }
+ 
+-static const ID2D1EffectContextVtbl d2d_effect_context_vtbl =
+-{
+-    d2d_effect_context_QueryInterface,
+-    d2d_effect_context_AddRef,
+-    d2d_effect_context_Release,
+-    d2d_effect_context_GetDpi,
+-    d2d_effect_context_CreateEffect,
+-    d2d_effect_context_GetMaximumSupportedFeatureLevel,
+-    d2d_effect_context_CreateTransformNodeFromEffect,
+-    d2d_effect_context_CreateBlendTransform,
+-    d2d_effect_context_CreateBorderTransform,
+-    d2d_effect_context_CreateOffsetTransform,
+-    d2d_effect_context_CreateBoundsAdjustmentTransform,
+-    d2d_effect_context_LoadPixelShader,
+-    d2d_effect_context_LoadVertexShader,
+-    d2d_effect_context_LoadComputeShader,
+-    d2d_effect_context_IsShaderLoaded,
+-    d2d_effect_context_CreateResourceTexture,
+-    d2d_effect_context_FindResourceTexture,
+-    d2d_effect_context_CreateVertexBuffer,
+-    d2d_effect_context_FindVertexBuffer,
+-    d2d_effect_context_CreateColorContext,
+-    d2d_effect_context_CreateColorContextFromFilename,
+-    d2d_effect_context_CreateColorContextFromWicColorContext,
+-    d2d_effect_context_CheckFeatureSupport,
+-    d2d_effect_context_IsBufferPrecisionSupported,
++static HRESULT WINAPI effect_lookup(ID2D1EffectContext *iface, D2D1_BUFFER_PRECISION precision,
++        const UINT32 *extents, const BYTE *data, UINT32 count, const UINT32 *strides, ID2D1LookupTable3D **out)
++{
++    struct d2d_device_context *context = impl_from_ID2D1EffectContext(iface)->device_context;
++
++    return ID2D1DeviceContext6_CreateLookupTable3D(&context->ID2D1DeviceContext6_iface,
++            precision, extents, data, count, strides, out);
++}
++
++static const struct
++{
++    ID2D1EffectContextVtbl base;
++    HRESULT (WINAPI *CreateLookupTable3D)(ID2D1EffectContext *, D2D1_BUFFER_PRECISION,
++            const UINT32 *, const BYTE *, UINT32, const UINT32 *, ID2D1LookupTable3D **);
++} d2d_effect_context_vtbl =
++{
++    {
++        d2d_effect_context_QueryInterface,
++        d2d_effect_context_AddRef,
++        d2d_effect_context_Release,
++        d2d_effect_context_GetDpi,
++        d2d_effect_context_CreateEffect,
++        d2d_effect_context_GetMaximumSupportedFeatureLevel,
++        d2d_effect_context_CreateTransformNodeFromEffect,
++        d2d_effect_context_CreateBlendTransform,
++        d2d_effect_context_CreateBorderTransform,
++        d2d_effect_context_CreateOffsetTransform,
++        d2d_effect_context_CreateBoundsAdjustmentTransform,
++        d2d_effect_context_LoadPixelShader,
++        d2d_effect_context_LoadVertexShader,
++        d2d_effect_context_LoadComputeShader,
++        d2d_effect_context_IsShaderLoaded,
++        d2d_effect_context_CreateResourceTexture,
++        d2d_effect_context_FindResourceTexture,
++        d2d_effect_context_CreateVertexBuffer,
++        d2d_effect_context_FindVertexBuffer,
++        d2d_effect_context_CreateColorContext,
++        d2d_effect_context_CreateColorContextFromFilename,
++        d2d_effect_context_CreateColorContextFromWicColorContext,
++        d2d_effect_context_CheckFeatureSupport,
++        d2d_effect_context_IsBufferPrecisionSupported,
++    },
++    effect_lookup,
+ };
+ 
+ void d2d_effect_context_init(struct d2d_effect_context *effect_context, struct d2d_device_context *device_context)
+ {
+-    effect_context->ID2D1EffectContext_iface.lpVtbl = &d2d_effect_context_vtbl;
++    effect_context->ID2D1EffectContext_iface.lpVtbl = &d2d_effect_context_vtbl.base;
+     effect_context->refcount = 1;
+     effect_context->device_context = device_context;
+     ID2D1DeviceContext6_AddRef(&device_context->ID2D1DeviceContext6_iface);

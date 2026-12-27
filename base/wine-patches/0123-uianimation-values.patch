@@ -1,0 +1,166 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按真机舍入、限值、折回循环和报告向量时长
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -80,7 +80,7 @@
+     enum kind kind;
+     double duration, target, a, b, c, y2;
+     double initial, velocity, actual;
+-    BOOL has_x, has_v, used, active, known;
++    BOOL has_x, has_v, used, active, known, detached;
+     Interpolator *ip;
+ };
+ struct point { double x, v; };
+@@ -363,7 +363,7 @@
+     Integer2 *integer2;
+     struct manager *owner;
+     struct tag tag;
+-    double value, previous, lower, upper, velocity;
++    double raw, value, previous, lower, upper, velocity;
+     UI_ANIMATION_ROUNDING_MODE rounding;
+     IUIAnimationVariableChangeHandler *change;
+     IUIAnimationVariableIntegerChangeHandler *integer;
+@@ -447,7 +447,7 @@
+     while ((s = b->head))
+     {
+         b->head = s->next;
+-        if (s->tr) { s->tr->active = FALSE; INVOKE(&s->tr->iface,Release); }
++        if (s->tr) { s->tr->detached = TRUE; s->tr->active = FALSE; INVOKE(&s->tr->iface,Release); }
+         drop(s->vector);
+         INVOKE(&s->var->iface,Release);
+         free(s);
+@@ -587,7 +587,9 @@
+ /* Learn IUIAnimationVariable：上下界施加于输出；整数路径和事件共用一种舍入。 */
+ static double bound(struct variable *v, double value)
+ {
+-    return fmin(v->upper,fmax(v->lower,value));
++    /* 真机 1511 到 1527：上下界可交错，先比较下界；段仍从原值出发。 */
++    if (value < v->lower) return v->lower;
++    return fmin(v->upper,value);
+ }
+ static INT32 rounded(struct variable *v, double value)
+ {
+@@ -595,7 +597,8 @@
+     if (value <= INT_MIN) return INT_MIN;
+     if (v->rounding == UI_ANIMATION_ROUNDING_FLOOR) return floor(value);
+     if (v->rounding == UI_ANIMATION_ROUNDING_CEILING) return ceil(value);
+-    return round(value);
++    /* 真机 218、1504 到 1510：正负半整数都向上。 */
++    return floor(value + 0.5);
+ }
+ static struct segment *last_for(struct board *b, struct variable *v)
+ {
+@@ -615,7 +618,7 @@
+ {
+     struct board *b;
+     struct segment *s;
+-    double x = v->value;
++    double x = v->raw;
+     for (b = v->owner->active; b; b = b->following)
+         if ((s = occupied(b,v))) x = s->final.x;
+     return bound(v,x);
+@@ -627,7 +630,7 @@
+ { struct variable *v = (struct variable *)iface; alive(v->owner); output(out,rounded(v,expr)); }
+ getters(value,v->value)
+ getters(final,final_value(v))
+-getters(previous,bound(v,v->previous))
++getters(previous,v->previous)
+ static HRESULT WINAPI current_board(Var *iface, Board **out)
+ {
+     struct variable *v = (struct variable *)iface;
+@@ -649,8 +652,8 @@
+ {
+     struct variable *v = (struct variable *)iface;
+     writable(v->owner);
+-    if (!isfinite(x) || x > v->upper) return E_INVALIDARG;
+-    v->lower = x; v->value = bound(v,v->value);
++    if (!isfinite(x)) return E_INVALIDARG;
++    v->lower = x; v->previous = v->value = bound(v,v->raw);
+     return S_OK;
+ }
+ static HRESULT WINAPI upper_bound(Var *iface, double x)
+@@ -658,7 +661,7 @@
+     struct variable *v = (struct variable *)iface;
+     writable(v->owner);
+     if (!isfinite(x) || x < v->lower) return E_INVALIDARG;
+-    v->upper = x; v->value = bound(v,v->value);
++    v->upper = x; v->previous = v->value = bound(v,v->raw);
+     return S_OK;
+ }
+ static HRESULT WINAPI set_rounding(Var *iface, UI_ANIMATION_ROUNDING_MODE mode)
+@@ -684,7 +687,7 @@
+     if (!isfinite(x)) return E_INVALIDARG;
+     if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
+     v->iface.lpVtbl = &var_vt; v->refs = 1; v->owner = m;
+-    v->lower = -DBL_MAX; v->upper = DBL_MAX; v->value = v->previous = x;
++    v->lower = -DBL_MAX; v->upper = DBL_MAX; v->raw = v->value = v->previous = x;
+     v->next = m->vars; m->vars = v;
+     *out = &v->iface;
+     return S_OK;
+@@ -848,7 +851,8 @@
+     {
+         l->start = when(l->from); l->end = when(l->to);
+         if (l->end <= l->start) return UI_E_END_KEYFRAME_NOT_DETERMINED;
+-        l->extra = l->count < 0 ? HUGE_VAL : (l->end-l->start)*l->count;
++        /* 真机 1567、1585、1600：两圈包含首次播放。 */
++        l->extra = l->count < 0 ? HUGE_VAL : (l->end-l->start)*fmax(0,l->count-1);
+         b->duration = fmax(b->duration,l->end);
+         extra += l->extra;
+     }
+@@ -880,7 +884,7 @@
+         if (prev && s->start < prev->start) return UI_E_TRANSITION_ECLIPSED;
+         if (!prev)
+         {
+-            s->initial.x = s->var->value;
++            s->initial.x = s->var->raw;
+             s->initial.v = s->var->velocity;
+         }
+         else if (s->start < prev->end && prev->tr)
+@@ -953,7 +957,8 @@
+ static HRESULT WINAPI board_delay(Board *iface, double delay)
+ {
+     struct board *b = (struct board *)iface;
+-    writable(b->owner);
++    /* 真机 2341、2375：即使排程被拒，延迟设置也已封口。 */
++    check(building(b));
+     if (!isfinite(delay) || (delay < 0 && delay != -1)) return E_INVALIDARG;
+     b->delay = delay; b->delay_set = TRUE;
+     return S_OK;
+@@ -1272,6 +1277,7 @@
+         if (!s->held && time >= s->end && !b->loops && last_for(b,v) == s)
+             s->done = TRUE;
+         v->velocity = time > s->end ? 0 : p.v;
++        v->raw = p.x;
+         v->value = bound(v,p.x);
+         v->writer = b;
+     }
+diff --git a/dlls/uianimation/vector.h b/dlls/uianimation/vector.h
+--- a/dlls/uianimation/vector.h
++++ b/dlls/uianimation/vector.h
+@@ -227,6 +227,10 @@
+     struct transition *first = (struct transition *)t->items[0];
+     UINT i;
+     double distance = 0;
++    /* 真机 2461 到 2463、2498 到 2499：临时板释放后过渡已用。 */
++    if (!d) return E_POINTER;
++    *d = 0;
++    if (first->detached) return UI_E_TRANSITION_ALREADY_USED;
+     check(get_duration(t->items[0],d));
+     if (first->kind == speed && !first->used)
+     {
+@@ -497,7 +501,8 @@
+                 time = fmin(time,b->anchor+(s->start-b->offset)/b->rate);
+     }
+     if (m->estimate_status && m->active) time = fmin(time,idle);
+-    if (!isfinite(time)) return UI_E_VALUE_NOT_DETERMINED;
++    /* 真机 2445 到 2458：没有下一次事件也成功。 */
++    if (!isfinite(time)) output(out,-1);
+     output(out,fmax(0,time-m->now));
+ }
+ static HRESULT WINAPI activity2(Manager2 *iface, Activity *a) { return manager_status(manager1(iface),a); }

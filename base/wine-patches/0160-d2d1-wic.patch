@@ -1,0 +1,160 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：接通透明度和高精度的 WIC 目标
+
+依据：Learn 的 WIC 原生像素格式和 Direct2D 格式对应表。补直接映射，限制回写范围。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -709,6 +709,12 @@
+     }
+     format_lookup[] =
+     {
++        /* Learn「Supported Pixel Formats and Alpha Modes」和 WIC 原生像素格式，按通道原样复制。 */
++        {&GUID_WICPixelFormat8bppAlpha, {DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppPRGBA, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppPRGBAHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppRGBFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
+         {&GUID_WICPixelFormat32bppPBGRA, {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat32bppPRGBA, {DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat32bppBGR,   {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}},
+@@ -767,6 +773,16 @@
+         case DXGI_FORMAT_R8G8B8A8_UNORM:
+             bpp = 4;
+             break;
++        case DXGI_FORMAT_A8_UNORM:
++            bpp = 1;
++            break;
++        case DXGI_FORMAT_R16G16B16A16_UNORM:
++        case DXGI_FORMAT_R16G16B16A16_FLOAT:
++            bpp = 8;
++            break;
++        case DXGI_FORMAT_R32G32B32A32_FLOAT:
++            bpp = 16;
++            break;
+ 
+         default:
+             FIXME("Unhandled format %#x.\n", bitmap_desc.pixelFormat.format);
+@@ -774,7 +790,7 @@
+     }
+ 
+     pitch = ((bpp * size.width) + 15) & ~15;
+-    if (pitch / bpp < size.width)
++    if (pitch / bpp < size.width || (UINT64)pitch * size.height > UINT_MAX)
+         return E_OUTOFMEMORY;
+     if (!(data = calloc(size.height, pitch)))
+         return E_OUTOFMEMORY;
+--- a/dlls/d2d1/wic_render_target.c
++++ b/dlls/d2d1/wic_render_target.c
+@@ -83,6 +83,14 @@
+         goto end;
+     }
+ 
++    /* IWICBitmapLock::GetDataPointer 允许末行不带对齐填充。 */
++    if (render_target->width > min(dst_pitch, mapped_texture.RowPitch) / render_target->bpp ||
++            (UINT64)(render_target->height - 1) * dst_pitch + (UINT64)render_target->width * render_target->bpp > dst_size)
++    {
++        ID3D10Texture2D_Unmap(render_target->readback_texture, 0);
++        IWICBitmapLock_Release(bitmap_lock);
++        return E_FAIL;
++    }
+     src = mapped_texture.pData;
+ 
+     for (i = 0; i < render_target->height; ++i)
+@@ -96,7 +104,7 @@
+     IWICBitmapLock_Release(bitmap_lock);
+ 
+ end:
+-    return S_OK;
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_wic_render_target_QueryInterface(IUnknown *iface, REFIID iid, void **out)
+@@ -159,19 +167,24 @@
+     }
+     formats[] =
+     {
++        /* Learn「Supported Pixel Formats and Alpha Modes」和 WIC 原生像素格式，按通道原样复制。 */
++        {&GUID_WICPixelFormat8bppAlpha, {DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppPRGBA, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppPRGBAHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat128bppRGBFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
+         { &GUID_WICPixelFormat32bppBGR, { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE } },
+         { &GUID_WICPixelFormat32bppRGB, { DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_IGNORE } },
+         { &GUID_WICPixelFormat32bppPBGRA, { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED } },
+         { &GUID_WICPixelFormat32bppPRGBA, { DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED } },
+     };
+ 
+-    if (pixel_format->format != DXGI_FORMAT_UNKNOWN && pixel_format->alphaMode != D2D1_ALPHA_MODE_UNKNOWN)
+-        return S_OK;
+-
+     for (int i = 0; i < ARRAY_SIZE(formats); ++i)
+     {
+         if (IsEqualGUID(formats[i].wic_format, wic_format))
+         {
++            if (pixel_format->format != DXGI_FORMAT_UNKNOWN && pixel_format->format != formats[i].pixel_format.format)
++                return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+             if (pixel_format->format == DXGI_FORMAT_UNKNOWN)
+                 pixel_format->format = formats[i].pixel_format.format;
+             if (pixel_format->alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
+@@ -227,6 +240,16 @@
+         case DXGI_FORMAT_R8G8B8A8_UNORM:
+             render_target->bpp = 4;
+             break;
++        case DXGI_FORMAT_A8_UNORM:
++            render_target->bpp = 1;
++            break;
++        case DXGI_FORMAT_R16G16B16A16_UNORM:
++        case DXGI_FORMAT_R16G16B16A16_FLOAT:
++            render_target->bpp = 8;
++            break;
++        case DXGI_FORMAT_R32G32B32A32_FLOAT:
++            render_target->bpp = 16;
++            break;
+ 
+         default:
+             FIXME("Unhandled format %#x.\n", texture_desc.Format);
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -2267,6 +2267,18 @@
+         WICPixelFormatNumericRepresentationUnsignedInteger,
+         0
+     },
++    /* Learn「Native Pixel Formats Overview」的通道宽度、数值类型和透明度。 */
++    {   &GUID_WICPixelFormat8bppAlpha,
++        "The Wine Project",
++        "8bpp Alpha",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        8, /* bitsperpixel */
++        1, /* channel count */
++        channel_masks_8bit,
++        WICPixelFormatNumericRepresentationUnsignedInteger,
++        1
++    },
+     {   &GUID_WICPixelFormat8bppGray,
+         "The Wine Project",
+         "8bpp Grayscale",
+@@ -2441,6 +2453,18 @@
+         4, /* channel count */
+         channel_masks_16bit,
+         WICPixelFormatNumericRepresentationUnsignedInteger,
++        1
++    },
++    /* Learn「Native Pixel Formats Overview」的通道宽度、数值类型和透明度。 */
++    {   &GUID_WICPixelFormat64bppPRGBAHalf,
++        "The Wine Project",
++        "64bpp PRGBA Half",
++        NULL, /* no version */
++        &GUID_VendorMicrosoft,
++        64, /* bitsperpixel */
++        4, /* channel count */
++        channel_masks_16bit,
++        WICPixelFormatNumericRepresentationFloat,
+         1
+     },
+     {   &GUID_WICPixelFormat64bppPRGBA,

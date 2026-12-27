@@ -1,0 +1,92 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：将不能直接上传的图像源交给 WIC 转换
+
+依据：Learn IWICFormatConverter 和 DrawImage。非默认合成转给已有的特效绘制。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3027,7 +3027,7 @@
+ 
+     {
+         HRESULT hr = d2d_draw_graph(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
+-        if (hr == E_NOTIMPL && image)
++        if (FAILED(hr) && image)
+         {
+             HRESULT source_hr = rest_draw_source(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
+             if (source_hr == E_NOINTERFACE)
+--- a/dlls/d2d1/rest_mesh.h
++++ b/dlls/d2d1/rest_mesh.h
+@@ -91,15 +91,13 @@
+     HRESULT hr = S_OK;
+     if (!obj) return E_INVALIDARG;
+     count = ID2D1GradientMesh_GetPatchCount(obj);
++    if (!w || !h) return D2DERR_WRONG_STATE;
++    if ((UINT64)w*h > 16777216 || !(pixels = calloc(w*h,16))) return E_OUTOFMEMORY;
++    if (!ctx->drawing_state.unitMode)
+     {
+-        if (!w || !h) return D2DERR_WRONG_STATE;
+-        if ((UINT64)w*h > 16777216 || !(pixels = calloc(w*h,16))) return E_OUTOFMEMORY;
+-        if (!ctx->drawing_state.unitMode)
+-        {
+-            D2D1_MATRIX_3X2_F scale = {ctx->desc.dpiX/96,0,0,ctx->desc.dpiY/96,0,0};
+-            d2d_matrix_multiply(&m,&scale);
+-            props.dpiX = ctx->desc.dpiX; props.dpiY = ctx->desc.dpiY;
+-        }
++        D2D1_MATRIX_3X2_F scale = {ctx->desc.dpiX/96,0,0,ctx->desc.dpiY/96,0,0};
++        d2d_matrix_multiply(&m,&scale);
++        props.dpiX = ctx->desc.dpiX; props.dpiY = ctx->desc.dpiY;
+     }
+     for (i=0;i<count;i++)
+     {
+--- a/dlls/d2d1/rest_source.h
++++ b/dlls/d2d1/rest_source.h
+@@ -158,7 +158,24 @@
+     if (FAILED(hr = rest_cache(&s->iface,NULL))) return hr;
+     props.pixelFormat.alphaMode = s->alpha;
+     props.dpiX = props.dpiY = 96;
+-    if (FAILED(hr = d2d_bitmap_create_from_wic_bitmap(ctx,(IWICBitmapSource *)s->cache,&props,&b))) return hr;
++    hr = d2d_bitmap_create_from_wic_bitmap(ctx,(IWICBitmapSource *)s->cache,&props,&b);
++    if (hr == D2DERR_UNSUPPORTED_PIXEL_FORMAT)
++    {
++        /* Learn IWICFormatConverter::Initialize。非原生通道布局交给 WIC 预乘和换序。 */
++        IWICImagingFactory *factory;
++        IWICFormatConverter *converter;
++        if (FAILED(hr = CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
++                &IID_IWICImagingFactory,(void **)&factory))) return hr;
++        hr = IWICImagingFactory_CreateFormatConverter(factory,&converter);
++        IWICImagingFactory_Release(factory);
++        if (FAILED(hr)) return hr;
++        hr = IWICFormatConverter_Initialize(converter,(IWICBitmapSource *)s->cache,&GUID_WICPixelFormat32bppPBGRA,
++                WICBitmapDitherTypeNone,NULL,0,WICBitmapPaletteTypeCustom);
++        if (SUCCEEDED(hr))
++            hr = d2d_bitmap_create_from_wic_bitmap(ctx,(IWICBitmapSource *)converter,&props,&b);
++        IWICFormatConverter_Release(converter);
++    }
++    if (FAILED(hr)) return hr;
+     if (ctx->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS)
+     {
+         m._11 *= 96/ctx->desc.dpiX; m._21 *= 96/ctx->desc.dpiX; m._31 *= 96/ctx->desc.dpiX;
+@@ -175,7 +192,19 @@
+     ctx->drawing_state.transform = m;
+     if (composite == D2D1_COMPOSITE_MODE_SOURCE_OVER)
+         d2d_device_context_draw_bitmap(ctx,(ID2D1Bitmap *)&b->ID2D1Bitmap1_iface,&src,1,mode,&src,NULL,NULL);
+-    else hr = E_NOTIMPL;
++    else
++    {
++        D2D1_UNIT_MODE units = ctx->drawing_state.unitMode;
++        D2D1_POINT_2F origin = {src.left,src.top};
++        if (units == D2D1_UNIT_MODE_DIPS)
++        {
++            D2D1_MATRIX_3X2_F scale = {ctx->desc.dpiX/96,0,0,ctx->desc.dpiY/96,0,0};
++            d2d_matrix_multiply(&ctx->drawing_state.transform,&scale);
++        }
++        ctx->drawing_state.unitMode = D2D1_UNIT_MODE_PIXELS;
++        hr = d2d_draw_graph(ctx,(ID2D1Image *)&b->ID2D1Bitmap1_iface,&origin,&src,mode,composite);
++        ctx->drawing_state.unitMode = units;
++    }
+     ctx->drawing_state.transform = save;
+     ID2D1Bitmap1_Release(&b->ID2D1Bitmap1_iface);
+     return hr;

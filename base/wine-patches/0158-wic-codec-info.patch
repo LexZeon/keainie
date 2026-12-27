@@ -1,0 +1,209 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 登记并读取已有编解码器的能力
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -195,6 +195,28 @@
+ static const char supportstransparency_valuename[] = "SupportsTransparency";
+ static const WCHAR channelmasks_keyname[] = L"ChannelMasks";
+ 
++/* wic.c info 的 does 四项。只给已实现的编解码器登记能力；
++ * 现有 WMPhoto 读器只给出一帧。 */
++static LONG register_codec_flags(HKEY key, REFGUID format)
++{
++    static const char *const names[] = {"SupportAnimation", "SupportChromaKey",
++        "SupportLossless", "SupportMultiframe"};
++    BOOL gif = IsEqualGUID(format, &GUID_ContainerFormatGif);
++    BOOL dds = IsEqualGUID(format, &GUID_ContainerFormatDds);
++    BOOL sequence = gif || IsEqualGUID(format, &GUID_ContainerFormatTiff) ||
++            IsEqualGUID(format, &GUID_ContainerFormatIco);
++    DWORD flags[] = {gif, sequence || IsEqualGUID(format, &GUID_ContainerFormatPng),
++            !dds && !IsEqualGUID(format, &GUID_ContainerFormatJpeg), sequence || dds};
++    LONG res;
++    UINT i;
++    for (i = 0; i < ARRAY_SIZE(flags); i++)
++    {
++        res = RegSetValueExA(key, names[i], 0, REG_DWORD, (const BYTE *)&flags[i], sizeof(DWORD));
++        if (res) return res;
++    }
++    return RegSetValueExA(key, "ColorManagementVersion", 0, REG_SZ, (const BYTE *)"1.0.0.0", 8);
++}
++
+ /***********************************************************************
+  *		register_decoders
+  */
+@@ -241,6 +263,9 @@
+ 	    RegCloseKey(instance_clsid_key);
+ 	}
+ 	if (res != ERROR_SUCCESS) goto error_close_clsid_key;
++
++        res = register_codec_flags(clsid_key, list->container_format);
++        if (res != ERROR_SUCCESS) goto error_close_clsid_key;
+ 
+         if (list->author) {
+ 	    res = RegSetValueExA(clsid_key, author_valuename, 0, REG_SZ,
+@@ -455,6 +480,9 @@
+ 	    RegCloseKey(instance_clsid_key);
+ 	}
+ 	if (res != ERROR_SUCCESS) goto error_close_clsid_key;
++
++        res = register_codec_flags(clsid_key, list->container_format);
++        if (res != ERROR_SUCCESS) goto error_close_clsid_key;
+ 
+         if (list->author) {
+ 	    res = RegSetValueExA(clsid_key, author_valuename, 0, REG_SZ,
+@@ -1539,12 +1567,12 @@
+     },
+     {   &CLSID_WICWmpDecoder,
+ 	"The Wine Project",
+-	"JPEG-XR Decoder",
++	"WMPhoto Decoder",
+ 	"1.0.0.0",
+ 	&GUID_VendorMicrosoft,
+ 	&GUID_ContainerFormatWmp,
+-	"image/jxr",
+-	".jxr;.hdp;.wdp",
++	"image/vnd.ms-photo",
++	".wdp,.jxr",
+ 	wmp_formats,
+ 	wmp_patterns
+     },
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -365,22 +365,22 @@
+ static HRESULT WINAPI BitmapDecoderInfo_GetColorManagementVersion(IWICBitmapDecoderInfo *iface,
+     UINT cchColorManagementVersion, WCHAR *wzColorManagementVersion, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchColorManagementVersion, wzColorManagementVersion, pcchActual);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"ColorManagementVersion", cchColorManagementVersion, wzColorManagementVersion, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_GetDeviceManufacturer(IWICBitmapDecoderInfo *iface,
+     UINT cchDeviceManufacturer, WCHAR *wzDeviceManufacturer, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchDeviceManufacturer, wzDeviceManufacturer, pcchActual);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"DeviceManufacturer", cchDeviceManufacturer, wzDeviceManufacturer, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_GetDeviceModels(IWICBitmapDecoderInfo *iface,
+     UINT cchDeviceModels, WCHAR *wzDeviceModels, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchDeviceModels, wzDeviceModels, pcchActual);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"DeviceModels", cchDeviceModels, wzDeviceModels, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_GetMimeTypes(IWICBitmapDecoderInfo *iface,
+@@ -408,29 +408,29 @@
+ static HRESULT WINAPI BitmapDecoderInfo_DoesSupportAnimation(IWICBitmapDecoderInfo *iface,
+     BOOL *pfSupportAnimation)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportAnimation);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportAnimation", pfSupportAnimation);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_DoesSupportChromaKey(IWICBitmapDecoderInfo *iface,
+     BOOL *pfSupportChromaKey)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportChromaKey);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportChromaKey", pfSupportChromaKey);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_DoesSupportLossless(IWICBitmapDecoderInfo *iface,
+     BOOL *pfSupportLossless)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportLossless);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportLossless", pfSupportLossless);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_DoesSupportMultiframe(IWICBitmapDecoderInfo *iface,
+     BOOL *pfSupportMultiframe)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportMultiframe);
+-    return E_NOTIMPL;
++    BitmapDecoderInfo *info = impl_from_IWICBitmapDecoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportMultiframe", pfSupportMultiframe);
+ }
+ 
+ static HRESULT WINAPI BitmapDecoderInfo_MatchesMimeType(IWICBitmapDecoderInfo *iface,
+@@ -847,22 +847,22 @@
+ static HRESULT WINAPI BitmapEncoderInfo_GetColorManagementVersion(IWICBitmapEncoderInfo *iface,
+     UINT cchColorManagementVersion, WCHAR *wzColorManagementVersion, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchColorManagementVersion, wzColorManagementVersion, pcchActual);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"ColorManagementVersion", cchColorManagementVersion, wzColorManagementVersion, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_GetDeviceManufacturer(IWICBitmapEncoderInfo *iface,
+     UINT cchDeviceManufacturer, WCHAR *wzDeviceManufacturer, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchDeviceManufacturer, wzDeviceManufacturer, pcchActual);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"DeviceManufacturer", cchDeviceManufacturer, wzDeviceManufacturer, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_GetDeviceModels(IWICBitmapEncoderInfo *iface,
+     UINT cchDeviceModels, WCHAR *wzDeviceModels, UINT *pcchActual)
+ {
+-    FIXME("(%p,%u,%p,%p): stub\n", iface, cchDeviceModels, wzDeviceModels, pcchActual);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetStringValue(&info->base, L"DeviceModels", cchDeviceModels, wzDeviceModels, pcchActual);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_GetMimeTypes(IWICBitmapEncoderInfo *iface,
+@@ -890,29 +890,29 @@
+ static HRESULT WINAPI BitmapEncoderInfo_DoesSupportAnimation(IWICBitmapEncoderInfo *iface,
+     BOOL *pfSupportAnimation)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportAnimation);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportAnimation", pfSupportAnimation);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_DoesSupportChromaKey(IWICBitmapEncoderInfo *iface,
+     BOOL *pfSupportChromaKey)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportChromaKey);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportChromaKey", pfSupportChromaKey);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_DoesSupportLossless(IWICBitmapEncoderInfo *iface,
+     BOOL *pfSupportLossless)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportLossless);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportLossless", pfSupportLossless);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_DoesSupportMultiframe(IWICBitmapEncoderInfo *iface,
+     BOOL *pfSupportMultiframe)
+ {
+-    FIXME("(%p,%p): stub\n", iface, pfSupportMultiframe);
+-    return E_NOTIMPL;
++    BitmapEncoderInfo *info = impl_from_IWICBitmapEncoderInfo(iface);
++    return ComponentInfo_GetUINTValue(&info->base, L"SupportMultiframe", pfSupportMultiframe);
+ }
+ 
+ static HRESULT WINAPI BitmapEncoderInfo_MatchesMimeType(IWICBitmapEncoderInfo *iface,

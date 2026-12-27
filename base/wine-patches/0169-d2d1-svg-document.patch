@@ -1,0 +1,460 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：读 SVG 元素树并保存属性
+
+依据：Learn ID2D1SvgDocument 和 ID2D1SvgElement。通过 XmlLite 读取本地元素和属性。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3571,13 +3571,26 @@
+     return E_NOTIMPL;
+ }
+ 
++#include "rest_svg.h"
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSvgDocument(ID2D1DeviceContext6 *iface,
+         IStream *input_xml_stream, D2D1_SIZE_F viewport_size, ID2D1SvgDocument **svg_document)
+ {
+-    FIXME("iface %p, input_xml_stream %p, svg_document %p stub!\n", iface, input_xml_stream,
+-            svg_document);
+-
+-    return E_NOTIMPL;
++    struct svg_doc *d;
++    HRESULT hr;
++    if (!svg_document) return E_POINTER;
++    *svg_document = NULL;
++    if (!(d = calloc(1,sizeof(*d)))) return E_OUTOFMEMORY;
++    d->vtbl = &svg_doc_methods;
++    d->refs = 1;
++    ID2D1Factory_AddRef(d->factory = impl_from_ID2D1DeviceContext(iface)->factory);
++    if (FAILED(hr = svg_size(d,viewport_size)) || FAILED(hr = svg_read(d,input_xml_stream)))
++    {
++        svg_release(d);
++        return hr;
++    }
++    *svg_document = (ID2D1SvgDocument *)d;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawSvgDocument(ID2D1DeviceContext6 *iface,
+--- /dev/null
++++ b/dlls/d2d1/rest_svg.h
+@@ -0,0 +1,416 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn ID2D1SvgDocument、ID2D1SvgElement。Wine 的 IDL 只前置声明了文档。
++ * 文档拥有节点，外部节点引用延长整个文档的寿命。XmlLite 只读元素和属性。 */
++#include "xmllite.h"
++struct svg_attr { WCHAR *name, *value; };
++struct svg_node
++{
++    const struct svg_node_vtbl *vtbl;
++    struct svg_doc *doc;
++    struct svg_node *parent, *first, *last, *prev, *next, *allocated;
++    WCHAR *tag;
++    struct svg_attr *attrs;
++    size_t count, capacity;
++};
++struct svg_doc
++{
++    const struct svg_doc_vtbl *vtbl;
++    LONG refs;
++    ID2D1Factory *factory;
++    D2D1_SIZE_F size;
++    struct svg_node *root, *allocated;
++};
++static const struct svg_node_vtbl svg_node_methods;
++static const struct svg_doc_vtbl svg_doc_methods;
++
++static HRESULT WINAPI svg_query(struct svg_doc *d, REFIID iid, void **out)
++{
++    static const GUID id = {0x86b88e4d,0xafa4,0x4d7b,{0x88,0xe4,0x68,0xa5,0x1c,0x4a,0x0a,0xec}};
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualGUID(iid,&id) && !IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID2D1Resource))
++        return E_NOINTERFACE;
++    InterlockedIncrement(&d->refs);
++    *out=d;
++    return S_OK;
++}
++static ULONG WINAPI svg_ref(struct svg_doc *d) { return InterlockedIncrement(&d->refs); }
++static ULONG WINAPI svg_release(struct svg_doc *d)
++{
++    ULONG refs=InterlockedDecrement(&d->refs);
++    if (!refs)
++    {
++        while (d->allocated)
++        {
++            struct svg_node *n=d->allocated;
++            d->allocated=n->allocated;
++            while (n->count)
++            {
++                free(n->attrs[--n->count].name);
++                free(n->attrs[n->count].value);
++            }
++            free(n->attrs); free(n->tag); free(n);
++        }
++        ID2D1Factory_Release(d->factory);
++        free(d);
++    }
++    return refs;
++}
++static void WINAPI svg_factory(struct svg_doc *d, ID2D1Factory **out) { ID2D1Factory_AddRef(*out=d->factory); }
++static HRESULT WINAPI svg_size(struct svg_doc *d, D2D1_SIZE_F size)
++{
++    if (!(size.width>=0 && size.height>=0)) return E_INVALIDARG;
++    d->size=size;
++    return S_OK;
++}
++static D2D1_SIZE_F *WINAPI svg_get_size(struct svg_doc *d, D2D1_SIZE_F *out) { *out=d->size; return out; }
++static void svg_return(struct svg_node *n, struct svg_node **out)
++{
++    if (n) svg_ref(n->doc);
++    *out=n;
++}
++static HRESULT WINAPI svg_root(struct svg_doc *d, struct svg_node *n)
++{
++    if (n && (n->vtbl!=&svg_node_methods || n->doc!=d || n->parent || wcscmp(n->tag,L"svg"))) return E_INVALIDARG;
++    d->root=n;
++    return S_OK;
++}
++static void WINAPI svg_get_root(struct svg_doc *d, struct svg_node **out) { svg_return(d->root,out); }
++static const WCHAR *svg_attr(struct svg_node *n, const WCHAR *name, const WCHAR *fallback)
++{
++    size_t i;
++    for (i=0;i<n->count;i++) if (!wcscmp(n->attrs[i].name,name)) return n->attrs[i].value;
++    return fallback;
++}
++static struct svg_node *svg_lookup(struct svg_doc *d, const WCHAR *id)
++{
++    struct svg_node *n;
++    for (n=d->allocated;n;n=n->allocated)
++        if (!wcscmp(svg_attr(n,L"id",L""),id)) return n;
++    return NULL;
++}
++static HRESULT WINAPI svg_find(struct svg_doc *d, const WCHAR *id, struct svg_node **out)
++{
++    if (!id || !out) return E_INVALIDARG;
++    svg_return(svg_lookup(d,id),out);
++    return S_OK;
++}
++static HRESULT WINAPI svg_serialize(struct svg_doc *d, IStream *s, struct svg_node *n) { return E_NOTIMPL; }
++static HRESULT WINAPI svg_deserialize(struct svg_doc *d, IStream *s, struct svg_node **out) { return E_NOTIMPL; }
++static HRESULT WINAPI svg_paint(struct svg_doc *d, UINT type, void *color, const WCHAR *id, void **out) { return E_NOTIMPL; }
++static HRESULT WINAPI svg_dash(struct svg_doc *d, void *data, UINT count, void **out) { return E_NOTIMPL; }
++static HRESULT WINAPI svg_points(struct svg_doc *d, void *data, UINT count, void **out) { return E_NOTIMPL; }
++static HRESULT WINAPI svg_data(struct svg_doc *d, void *data, UINT count, void *cmd, UINT size, void **out) { return E_NOTIMPL; }
++
++static HRESULT WINAPI node_query(struct svg_node *n, REFIID iid, void **out)
++{
++    static const GUID id = {0xac7b67a6,0x183e,0x49c1,{0xa8,0x23,0x0e,0xbe,0x40,0xb0,0xdb,0x29}};
++    if (!out) return E_POINTER;
++    *out=NULL;
++    if (!IsEqualGUID(iid,&id) && !IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID2D1Resource))
++        return E_NOINTERFACE;
++    svg_ref(n->doc); *out=n;
++    return S_OK;
++}
++static ULONG WINAPI node_ref(struct svg_node *n) { return svg_ref(n->doc); }
++static ULONG WINAPI node_release(struct svg_node *n) { return svg_release(n->doc); }
++static void WINAPI node_factory(struct svg_node *n, ID2D1Factory **out) { svg_factory(n->doc,out); }
++static void WINAPI node_doc(struct svg_node *n, struct svg_doc **out) { svg_ref(*out=n->doc); }
++static HRESULT svg_copy(const WCHAR *s, WCHAR *out, UINT size)
++{
++    if (!s || !out) return E_INVALIDARG;
++    if (wcslen(s)>=size) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    wcscpy(out,s);
++    return S_OK;
++}
++static HRESULT WINAPI node_tag(struct svg_node *n, WCHAR *out, UINT size) { return svg_copy(n->tag,out,size); }
++static UINT WINAPI node_length(struct svg_node *n) { return wcslen(n->tag); }
++static BOOL WINAPI node_text(struct svg_node *n) { return FALSE; }
++static void WINAPI node_parent(struct svg_node *n, struct svg_node **out) { svg_return(n->parent,out); }
++static BOOL WINAPI node_has(struct svg_node *n) { return !!n->first; }
++static void WINAPI node_first(struct svg_node *n, struct svg_node **out) { svg_return(n->first,out); }
++static void WINAPI node_last(struct svg_node *n, struct svg_node **out) { svg_return(n->last,out); }
++static BOOL svg_child(struct svg_node *n, struct svg_node *c)
++{
++    return c && c->vtbl==&svg_node_methods && c->parent==n;
++}
++static HRESULT WINAPI node_prev(struct svg_node *n, struct svg_node *c, struct svg_node **out)
++{
++    if (!svg_child(n,c)) return E_INVALIDARG;
++    svg_return(c->prev,out); return S_OK;
++}
++static HRESULT WINAPI node_next(struct svg_node *n, struct svg_node *c, struct svg_node **out)
++{
++    if (!svg_child(n,c)) return E_INVALIDARG;
++    svg_return(c->next,out); return S_OK;
++}
++static HRESULT WINAPI node_insert(struct svg_node *n, struct svg_node *c, struct svg_node *before)
++{
++    struct svg_node *p;
++    if (!c || c->vtbl!=&svg_node_methods || c->parent || c->doc!=n->doc || c==n->doc->root ||
++            (before && !svg_child(n,before))) return E_INVALIDARG;
++    for (p=n;p;p=p->parent) if (c==p) return E_INVALIDARG;
++    c->parent=n;
++    c->prev=before?before->prev:n->last;
++    c->next=before;
++    if (c->prev) c->prev->next=c; else n->first=c;
++    if (before) before->prev=c; else n->last=c;
++    return S_OK;
++}
++static HRESULT WINAPI node_append(struct svg_node *n, struct svg_node *c) { return node_insert(n,c,NULL); }
++static HRESULT WINAPI node_remove(struct svg_node *n, struct svg_node *c)
++{
++    if (!svg_child(n,c)) return E_INVALIDARG;
++    if (c->prev) c->prev->next=c->next; else n->first=c->next;
++    if (c->next) c->next->prev=c->prev; else n->last=c->prev;
++    c->parent=c->prev=c->next=NULL;
++    return S_OK;
++}
++static HRESULT WINAPI node_replace(struct svg_node *n, struct svg_node *c, struct svg_node *old)
++{
++    HRESULT hr;
++    if (!old) return E_INVALIDARG;
++    if (FAILED(hr=node_insert(n,c,old))) return hr;
++    return node_remove(n,old);
++}
++static struct svg_node *svg_new(struct svg_doc *d, struct svg_node *parent, const WCHAR *tag)
++{
++    struct svg_node *n=calloc(1,sizeof(*n));
++    if (!n) return NULL;
++    if (!(n->tag=wcsdup(tag))) { free(n); return NULL; }
++    n->vtbl=&svg_node_methods;
++    n->doc=d;
++    n->allocated=d->allocated;
++    d->allocated=n;
++    if (parent) node_append(parent,n);
++    return n;
++}
++static HRESULT WINAPI node_create(struct svg_node *n, const WCHAR *tag, struct svg_node **out)
++{
++    if (!tag || !out) return E_INVALIDARG;
++    svg_return(svg_new(n->doc,n,tag),out);
++    return *out?S_OK:E_OUTOFMEMORY;
++}
++static BOOL WINAPI node_specified(struct svg_node *n, const WCHAR *key, BOOL *inherit)
++{
++    const WCHAR *v=svg_attr(n,key,NULL);
++    if (inherit) *inherit=v && !wcscmp(v,L"inherit");
++    return !!v;
++}
++static UINT WINAPI node_count(struct svg_node *n) { return n->count; }
++static HRESULT WINAPI node_name(struct svg_node *n, UINT i, WCHAR *out, UINT size, BOOL *inherit)
++{
++    if (i>=n->count) return E_INVALIDARG;
++    node_specified(n,n->attrs[i].name,inherit);
++    return svg_copy(n->attrs[i].name,out,size);
++}
++static HRESULT WINAPI node_name_size(struct svg_node *n, UINT i, UINT *out, BOOL *inherit)
++{
++    if (i>=n->count || !out) return E_INVALIDARG;
++    node_specified(n,n->attrs[i].name,inherit);
++    *out=wcslen(n->attrs[i].name); return S_OK;
++}
++static HRESULT WINAPI node_delete(struct svg_node *n, const WCHAR *key)
++{
++    size_t i;
++    for (i=0;i<n->count;i++) if (!wcscmp(n->attrs[i].name,key))
++    {
++        free(n->attrs[i].name); free(n->attrs[i].value);
++        memmove(n->attrs+i,n->attrs+i+1,(--n->count-i)*sizeof(*n->attrs));
++        break;
++    }
++    return S_OK;
++}
++static HRESULT WINAPI node_set_text(struct svg_node *n, const WCHAR *s, UINT size) { return E_NOTIMPL; }
++static HRESULT WINAPI node_get_text(struct svg_node *n, WCHAR *s, UINT size) { return svg_copy(L"",s,size); }
++static UINT WINAPI node_text_length(struct svg_node *n) { return 0; }
++static HRESULT WINAPI node_set(struct svg_node *n, const WCHAR *key, UINT type, const WCHAR *value)
++{
++    size_t i;
++    WCHAR *s;
++    if (!key || !value || type>1) return E_INVALIDARG;
++    if (!(s=wcsdup(value))) return E_OUTOFMEMORY;
++    for (i=0;i<n->count;i++) if (!wcscmp(n->attrs[i].name,key))
++    {
++        free(n->attrs[i].value); n->attrs[i].value=s; return S_OK;
++    }
++    if (!d2d_array_reserve((void **)&n->attrs,&n->capacity,i+1,sizeof(*n->attrs)) ||
++            !(n->attrs[i].name=wcsdup(key))) { free(s); return E_OUTOFMEMORY; }
++    n->attrs[i].value=s; n->count++;
++    return S_OK;
++}
++static HRESULT WINAPI node_get(struct svg_node *n, const WCHAR *key, UINT type, WCHAR *out, UINT size)
++{
++    return key ? svg_copy(svg_attr(n,key,NULL),out,size) : E_INVALIDARG;
++}
++static HRESULT WINAPI node_value_size(struct svg_node *n, const WCHAR *key, UINT type, UINT *out)
++{
++    const WCHAR *s;
++    if (!key || !out || !(s=svg_attr(n,key,NULL))) return E_INVALIDARG;
++    *out=wcslen(s); return S_OK;
++}
++static HRESULT WINAPI node_set_pod(struct svg_node *n, const WCHAR *key, UINT type, const void *data, UINT size)
++{
++    WCHAR buf[48];
++    if (type || !data || size!=sizeof(float)) return E_NOTIMPL;
++    swprintf(buf,ARRAY_SIZE(buf),L"%.9g",*(const float *)data);
++    return node_set(n,key,0,buf);
++}
++static HRESULT WINAPI node_get_pod(struct svg_node *n, const WCHAR *key, UINT type, void *data, UINT size)
++{
++    const WCHAR *s=svg_attr(n,key,NULL);
++    if (type || !data || size!=sizeof(float)) return E_NOTIMPL;
++    if (!s) return E_INVALIDARG;
++    *(float *)data=wcstod(s,NULL); return S_OK;
++}
++static HRESULT WINAPI node_set_obj(struct svg_node *n, const WCHAR *key, void *obj) { return E_NOTIMPL; }
++static HRESULT WINAPI node_get_obj(struct svg_node *n, const WCHAR *key, REFIID id, void **out) { return E_NOTIMPL; }
++
++static HRESULT svg_read(struct svg_doc *d, IStream *stream)
++{
++    struct svg_node *parent=NULL;
++    IXmlReader *reader;
++    XmlNodeType type;
++    UINT depth=0;
++    HRESULT hr;
++    if (!stream) return (d->root=svg_new(d,NULL,L"svg")) ? S_OK : E_OUTOFMEMORY;
++    if (FAILED(hr=CreateXmlReader(&IID_IXmlReader,(void **)&reader,NULL))) return hr;
++    hr=IXmlReader_SetInput(reader,(IUnknown *)stream);
++    while (SUCCEEDED(hr) && (hr=IXmlReader_Read(reader,&type))==S_OK)
++    {
++        if (type==XmlNodeType_Element)
++        {
++            struct svg_node *n;
++            const WCHAR *name,*value;
++            BOOL empty=IXmlReader_IsEmptyElement(reader);
++            if (FAILED(hr=IXmlReader_GetLocalName(reader,&name,NULL))) break;
++            if ((!parent && (d->root || wcscmp(name,L"svg"))) || depth>=64) { hr=E_INVALIDARG; break; }
++            if (!(n=svg_new(d,parent,name))) { hr=E_OUTOFMEMORY; break; }
++            if (!parent) d->root=n;
++            while ((hr=IXmlReader_MoveToNextAttribute(reader))==S_OK)
++            {
++                if (FAILED(hr=IXmlReader_GetLocalName(reader,&name,NULL)) ||
++                        FAILED(hr=IXmlReader_GetValue(reader,&value,NULL)) ||
++                        FAILED(hr=node_set(n,name,0,value))) break;
++            }
++            IXmlReader_MoveToElement(reader);
++            if (!empty) { parent=n; depth++; }
++        }
++        else if (type==XmlNodeType_EndElement && parent) { parent=parent->parent; depth--; }
++    }
++    IXmlReader_Release(reader);
++    if (FAILED(hr)) return hr;
++    return d->root && !parent ? S_OK : E_INVALIDARG;
++}
++
++struct svg_doc_vtbl
++{
++    HRESULT (WINAPI *svg_query)(struct svg_doc *d, REFIID iid, void **out);
++    ULONG (WINAPI *svg_ref)(struct svg_doc *d);
++    ULONG (WINAPI *svg_release)(struct svg_doc *d);
++    void (WINAPI *svg_factory)(struct svg_doc *d, ID2D1Factory **out);
++    HRESULT (WINAPI *svg_size)(struct svg_doc *d, D2D1_SIZE_F size);
++    D2D1_SIZE_F *(WINAPI *svg_get_size)(struct svg_doc *d, D2D1_SIZE_F *out);
++    HRESULT (WINAPI *svg_root)(struct svg_doc *d, struct svg_node *n);
++    void (WINAPI *svg_get_root)(struct svg_doc *d, struct svg_node **out);
++    HRESULT (WINAPI *svg_find)(struct svg_doc *d, const WCHAR *id, struct svg_node **out);
++    HRESULT (WINAPI *svg_serialize)(struct svg_doc *d, IStream *s, struct svg_node *n);
++    HRESULT (WINAPI *svg_deserialize)(struct svg_doc *d, IStream *s, struct svg_node **out);
++    HRESULT (WINAPI *svg_paint)(struct svg_doc *d, UINT type, void *color, const WCHAR *id, void **out);
++    HRESULT (WINAPI *svg_dash)(struct svg_doc *d, void *data, UINT count, void **out);
++    HRESULT (WINAPI *svg_points)(struct svg_doc *d, void *data, UINT count, void **out);
++    HRESULT (WINAPI *svg_data)(struct svg_doc *d, void *data, UINT count, void *cmd, UINT size, void **out);
++};
++static const struct svg_doc_vtbl svg_doc_methods =
++{
++    svg_query,
++    svg_ref,
++    svg_release,
++    svg_factory,
++    svg_size,
++    svg_get_size,
++    svg_root,
++    svg_get_root,
++    svg_find,
++    svg_serialize,
++    svg_deserialize,
++    svg_paint,
++    svg_dash,
++    svg_points,
++    svg_data,
++};
++
++struct svg_node_vtbl
++{
++    HRESULT (WINAPI *node_query)(struct svg_node *n, REFIID iid, void **out);
++    ULONG (WINAPI *node_ref)(struct svg_node *n);
++    ULONG (WINAPI *node_release)(struct svg_node *n);
++    void (WINAPI *node_factory)(struct svg_node *n, ID2D1Factory **out);
++    void (WINAPI *node_doc)(struct svg_node *n, struct svg_doc **out);
++    HRESULT (WINAPI *node_tag)(struct svg_node *n, WCHAR *out, UINT size);
++    UINT (WINAPI *node_length)(struct svg_node *n);
++    BOOL (WINAPI *node_text)(struct svg_node *n);
++    void (WINAPI *node_parent)(struct svg_node *n, struct svg_node **out);
++    BOOL (WINAPI *node_has)(struct svg_node *n);
++    void (WINAPI *node_first)(struct svg_node *n, struct svg_node **out);
++    void (WINAPI *node_last)(struct svg_node *n, struct svg_node **out);
++    HRESULT (WINAPI *node_prev)(struct svg_node *n, struct svg_node *c, struct svg_node **out);
++    HRESULT (WINAPI *node_next)(struct svg_node *n, struct svg_node *c, struct svg_node **out);
++    HRESULT (WINAPI *node_insert)(struct svg_node *n, struct svg_node *c, struct svg_node *before);
++    HRESULT (WINAPI *node_append)(struct svg_node *n, struct svg_node *c);
++    HRESULT (WINAPI *node_replace)(struct svg_node *n, struct svg_node *c, struct svg_node *old);
++    HRESULT (WINAPI *node_remove)(struct svg_node *n, struct svg_node *c);
++    HRESULT (WINAPI *node_create)(struct svg_node *n, const WCHAR *tag, struct svg_node **out);
++    BOOL (WINAPI *node_specified)(struct svg_node *n, const WCHAR *key, BOOL *inherit);
++    UINT (WINAPI *node_count)(struct svg_node *n);
++    HRESULT (WINAPI *node_name)(struct svg_node *n, UINT i, WCHAR *out, UINT size, BOOL *inherit);
++    HRESULT (WINAPI *node_name_size)(struct svg_node *n, UINT i, UINT *out, BOOL *inherit);
++    HRESULT (WINAPI *node_delete)(struct svg_node *n, const WCHAR *key);
++    HRESULT (WINAPI *node_set_text)(struct svg_node *n, const WCHAR *s, UINT size);
++    HRESULT (WINAPI *node_get_text)(struct svg_node *n, WCHAR *s, UINT size);
++    UINT (WINAPI *node_text_length)(struct svg_node *n);
++    HRESULT (WINAPI *node_set)(struct svg_node *n, const WCHAR *key, UINT type, const WCHAR *value);
++    HRESULT (WINAPI *node_get)(struct svg_node *n, const WCHAR *key, UINT type, WCHAR *out, UINT size);
++    HRESULT (WINAPI *node_value_size)(struct svg_node *n, const WCHAR *key, UINT type, UINT *out);
++    HRESULT (WINAPI *node_set_pod)(struct svg_node *n, const WCHAR *key, UINT type, const void *data, UINT size);
++    HRESULT (WINAPI *node_get_pod)(struct svg_node *n, const WCHAR *key, UINT type, void *data, UINT size);
++    HRESULT (WINAPI *node_set_obj)(struct svg_node *n, const WCHAR *key, void *obj);
++    HRESULT (WINAPI *node_get_obj)(struct svg_node *n, const WCHAR *key, REFIID id, void **out);
++};
++static const struct svg_node_vtbl svg_node_methods =
++{
++    node_query,
++    node_ref,
++    node_release,
++    node_factory,
++    node_doc,
++    node_tag,
++    node_length,
++    node_text,
++    node_parent,
++    node_has,
++    node_first,
++    node_last,
++    node_prev,
++    node_next,
++    node_insert,
++    node_append,
++    node_replace,
++    node_remove,
++    node_create,
++    node_specified,
++    node_count,
++    node_name,
++    node_name_size,
++    node_delete,
++    node_set_text,
++    node_get_text,
++    node_text_length,
++    node_set,
++    node_get,
++    node_value_size,
++    node_set_pod,
++    node_get_pod,
++    node_set_obj,
++    node_get_obj,
++};

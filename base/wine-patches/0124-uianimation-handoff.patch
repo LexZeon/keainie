@@ -1,0 +1,148 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按变量交接，保留旧板上的其他段
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -88,6 +88,7 @@
+ {
+     struct segment *next, *prev, *group;
+     BOOL done, held, started;
++    double cut;
+     Var2 *vector;
+     struct variable *var;
+     struct transition *tr;
+@@ -397,7 +398,7 @@
+     struct segment *head, *tail;
+     struct frame *frames;
+     struct loop *loops;
+-    BOOL delay_set, delayed;
++    BOOL delay_set, delayed, entering;
+     double delay, start, duration, elapsed, anchor, rate, offset;
+ };
+ struct manager
+@@ -762,6 +763,7 @@
+     prev = last_for(b,v);
+     if (to && when(to) < when(from) && !to->after) return UI_E_START_KEYFRAME_AFTER_END;
+     if (!(s = calloc(1,sizeof(*s)))) return E_OUTOFMEMORY;
++    s->cut = HUGE_VAL;
+     s->held = !t || (prev && prev->held);
+     s->var = v; s->tr = t; s->prev = prev; s->from = from; s->to = to;
+     s->start = from ? when(from) : prev ? prev->end : 0;
+@@ -1055,8 +1057,9 @@
+         end = last->held || old->loops ? ends(old) : old->anchor + (last->end-old->offset)/old->rate;
+         at = now+s->start;
+         until = now + (incoming->held || b->loops ? b->duration : incoming->end);
+-        if (end < at || (end == at && begin < end) || until < begin)
+-            continue;
++        /* 真机 2333 到 2336：短段结束仍是当前板，交接时询问 DELAY，
++         * 不需要等到长段结束。显式 Hold 则要等（2366 到 2370）。 */
++        if (until < begin || last->cut <= at) continue;
+         found = TRUE;
+         *available = fmax(*available,end-s->start);
+     }
+@@ -1094,8 +1097,14 @@
+         hr = permission(m->conclude,old,b,FALSE,TRUE);
+         if (FAILED(hr) || hr == S_FALSE) return hr;
+         c->action = conclude_old;
++        /* 真机 2149 到 2153：结束循环后还有可接受的等待，再问能否免等。 */
+         if (old->anchor + (concluded_duration(old,FALSE)-old->offset)/old->rate <= now+limit)
++        {
++            hr = permission(m->compress,old,b,TRUE,FALSE);
++            if (FAILED(hr)) return hr;
++            if (hr == S_OK) c->action = compress_old;
+             return S_OK;
++        }
+     }
+     hr = permission(m->compress,old,b,FALSE,TRUE);
+     if (hr == S_OK) c->action = compress_old;
+@@ -1109,6 +1118,10 @@
+     size_t i, count = 0;
+     HRESULT hr;
+     if (limit < 0) limit = HUGE_VAL;
++    {
++        struct segment *s;
++        for (s = b->head; s; s = s->next) s->cut = HUGE_VAL;
++    }
+     check(prepare(b));
+     for (old = m->active; old; old = old->following)
+     {
+@@ -1119,6 +1132,8 @@
+         if (hr == S_FALSE)
+         {
+             if (result) *result = UI_ANIMATION_SCHEDULING_INSUFFICIENT_PRIORITY;
++            /* 真机 1912 到 1914：不发进入排程的事件，但旧状态是已排程。 */
++            b->status = UI_ANIMATION_STORYBOARD_SCHEDULED;
+             status_change(b,UI_ANIMATION_STORYBOARD_INSUFFICIENT_PRIORITY);
+             status_change(b,UI_ANIMATION_STORYBOARD_READY);
+             return S_OK;
+@@ -1130,10 +1145,24 @@
+         switch (plan[i].action)
+         {
+         case cancel_old: retire(old,UI_ANIMATION_STORYBOARD_CANCELLED,TRUE); break;
+-        case trim_old: retire(old,UI_ANIMATION_STORYBOARD_TRUNCATED,TRUE); break;
++        case trim_old: break;
+         case conclude_old: conclude(old); start = fmax(start,ends(old)); break;
+         case compress_old: compress_board(old,now,limit); start = fmax(start,ends(old)); break;
+         case wait_turn: start = fmax(start,plan[i].available); break;
++        }
++    }
++    /* 真机 1968 到 1982、2267 到 2285：只交接冲突变量，旧板仍播放
++     * 其他变量（包括保留的变量）。到接手帧才换掉当前板。 */
++    for (i = 0; i < count; i++)
++    {
++        struct segment *s, *last;
++        if (plan[i].action != trim_old && plan[i].action != wait_turn) continue;
++        old = plan[i].old;
++        for (s = b->head; s; s = s->next)
++        {
++            if (s->prev || !(last = occupied(old,s->var))) continue;
++            if (plan[i].action == wait_turn && ends(old) <= start+s->start) continue;
++            last->cut = fmin(last->cut,start+s->start);
+         }
+     }
+     b->start = b->anchor = start;
+@@ -1252,7 +1281,7 @@
+             for (s = b->head->next; s; s = s->next) start = fmin(start,s->start);
+             if (now < b->anchor+(start-b->offset)/b->rate) return S_OK;
+         }
+-        if (now < ends(b)) status_change(b,UI_ANIMATION_STORYBOARD_PLAYING);
++        b->entering = now < ends(b);
+     }
+     b->elapsed = fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
+     time = timeline(b,b->elapsed);
+@@ -1261,6 +1290,7 @@
+         struct variable *v = s->var;
+         struct point p;
+ 
++        if (s->cut <= now) s->done = TRUE;
+         if (s->done || s->start > time) continue;
+         for (next = s->next; next; next = next->next)
+             if (next->var == v && next->start <= time) break;
+@@ -1274,8 +1304,6 @@
+         s->started = TRUE;
+         if (time >= s->end) p = s->final;
+         else check(evaluate(s,time,&p));
+-        if (!s->held && time >= s->end && !b->loops && last_for(b,v) == s)
+-            s->done = TRUE;
+         v->velocity = time > s->end ? 0 : p.v;
+         v->raw = p.x;
+         v->value = bound(v,p.x);
+@@ -1363,6 +1391,13 @@
+                 {
+                     board_updated(b,result);
+                     retire(b,UI_ANIMATION_STORYBOARD_FINISHED,TRUE);
++                }
++            /* 真机 2090 到 2094、2159 到 2163：先退旧板，再报新板开始。 */
++            for (b = m->active; b; b = b->following)
++                if (b->entering)
++                {
++                    b->entering = FALSE;
++                    status_change(b,UI_ANIMATION_STORYBOARD_PLAYING);
+                 }
+             for (b = m->active; b; b = b->following) board_updated(b,result);
+         }

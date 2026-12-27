@@ -1,0 +1,125 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：检查打印参数并保存页列表
+
+依据：Learn ID2D1PrintControl。只在内存里保留封口的命令列表，不发往打印机。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -522,6 +522,12 @@
+     d2d_command_list_Stream,
+     d2d_command_list_Close,
+ };
++
++BOOL d2d_list_closed(ID2D1CommandList *obj)
++{
++    return obj && obj->lpVtbl == &d2d_command_list_vtbl &&
++            impl_from_ID2D1CommandList(obj)->state == D2D_COMMAND_LIST_STATE_CLOSED;
++}
+ 
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list)
+ {
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -1024,6 +1024,7 @@
+ HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw draw);
+ HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
+         const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite);
++BOOL d2d_list_closed(ID2D1CommandList *obj);
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list, const struct d2d_device_context *context);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -5108,14 +5108,23 @@
+     return d2d_device_create_device_context(device, options, &IID_ID2D1DeviceContext, (void **)context);
+ }
+ 
++#include "rest_print.h"
++
+ static HRESULT WINAPI d2d_device_CreatePrintControl(ID2D1Device6 *iface, IWICImagingFactory *wic_factory,
+         IPrintDocumentPackageTarget *document_target, const D2D1_PRINT_CONTROL_PROPERTIES *desc,
+         ID2D1PrintControl **print_control)
+ {
+-    FIXME("iface %p, wic_factory %p, document_target %p, desc %p, print_control %p stub!\n", iface, wic_factory,
+-            document_target, desc, print_control);
+-
+-    return E_NOTIMPL;
++    struct rest_print *v;
++    if (!print_control) return E_POINTER;
++    *print_control = NULL;
++    if (!wic_factory || !document_target || (desc && (desc->fontSubset > D2D1_PRINT_FONT_SUBSET_MODE_NONE ||
++            !(desc->rasterDPI > 0) || !isfinite(desc->rasterDPI) || desc->colorSpace > D2D1_COLOR_SPACE_SCRGB)))
++        return E_INVALIDARG;
++    if (!(v = calloc(1,sizeof(*v)))) return E_OUTOFMEMORY;
++    v->refs = 1;
++    v->iface.lpVtbl = &print_vtbl;
++    *print_control = &v->iface;
++    return S_OK;
+ }
+ 
+ static void WINAPI d2d_device_SetMaximumTextureMemory(ID2D1Device6 *iface, UINT64 max_texture_memory)
+--- /dev/null
++++ b/dlls/d2d1/rest_print.h
+@@ -0,0 +1,59 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn ID2D1PrintControl::AddPage、Close。仅保存已关闭的命令列表和纸张大小，不提交打印作业。 */
++struct rest_page { ID2D1CommandList *list; D2D_SIZE_F size; };
++struct rest_print
++{
++    ID2D1PrintControl iface;
++    LONG refs;
++    BOOL closed;
++    struct rest_page *pages;
++    size_t count, capacity;
++};
++static HRESULT WINAPI print_query(ID2D1PrintControl *obj, REFIID id, void **out)
++{
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!IsEqualGUID(id,&IID_ID2D1PrintControl) && !IsEqualGUID(id,&IID_IUnknown)) return E_NOINTERFACE;
++    *out = obj;
++    ID2D1PrintControl_AddRef(obj);
++    return S_OK;
++}
++static ULONG WINAPI print_addref(ID2D1PrintControl *obj)
++{
++    return InterlockedIncrement(&((struct rest_print *)obj)->refs);
++}
++static ULONG WINAPI print_release(ID2D1PrintControl *obj)
++{
++    struct rest_print *v = (struct rest_print *)obj;
++    ULONG refs = InterlockedDecrement(&v->refs);
++    if (!refs)
++    {
++        while (v->count) ID2D1CommandList_Release(v->pages[--v->count].list);
++        free(v->pages);
++        free(v);
++    }
++    return refs;
++}
++static HRESULT WINAPI print_page(ID2D1PrintControl *obj, ID2D1CommandList *list, D2D_SIZE_F size,
++        IStream *ticket, D2D1_TAG *a, D2D1_TAG *b)
++{
++    struct rest_print *v = (struct rest_print *)obj;
++    if (v->closed) return D2DERR_WRONG_STATE;
++    if (!list || !isfinite(size.width) || !isfinite(size.height) || size.width<=0 || size.height<=0)
++        return E_INVALIDARG;
++    if (!d2d_list_closed(list)) return D2DERR_WRONG_STATE;
++    if (!d2d_array_reserve((void **)&v->pages,&v->capacity,v->count+1,sizeof(*v->pages))) return E_OUTOFMEMORY;
++    ID2D1CommandList_AddRef(list);
++    v->pages[v->count++] = (struct rest_page){list,size};
++    if (a) *a = 0;
++    if (b) *b = 0;
++    return S_OK;
++}
++static HRESULT WINAPI print_close(ID2D1PrintControl *obj)
++{
++    struct rest_print *v = (struct rest_print *)obj;
++    if (v->closed) return D2DERR_WRONG_STATE;
++    v->closed = TRUE;
++    return S_OK;
++}
++static const ID2D1PrintControlVtbl print_vtbl = {print_query,print_addref,print_release,print_page,print_close};

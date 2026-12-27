@@ -1,0 +1,1269 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 统一变换、曲线极值、拉直和弧长查询
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3481,125 +3481,12 @@
+     ID2D1Factory_AddRef(*factory = geometry->factory);
+ }
+ 
++#include "geom_flat.h"
++
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetBounds(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-    size_t i;
+-
+-    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
+-
+-    if (geometry->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
+-        return D2DERR_WRONG_STATE;
+-
+-    bounds->left = FLT_MAX;
+-    bounds->top = FLT_MAX;
+-    bounds->right = -FLT_MAX;
+-    bounds->bottom = -FLT_MAX;
+-
+-    if (!transform)
+-    {
+-        if (geometry->u.path.bounds.left > geometry->u.path.bounds.right
+-                && !isinf(geometry->u.path.bounds.left))
+-        {
+-            for (i = 0; i < geometry->u.path.figure_count; ++i)
+-            {
+-                if (geometry->u.path.figures[i].flags & D2D_FIGURE_FLAG_HOLLOW)
+-                    continue;
+-                d2d_rect_union(&geometry->u.path.bounds, &geometry->u.path.figures[i].bounds);
+-            }
+-            if (geometry->u.path.bounds.left > geometry->u.path.bounds.right)
+-            {
+-                geometry->u.path.bounds.left = INFINITY;
+-                geometry->u.path.bounds.right = FLT_MAX;
+-                geometry->u.path.bounds.top = INFINITY;
+-                geometry->u.path.bounds.bottom = FLT_MAX;
+-            }
+-        }
+-
+-        *bounds = geometry->u.path.bounds;
+-        return S_OK;
+-    }
+-
+-    for (i = 0; i < geometry->u.path.figure_count; ++i)
+-    {
+-        const struct d2d_figure *figure = &geometry->u.path.figures[i];
+-        enum d2d_vertex_type type = D2D_VERTEX_TYPE_NONE;
+-        D2D1_RECT_F bezier_bounds;
+-        D2D1_POINT_2F p, p1, p2;
+-        size_t j, bezier_idx;
+-
+-        if (figure->flags & D2D_FIGURE_FLAG_HOLLOW)
+-            continue;
+-
+-        for (j = 0; j < figure->vertex_count; ++j)
+-        {
+-            if (figure->vertex_types[j] == D2D_VERTEX_TYPE_NONE)
+-                continue;
+-
+-            p = figure->vertices[j];
+-            type = figure->vertex_types[j];
+-            d2d_point_transform(&p, transform, p.x, p.y);
+-            d2d_rect_expand(bounds, &p);
+-            break;
+-        }
+-
+-        for (bezier_idx = 0, ++j; j < figure->vertex_count; ++j)
+-        {
+-            enum d2d_vertex_type next_type;
+-
+-            if ((next_type = figure->vertex_types[j]) == D2D_VERTEX_TYPE_NONE
+-                    || d2d_vertex_type_is_split_bezier(next_type))
+-                continue;
+-
+-            switch (type)
+-            {
+-                case D2D_VERTEX_TYPE_LINE:
+-                    p = figure->vertices[j];
+-                    d2d_point_transform(&p, transform, p.x, p.y);
+-                    d2d_rect_expand(bounds, &p);
+-                    break;
+-
+-                case D2D_VERTEX_TYPE_BEZIER:
+-                    /* FIXME: This attempts to approximate a cubic Bézier with
+-                     * a quadratic one. */
+-                    p1 = figure->original_bezier_controls[bezier_idx++];
+-                    d2d_point_transform(&p1, transform, p1.x, p1.y);
+-                    p2 = figure->original_bezier_controls[bezier_idx++];
+-                    d2d_point_transform(&p2, transform, p2.x, p2.y);
+-                    p1.x = (p1.x + p2.x) * 0.75f;
+-                    p1.y = (p1.y + p2.y) * 0.75f;
+-                    p2 = figure->vertices[j];
+-                    d2d_point_transform(&p2, transform, p2.x, p2.y);
+-                    p1.x -= (p.x + p2.x) * 0.25f;
+-                    p1.y -= (p.y + p2.y) * 0.25f;
+-
+-                    d2d_rect_get_bezier_bounds(&bezier_bounds, &p, &p1, &p2);
+-                    d2d_rect_union(bounds, &bezier_bounds);
+-                    p = p2;
+-                    break;
+-
+-                default:
+-                    FIXME("Unhandled vertex type %#x.\n", type);
+-                    p = figure->vertices[j];
+-                    d2d_point_transform(&p, transform, p.x, p.y);
+-                    d2d_rect_expand(bounds, &p);
+-                    break;
+-            }
+-
+-            type = next_type;
+-        }
+-    }
+-
+-    if (bounds->left > bounds->right)
+-    {
+-        bounds->left = INFINITY;
+-        bounds->right = FLT_MAX;
+-        bounds->top = INFINITY;
+-        bounds->bottom = FLT_MAX;
+-    }
+-
+-    return S_OK;
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetWidenedBounds(ID2D1PathGeometry1 *iface, float stroke_width,
+@@ -3728,146 +3615,11 @@
+     return E_NOTIMPL;
+ }
+ 
+-static void d2d_geometry_flatten_cubic(ID2D1SimplifiedGeometrySink *sink, const D2D1_POINT_2F *p0,
+-        const D2D1_BEZIER_SEGMENT *b, float tolerance)
+-{
+-    D2D1_BEZIER_SEGMENT b0, b1;
+-    D2D1_POINT_2F q;
+-    float d;
+-
+-    /* It's certainly possible to calculate the maximum deviation of the
+-     * approximation from the curve, but it's a little involved. Instead, note
+-     * that if the control points were evenly spaced and collinear, p1 would
+-     * be exactly between p0 and p2, and p2 would be exactly between p1 and
+-     * p3. The deviation is a decent enough approximation, and much easier to
+-     * calculate.
+-     *
+-     * p1' = (p0 + p2) / 2
+-     * p2' = (p1 + p3) / 2
+-     *   d = ‖p1 - p1'‖₁ + ‖p2 - p2'‖₁ */
+-    d2d_point_lerp(&q, p0, &b->point2, 0.5f);
+-    d2d_point_subtract(&q, &b->point1, &q);
+-    d = fabsf(q.x) + fabsf(q.y);
+-    d2d_point_lerp(&q, &b->point1, &b->point3, 0.5f);
+-    d2d_point_subtract(&q, &b->point2, &q);
+-    d += fabsf(q.x) + fabsf(q.y);
+-    if (d < tolerance)
+-    {
+-        ID2D1SimplifiedGeometrySink_AddLines(sink, &b->point3, 1);
+-        return;
+-    }
+-
+-    d2d_point_lerp(&q, &b->point1, &b->point2, 0.5f);
+-
+-    b1.point3 = b->point3;
+-    d2d_point_lerp(&b1.point2, &b1.point3, &b->point2, 0.5f);
+-    d2d_point_lerp(&b1.point1, &b1.point2, &q, 0.5f);
+-
+-    d2d_point_lerp(&b0.point1, p0, &b->point1, 0.5f);
+-    d2d_point_lerp(&b0.point2, &b0.point1, &q, 0.5f);
+-    d2d_point_lerp(&b0.point3, &b0.point2, &b1.point1, 0.5f);
+-
+-    d2d_geometry_flatten_cubic(sink, p0, &b0, tolerance);
+-    ID2D1SimplifiedGeometrySink_SetSegmentFlags(sink, D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN);
+-    d2d_geometry_flatten_cubic(sink, &b0.point3, &b1, tolerance);
+-    ID2D1SimplifiedGeometrySink_SetSegmentFlags(sink, D2D1_PATH_SEGMENT_NONE);
+-}
+-
+-static void d2d_figure_simplify(const struct d2d_figure *figure,
+-        D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform,
+-        float tolerance, ID2D1SimplifiedGeometrySink *sink)
+-{
+-    enum d2d_vertex_type type = D2D_VERTEX_TYPE_NONE;
+-    D2D1_FIGURE_BEGIN begin;
+-    D2D1_BEZIER_SEGMENT b;
+-    size_t i, bezier_idx;
+-    D2D1_FIGURE_END end;
+-    D2D1_POINT_2F p;
+-
+-    for (i = 0; i < figure->vertex_count; ++i)
+-    {
+-        if (figure->vertex_types[i] == D2D_VERTEX_TYPE_NONE)
+-            continue;
+-
+-        p = figure->vertices[i];
+-        if (transform)
+-            d2d_point_transform(&p, transform, p.x, p.y);
+-        begin = figure->flags & D2D_FIGURE_FLAG_HOLLOW ? D2D1_FIGURE_BEGIN_HOLLOW : D2D1_FIGURE_BEGIN_FILLED;
+-        ID2D1SimplifiedGeometrySink_BeginFigure(sink, p, begin);
+-        type = figure->vertex_types[i];
+-        break;
+-    }
+-
+-    for (bezier_idx = 0, ++i; i < figure->vertex_count; ++i)
+-    {
+-        enum d2d_vertex_type next_type;
+-
+-        if ((next_type = figure->vertex_types[i]) == D2D_VERTEX_TYPE_NONE
+-                || d2d_vertex_type_is_split_bezier(next_type))
+-            continue;
+-
+-        switch (type)
+-        {
+-            case D2D_VERTEX_TYPE_LINE:
+-                p = figure->vertices[i];
+-                if (transform)
+-                    d2d_point_transform(&p, transform, p.x, p.y);
+-                ID2D1SimplifiedGeometrySink_AddLines(sink, &p, 1);
+-                break;
+-
+-            case D2D_VERTEX_TYPE_BEZIER:
+-                b.point1 = figure->original_bezier_controls[bezier_idx++];
+-                b.point2 = figure->original_bezier_controls[bezier_idx++];
+-                b.point3 = figure->vertices[i];
+-                if (transform)
+-                {
+-                    d2d_point_transform(&b.point1, transform, b.point1.x, b.point1.y);
+-                    d2d_point_transform(&b.point2, transform, b.point2.x, b.point2.y);
+-                    d2d_point_transform(&b.point3, transform, b.point3.x, b.point3.y);
+-                }
+-
+-                if (option == D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES)
+-                    d2d_geometry_flatten_cubic(sink, &p, &b, tolerance);
+-                else
+-                    ID2D1SimplifiedGeometrySink_AddBeziers(sink, &b, 1);
+-                p = b.point3;
+-                break;
+-
+-            default:
+-                FIXME("Unhandled vertex type %#x.\n", type);
+-                p = figure->vertices[i];
+-                if (transform)
+-                    d2d_point_transform(&p, transform, p.x, p.y);
+-                ID2D1SimplifiedGeometrySink_AddLines(sink, &p, 1);
+-                break;
+-        }
+-
+-        type = next_type;
+-    }
+-
+-    end = figure->flags & D2D_FIGURE_FLAG_CLOSED ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN;
+-    ID2D1SimplifiedGeometrySink_EndFigure(sink, end);
+-}
+-
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Simplify(ID2D1PathGeometry1 *iface,
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-    size_t i;
+-
+-    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+-            iface, option, transform, tolerance, sink);
+-
+-    ID2D1SimplifiedGeometrySink_SetFillMode(sink, geometry->u.path.fill_mode);
+-    for (i = 0; i < geometry->u.path.figure_count; ++i)
+-    {
+-        const struct d2d_figure *figure = &geometry->u.path.figures[i];
+-
+-        d2d_figure_simplify(figure, option, transform, tolerance, sink);
+-    }
+-
+-    return S_OK;
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+ static HRESULT d2d_geometry_get_simplified(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform,
+@@ -4019,18 +3771,13 @@
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputeLength(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_ComputePointAtLength(ID2D1PathGeometry1 *iface, float length,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Widen(ID2D1PathGeometry1 *iface, float stroke_width,
+@@ -4097,10 +3844,7 @@
+         float length, UINT32 start_segment, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         D2D1_POINT_DESCRIPTION *point_desc)
+ {
+-    FIXME("iface %p, length %.8e, start_segment %u, transform %p, tolerance %.8e, point_desc %p.\n",
+-            iface, length, start_segment, transform, tolerance, point_desc);
+-
+-    return E_NOTIMPL;
++    return point_desc ? geom_measure((struct d2d_geometry *)iface, transform, tolerance, NULL, length, start_segment, point_desc) : E_POINTER;
+ }
+ 
+ static const struct ID2D1PathGeometry1Vtbl d2d_path_geometry_vtbl =
+@@ -4203,9 +3947,7 @@
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_GetBounds(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, transform %p, bounds %p stub!\n", iface, transform, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_GetWidenedBounds(ID2D1EllipseGeometry *iface,
+@@ -4246,78 +3988,11 @@
+     return E_NOTIMPL;
+ }
+ 
+-static void d2d_ellipse_to_segments(const D2D1_ELLIPSE *ellipse, D2D1_POINT_2F *start_point,
+-        D2D1_BEZIER_SEGMENT *segments)
+-{
+-    const float coeff = 4.0f * (M_SQRT2 - 1.0f) / 3.0f;
+-    D2D1_MATRIX_3X2_F m;
+-    unsigned int i;
+-
+-    /* Use four Bézier segments to approximate a unit circle.
+-       Endpoints tangents are tangential to the circle. Endpoints and the midpoint
+-       are lying on the circle. */
+-
+-    d2d_point_set(start_point, -1.0f, 0.0f);
+-
+-    d2d_point_set(&segments[0].point1, -1.0f, -coeff);
+-    d2d_point_set(&segments[0].point2, -coeff, -1.0f);
+-    d2d_point_set(&segments[0].point3, 0.0f, -1.0f);
+-
+-    d2d_point_set(&segments[1].point1, coeff, -1.0f);
+-    d2d_point_set(&segments[1].point2, 1.0f, -coeff);
+-    d2d_point_set(&segments[1].point3, 1.0f, 0.0f);
+-
+-    d2d_point_set(&segments[2].point1, 1.0f, coeff);
+-    d2d_point_set(&segments[2].point2, coeff, 1.0f);
+-    d2d_point_set(&segments[2].point3, 0.0f, 1.0f);
+-
+-    d2d_point_set(&segments[3].point1, -coeff, 1.0f);
+-    d2d_point_set(&segments[3].point2, -1.0f, coeff);
+-    d2d_point_set(&segments[3].point3, start_point->x, start_point->y);
+-
+-    m._11 = ellipse->radiusX;
+-    m._12 = 0.0f;
+-    m._21 = 0.0f;
+-    m._22 = ellipse->radiusY;
+-    m._31 = ellipse->point.x;
+-    m._32 = ellipse->point.y;
+-
+-    d2d_point_transform(start_point, &m, start_point->x, start_point->y);
+-    for (i = 0; i < 4; ++i)
+-    {
+-        d2d_point_transform(&segments[i].point1, &m, segments[i].point1.x, segments[i].point1.y);
+-        d2d_point_transform(&segments[i].point2, &m, segments[i].point2.x, segments[i].point2.y);
+-        d2d_point_transform(&segments[i].point3, &m, segments[i].point3.x, segments[i].point3.y);
+-    }
+-}
+-
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Simplify(ID2D1EllipseGeometry *iface,
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
+-    struct d2d_figure figure = { 0 };
+-    D2D1_BEZIER_SEGMENT segments[4];
+-    D2D1_POINT_2F start_point;
+-
+-    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+-            iface, option, transform, tolerance, sink);
+-
+-    d2d_ellipse_to_segments(&geometry->u.ellipse.ellipse, &start_point, segments);
+-
+-    if (!d2d_figure_begin(&figure, start_point, D2D1_FIGURE_BEGIN_FILLED))
+-        return E_OUTOFMEMORY;
+-    if (!d2d_figure_add_beziers(&figure, segments, ARRAY_SIZE(segments)))
+-    {
+-        d2d_figure_cleanup(&figure);
+-        return E_OUTOFMEMORY;
+-    }
+-    d2d_figure_end(&figure, D2D1_FIGURE_END_CLOSED);
+-
+-    d2d_figure_simplify(&figure, option, transform, tolerance, sink);
+-    d2d_figure_cleanup(&figure);
+-
+-    return S_OK;
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Tessellate(ID2D1EllipseGeometry *iface,
+@@ -4361,19 +4036,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_ComputeLength(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_ComputePointAtLength(ID2D1EllipseGeometry *iface,
+         float length, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point,
+         D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Widen(ID2D1EllipseGeometry *iface, float stroke_width,
+@@ -4543,34 +4213,7 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_GetBounds(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-    D2D1_RECT_F *rect;
+-    D2D1_POINT_2F p;
+-
+-    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
+-
+-    rect = &geometry->u.rectangle.rect;
+-    if (!transform)
+-    {
+-        *bounds = *rect;
+-        return S_OK;
+-    }
+-
+-    bounds->left = FLT_MAX;
+-    bounds->top = FLT_MAX;
+-    bounds->right = -FLT_MAX;
+-    bounds->bottom = -FLT_MAX;
+-
+-    d2d_point_transform(&p, transform, rect->left, rect->top);
+-    d2d_rect_expand(bounds, &p);
+-    d2d_point_transform(&p, transform, rect->left, rect->bottom);
+-    d2d_rect_expand(bounds, &p);
+-    d2d_point_transform(&p, transform, rect->right, rect->bottom);
+-    d2d_rect_expand(bounds, &p);
+-    d2d_point_transform(&p, transform, rect->right, rect->top);
+-    d2d_rect_expand(bounds, &p);
+-
+-    return S_OK;
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_GetWidenedBounds(ID2D1RectangleGeometry *iface,
+@@ -4701,33 +4344,7 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-    D2D1_RECT_F *rect = &geometry->u.rectangle.rect;
+-    D2D1_POINT_2F p[4];
+-    unsigned int i;
+-
+-    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+-            iface, option, transform, tolerance, sink);
+-
+-    d2d_point_set(&p[0], rect->left, rect->top);
+-    d2d_point_set(&p[1], rect->right, rect->top);
+-    d2d_point_set(&p[2], rect->right, rect->bottom);
+-    d2d_point_set(&p[3], rect->left, rect->bottom);
+-
+-    if (transform)
+-    {
+-        for (i = 0; i < ARRAY_SIZE(p); ++i)
+-        {
+-            d2d_point_transform(&p[i], transform, p[i].x, p[i].y);
+-        }
+-    }
+-
+-    ID2D1SimplifiedGeometrySink_SetFillMode(sink, D2D1_FILL_MODE_ALTERNATE);
+-    ID2D1SimplifiedGeometrySink_BeginFigure(sink, p[0], D2D1_FIGURE_BEGIN_FILLED);
+-    ID2D1SimplifiedGeometrySink_AddLines(sink, &p[1], 3);
+-    ID2D1SimplifiedGeometrySink_EndFigure(sink, D2D1_FIGURE_END_CLOSED);
+-
+-    return S_OK;
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Tessellate(ID2D1RectangleGeometry *iface,
+@@ -4790,19 +4407,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_ComputeLength(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_ComputePointAtLength(ID2D1RectangleGeometry *iface,
+         float length, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point,
+         D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Widen(ID2D1RectangleGeometry *iface, float stroke_width,
+@@ -4983,9 +4595,7 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetBounds(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, transform %p, bounds %p stub!\n", iface, transform, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetWidenedBounds(ID2D1RoundedRectangleGeometry *iface,
+@@ -5044,56 +4654,7 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
+-    const D2D1_ROUNDED_RECT *r = &geometry->u.rounded_rectangle.rounded_rect;
+-    struct d2d_figure figure = { 0 };
+-    D2D1_BEZIER_SEGMENT segments[4];
+-    D2D1_POINT_2F start_point, p;
+-    D2D1_ELLIPSE ellipse;
+-    bool ret;
+-
+-    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+-            iface, option, transform, tolerance, sink);
+-
+-    d2d_point_set(&ellipse.point, 0.0f, 0.0f);
+-    ellipse.radiusX = r->radiusX;
+-    ellipse.radiusY = r->radiusY;
+-
+-    d2d_ellipse_to_segments(&ellipse, &start_point, segments);
+-
+-    d2d_point_set(&p, r->rect.left + r->radiusX, r->rect.bottom + r->radiusY);
+-    d2d_point_translate(&start_point, p.x, p.y);
+-    d2d_bezier_segment_translate(&segments[0], p.x, p.y);
+-    d2d_point_set(&p, r->rect.right - r->radiusX, r->rect.bottom + r->radiusY);
+-    d2d_bezier_segment_translate(&segments[1], p.x, p.y);
+-    d2d_point_set(&p, r->rect.right - r->radiusX, r->rect.top - r->radiusY);
+-    d2d_bezier_segment_translate(&segments[2], p.x, p.y);
+-    d2d_point_set(&p, r->rect.left + r->radiusX, r->rect.top - r->radiusY);
+-    d2d_bezier_segment_translate(&segments[3], p.x, p.y);
+-
+-    ret = d2d_figure_begin(&figure, start_point, D2D1_FIGURE_BEGIN_FILLED);
+-    ret = ret && d2d_figure_add_beziers(&figure, &segments[0], 1);
+-    d2d_point_set(&p, r->rect.right - r->radiusX, r->rect.bottom);
+-    ret = ret && d2d_figure_add_lines(&figure, &p, 1);
+-    ret = ret && d2d_figure_add_beziers(&figure, &segments[1], 1);
+-    d2d_point_set(&p, r->rect.right, r->rect.top - r->radiusY);
+-    ret = ret && d2d_figure_add_lines(&figure, &p, 1);
+-    ret = ret && d2d_figure_add_beziers(&figure, &segments[2], 1);
+-    d2d_point_set(&p, r->rect.left + r->radiusX, r->rect.top);
+-    ret = ret && d2d_figure_add_lines(&figure, &p, 1);
+-    ret = ret && d2d_figure_add_beziers(&figure, &segments[3], 1);
+-    if (!ret)
+-    {
+-        d2d_figure_cleanup(&figure);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    d2d_figure_end(&figure, D2D1_FIGURE_END_CLOSED);
+-
+-    d2d_figure_simplify(&figure, option, transform, tolerance, sink);
+-    d2d_figure_cleanup(&figure);
+-
+-    return S_OK;
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Tessellate(ID2D1RoundedRectangleGeometry *iface,
+@@ -5137,19 +4698,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_ComputeLength(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_ComputePointAtLength(
+         ID2D1RoundedRectangleGeometry *iface, float length, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Widen(ID2D1RoundedRectangleGeometry *iface,
+@@ -5353,16 +4909,7 @@
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_GetBounds(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
+-
+-    g = geometry->transform;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+-    return ID2D1Geometry_GetBounds(geometry->u.transformed.src_geometry, &g, bounds);
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_GetWidenedBounds(ID2D1TransformedGeometry *iface,
+@@ -5426,83 +4973,68 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Tessellate(ID2D1TransformedGeometry *iface,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
++{
+     struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+     D2D1_MATRIX_3X2_F g;
+ 
+-    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+-            iface, option, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
+ 
+     g = geometry->transform;
+     if (transform)
+         d2d_matrix_multiply(&g, transform);
+ 
+-    return ID2D1Geometry_Simplify(geometry->u.transformed.src_geometry, option, &g, tolerance, sink);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Tessellate(ID2D1TransformedGeometry *iface,
+-        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
++    return ID2D1Geometry_Tessellate(geometry->u.transformed.src_geometry, transform, tolerance, sink);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_CombineWithGeometry(ID2D1TransformedGeometry *iface,
++        ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
++        float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++            iface, geometry, combine_mode, transform, tolerance, sink);
++
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Outline(ID2D1TransformedGeometry *iface,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1TransformedGeometry *iface,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+     D2D1_MATRIX_3X2_F g;
+ 
+-    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+ 
+     g = geometry->transform;
+     if (transform)
+         d2d_matrix_multiply(&g, transform);
+ 
+-    return ID2D1Geometry_Tessellate(geometry->u.transformed.src_geometry, transform, tolerance, sink);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_CombineWithGeometry(ID2D1TransformedGeometry *iface,
+-        ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+-        float tolerance, ID2D1SimplifiedGeometrySink *sink)
+-{
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, geometry, combine_mode, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Outline(ID2D1TransformedGeometry *iface,
+-        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+-{
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeArea(ID2D1TransformedGeometry *iface,
+-        const D2D1_MATRIX_3X2_F *transform, float tolerance, float *area)
+-{
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, transform %p, tolerance %.8e, area %p.\n", iface, transform, tolerance, area);
+-
+-    g = geometry->transform;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+     return ID2D1Geometry_ComputeArea(geometry->u.transformed.src_geometry, &g, tolerance, area);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputeLength(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_ComputePointAtLength(ID2D1TransformedGeometry *iface,
+         float length, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point,
+         D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Widen(ID2D1TransformedGeometry *iface, float stroke_width,
+@@ -5644,24 +5176,7 @@
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_GetBounds(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1GeometryGroup(iface);
+-    D2D1_RECT_F rect;
+-    unsigned int i;
+-
+-    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
+-
+-    bounds->left = FLT_MAX;
+-    bounds->top = FLT_MAX;
+-    bounds->right = -FLT_MAX;
+-    bounds->bottom = -FLT_MAX;
+-
+-    for (i = 0; i < geometry->u.group.geometry_count; ++i)
+-    {
+-        if (SUCCEEDED(ID2D1Geometry_GetBounds(geometry->u.group.src_geometries[i], transform, &rect)))
+-            d2d_rect_union(bounds, &rect);
+-    }
+-
+-    return S_OK;
++    return geom_GetBounds((struct d2d_geometry *)iface, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_GetWidenedBounds(ID2D1GeometryGroup *iface,
+@@ -5706,10 +5221,7 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, option %#x, transform %p, tolerance %.8e, sink %p stub!.\n",
+-            iface, option, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Simplify((struct d2d_geometry *)iface, option, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Tessellate(ID2D1GeometryGroup *iface,
+@@ -5749,19 +5261,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_ComputeLength(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, float *length)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, length %p stub!\n", iface, transform, tolerance, length);
+-
+-    return E_NOTIMPL;
++    return geom_ComputeLength((struct d2d_geometry *)iface, transform, tolerance, length);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_ComputePointAtLength(ID2D1GeometryGroup *iface,
+         float length, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_POINT_2F *point,
+         D2D1_POINT_2F *tangent)
+ {
+-    FIXME("iface %p, length %.8e, transform %p, tolerance %.8e, point %p, tangent %p stub!\n",
+-            iface, length, transform, tolerance, point, tangent);
+-
+-    return E_NOTIMPL;
++    return geom_ComputePointAtLength((struct d2d_geometry *)iface, length, transform, tolerance, point, tangent);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Widen(ID2D1GeometryGroup *iface, float stroke_width,
+--- /dev/null
++++ b/dlls/d2d1/geom_flat.h
+@@ -0,0 +1,457 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「Geometries Overview」「ID2D1Geometry::Simplify」「GetBounds」。
++ * 在输出坐标里求导和定步长。只问边界时不存顶点。 */
++static const struct ID2D1RectangleGeometryVtbl d2d_rectangle_geometry_vtbl;
++static const struct ID2D1RoundedRectangleGeometryVtbl d2d_rounded_rectangle_geometry_vtbl;
++static const struct ID2D1EllipseGeometryVtbl d2d_ellipse_geometry_vtbl;
++static const struct ID2D1PathGeometry1Vtbl d2d_path_geometry_vtbl;
++static const struct ID2D1TransformedGeometryVtbl d2d_transformed_geometry_vtbl;
++static const struct ID2D1GeometryGroupVtbl d2d_geometry_group_vtbl;
++#define GEOM_IS(g, type) ((const void *)(g)->ID2D1Geometry_iface.lpVtbl == &d2d_##type##_vtbl)
++#define GEOM_PI 3.14159265358979323846
++#define GEOM_LIMIT 1048576
++
++typedef struct { double x, y; } geom_pt;
++typedef D2D1_MATRIX_3X2_F geom_matrix;
++typedef ID2D1SimplifiedGeometrySink geom_sink;
++
++struct geom_vertex
++{
++    geom_pt p;
++    unsigned int segment, flags;
++    BOOL begin, hollow, close;
++};
++
++struct geom_path
++{
++    struct geom_vertex *v;
++    size_t n, cap, visits, start;
++    HRESULT hr;
++    unsigned int segment, flags, sent;
++    D2D1_FILL_MODE mode;
++    double tol;
++    D2D1_RECT_F *bounds;
++    geom_sink *sink;
++    BOOL cubics;
++};
++
++static geom_pt gp(double x, double y) { return (geom_pt){x, y}; }
++static geom_pt gpt(D2D1_POINT_2F p) { return gp(p.x, p.y); }
++static D2D1_POINT_2F gfloat(geom_pt p) { return (D2D1_POINT_2F){p.x, p.y}; }
++static geom_pt gadd(geom_pt p, geom_pt q) { return gp(p.x + q.x, p.y + q.y); }
++static geom_pt gsub(geom_pt p, geom_pt q) { return gp(p.x - q.x, p.y - q.y); }
++static geom_pt gmul(geom_pt p, double k) { return gp(p.x * k, p.y * k); }
++static double gnorm(geom_pt p) { return sqrt(p.x * p.x + p.y * p.y); }
++static double gcross(geom_pt p, geom_pt q) { return p.x * q.y - p.y * q.x; }
++static geom_pt gvec(const geom_matrix *m, geom_pt p)
++{
++    return gp(p.x*m->_11 + p.y*m->_21, p.x*m->_12 + p.y*m->_22);
++}
++static geom_pt gmap(const geom_matrix *m, geom_pt p)
++{
++    return gadd(gvec(m, p), gp(m->_31, m->_32));
++}
++static BOOL gfinite(geom_pt p)
++{
++    return fabs(p.x) <= FLT_MAX && fabs(p.y) <= FLT_MAX;
++}
++static BOOL geom_matrix_ok(const geom_matrix *m)
++{
++    return !m || (isfinite(m->_11) && isfinite(m->_12) && isfinite(m->_21)
++            && isfinite(m->_22) && isfinite(m->_31) && isfinite(m->_32));
++}
++static void geom_include(D2D1_RECT_F *r, geom_pt p)
++{
++    if (p.x < r->left) r->left = p.x;
++    if (p.x > r->right) r->right = p.x;
++    if (p.y < r->top) r->top = p.y;
++    if (p.y > r->bottom) r->bottom = p.y;
++}
++
++static void geom_flags(struct geom_path *f)
++{
++    if (f->flags != f->sent)
++        ID2D1SimplifiedGeometrySink_SetSegmentFlags(f->sink, f->sent = f->flags);
++}
++
++static void geom_put(struct geom_path *f, geom_pt p, BOOL begin, BOOL hollow, BOOL close)
++{
++    D2D1_POINT_2F q;
++    if (FAILED(f->hr)) return;
++    if (!gfinite(p)) { f->hr = E_INVALIDARG; return; }
++    if (f->bounds) { geom_include(f->bounds, p); return; }
++    if (f->n >= GEOM_LIMIT) { f->hr = E_OUTOFMEMORY; return; }
++    if (f->sink)
++    {
++        q = gfloat(p);
++        geom_flags(f);
++        if (begin) ID2D1SimplifiedGeometrySink_BeginFigure(f->sink, q, hollow);
++        else ID2D1SimplifiedGeometrySink_AddLines(f->sink, &q, 1);
++        ++f->n;
++        return;
++    }
++    if (!d2d_array_reserve((void **)&f->v, &f->cap, f->n + 1, sizeof(*f->v)))
++    {
++        f->hr = E_OUTOFMEMORY;
++        return;
++    }
++    if (begin) f->start = f->n;
++    f->v[f->n++] = (struct geom_vertex){p, f->segment, f->flags, begin, hollow, close};
++}
++
++static void geom_line(struct geom_path *f, geom_pt p) { geom_put(f, p, FALSE, FALSE, FALSE); }
++static void geom_end(struct geom_path *f, BOOL close)
++{
++    if (FAILED(f->hr) || f->bounds) return;
++    if (f->sink)
++    {
++        geom_flags(f);
++        ID2D1SimplifiedGeometrySink_EndFigure(f->sink, close);
++    }
++    else if (close && f->n)
++        geom_put(f, f->v[f->start].p, FALSE, FALSE, TRUE);
++    if (close) ++f->segment;
++}
++
++/* 线性插值余项 ≤ max|P''| h²/8。三次曲线的二阶导在两端之间线性变化。
++ * 超出预算时报告失败，不能截短后声称达到了误差。 */
++static unsigned int geom_steps(struct geom_path *f, double bound)
++{
++    double n = ceil(sqrt(bound / (8 * f->tol)));
++    if (!(n <= GEOM_LIMIT - f->n))
++    {
++        f->hr = E_OUTOFMEMORY;
++        return 0;
++    }
++    return n > 1 ? (unsigned int)n : 1;
++}
++
++static geom_pt geom_eval(geom_pt p, geom_pt a, geom_pt b, geom_pt c, double t)
++{
++    double s = 1 - t;
++    return gadd(gadd(gmul(p, s*s*s), gmul(a, 3*s*s*t)), gadd(gmul(b, 3*s*t*t), gmul(c, t*t*t)));
++}
++
++static void geom_extrema(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c,
++        double x, double y, double z)
++{
++    double d = y*y - 4*x*z, q, t;
++    if (d < 0) return;
++    q = -.5 * (y + copysign(sqrt(d), y));
++    if (x && (t = q/x) > 0 && t < 1) geom_line(f, geom_eval(p,a,b,c,t));
++    if (q && (t = z/q) > 0 && t < 1) geom_line(f, geom_eval(p,a,b,c,t));
++}
++
++static void geom_cubic(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c)
++{
++    geom_pt u = gsub(a,p), v = gsub(gsub(b,a),u), w = gsub(gsub(c,b),gsub(b,a));
++    unsigned int i, n;
++    if (!gfinite(a) || !gfinite(b) || !gfinite(c)) { f->hr = E_INVALIDARG; return; }
++    if (f->bounds)
++    {
++        geom_extrema(f,p,a,b,c,w.x-v.x,2*v.x,u.x);
++        geom_extrema(f,p,a,b,c,w.y-v.y,2*v.y,u.y);
++        geom_line(f,c);
++    }
++    else if (f->cubics)
++    {
++        D2D1_BEZIER_SEGMENT seg = {gfloat(a), gfloat(b), gfloat(c)};
++        geom_flags(f);
++        ID2D1SimplifiedGeometrySink_AddBeziers(f->sink, &seg, 1);
++    }
++    else
++    {
++        n = geom_steps(f, 6*fmax(gnorm(v),gnorm(w)));
++        for (i = 1; i <= n && SUCCEEDED(f->hr); ++i)
++            geom_line(f, geom_eval(p,a,b,c,(double)i/n));
++    }
++}
++
++/* SVG 2 附录 Implementation Notes，椭圆写成 o + u cos(t) + v sin(t)。
++ * x、y 的驻点各相隔 π。弧的二阶导模不超过两根轴的长度之和。 */
++static void geom_sweep(struct geom_path *f, geom_pt o, geom_pt u, geom_pt v,
++        double start, double span, geom_pt end)
++{
++    unsigned int i, n;
++    if (!gfinite(end) || !isfinite(start) || !isfinite(span)) { f->hr = E_INVALIDARG; return; }
++    if (f->bounds)
++    {
++        for (i = 0; i < 4; ++i)
++        {
++            double a = (i & 1 ? atan2(v.y,u.y) : atan2(v.x,u.x)) + (i >= 2 ? GEOM_PI : 0);
++            double delta = fmod((span < 0 ? start-a : a-start) + 8*GEOM_PI, 2*GEOM_PI);
++            if (delta <= fabs(span))
++                geom_line(f, gadd(o,gadd(gmul(u,cos(a)),gmul(v,sin(a)))));
++        }
++    }
++    else
++    {
++        n = geom_steps(f, span*span*(gnorm(u)+gnorm(v)));
++        for (i = 1; i < n && SUCCEEDED(f->hr); ++i)
++        {
++            double a = start + span*i/n;
++            geom_line(f, gadd(o,gadd(gmul(u,cos(a)),gmul(v,sin(a)))));
++        }
++    }
++    geom_line(f,end);
++}
++
++static void geom_arc(struct geom_path *f, const geom_matrix *m, geom_pt p, const D2D1_ARC_SEGMENT *arc)
++{
++    double rx = fabs(arc->size.width), ry = fabs(arc->size.height), a = arc->rotationAngle*(GEOM_PI/180);
++    double cs = cos(a), sn = sin(a), x, y, d, k, start, span;
++    geom_pt q = gpt(arc->point), h = gmul(gsub(p,q),.5), o, u, v;
++    if (!rx || !ry || (!h.x && !h.y)) { geom_line(f,gmap(m,q)); return; }
++    x = (cs*h.x + sn*h.y)/rx;
++    y = (cs*h.y - sn*h.x)/ry;
++    d = x*x + y*y;
++    if (d > 1)
++    {
++        k = sqrt(d);
++        rx *= k; ry *= k; x /= k; y /= k; d = 1;
++    }
++    k = sqrt((1-d)/d) * (arc->arcSize == (unsigned int)arc->sweepDirection ? -1 : 1);
++    u = gp(rx*cs,rx*sn);
++    v = gp(-ry*sn,ry*cs);
++    o = gadd(gmul(gadd(p,q),.5),gsub(gmul(u,k*y),gmul(v,k*x)));
++    start = atan2(y+k*x,x-k*y);
++    span = atan2(-y+k*x,-x-k*y) - start;
++    if (arc->sweepDirection && span < 0) span += 2*GEOM_PI;
++    if (!arc->sweepDirection && span > 0) span -= 2*GEOM_PI;
++    geom_sweep(f,gmap(m,o),gvec(m,u),gvec(m,v),start,span,gmap(m,q));
++}
++
++static void geom_path_commands(struct geom_path *f, const struct d2d_geometry *g, const geom_matrix *m)
++{
++    geom_pt p = {0}, q, a;
++    size_t i;
++    if (g->u.path.state != D2D_GEOMETRY_STATE_CLOSED) { f->hr = D2DERR_WRONG_STATE; return; }
++    for (i = 0; i < g->u.path.command_count && SUCCEEDED(f->hr); ++i)
++    {
++        const struct geom_command *v = &g->u.path.commands[i];
++        if (++f->visits > GEOM_LIMIT) { f->hr = E_OUTOFMEMORY; return; }
++        f->flags = v->flags;
++        switch (v->kind)
++        {
++            case GEOM_MOVE:
++                p = gpt(v->u.p);
++                geom_put(f,gmap(m,p),TRUE,v->mode,FALSE);
++                continue;
++            case GEOM_LINE:
++                q = gpt(v->u.p);
++                geom_line(f,gmap(m,q));
++                break;
++            case GEOM_QUAD:
++                a = gpt(v->u.q.point1);
++                q = gpt(v->u.q.point2);
++                geom_cubic(f,gmap(m,p),gmap(m,gmul(gadd(p,gmul(a,2)),1./3)),
++                        gmap(m,gmul(gadd(q,gmul(a,2)),1./3)),gmap(m,q));
++                break;
++            case GEOM_CUBIC:
++                q = gpt(v->u.c.point3);
++                geom_cubic(f,gmap(m,p),gmap(m,gpt(v->u.c.point1)),gmap(m,gpt(v->u.c.point2)),gmap(m,q));
++                break;
++            case GEOM_ARC:
++                q = gpt(v->u.a.point);
++                geom_arc(f,m,p,&v->u.a);
++                break;
++            case GEOM_END:
++                geom_end(f,v->mode);
++                continue;
++            default:
++                f->hr = E_INVALIDARG;
++                return;
++        }
++        p = q;
++        ++f->segment;
++    }
++}
++
++static void geom_box(struct geom_path *f, D2D1_RECT_F r, double rx, double ry, const geom_matrix *m)
++{
++    double l = fmin(r.left,r.right), t = fmin(r.top,r.bottom);
++    double h = fmax(r.left,r.right), b = fmax(r.top,r.bottom);
++    geom_pt u, v;
++    if (!geom_valid((D2D1_POINT_2F){r.left,r.top}) || !geom_valid((D2D1_POINT_2F){r.right,r.bottom})
++            || !isfinite(rx) || !isfinite(ry)) { f->hr = E_INVALIDARG; return; }
++    rx = fmin(fabs(rx),(h-l)*.5);
++    ry = fmin(fabs(ry),(b-t)*.5);
++    if (!rx || !ry)
++    {
++        geom_put(f,gmap(m,gp(l,t)),TRUE,FALSE,FALSE);
++        geom_line(f,gmap(m,gp(h,t)));
++        geom_line(f,gmap(m,gp(h,b)));
++        geom_line(f,gmap(m,gp(l,b)));
++    }
++    else
++    {
++        u = gvec(m,gp(rx,0)); v = gvec(m,gp(0,ry));
++        geom_put(f,gmap(m,gp(l+rx,t)),TRUE,FALSE,FALSE);
++        geom_line(f,gmap(m,gp(h-rx,t)));
++        geom_sweep(f,gmap(m,gp(h-rx,t+ry)),u,v,-GEOM_PI/2,GEOM_PI/2,gmap(m,gp(h,t+ry)));
++        geom_line(f,gmap(m,gp(h,b-ry)));
++        geom_sweep(f,gmap(m,gp(h-rx,b-ry)),u,v,0,GEOM_PI/2,gmap(m,gp(h-rx,b)));
++        geom_line(f,gmap(m,gp(l+rx,b)));
++        geom_sweep(f,gmap(m,gp(l+rx,b-ry)),u,v,GEOM_PI/2,GEOM_PI/2,gmap(m,gp(l,b-ry)));
++        geom_line(f,gmap(m,gp(l,t+ry)));
++        geom_sweep(f,gmap(m,gp(l+rx,t+ry)),u,v,GEOM_PI,GEOM_PI/2,gmap(m,gp(l+rx,t)));
++    }
++    geom_end(f,TRUE);
++}
++
++static void geom_walk(struct geom_path *f, const struct d2d_geometry *g, const geom_matrix *m, unsigned int depth)
++{
++    if (!g || depth > 64 || ++f->visits > GEOM_LIMIT || !geom_matrix_ok(m))
++    {
++        f->hr = E_INVALIDARG;
++        return;
++    }
++    f->flags = 0;
++    if (GEOM_IS(g,transformed_geometry))
++    {
++        geom_matrix both = g->u.transformed.transform;
++        d2d_matrix_multiply(&both,m);
++        geom_walk(f,(const struct d2d_geometry *)g->u.transformed.src_geometry,&both,depth+1);
++    }
++    else if (GEOM_IS(g,geometry_group))
++    {
++        unsigned int i;
++        for (i = 0; i < g->u.group.geometry_count && SUCCEEDED(f->hr); ++i)
++            geom_walk(f,(const struct d2d_geometry *)g->u.group.src_geometries[i],m,depth+1);
++    }
++    else if (GEOM_IS(g,path_geometry))
++        geom_path_commands(f,g,m);
++    else if (GEOM_IS(g,ellipse_geometry))
++    {
++        const D2D1_ELLIPSE *e = &g->u.ellipse.ellipse;
++        geom_pt o = gmap(m,gpt(e->point)), u = gvec(m,gp(fabs(e->radiusX),0)), v = gvec(m,gp(0,fabs(e->radiusY)));
++        if (f->bounds)
++        {
++            geom_pt d = gp(gnorm(gp(u.x,v.x)),gnorm(gp(u.y,v.y)));
++            geom_line(f,gsub(o,d));
++            geom_line(f,gadd(o,d));
++        }
++        else if (!e->radiusX || !e->radiusY)
++        {
++            /* 零半轴的椭圆退成线段。两边共用端点，仿射变换也不产生细缝。 */
++            geom_pt axis = e->radiusX ? u : v;
++            geom_put(f,gadd(o,axis),TRUE,FALSE,FALSE);
++            geom_line(f,gsub(o,axis));
++            geom_end(f,TRUE);
++        }
++        else
++        {
++            geom_put(f,gadd(o,u),TRUE,FALSE,FALSE);
++            geom_sweep(f,o,u,v,0,2*GEOM_PI,gadd(o,u));
++            geom_end(f,TRUE);
++        }
++    }
++    else if (GEOM_IS(g,rectangle_geometry))
++        geom_box(f,g->u.rectangle.rect,0,0,m);
++    else if (GEOM_IS(g,rounded_rectangle_geometry))
++    {
++        const D2D1_ROUNDED_RECT *r = &g->u.rounded_rectangle.rounded_rect;
++        geom_box(f,r->rect,r->radiusX,r->radiusY,m);
++    }
++    else f->hr = E_INVALIDARG;
++}
++
++static HRESULT geom_flat(struct geom_path *f, const struct d2d_geometry *g, const geom_matrix *m, double tol)
++{
++    const struct d2d_geometry *root = g;
++    unsigned int depth = 0;
++    if (!g || !isfinite(tol) || !geom_matrix_ok(m)) return f->hr = E_INVALIDARG;
++    while (GEOM_IS(root,transformed_geometry))
++    {
++        if (++depth > 64) return f->hr = E_INVALIDARG;
++        root = (const struct d2d_geometry *)root->u.transformed.src_geometry;
++    }
++    f->mode = GEOM_IS(root,path_geometry) ? root->u.path.fill_mode :
++            GEOM_IS(root,geometry_group) ? root->u.group.fill_mode : D2D1_FILL_MODE_ALTERNATE;
++    f->tol = tol > 0 ? tol : .25;
++    if (GEOM_IS(root,path_geometry) && root->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
++        return f->hr = D2DERR_WRONG_STATE;
++    if (f->sink) ID2D1SimplifiedGeometrySink_SetFillMode(f->sink,f->mode);
++    geom_walk(f,g,m ? m : &identity,0);
++    return f->hr;
++}
++
++static HRESULT geom_GetBounds(struct d2d_geometry *g, const geom_matrix *m, D2D1_RECT_F *bounds)
++{
++    struct geom_path f = {0};
++    if (!bounds) return E_POINTER;
++    *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    f.bounds = bounds;
++    return geom_flat(&f,g,m,.25);
++}
++
++static HRESULT geom_Simplify(struct d2d_geometry *g, D2D1_GEOMETRY_SIMPLIFICATION_OPTION option,
++        const geom_matrix *m, float tol, geom_sink *sink)
++{
++    struct geom_path f = {0};
++    if (!sink) return E_POINTER;
++    if (option > D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES) return E_INVALIDARG;
++    f.sink = sink;
++    f.cubics = option == D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES;
++    return geom_flat(&f,g,m,tol);
++}
++
++/* Learn「ComputePointAtLength」「ComputePointAndSegmentAtLength」。
++ * 子路径间没有连接段。落在细分边内时继续累计到原段末。 */
++static HRESULT geom_measure(struct d2d_geometry *g, const geom_matrix *m, float tol,
++        float *length, double distance, UINT32 start, D2D1_POINT_DESCRIPTION *out)
++{
++    struct geom_path f = {0};
++    D2D1_POINT_DESCRIPTION d = {{NAN,NAN},{NAN,NAN},0,0,0};
++    double total = 0;
++    size_t i;
++    unsigned int figure = 0;
++    BOOL found = FALSE;
++    HRESULT hr;
++    if (!isfinite(distance)) return E_INVALIDARG;
++    hr = geom_flat(&f,g,m,tol);
++    if (SUCCEEDED(hr))
++    {
++        if (start && start >= f.segment) hr = E_INVALIDARG;
++        for (i = 1; i < f.n; ++i)
++        {
++            geom_pt p = f.v[i-1].p, delta = gsub(f.v[i].p,p);
++            double len = gnorm(delta);
++            if (f.v[i].begin) { ++figure; continue; }
++            if (f.v[i].segment < start || !len) continue;
++            if (found && f.v[i].segment != d.endSegment) break;
++            if (out && !found)
++            {
++                double t = fmin(1,fmax(0,(distance-total)/len));
++                d.point = gfloat(gadd(p,gmul(delta,t)));
++                d.unitTangentVector = gfloat(gmul(delta,1/len));
++                d.endSegment = f.v[i].segment;
++                d.endFigure = figure;
++                found = distance <= total + len;
++            }
++            total += len;
++        }
++        d.lengthToEndSegment = total;
++        if (length) *length = total;
++        if (out) *out = d;
++    }
++    free(f.v);
++    return hr;
++}
++
++static HRESULT geom_ComputeLength(struct d2d_geometry *g, const geom_matrix *m, float tol, float *length)
++{
++    return length ? geom_measure(g,m,tol,length,0,0,NULL) : E_POINTER;
++}
++static HRESULT geom_ComputePointAtLength(struct d2d_geometry *g, float distance, const geom_matrix *m,
++        float tol, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
++{
++    D2D1_POINT_DESCRIPTION d;
++    HRESULT hr = geom_measure(g,m,tol,NULL,distance,0,&d);
++    if (SUCCEEDED(hr))
++    {
++        if (point) *point = d.point;
++        if (tangent) *tangent = d.unitTangentVector;
++    }
++    return hr;
++}

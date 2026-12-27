@@ -120,6 +120,9 @@ lib=$(find "$out" -name 'libvulkan_kosmickrisp*.dylib' -type f | head -1)
 echo "== $lib"
 lipo -archs "$lib"
 otool -L "$lib"
+# 没定义的弱符号每个都让 dyld 把所有映像找一遍，三千个要 190 毫秒（patches/mesa/0004）
+weak=$(nm -m "$lib" | grep -c 'weak external .*dynamically looked up' || true)
+[ "$weak" -eq 0 ] || die "$lib 有 $weak 个没定义的弱符号，开头会慢"
 if otool -L "$lib" | grep -q -e /opt/homebrew -e /usr/local; then
     # native 这份只是为了装上 mesa_clc 这些构建工具（mesa_clc 要 SPIRV-Tools，驱动也跟着链上 Homebrew 的），不拿去用；
     # 要用的 x86_64 那份不许依赖 Homebrew（ADR 0110）

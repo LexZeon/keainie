@@ -1,0 +1,951 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 用偏移轮廓统一线头、连接、虚线、描边命中和扩边
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -486,249 +486,6 @@
+     d2d_fp_fast_expansion_sum_zeroelim(det_d, &det_d_len, det_c2, det_c2_len, temp4, 4);
+ 
+     return det_d[det_d_len - 1];
+-}
+-
+-/* Determine whether the point q is within the given tolerance of the line
+- * segment defined by p0 and p1, with the given stroke width and transform.
+- * Note that we don't care about the tolerance with respect to end-points or
+- * joins here; those are handled separately. */
+-static BOOL d2d_point_on_line_segment(const D2D1_POINT_2F *q, const D2D1_POINT_2F *p0,
+-        const D2D1_POINT_2F *p1, const D2D1_MATRIX_3X2_F *transform, float stroke_width, float tolerance)
+-{
+-    D2D1_POINT_2F v_n, v_p, v_q, v_r;
+-    float l;
+-
+-    d2d_point_subtract(&v_p, p1, p0);
+-    if ((l = d2d_point_length(&v_p)) == 0.0f)
+-        return FALSE;
+-
+-    /* After (shear) transformation, the line segment is a parallelogram
+-     * defined by p⃑' and n⃑':
+-     *
+-     *   p⃑ = P₁ - P₀
+-     *   n⃑ = wp̂⟂
+-     *   p⃑' = p⃑T
+-     *   n⃑' = n⃑T */
+-    l = stroke_width / l;
+-    d2d_point_set(&v_r, transform->_31, transform->_32);
+-    d2d_point_transform(&v_n, transform, -v_p.y * l, v_p.x * l);
+-    d2d_point_subtract(&v_n, &v_n, &v_r);
+-    d2d_point_transform(&v_p, transform, v_p.x, v_p.y);
+-    d2d_point_subtract(&v_p, &v_p, &v_r);
+-
+-    /* Decompose the vector q⃑ = Q - P₀T into a linear combination of
+-     * p⃑' and n⃑':
+-     *
+-     *   lq⃑ = xp⃑' + yn⃑' */
+-    d2d_point_transform(&v_q, transform, p0->x, p0->y);
+-    d2d_point_subtract(&v_q, q, &v_q);
+-    l = v_p.x * v_n.y - v_p.y * v_n.x;
+-    v_r.x = v_q.x * v_n.y - v_q.y * v_n.x;
+-    v_r.y = v_q.x * v_p.y - v_q.y * v_p.x;
+-
+-    if (l < 0.0f)
+-    {
+-        l *= -1.0f;
+-        v_r.x *= -1.0f;
+-    }
+-
+-    /* Check where Q projects onto p⃑'. */
+-    if (v_r.x < 0.0f || v_r.x > l)
+-        return FALSE;
+-
+-    /* Check where Q projects onto n⃑'. */
+-    if (fabs(v_r.y) < l)
+-        return TRUE;
+-
+-    /* Q lies outside the segment. Check whether the distance to the edge is
+-     * within the tolerance.
+-     *
+-     *   P₀' = P₀T + n⃑'
+-     *   q⃑' = Q - P₀'
+-     *      = q⃑ - n⃑'
+-     *
+-     * The distance is then q⃑' · p̂'⟂. */
+-
+-    if (v_r.y > 0.0f)
+-        d2d_point_scale(&v_n, -1.0f);
+-    d2d_point_subtract(&v_q, &v_q, &v_n);
+-
+-    /* Check where Q projects onto p⃑' + n⃑'. */
+-    l = d2d_point_dot(&v_q, &v_p);
+-    if (l < 0.0f || l > d2d_point_dot(&v_p, &v_p))
+-        return FALSE;
+-
+-    v_n.x = -v_p.y;
+-    v_n.y = v_p.x;
+-    d2d_point_normalise(&v_n);
+-
+-    return fabsf(d2d_point_dot(&v_q, &v_n)) < tolerance;
+-}
+-
+-/* Approximate the Bézier segment with a (wide) line segment. If the point
+- * lies outside the approximation, we're done. If the width of the
+- * approximation is less than the tolerance and the point lies inside, we're
+- * also done. If neither of those is the case, we subdivide the Bézier segment
+- * and try again. */
+-static BOOL d2d_point_on_bezier_segment(const D2D1_POINT_2F *q, const D2D1_POINT_2F *p0,
+-        const D2D1_BEZIER_SEGMENT *b, const D2D1_MATRIX_3X2_F *transform, float stroke_width, float tolerance)
+-{
+-    float d1, d2, d3, d4, d, l, m, w, w2;
+-    D2D1_POINT_2F t[7], start, end, v_p;
+-    D2D1_BEZIER_SEGMENT b0, b1;
+-
+-    m = 1.0f;
+-    w = stroke_width * 0.5f;
+-
+-    d2d_point_subtract(&v_p, &b->point3, p0);
+-    /* If the endpoints coincide, use the line through the control points as
+-     * the direction vector. That choice is somewhat arbitrary; other choices
+-     * with tighter error bounds exist. */
+-    if ((l = d2d_point_dot(&v_p, &v_p)) == 0.0f)
+-    {
+-        d2d_point_subtract(&v_p, &b->point2, &b->point1);
+-        /* If the control points also coincide, the curve is in fact a line. */
+-        if ((l = d2d_point_dot(&v_p, &v_p)) == 0.0f)
+-        {
+-            d2d_point_subtract(&v_p, &b->point1, p0);
+-            end.x = p0->x + 0.75f * v_p.x;
+-            end.y = p0->y + 0.75f * v_p.y;
+-
+-            return d2d_point_on_line_segment(q, p0, &end, transform, w, tolerance);
+-        }
+-        m = 0.0f;
+-    }
+-    l = sqrtf(l);
+-    d2d_point_scale(&v_p, 1.0f / l);
+-    m *= l;
+-
+-    /* Calculate the width w2 of the approximation. */
+-
+-    end.x = p0->x + v_p.x;
+-    end.y = p0->y + v_p.y;
+-    /* Here, d1 and d2 are the maximum (signed) distance of the control points
+-     * from the line through the start and end points. */
+-    d1 = d2d_point_ccw(p0, &end, &b->point1);
+-    d2 = d2d_point_ccw(p0, &end, &b->point2);
+-    /* It can be shown that if the control points of a cubic Bézier curve lie
+-     * on the same side of the line through the endpoints, the distance of the
+-     * curve itself to that line will be within 3/4 of the distance of the
+-     * control points to that line; if the control points lie on opposite
+-     * sides, that distance will be within 4/9 of the distance of the
+-     * corresponding control point. We're taking that as a given here. */
+-    if (d1 * d2 > 0.0f)
+-    {
+-        d1 *= 0.75f;
+-        d2 *= 0.75f;
+-    }
+-    else
+-    {
+-        d1 = (d1 * 4.0f) / 9.0f;
+-        d2 = (d2 * 4.0f) / 9.0f;
+-    }
+-    w2 = max(fabsf(d1), fabsf(d2));
+-
+-    /* Project the control points onto the line through the endpoints of the
+-     * curve. We will use these to calculate the endpoints of the
+-     * approximation. */
+-    d2d_point_subtract(&t[1], &b->point1, p0);
+-    d1 = d2d_point_dot(&v_p, &t[1]);
+-    d2d_point_subtract(&t[2], &b->point2, p0);
+-    d2 = d2d_point_dot(&v_p, &t[2]);
+-
+-    /* Calculate the start point of the approximation. Like further above, the
+-     * actual curve is somewhat closer to the endpoints than the control
+-     * points are. */
+-    d = min(min(d1, d2), 0);
+-    if (d1 * d2 > 0.0f)
+-        d *= 0.75f;
+-    else
+-        d = (d * 4.0f) / 9.0f;
+-    /* Account for the stroke width and tolerance around the endpoints by
+-     * adjusting the endpoints here. This matters because there are no joins
+-     * in the original geometry for the places where we subdivide the original
+-     * curve. We do this here because it's easy; alternatively we could
+-     * explicitly test for this when subdividing the curve further below. */
+-    d -= min(w + tolerance, w2);
+-    start.x = p0->x + d * v_p.x;
+-    start.y = p0->y + d * v_p.y;
+-
+-    /* Calculate the end point of the approximation. */
+-    d1 -= m;
+-    d2 -= m;
+-    d = max(max(d1, d2), 0);
+-    if (d1 * d2 > 0.0f)
+-        d = m + d * 0.75f;
+-    else
+-        d = m + (d * 4.0f) / 9.0f;
+-    d += min(w2, w + tolerance);
+-    end.x = p0->x + d * v_p.x;
+-    end.y = p0->y + d * v_p.y;
+-
+-    /* Calculate the error bounds of the approximation. We do this in
+-     * transformed space because we need these to be relative to the given
+-     * tolerance. */
+-
+-    d2d_point_transform(&t[0], transform, p0->x, p0->y);
+-    d2d_point_transform(&t[1], transform, b->point1.x, b->point1.y);
+-    d2d_point_transform(&t[2], transform, b->point2.x, b->point2.y);
+-    d2d_point_transform(&t[3], transform, b->point3.x, b->point3.y);
+-    d2d_point_transform(&t[4], transform, start.x, start.y);
+-    d2d_point_transform(&t[5], transform, end.x, end.y);
+-
+-    d2d_point_subtract(&t[6], &t[5], &t[4]);
+-    l = d2d_point_length(&t[6]);
+-    /* Here, d1 and d2 are the maximum (signed) distance of the control points
+-     * from the line through the start and end points. */
+-    d1 = d2d_point_ccw(&t[4], &t[5], &t[1]) / l;
+-    d2 = d2d_point_ccw(&t[4], &t[5], &t[2]) / l;
+-    if (d1 * d2 > 0.0f)
+-    {
+-        d1 *= 0.75f;
+-        d2 *= 0.75f;
+-    }
+-    else
+-    {
+-        d1 = (d1 * 4.0f) / 9.0f;
+-        d2 = (d2 * 4.0f) / 9.0f;
+-    }
+-    l = max(max(d1, d2), 0) - min(min(d1, d2), 0);
+-
+-    /* d3 and d4 are the (unsigned) distance of the endpoints of the
+-     * approximation from the original endpoints. */
+-    d2d_point_subtract(&t[6], &t[4], &t[0]);
+-    d3 = d2d_point_length(&t[6]);
+-    d2d_point_subtract(&t[6], &t[5], &t[3]);
+-    d4 = d2d_point_length(&t[6]);
+-    l = max(max(d3, d4), l);
+-
+-    /* If the error of the approximation is less than the tolerance, and Q
+-     * lies on the approximation, the distance of Q to the stroked curve is
+-     * definitely within the tolerance. */
+-    if (l <= tolerance && d2d_point_on_line_segment(q, &start, &end, transform, w, tolerance - l))
+-        return TRUE;
+-    /* On the other hand, if the distance of Q to the stroked curve is more
+-     * than the sum of the tolerance and d, the distance of Q to the stroked
+-     * curve can't possibly be within the tolerance. */
+-    if (!d2d_point_on_line_segment(q, &start, &end, transform, w + w2, tolerance))
+-        return FALSE;
+-
+-    /* Subdivide the curve. Note that simply splitting the segment in half
+-     * here works and is easy, but may not be optimal. We could potentially
+-     * reduce the number of iterations we need to do by splitting based on
+-     * curvature or segment length. */
+-    d2d_point_lerp(&t[0], &b->point1, &b->point2, 0.5f);
+-
+-    b1.point3 = b->point3;
+-    d2d_point_lerp(&b1.point2, &b->point3, &b->point2, 0.5f);
+-    d2d_point_lerp(&b1.point1, &t[0], &b1.point2, 0.5f);
+-
+-    d2d_point_lerp(&b0.point1, p0, &b->point1, 0.5f);
+-    d2d_point_lerp(&b0.point2, &t[0], &b0.point1, 0.5f);
+-    d2d_point_lerp(&b0.point3, &b0.point2, &b1.point1, 0.5f);
+-
+-    return d2d_point_on_bezier_segment(q, p0, &b0, transform, stroke_width, tolerance)
+-            || d2d_point_on_bezier_segment(q, &b0.point3, &b1, transform, stroke_width, tolerance);
+ }
+ 
+ static void d2d_rect_union(D2D1_RECT_F *l, const D2D1_RECT_F *r)
+@@ -3494,6 +3251,7 @@
+ 
+ #include "geom_flat.h"
+ #include "geom_scan.h"
++#include "geom_stroke.h"
+ 
+ static HRESULT geom_close_fill(struct d2d_geometry *g)
+ {
+@@ -3511,95 +3269,14 @@
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetWidenedBounds(ID2D1PathGeometry1 *iface, float stroke_width,
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_StrokeContainsPoint(ID2D1PathGeometry1 *iface,
+         D2D1_POINT_2F point, float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, BOOL *contains)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+-    enum d2d_vertex_type type = D2D_VERTEX_TYPE_NONE;
+-    unsigned int i, j, bezier_idx;
+-    D2D1_BEZIER_SEGMENT b;
+-    D2D1_POINT_2F p, p1;
+-
+-    TRACE("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    if (stroke_style)
+-        FIXME("Ignoring stroke style %p.\n", stroke_style);
+-
+-    if (!transform)
+-        transform = &identity;
+-
+-    if (tolerance <= 0.0f)
+-        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
+-
+-    *contains = FALSE;
+-    for (i = 0; i < geometry->u.path.figure_count; ++i)
+-    {
+-        const struct d2d_figure *figure = &geometry->u.path.figures[i];
+-
+-        for (j = 0; j < figure->vertex_count; ++j)
+-        {
+-            if (figure->vertex_types[j] == D2D_VERTEX_TYPE_NONE)
+-                continue;
+-
+-            p = figure->vertices[j];
+-            type = figure->vertex_types[j];
+-            break;
+-        }
+-
+-        for (bezier_idx = 0, ++j; j < figure->vertex_count; ++j)
+-        {
+-            enum d2d_vertex_type next_type;
+-
+-            if ((next_type = figure->vertex_types[j]) == D2D_VERTEX_TYPE_NONE
+-                    || d2d_vertex_type_is_split_bezier(next_type))
+-                continue;
+-
+-            switch (type)
+-            {
+-                case D2D_VERTEX_TYPE_LINE:
+-                    p1 = figure->vertices[j];
+-                    *contains = d2d_point_on_line_segment(&point, &p, &p1, transform, stroke_width * 0.5f, tolerance);
+-                    p = p1;
+-                    break;
+-
+-                case D2D_VERTEX_TYPE_BEZIER:
+-                    b.point1 = figure->original_bezier_controls[bezier_idx++];
+-                    b.point2 = figure->original_bezier_controls[bezier_idx++];
+-                    b.point3 = figure->vertices[j];
+-                    *contains = d2d_point_on_bezier_segment(&point, &p, &b, transform, stroke_width, tolerance);
+-                    p = b.point3;
+-                    break;
+-
+-                default:
+-                    FIXME("Unhandled vertex type %#x.\n", type);
+-                    p = figure->vertices[j];
+-                    break;
+-            }
+-            if (*contains)
+-                return S_OK;
+-            type = next_type;
+-        }
+-
+-        if (type == D2D_VERTEX_TYPE_LINE)
+-        {
+-            p1 = figure->vertices[0];
+-            if (figure->flags & D2D_FIGURE_FLAG_CLOSED)
+-                *contains = d2d_point_on_line_segment(&point, &p, &p1, transform, stroke_width * 0.5f, tolerance);
+-        }
+-
+-        if (*contains)
+-            return S_OK;
+-    }
+-
+-    return S_OK;
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_FillContainsPoint(ID2D1PathGeometry1 *iface,
+@@ -3662,10 +3339,7 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Open(ID2D1PathGeometry1 *iface, ID2D1GeometrySink **sink)
+@@ -3832,20 +3506,14 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_StrokeContainsPoint(ID2D1EllipseGeometry *iface,
+         D2D1_POINT_2F point, float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p stub!\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_FillContainsPoint(ID2D1EllipseGeometry *iface,
+@@ -3909,10 +3577,7 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_ellipse_geometry_GetEllipse(ID2D1EllipseGeometry *iface, D2D1_ELLIPSE *ellipse)
+@@ -4079,86 +3744,14 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_StrokeContainsPoint(ID2D1RectangleGeometry *iface,
+         D2D1_POINT_2F point, float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, BOOL *contains)
+ {
+-    const struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+-    const D2D1_RECT_F *rect = &geometry->u.rectangle.rect;
+-    unsigned int i;
+-    struct
+-    {
+-        D2D1_POINT_2F s, e;
+-    }
+-    segments[4];
+-
+-    TRACE("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    if (stroke_style)
+-        FIXME("Ignoring stroke style %p.\n", stroke_style);
+-
+-    tolerance = fabsf(tolerance);
+-
+-    if (!transform)
+-    {
+-        D2D1_POINT_2F d, s;
+-
+-        s.x = rect->right - rect->left;
+-        s.y = rect->bottom - rect->top;
+-        d.x = fabsf((rect->right + rect->left) * 0.5f - point.x);
+-        d.y = fabsf((rect->bottom + rect->top) * 0.5f - point.y);
+-
+-        /* Inside test. */
+-        if (d.x <= (s.x - stroke_width) * 0.5f - tolerance && d.y <= (s.y - stroke_width) * 0.5f - tolerance)
+-        {
+-            *contains = FALSE;
+-            return S_OK;
+-        }
+-
+-        if (tolerance == 0.0f)
+-        {
+-            *contains = d.x < (s.x + stroke_width) * 0.5f && d.y < (s.y + stroke_width) * 0.5f;
+-        }
+-        else
+-        {
+-            d.x = max(d.x - (s.x + stroke_width) * 0.5f, 0.0f);
+-            d.y = max(d.y - (s.y + stroke_width) * 0.5f, 0.0f);
+-
+-            *contains = d2d_point_dot(&d, &d) < tolerance * tolerance;
+-        }
+-
+-        return S_OK;
+-    }
+-
+-    stroke_width *= 0.5f;
+-
+-    d2d_point_set(&segments[0].s, rect->left - stroke_width, rect->bottom);
+-    d2d_point_set(&segments[0].e, rect->right + stroke_width, rect->bottom);
+-    d2d_point_set(&segments[1].s, rect->right, rect->bottom + stroke_width);
+-    d2d_point_set(&segments[1].e, rect->right, rect->top - stroke_width);
+-    d2d_point_set(&segments[2].s, rect->right + stroke_width, rect->top);
+-    d2d_point_set(&segments[2].e, rect->left - stroke_width, rect->top);
+-    d2d_point_set(&segments[3].s, rect->left, rect->top - stroke_width);
+-    d2d_point_set(&segments[3].e, rect->left, rect->bottom + stroke_width);
+-
+-    *contains = FALSE;
+-    for (i = 0; i < ARRAY_SIZE(segments); ++i)
+-    {
+-        if (d2d_point_on_line_segment(&point, &segments[i].s, &segments[i].e, transform, stroke_width, tolerance))
+-        {
+-            *contains = TRUE;
+-            break;
+-        }
+-    }
+-
+-    return S_OK;
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_FillContainsPoint(ID2D1RectangleGeometry *iface,
+@@ -4222,10 +3815,7 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rectangle_geometry_GetRect(ID2D1RectangleGeometry *iface, D2D1_RECT_F *rect)
+@@ -4403,20 +3993,14 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_StrokeContainsPoint(
+         ID2D1RoundedRectangleGeometry *iface, D2D1_POINT_2F point, float stroke_width,
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p stub!\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_FillContainsPoint(ID2D1RoundedRectangleGeometry *iface,
+@@ -4494,10 +4078,7 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetRoundedRect(ID2D1RoundedRectangleGeometry *iface,
+@@ -4698,32 +4279,14 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_StrokeContainsPoint(ID2D1TransformedGeometry *iface,
+         D2D1_POINT_2F point, float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, BOOL *contains)
+ {
+-    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+-    D2D1_MATRIX_3X2_F g;
+-
+-    TRACE("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    g = geometry->transform;
+-    stroke_width /= g.m11;
+-    if (transform)
+-        d2d_matrix_multiply(&g, transform);
+-
+-    if (tolerance <= 0.0f)
+-        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
+-
+-    return ID2D1Geometry_StrokeContainsPoint(geometry->u.transformed.src_geometry, point, stroke_width, stroke_style,
+-            &g, tolerance, contains);
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_FillContainsPoint(ID2D1TransformedGeometry *iface,
+@@ -4787,10 +4350,7 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_transformed_geometry_GetSourceGeometry(ID2D1TransformedGeometry *iface,
+@@ -4929,20 +4489,14 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, bounds);
+-
+-    return E_NOTIMPL;
++    return geom_GetWidenedBounds((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_StrokeContainsPoint(ID2D1GeometryGroup *iface,
+         D2D1_POINT_2F point, float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, BOOL *contains)
+ {
+-    FIXME("iface %p, point %s, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, contains %p.\n",
+-            iface, debug_d2d_point_2f(&point), stroke_width, stroke_style, transform, tolerance, contains);
+-
+-    return E_NOTIMPL;
++    return geom_StrokeContainsPoint((struct d2d_geometry *)iface, point, stroke_width, stroke_style, transform, tolerance, contains);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_FillContainsPoint(ID2D1GeometryGroup *iface,
+@@ -5006,10 +4560,7 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
+-            iface, stroke_width, stroke_style, transform, tolerance, sink);
+-
+-    return E_NOTIMPL;
++    return geom_Widen((struct d2d_geometry *)iface, stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static D2D1_FILL_MODE STDMETHODCALLTYPE d2d_geometry_group_GetFillMode(ID2D1GeometryGroup *iface)
+--- /dev/null
++++ b/dlls/d2d1/geom_stroke.h
+@@ -0,0 +1,320 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「ID2D1Geometry::Widen」「D2D1_STROKE_STYLE_PROPERTIES」「D2D1_DASH_STYLE」，
++ * 偏移构造参照 SVG 2 Painting: Computing the shape of the stroke。
++ * 在图形坐标按半线宽偏移，连接和线头补同向多边形，最后统一变换并取非零绕数。 */
++struct geom_pen
++{
++    struct geom_path shape;
++    double r, limit, period, offset;
++    D2D1_CAP_STYLE start, end, dash;
++    D2D1_LINE_JOIN join;
++    unsigned int count, budget;
++    float *pattern;
++};
++
++static geom_pt geom_normal(geom_pt d) { return gp(-d.y,d.x); }
++static void geom_polygon(struct geom_pen *pen, const geom_pt *p, int n)
++{
++    int i;
++    double sum = 0;
++    for (i = 2; i < n; ++i) sum += gcross(gsub(p[i-1],p[0]),gsub(p[i],p[0]));
++    if (!sum) return;
++    for (i = 0; i < n; ++i)
++        geom_put(&pen->shape,p[sum > 0 ? i : n-1-i],!i,FALSE,FALSE);
++    geom_end(&pen->shape,TRUE);
++}
++
++static void geom_sector(struct geom_pen *pen, geom_pt p, geom_pt a, geom_pt b, double angle)
++{
++    struct geom_path *f = &pen->shape;
++    geom_put(f,p,TRUE,FALSE,FALSE);
++    geom_line(f,gadd(p,a));
++    geom_sweep(f,p,a,geom_normal(a),0,angle,gadd(p,b));
++    geom_end(f,TRUE);
++}
++
++static void geom_cap(struct geom_pen *pen, geom_pt p, geom_pt dir, D2D1_CAP_STYLE cap)
++{
++    geom_pt d = gmul(dir,pen->r), n = geom_normal(d), a = gsub(p,n), b = gadd(p,n);
++    if (cap == D2D1_CAP_STYLE_ROUND)
++        geom_sector(pen,p,gmul(n,-1),n,GEOM_PI);
++    else if (cap == D2D1_CAP_STYLE_SQUARE)
++        geom_polygon(pen,(geom_pt[]){a,gadd(a,d),gadd(b,d),b},4);
++    else if (cap == D2D1_CAP_STYLE_TRIANGLE)
++        geom_polygon(pen,(geom_pt[]){a,gadd(p,d),b},3);
++}
++
++static void geom_join(struct geom_pen *pen, geom_pt p, geom_pt u, geom_pt v, unsigned int flags)
++{
++    double cross = gcross(u,v), dot = u.x*v.x + u.y*v.y;
++    double side = cross > 0 ? -pen->r : pen->r;
++    geom_pt a = gmul(geom_normal(u),side), b = gmul(geom_normal(v),side);
++    D2D1_LINE_JOIN join = flags & D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN ?
++            D2D1_LINE_JOIN_ROUND : pen->join;
++    if (dot > 0 && !cross) return;
++    if (join == D2D1_LINE_JOIN_ROUND)
++    {
++        geom_sector(pen,p,cross > 0 ? a : b,cross > 0 ? b : a,atan2(fabs(cross),dot));
++        return;
++    }
++    if (join != D2D1_LINE_JOIN_BEVEL && 1+dot > 1e-14)
++    {
++        geom_pt tip = gmul(gadd(a,b),1/(1+dot));
++        double len = gnorm(tip), limit = pen->limit*pen->r;
++        if (len <= limit)
++        {
++            geom_polygon(pen,(geom_pt[]){p,gadd(p,a),gadd(p,tip),gadd(p,b)},4);
++            return;
++        }
++        if (join == D2D1_LINE_JOIN_MITER)
++        {
++            double base = pen->r*pen->r/len;
++            double t = (limit-base)/(len-base);
++            geom_pt l = gadd(a,gmul(gsub(tip,a),t)), r = gadd(b,gmul(gsub(tip,b),t));
++            geom_polygon(pen,(geom_pt[]){p,gadd(p,a),gadd(p,l),gadd(p,r),gadd(p,b)},5);
++            return;
++        }
++    }
++    geom_polygon(pen,(geom_pt[]){p,gadd(p,a),gadd(p,b)},3);
++}
++
++static HRESULT geom_pen_init(struct geom_pen *pen, ID2D1StrokeStyle *style, double width)
++{
++    unsigned int i;
++    pen->shape.mode = D2D1_FILL_MODE_WINDING;
++    pen->r = width*.5;
++    pen->limit = 10;
++    pen->budget = GEOM_LIMIT;
++    if (!style) return S_OK;
++    pen->start = ID2D1StrokeStyle_GetStartCap(style);
++    pen->end = ID2D1StrokeStyle_GetEndCap(style);
++    pen->dash = ID2D1StrokeStyle_GetDashCap(style);
++    pen->join = ID2D1StrokeStyle_GetLineJoin(style);
++    pen->limit = ID2D1StrokeStyle_GetMiterLimit(style);
++    pen->offset = ID2D1StrokeStyle_GetDashOffset(style)*width;
++    pen->count = ID2D1StrokeStyle_GetDashesCount(style);
++    if (!isfinite(pen->limit) || !isfinite(pen->offset) || pen->count > 65536) return E_INVALIDARG;
++    pen->limit = fmax(1,pen->limit);
++    if (!pen->count) return S_OK;
++    if (!(pen->pattern = malloc(pen->count*sizeof(*pen->pattern)))) return E_OUTOFMEMORY;
++    ID2D1StrokeStyle_GetDashes(style,pen->pattern,pen->count);
++    for (i = 0; i < pen->count; ++i)
++    {
++        if (!isfinite(pen->pattern[i]) || pen->pattern[i] < 0) return E_INVALIDARG;
++        pen->period += pen->pattern[i]*width;
++    }
++    if (!pen->period) return E_INVALIDARG;
++    if (pen->count & 1) pen->period *= 2;
++    pen->offset = fmod(pen->offset,pen->period);
++    if (pen->offset < 0) pen->offset += pen->period;
++    return S_OK;
++}
++
++static double geom_dash(const struct geom_pen *pen, unsigned int i)
++{
++    return pen->count ? pen->pattern[i % pen->count]*(2*pen->r) : DBL_MAX;
++}
++
++/* 虚线相位跨顶点连续，零长的实段也有线头。首尾接合要等最后一段才能定。 */
++static HRESULT geom_stroke_figure(struct geom_pen *pen, const struct geom_vertex *v, size_t n)
++{
++    double skip = pen->offset, remain = geom_dash(pen,0);
++    unsigned int index = 0;
++    geom_pt first = {0}, prev = {0}, last = v[0].p;
++    BOOL closed = v[n-1].close, initial = TRUE, deferred = FALSE, live = FALSE;
++    size_t i;
++    while (skip > 0 && skip >= remain)
++    {
++        if (!pen->budget--) return E_OUTOFMEMORY;
++        skip -= remain;
++        remain = geom_dash(pen,++index);
++    }
++    remain -= skip;
++    for (i = 1; i < n; ++i)
++    {
++        geom_pt p = v[i-1].p, delta = gsub(v[i].p,p), dir, normal;
++        double len = gnorm(delta), pos = 0;
++        if (!len) continue;
++        dir = gmul(delta,1/len);
++        normal = gmul(geom_normal(dir),pen->r);
++        if (v[i].flags & D2D1_PATH_SEGMENT_FORCE_UNSTROKED)
++        {
++            if (live) geom_cap(pen,last,prev,pen->end);
++            live = initial = FALSE;
++            continue;
++        }
++        while (pos < len)
++        {
++            double step = fmin(remain,len-pos);
++            BOOL finish = remain <= len-pos;
++            geom_pt a = gadd(p,gmul(dir,pos)), b = step == len-pos ? v[i].p : gadd(p,gmul(dir,pos+step));
++            if (!pen->budget--) return E_OUTOFMEMORY;
++            if (!(index & 1))
++            {
++                if (live) geom_join(pen,a,prev,dir,v[i].flags);
++                else if (initial && closed) { first = dir; deferred = TRUE; }
++                else geom_cap(pen,a,gmul(dir,-1),initial ? pen->start : pen->dash);
++                geom_polygon(pen,(geom_pt[]){gsub(a,normal),gsub(b,normal),gadd(b,normal),gadd(a,normal)},4);
++                prev = dir;
++                last = b;
++                live = TRUE;
++                if (finish && (step < len-pos || i+1 < n))
++                {
++                    geom_cap(pen,b,dir,pen->dash);
++                    live = FALSE;
++                }
++            }
++            initial = FALSE;
++            if (FAILED(pen->shape.hr)) return pen->shape.hr;
++            if (step && pos+step == pos) return E_INVALIDARG;
++            pos += step;
++            remain -= step;
++            if (finish) remain = geom_dash(pen,++index);
++        }
++    }
++    if (deferred && live)
++        geom_join(pen,v[0].p,prev,first,v[1].flags);
++    else
++    {
++        if (deferred) geom_cap(pen,v[0].p,gmul(first,-1),pen->dash);
++        if (live) geom_cap(pen,last,prev,closed ? pen->dash : pen->end);
++    }
++    return pen->shape.hr;
++}
++
++/* Learn「StrokeContainsPoint」。默认实线在光滑椭圆上是半径 r 的圆盘沿曲线扫过的区域。
++ * 用 S 引理的等式形式（Xia、Wang、Sheu, S-lemma with equality）判断整个椭圆是否
++ * 严格在测试圆盘外。令长短半轴平方为 A、B，单位圆上的距离平方减 r² 为 Q。
++ * Q 恒正等价于存在 t 使 Q+t(|u|²-1) 正定。令 z=t+B>0，前两主元 z+A-B 和 z
++ * 都正，剩下检查三阶行列式。它在 0 非正，在正无穷为负，只须检查局部极大值。 */
++static BOOL geom_ellipse_stroke(geom_pt p, double rx, double ry, double radius)
++{
++    double a = rx*rx, b = ry*ry, x = p.x*p.x, y = p.y*p.y, r = radius*radius;
++    double d, c, u, v, disc, z;
++    if (a < b)
++    {
++        double tmp = a;
++        a = b; b = tmp;
++        tmp = x; x = y; y = tmp;
++    }
++    if (a == b) return fabs(sqrt(x+y)-sqrt(a)) <= radius;
++    d = a-b;
++    c = x+y-r+b;
++    u = c-d;
++    v = d*(b-r) - b*x + (d-b)*y;
++    disc = u*u+3*v;
++    if (disc <= 0) return TRUE;
++    z = u < 0 ? v/(sqrt(disc)-u) : (u+sqrt(disc))/3;
++    return z <= 0 || z*z*(2*z-u) <= b*y*d;
++}
++
++/* 支撑函数相加给出实线扩边；矩形默认尖角先在本地扩矩形。 */
++static HRESULT geom_solid(struct d2d_geometry *g, const geom_matrix *m, double r,
++        D2D1_RECT_F *bounds, BOOL *hit, geom_pt p)
++{
++    double det = (double)m->_11*m->_22 - (double)m->_12*m->_21;
++    if (hit)
++    {
++        geom_pt v = gsub(p,gp(m->_31,m->_32));
++        if (!det) { *hit = FALSE; return S_OK; }
++        p = gp((v.x*m->_22-v.y*m->_21)/det,(v.y*m->_11-v.x*m->_12)/det);
++    }
++    if (GEOM_IS(g,ellipse_geometry))
++    {
++        D2D1_ELLIPSE e = g->u.ellipse.ellipse;
++        if (!geom_valid(e.point) || !isfinite(e.radiusX) || !isfinite(e.radiusY)) return E_INVALIDARG;
++        if (hit)
++            *hit = geom_ellipse_stroke(gsub(p,gpt(e.point)),e.radiusX,e.radiusY,r);
++        else
++        {
++            double dx = r*gnorm(gp(m->_11,m->_21)), dy = r*gnorm(gp(m->_12,m->_22));
++            HRESULT hr = geom_GetBounds(g,m,bounds);
++            if (FAILED(hr)) return hr;
++            bounds->left -= dx; bounds->right += dx;
++            bounds->top -= dy; bounds->bottom += dy;
++        }
++    }
++    else
++    {
++        D2D1_RECT_F box = g->u.rectangle.rect;
++        double l = fmin(box.left,box.right), h = fmax(box.left,box.right);
++        double t = fmin(box.top,box.bottom), b = fmax(box.top,box.bottom);
++        if (!isfinite(box.left) || !isfinite(box.right) || !isfinite(box.top) || !isfinite(box.bottom))
++            return E_INVALIDARG;
++        if (hit)
++            *hit = p.x >= l-r && p.x <= h+r && p.y >= t-r && p.y <= b+r
++                    && (p.x <= l+r || p.x >= h-r || p.y <= t+r || p.y >= b-r);
++        else
++        {
++            geom_include(bounds,gmap(m,gp(l-r,t-r)));
++            geom_include(bounds,gmap(m,gp(h+r,t-r)));
++            geom_include(bounds,gmap(m,gp(l-r,b+r)));
++            geom_include(bounds,gmap(m,gp(h+r,b+r)));
++        }
++    }
++    return S_OK;
++}
++
++static HRESULT geom_stroke(struct d2d_geometry *g, float width, ID2D1StrokeStyle *style,
++        const geom_matrix *m, double tol, D2D1_RECT_F *bounds, geom_sink *sink, BOOL *hit, geom_pt p)
++{
++    struct geom_path path = {0}, empty = {0};
++    struct geom_pen pen = {0};
++    struct geom_scan scan = {0};
++    size_t i, j;
++    HRESULT hr;
++    if (!isfinite(width) || width < 0 || !isfinite(tol) || !geom_matrix_ok(m) || !gfinite(p))
++        return E_INVALIDARG;
++    if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    if (hit) *hit = FALSE;
++    if (!width) return S_OK;
++    if (!m) m = &identity;
++    if (!style && !sink && (GEOM_IS(g,ellipse_geometry) || GEOM_IS(g,rectangle_geometry)))
++        return geom_solid(g,m,width*.5,bounds,hit,p);
++    /* Frobenius 范数给出放大率上界。两次拉直各用一半预算。 */
++    pen.shape.tol = (tol > 0 ? tol : .25)*.5 / fmax(1,sqrt((double)m->_11*m->_11 +
++            (double)m->_12*m->_12 + (double)m->_21*m->_21 + (double)m->_22*m->_22));
++    if (FAILED(hr = geom_pen_init(&pen,style,width))) goto done;
++    if (FAILED(hr = geom_flat(&path,g,NULL,pen.shape.tol))) goto done;
++    for (i = 0; i < path.n; i = j)
++    {
++        for (j = i+1; j < path.n && !path.v[j].begin; ++j) ;
++        if (FAILED(hr = geom_stroke_figure(&pen,path.v+i,j-i))) goto done;
++    }
++    for (i = 0; i < pen.shape.n; ++i)
++    {
++        geom_pt q = gmap(m,pen.shape.v[i].p);
++        if (!gfinite(q)) { hr = E_INVALIDARG; goto done; }
++        pen.shape.v[i].p = q;
++        if (bounds) geom_include(bounds,q);
++    }
++    if (hit) *hit = geom_hit(&pen.shape,p);
++    if (sink)
++    {
++        scan.sink = sink;
++        hr = geom_scan_paths(&scan,&pen.shape,&empty,D2D1_COMBINE_MODE_UNION);
++    }
++done:
++    free(path.v);
++    free(pen.pattern);
++    free(pen.shape.v);
++    return hr;
++}
++
++static HRESULT geom_GetWidenedBounds(struct d2d_geometry *g, float width, ID2D1StrokeStyle *style,
++        const geom_matrix *m, float tol, D2D1_RECT_F *bounds)
++{
++    return bounds ? geom_stroke(g,width,style,m,tol,bounds,NULL,NULL,gp(0,0)) : E_POINTER;
++}
++
++static HRESULT geom_StrokeContainsPoint(struct d2d_geometry *g, D2D1_POINT_2F p, float width,
++        ID2D1StrokeStyle *style, const geom_matrix *m, float tol, BOOL *hit)
++{
++    return hit ? geom_stroke(g,width,style,m,tol,NULL,NULL,hit,gpt(p)) : E_POINTER;
++}
++
++static HRESULT geom_Widen(struct d2d_geometry *g, float width, ID2D1StrokeStyle *style,
++        const geom_matrix *m, float tol, geom_sink *sink)
++{
++    return sink ? geom_stroke(g,width,style,m,tol,NULL,sink,NULL,gp(0,0)) : E_POINTER;
++}

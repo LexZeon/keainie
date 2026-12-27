@@ -1,0 +1,53 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 回读轮廓时按扫描带生成填充网格，释放顶点类型数组
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -976,6 +976,7 @@
+ {
+     free(figure->original_bezier_controls);
+     free(figure->bezier_controls);
++    free(figure->vertex_types);
+     free(figure->vertices);
+     memset(figure, 0, sizeof(*figure));
+ }
+@@ -3259,6 +3260,8 @@
+     return S_OK;
+ }
+ 
++static HRESULT geom_close_fill(struct d2d_geometry *g);
++
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_sink_Close(ID2D1GeometrySink *iface)
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
+@@ -3277,6 +3280,14 @@
+ 
+     geometry->u.path.state = D2D_GEOMETRY_STATE_CLOSED;
+ 
++    /* Learn「ID2D1GeometrySink::Close」。回读布尔轮廓也会到这里，不能再让
++     * 旧的递归三角化拆一遍近重合的边。单个直线三角形沿用原来的紧凑索引。 */
++    if (geometry->u.path.command_count != 4 || geometry->u.path.commands[1].kind != GEOM_LINE
++            || geometry->u.path.commands[2].kind != GEOM_LINE)
++    {
++        hr = geom_close_fill(geometry);
++        goto done;
++    }
+     if (!d2d_geometry_intersect_self(geometry))
+         goto done;
+     if (FAILED(hr = d2d_geometry_resolve_beziers(geometry)))
+@@ -3483,6 +3494,13 @@
+ 
+ #include "geom_flat.h"
+ #include "geom_scan.h"
++
++static HRESULT geom_close_fill(struct d2d_geometry *g)
++{
++    struct geom_scan s = {0};
++    s.target = g;
++    return geom_boolean(g,NULL,NULL,.25f,0,&s);
++}
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetBounds(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)

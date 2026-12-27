@@ -1,0 +1,306 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：给 GDI 兼容表面和后备缓冲取还 DC
+
+依据：微软 Learn「IDXGISurface1::GetDC」「ReleaseDC」「D3D11_RESOURCE_MISC_FLAG」。
+原来一律拒绝，Direct2D 的 DC 目标画完也贴不出来。题见 tools/nt-answers/dxgidc.c，
+返回码照真 Windows 的答案。文档说脏区是提示，真 Windows 给小块、给空矩形都整张写回，这里也是。
+
+DIB 要由 GDI 选入，CreateDIBSection 不能接收任意 Map 指针。只在保留画面时读回，
+复用暂存贴图和 DIB。写回直接用 UpdateSubresource 已有的上传缓冲，源行距仍是整行。
+本机用内存替身跑取还代码，1920×1080，9 组各 64 次的中位数，整图 8294400 字节
+222.352 微秒。
+这里只量 CPU 复制，不含真实 GDI 和显卡。原来取不到 DC，没有可比的整帧耗时。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_resource_helper.cpp
++++ b/src/d3d11/d3d11_resource_helper.cpp
+@@ -306,6 +306,16 @@ CreateMTLTextureDescriptorInternal(
+   if (Width == 0 || Height == 0 || Depth == 0 || ArraySize == 0 || SampleCount == 0)
+     return E_INVALIDARG;
+ 
++  // Learn「D3D11_RESOURCE_MISC_FLAG」：无类型 BGRA 可以建，GetDC 另查具体格式。
++  if ((MiscFlags & D3D11_RESOURCE_MISC_GDI_COMPATIBLE) &&
++      (Dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D || Usage != D3D11_USAGE_DEFAULT || CPUAccessFlags ||
++       !(BindFlags & D3D11_BIND_RENDER_TARGET) || SampleCount != 1 ||
++       (MipLevels != 1 && !(MipLevels == 0 && Width == 1 && Height == 1)) ||
++       (MiscFlags & D3D11_RESOURCE_MISC_RESOURCE_CLAMP) ||
++       (Format != DXGI_FORMAT_B8G8R8A8_UNORM && Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB &&
++        Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)))
++    return E_INVALIDARG;
++
+   // Programs ask for textures that are too large to find the limit (libplacebo does), and Metal ends the process.
+   UINT Limit = Dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION
+                                                                : D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+--- a/src/d3d11/d3d11_surface.cpp
++++ b/src/d3d11/d3d11_surface.cpp
+@@ -18,6 +18,8 @@
+ #include "d3d11_surface.hpp"
+ #include "com/com_object.hpp"
+ #include "d3d11_resource.hpp"
++#include <cstring>
++#include <new>
+ 
+ namespace dxmt {
+ 
+@@ -186,6 +188,10 @@ D3D11DXGISurface::Map(DXGI_MAPPED_RECT *pLockedRect, UINT MapFlags) {
+     pLockedRect->pBits = nullptr;
+   }
+ 
++  // 真 Windows：拿着 DC 时 Map 答参数错（dxgidc.c）。
++  if (!pLockedRect || dcOutstanding())
++    return E_INVALIDARG;
++
+   D3D11_MAP map_type;
+ 
+   if (MapFlags & DXGI_MAP_READ && MapFlags & DXGI_MAP_WRITE)
+@@ -222,16 +228,179 @@ D3D11DXGISurface::Unmap() {
+   return S_OK;
+ }
+ 
++// Learn「IDXGISurface1::GetDC」「CreateDIBSection」：32 位 BGRA，负高度让首行在上。
++// 表面尺寸固定，ResizeBuffers 换整个表面。读回贴图只在第一次要保留内容时创建。
++struct D3D11DXGISurface::Gdi {
++  HDC dc = nullptr;
++  HBITMAP bitmap = nullptr;
++  void *bits = nullptr;
++  int saved = 0;
++  UINT width, height;
++  Com<D3D11ResourceCommon, false> readback;
++
++  Gdi(UINT w, UINT h) : width(w), height(h) {}
++
++  ~Gdi() {
++    if (dc)
++      DeleteDC(dc);
++    if (bitmap)
++      DeleteObject(bitmap);
++  }
++
++  bool init() {
++    // CreateCompatibleDC(NULL) 的寿命受创建线程限制，表面可能交给别的线程。
++    HDC screen = ::GetDC(nullptr);
++    if (!screen)
++      return false;
++    dc = CreateCompatibleDC(screen);
++    ::ReleaseDC(nullptr, screen);
++    if (!dc)
++      return false;
++    BITMAPINFO info = {};
++    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    info.bmiHeader.biWidth = LONG(width);
++    info.bmiHeader.biHeight = -LONG(height);
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
++    return bitmap && bits && SelectObject(dc, bitmap);
++  }
++
++  HRESULT read(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Resource *src, DXGI_FORMAT format) {
++    if (!readback) {
++      D3D11_TEXTURE2D_DESC desc = {width, height, 1, 1, format, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
++      Com<ID3D11Texture2D> texture;
++      HRESULT hr = device->CreateTexture2D(&desc, nullptr, &texture);
++      if (FAILED(hr))
++        return hr;
++      readback = GetResourceCommon(texture.ptr());
++    }
++
++    // Learn「CopyResource」「Flush」「Map」：提交不等于完成，阻塞的 Map 等到这次复制结束。
++    context->CopyResource(readback.ptr(), src);
++    context->Flush();
++    D3D11_MAPPED_SUBRESOURCE map;
++    HRESULT hr = context->Map(readback.ptr(), 0, D3D11_MAP_READ, 0, &map);
++    if (FAILED(hr))
++      return hr;
++    const UINT pitch = width * 4;
++    if (map.RowPitch == pitch)
++      std::memcpy(bits, map.pData, pitch * height);
++    else
++      for (UINT y = 0; y < height; ++y)
++        std::memcpy(static_cast<BYTE *>(bits) + y * pitch, static_cast<BYTE *>(map.pData) + y * map.RowPitch, pitch);
++    context->Unmap(readback.ptr(), 0);
++    return S_OK;
++  }
++};
++
++D3D11DXGISurface::~D3D11DXGISurface() = default;
++
++// Learn「IDXGISurface1::GetDC」：解除这张贴图的输出绑定，保留别的颜色目标和深度目标。
++static void
++unbindSurface(ID3D11DeviceContext *context, ID3D11Resource *surface) {
++  ID3D11RenderTargetView *views[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
++  Com<ID3D11DepthStencilView> depth;
++  context->OMGetRenderTargets(std::size(views), views, &depth);
++  bool changed = false;
++  UINT count = 0;
++  for (UINT i = 0; i < std::size(views); ++i) {
++    if (!views[i])
++      continue;
++    Com<ID3D11Resource> resource;
++    views[i]->GetResource(&resource);
++    if (resource.ptr() == surface) {
++      views[i]->Release();
++      views[i] = nullptr;
++      changed = true;
++    } else {
++      count = i + 1;
++    }
++  }
++  if (changed)
++    context->OMSetRenderTargetsAndUnorderedAccessViews(
++        count, views, depth.ptr(), count, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, nullptr, nullptr);
++  for (auto view : views)
++    if (view)
++      view->Release();
++}
++
++HRESULT
++D3D11DXGISurface::prepareDC(BOOL discard, HDC *out) {
++  D3D11_RESOURCE_DIMENSION type;
++  resource_->GetType(&type);
++  if (type != D3D11_RESOURCE_DIMENSION_TEXTURE2D || surface_from_subresource_)
++    return DXGI_ERROR_INVALID_CALL;
++  D3D11_TEXTURE2D_DESC desc;
++  GetResourceCommon(resource_)->GetDesc(&desc);
++  // 真 Windows：无类型的 BGRA 取得到，带键控互斥的建得出、取不到（dxgidc.c）。
++  if (!(desc.MiscFlags & D3D11_RESOURCE_MISC_GDI_COMPATIBLE) ||
++      (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
++    return DXGI_ERROR_INVALID_CALL;
++
++  if (!gdi_) {
++    std::unique_ptr<Gdi> gdi(new (std::nothrow) Gdi(desc.Width, desc.Height));
++    if (!gdi || !gdi->init())
++      return E_OUTOFMEMORY;
++    gdi_ = std::move(gdi);
++  }
++
++  Com<ID3D11Device> device;
++  Com<ID3D11DeviceContext> context;
++  resource_->GetDevice(&device);
++  device->GetImmediateContext(&context);
++  if (!discard) {
++    HRESULT hr = gdi_->read(device.ptr(), context.ptr(), resource_, desc.Format);
++    if (FAILED(hr))
++      return hr;
++  }
++  // Learn「SaveDC」「RestoreDC」：复用句柄时不把上次选的画笔、裁剪和坐标变换留给下次。
++  if (!(gdi_->saved = SaveDC(gdi_->dc)))
++    return E_FAIL;
++  unbindSurface(context.ptr(), resource_);
++  *out = gdi_->dc;
++  return S_OK;
++}
++
+ HRESULT STDMETHODCALLTYPE
+ D3D11DXGISurface::GetDC(BOOL Discard, HDC *phdc) {
+-  // TODO(gdi-surface)
+-  return DXGI_ERROR_INVALID_CALL;
++  if (!phdc)
++    return E_INVALIDARG;
++  *phdc = nullptr;
++  // Learn「IDXGISurface1::GetDC」：同一时间只能有一个 DC。准备和归还期间也拒绝重入。
++  auto expected = State::Idle;
++  if (!state_.compare_exchange_strong(expected, State::Busy))
++    return DXGI_ERROR_INVALID_CALL;
++  HRESULT hr = prepareDC(Discard, phdc);
++  state_ = SUCCEEDED(hr) ? State::Held : State::Idle;
++  return hr;
+ }
+ 
+ HRESULT STDMETHODCALLTYPE
+ D3D11DXGISurface::ReleaseDC(RECT *pDirtyRect) {
+-  // TODO(gdi-surface)
+-  return DXGI_ERROR_INVALID_CALL;
++  auto expected = State::Held;
++  if (!state_.compare_exchange_strong(expected, State::Busy))
++    return DXGI_ERROR_INVALID_CALL;
++
++  // Learn「CreateDIBSection」要求先完成 GDI 的批处理，再从内存读。
++  BOOL flushed = GdiFlush();
++  BOOL restored = RestoreDC(gdi_->dc, gdi_->saved);
++  HRESULT hr = flushed && restored ? S_OK : E_FAIL;
++  // Learn「ReleaseDC」：矩形是脏区提示。真 Windows 给小块、给空矩形都整张写回（dxgidc.c），
++  // 只送脏区会漏掉程序没报的改动。
++  (void)pDirtyRect;
++  if (SUCCEEDED(hr)) {
++    Com<ID3D11Device> device;
++    Com<ID3D11DeviceContext> context;
++    resource_->GetDevice(&device);
++    device->GetImmediateContext(&context);
++    // Learn「UpdateSubresource」：返回时已经取走数据。
++    context->UpdateSubresource(resource_, 0, nullptr, gdi_->bits, gdi_->width * 4, 0);
++  }
++  if (!restored)
++    gdi_.reset();
++  state_ = State::Idle;
++  return hr;
+ }
+ 
+ HRESULT STDMETHODCALLTYPE
+--- a/src/d3d11/d3d11_surface.hpp
++++ b/src/d3d11/d3d11_surface.hpp
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <atomic>
++#include <memory>
+ #include "d3d11_device.hpp"
+ 
+ namespace dxmt {
+@@ -7,6 +9,8 @@ class D3D11DXGISurface : public IDXGISurface2 {
+ 
+ public:
+   D3D11DXGISurface(ID3D11Resource *pResource);
++  ~D3D11DXGISurface();
++  bool dcOutstanding() const { return state_ != State::Idle; }
+ 
+   D3D11DXGISurface(ID3D11Resource *pParentResource, UINT Subresource);
+ 
+@@ -42,6 +46,11 @@ private:
+   ID3D11Resource *resource_;
+   UINT subresource_;
+   bool surface_from_subresource_;
++  enum class State : unsigned char { Idle, Busy, Held };
++  std::atomic<State> state_{State::Idle};
++  struct Gdi;
++  std::unique_ptr<Gdi> gdi_;
++  HRESULT prepareDC(BOOL discard, HDC *out);
+ };
+ 
+ } // namespace dxmt
+\ No newline at end of file
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -477,6 +477,20 @@ public:
+ 
+   HRESULT
+   ResizeBuffersBase(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT Format, UINT Flags) {
++    // Learn「IDXGISurface1::GetDC」「ResizeBuffers」：先还 DC，再换后备缓冲。
++    if (backbuffer_ && (backbuffer_desc_.MiscFlags & D3D11_RESOURCE_MISC_GDI_COMPATIBLE)) {
++      Com<IDXGISurface1> surface;
++      if (SUCCEEDED(backbuffer_->QueryInterface(IID_PPV_ARGS(&surface))) &&
++          static_cast<D3D11DXGISurface *>(surface.ptr())->dcOutstanding())
++        return DXGI_ERROR_INVALID_CALL;
++    }
++    auto format = Format == DXGI_FORMAT_UNKNOWN ? desc_.Format : Format;
++    if ((Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) &&
++        (desc_.SampleDesc.Count != 1 ||
++         (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)))
++      return DXGI_ERROR_INVALID_CALL;
++    desc_.Flags = (desc_.Flags & ~DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) | (Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE);
++    backbuffer_desc_.MiscFlags = (Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) ? D3D11_RESOURCE_MISC_GDI_COMPATIBLE : 0;
+     /* BufferCount ignored */
+     if (Width == 0 || Height == 0) {
+       wsi::getWindowSize(hWnd, &desc_.Width, &desc_.Height);
+@@ -1133,6 +1147,11 @@ CreateSwapChain(
+     return DXGI_ERROR_INVALID_CALL;
+   InitReturnPtr(ppSwapChain);
+ 
++  // 构造函数没有返回值，先按 Learn「IDXGISurface1::GetDC」核对后备缓冲。
++  if ((pDesc->Flags & DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE) &&
++      (pDesc->SampleDesc.Count != 1 ||
++       (pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM && pDesc->Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)))
++    return DXGI_ERROR_INVALID_CALL;
+   DWORD window_process_id;
+   GetWindowThreadProcessId(hWnd, &window_process_id);
+   if (GetProcessId(GetCurrentProcess()) != window_process_id) {

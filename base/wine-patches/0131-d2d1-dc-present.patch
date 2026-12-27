@@ -1,0 +1,155 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：DC 目标把复制失败报给 EndDraw
+
+依据：微软 Learn「EndDraw」「IDXGISurface1::ReleaseDC」「D2D1_DC_INITIALIZE_MODE」。
+取不到 DC、复制失败、还 DC 失败不再答成功。取底图失败不把旧图送回去。
+互操作的 CLEAR 模式清空内容。题见 tools/nt-answers/d2dflush.c、dxgidc.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/dc_render_target.c
++++ b/dlls/d2d1/dc_render_target.c
+@@ -26,30 +26,42 @@
+     return CONTAINING_RECORD(iface, struct d2d_dc_render_target, ID2D1DCRenderTarget_iface);
+ }
+ 
++/* Learn「EndDraw」「BitBlt」「IDXGISurface1::ReleaseDC」：复制失败也要还 DC，
++ * 把最先发生的错误交给 EndDraw。送往窗口时只读表面，用空脏矩形。 */
++static HRESULT d2d_dc_copy(struct d2d_dc_render_target *target, BOOL to_surface)
++{
++    const RECT *r = &target->dst_rect;
++    RECT empty = {0};
++    HRESULT hr, release;
++    HDC dc;
++    BOOL copied;
++
++    if (FAILED(hr = IDXGISurface1_GetDC(target->dxgi_surface, to_surface, &dc)))
++        return hr;
++
++    SetLastError(ERROR_SUCCESS);
++    if (to_surface)
++        copied = BitBlt(dc, 0, 0, r->right - r->left, r->bottom - r->top, target->hdc, r->left, r->top, SRCCOPY);
++    else
++        copied = BitBlt(target->hdc, r->left, r->top, r->right - r->left, r->bottom - r->top, dc, 0, 0, SRCCOPY);
++    if (!copied)
++    {
++        DWORD error = GetLastError();
++        hr = error ? HRESULT_FROM_WIN32(error) : E_FAIL;
++    }
++    release = IDXGISurface1_ReleaseDC(target->dxgi_surface, to_surface && copied ? NULL : &empty);
++    return FAILED(hr) ? hr : release;
++}
++
+ static HRESULT d2d_dc_render_target_present(IUnknown *outer_unknown)
+ {
+-    struct d2d_dc_render_target *render_target = impl_from_IUnknown(outer_unknown);
+-    const RECT *dst_rect = &render_target->dst_rect;
+-    RECT empty_rect;
+-    HDC src_hdc;
+-    HRESULT hr;
+-
+-    if (!render_target->hdc)
++    struct d2d_dc_render_target *target = impl_from_IUnknown(outer_unknown);
++
++    if (!target->hdc || !target->dxgi_surface)
+         return D2DERR_WRONG_STATE;
+-
+-    if (FAILED(hr = IDXGISurface1_GetDC(render_target->dxgi_surface, FALSE, &src_hdc)))
+-    {
+-        WARN("GetDC() failed, %#lx.\n", hr);
+-        return S_OK;
+-    }
+-
+-    BitBlt(render_target->hdc, dst_rect->left, dst_rect->top, dst_rect->right - dst_rect->left,
+-            dst_rect->bottom - dst_rect->top, src_hdc, 0, 0, SRCCOPY);
+-
+-    SetRectEmpty(&empty_rect);
+-    IDXGISurface1_ReleaseDC(render_target->dxgi_surface, &empty_rect);
+-
+-    return S_OK;
++    if (FAILED(target->copy_error))
++        return target->copy_error;
++    return d2d_dc_copy(target, FALSE);
+ }
+ 
+ static inline struct d2d_dc_render_target *impl_from_ID2D1DCRenderTarget(ID2D1DCRenderTarget *iface)
+@@ -586,21 +598,10 @@
+ static void STDMETHODCALLTYPE d2d_dc_render_target_BeginDraw(ID2D1DCRenderTarget *iface)
+ {
+     struct d2d_dc_render_target *render_target = impl_from_ID2D1DCRenderTarget(iface);
+-    const RECT *dst_rect = &render_target->dst_rect;
+-    HDC hdc;
+-
+     TRACE("iface %p.\n", iface);
+ 
+-    if (render_target->dxgi_surface)
+-    {
+-        if (SUCCEEDED(IDXGISurface1_GetDC(render_target->dxgi_surface, TRUE, &hdc)))
+-        {
+-            BitBlt(hdc, 0, 0, dst_rect->right - dst_rect->left, dst_rect->bottom - dst_rect->top,
+-                    render_target->hdc, dst_rect->left, dst_rect->top, SRCCOPY);
+-            IDXGISurface1_ReleaseDC(render_target->dxgi_surface, NULL);
+-        }
+-    }
+-
++    /* BeginDraw 没有返回值。取不到底图时，EndDraw 报错，不把旧图贴回窗口。 */
++    render_target->copy_error = render_target->dxgi_surface ? d2d_dc_copy(render_target, TRUE) : S_OK;
+     ID2D1RenderTarget_BeginDraw(render_target->dxgi_target);
+ }
+ 
+@@ -751,7 +752,12 @@
+     }
+ 
+     bitmap_impl = unsafe_impl_from_ID2D1Bitmap(bitmap);
+-    ID3D11Resource_QueryInterface(bitmap_impl->resource, &IID_IDXGISurface1, (void **)&dxgi_surface);
++    if (FAILED(hr = ID3D11Resource_QueryInterface(bitmap_impl->resource, &IID_IDXGISurface1, (void **)&dxgi_surface)))
++    {
++        ID2D1Bitmap_Release(bitmap);
++        ID2D1DeviceContext_Release(context);
++        return hr;
++    }
+ 
+     ID2D1DeviceContext_SetTarget(context, (ID2D1Image *)bitmap);
+     ID2D1Bitmap_Release(bitmap);
+@@ -763,6 +769,7 @@
+ 
+     render_target->hdc = hdc;
+     render_target->dst_rect = *rect;
++    render_target->copy_error = S_OK;
+ 
+     return hr;
+ }
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -266,6 +266,7 @@
+ 
+     RECT dst_rect;
+     HDC hdc;
++    HRESULT copy_error;
+ 
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+ };
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3914,6 +3914,21 @@
+         return hr;
+ 
+     hr = IDXGISurface1_GetDC(surface, mode != D2D1_DC_INITIALIZE_MODE_COPY, &render_target->target.hdc);
++    /* Learn「D2D1_DC_INITIALIZE_MODE」：CLEAR 要清成透明黑，DXGI 的 Discard 只保证不保留。 */
++    if (SUCCEEDED(hr) && mode == D2D1_DC_INITIALIZE_MODE_CLEAR)
++    {
++        DXGI_SURFACE_DESC desc;
++        RECT empty = {0};
++
++        if (SUCCEEDED(hr = IDXGISurface1_GetDesc(surface, &desc))
++                && !PatBlt(render_target->target.hdc, 0, 0, desc.Width, desc.Height, BLACKNESS))
++            hr = E_FAIL;
++        if (FAILED(hr))
++        {
++            IDXGISurface1_ReleaseDC(surface, &empty);
++            render_target->target.hdc = NULL;
++        }
++    }
+     IDXGISurface1_Release(surface);
+ 
+     if (SUCCEEDED(hr))

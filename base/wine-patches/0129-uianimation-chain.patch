@@ -1,0 +1,369 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 复查延后排程的冲突，补交接边界和回归测试
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/composition.h b/dlls/uianimation/composition.h
+--- a/dlls/uianimation/composition.h
++++ b/dlls/uianimation/composition.h
+@@ -70,7 +70,11 @@
+         if (occupied(b,v))
+         {
+             /* 复合排程、循环及非多项式的拆段方式待 uianim2.c 核对。 */
+-            if (owner || b->loops || b->delayed || v->lower != -DBL_MAX ||
++            if (b->loops && (b->loops->next || b->loops->alternate || b->loops->start ||
++                b->elapsed || b->offset || b->loops->end <= 0 || !isfinite(b->duration) ||
++                b->duration < b->loops->end || b->duration != b->loops->end+b->loops->extra ||
++                last_for(b,v)->end != b->loops->end)) return E_NOTIMPL;
++            if (owner || b->delayed || v->lower != -DBL_MAX ||
+                 v->upper != DBL_MAX) return E_NOTIMPL;
+             owner = b;
+             for (s = b->head; s; s = s->next)
+@@ -81,6 +85,7 @@
+                     (s->prev && s->prev->end > s->start)) return E_NOTIMPL;
+             }
+         }
++    if (!(fabs(x) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
+     if (!write) return S_OK;
+     check(INVOKE(out,Reset));
+     if (!owner) return INVOKE(out,End,0,x);
+@@ -94,6 +99,14 @@
+         check(write_segment(out,s,now,b->rate));
+         cursor = fmax(now,s->end);
+         x = s->final.x;
++    }
++    /* Learn AddRepeat：从第一程末尾开始重复前面的完整时间段。
++     * End 限制总时长，即使最后一程不足一整圈。 */
++    if (b->loops && b->duration > cursor)
++    {
++        check(INVOKE(out,AddRepeat,cursor/b->rate,cursor/b->rate));
++        cursor = b->duration;
++        x = final_value(v);
+     }
+     if (!(fabs(x) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
+     return INVOKE(out,End,(cursor-now)/b->rate,x);
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -138,6 +138,7 @@
+ {
+     struct point p = { t->initial, t->velocity };
+     t->known = FALSE;
++    /* 真机 1461 到 1463：线性 -1 可创建，未问到自然时长。 */
+     if (t->duration == -1) return S_OK;
+     if (t->kind == custom)
+     {
+@@ -242,7 +243,6 @@
+     t->iface.lpVtbl = &tr_vt; t->refs = 1;
+     t->kind = k; t->duration = d; t->target = y; t->a = a; t->b = b; t->c = c;
+     t->ip = ip; retain(ip);
+-    /* 真机 1461 到 1463：线性 -1 可创建，未问到自然时长。 */
+     hr = ip ? S_OK : refresh(t);
+     if (FAILED(hr)) { tr_release(&t->iface); return hr; }
+     *out = &t->iface;
+@@ -473,7 +473,7 @@
+     struct frame *frames;
+     struct loop *loops;
+     BOOL delay_set, delayed, entering;
+-    double delay, start, duration, elapsed, anchor, rate, offset;
++    double delay, start, duration, elapsed, anchor, rate, offset, deadline;
+ };
+ struct manager
+ {
+@@ -1003,6 +1003,7 @@
+ static HRESULT prepare(struct board *b)
+ {
+     struct segment *s, *prev;
++    b->entering = FALSE;
+     b->duration = b->elapsed = b->offset = 0;
+     b->rate = 1;
+     for (s = b->head; s; s = s->next)
+@@ -1127,14 +1128,21 @@
+     else b->status = UI_ANIMATION_STORYBOARD_READY;
+     board_release(&b->iface);
+ }
++static void curves_changed(struct board *b);
+ static HRESULT WINAPI abandon_board(Board *iface)
+ {
+     struct board *b = (struct board *)iface;
+     struct manager *m = b->owner;
+     writable(m);
+     mgr_add(&m->iface); m->editing = TRUE;
+-    if (scheduled(b)) retire(b,b->status == UI_ANIMATION_STORYBOARD_PLAYING ?
+-            UI_ANIMATION_STORYBOARD_TRUNCATED : UI_ANIMATION_STORYBOARD_CANCELLED,TRUE);
++    if (scheduled(b))
++    {
++        board_add(iface);
++        retire(b,b->status == UI_ANIMATION_STORYBOARD_PLAYING ?
++                UI_ANIMATION_STORYBOARD_TRUNCATED : UI_ANIMATION_STORYBOARD_CANCELLED,TRUE);
++        curves_changed(b);
++        board_release(iface);
++    }
+     activity(m);
+     m->editing = FALSE; mgr_release(&m->iface);
+     return S_OK;
+@@ -1149,12 +1157,14 @@
+ }
+ static double ends(struct board *b)
+ {
+-    return b->anchor + (b->duration-b->offset)/b->rate;
++    /* Learn Finish：按给的截止时间交接，避免用倒数反推时多等一帧。 */
++    return fmin(b->deadline,b->anchor + (b->duration-b->offset)/b->rate);
+ }
+ static void compress_board(struct board *b, double now, double deadline)
+ {
+     conclude(b);
+     if (ends(b) <= now+deadline) return;
++    b->deadline = now+deadline;
+     b->start = fmin(b->start,now+deadline);
+     b->anchor = fmax(b->start,now);
+     if (now+deadline <= b->anchor) b->offset = b->duration;
+@@ -1170,7 +1180,18 @@
+     writable(b->owner);
+     if (!isfinite(deadline) || deadline < 0) return E_INVALIDARG;
+     if (!scheduled(b)) return UI_E_STORYBOARD_NOT_PLAYING;
+-    compress_board(b,b->owner->timed ? b->owner->now : b->start,deadline);
++    {
++        struct manager *m = b->owner;
++        double before = ends(b);
++        mgr_add(&m->iface);
++        board_add(iface);
++        m->editing = TRUE;
++        compress_board(b,m->timed ? m->now : b->start,deadline);
++        if (ends(b) != before) curves_changed(b);
++        board_release(iface);
++        m->editing = FALSE;
++        mgr_release(&m->iface);
++    }
+     return S_OK;
+ }
+ 
+@@ -1198,7 +1219,8 @@
+         until = now + (incoming->held || b->loops ? b->duration : incoming->end);
+         /* 真机 2333 到 2336：短段结束仍是当前板，交接时询问 DELAY，
+          * 不需要等到长段结束。显式 Hold 则要等（2366 到 2370）。 */
+-        if (until < begin || last->cut <= at) continue;
++        if (until <= begin || last->cut <= at) continue;
++        end = fmin(end,last->cut);
+         found = TRUE;
+         *available = fmax(*available,end-s->start);
+     }
+@@ -1270,21 +1292,41 @@
+         for (s = b->head; s; s = s->next) s->cut = HUGE_VAL;
+     }
+     check(prepare(b));
+-    for (old = m->active; old; old = old->following)
+-    {
+-        if (!collision(old,b,now,&plan[count].available)) continue;
+-        plan[count].old = old;
+-        hr = choose(&plan[count++],b,now,limit);
+-        if (FAILED(hr)) return hr;
+-        if (hr == S_FALSE)
+-        {
+-            if (result) *result = UI_ANIMATION_SCHEDULING_INSUFFICIENT_PRIORITY;
+-            /* 真机 1912 到 1914：不发进入排程的事件，但旧状态是已排程。 */
+-            b->status = UI_ANIMATION_STORYBOARD_SCHEDULED;
+-            status_change(b,UI_ANIMATION_STORYBOARD_INSUFFICIENT_PRIORITY);
+-            status_change(b,UI_ANIMATION_STORYBOARD_READY);
+-            return S_OK;
+-        }
++    /* Learn Scheduling a Storyboard、HasPriority：等一个变量时可能又撞上
++     * 另一块尚未开始的板。延后就回看，每块旧板至多进计划一次。
++     * 真机 1910 到 1915：优先级不够时不能留下部分改动。 */
++    for (;;)
++    {
++        double previous = start;
++        for (old = m->active; old; old = old->following)
++        {
++            struct conflict *c;
++            for (i = 0; i < count && plan[i].old != old; i++) {}
++            if (i != count) continue;
++            c = &plan[count];
++            if (!collision(old,b,start,&c->available)) continue;
++            c->old = old;
++            hr = choose(c,b,now,limit);
++            if (FAILED(hr)) return hr;
++            if (hr == S_FALSE)
++            {
++                if (result) *result = UI_ANIMATION_SCHEDULING_INSUFFICIENT_PRIORITY;
++                /* 真机 1912 到 1914：不发进入排程的事件，但旧状态是已排程。 */
++                b->status = UI_ANIMATION_STORYBOARD_SCHEDULED;
++                status_change(b,UI_ANIMATION_STORYBOARD_INSUFFICIENT_PRIORITY);
++                status_change(b,UI_ANIMATION_STORYBOARD_READY);
++                return S_OK;
++            }
++            count++;
++            if (c->action == wait_turn) start = fmax(start,c->available);
++            if (c->action == conclude_old || c->action == compress_old)
++            {
++                double end = old->anchor+(concluded_duration(old,FALSE)-old->offset)/old->rate;
++                if (c->action == compress_old) end = fmin(end,now+limit);
++                start = fmax(start,end);
++            }
++        }
++        if (start == previous) break;
+     }
+     for (i = 0; i < count; ++i)
+     {
+@@ -1293,9 +1335,9 @@
+         {
+         case cancel_old: retire(old,UI_ANIMATION_STORYBOARD_CANCELLED,TRUE); break;
+         case trim_old: break;
+-        case conclude_old: conclude(old); start = fmax(start,ends(old)); break;
+-        case compress_old: compress_board(old,now,limit); start = fmax(start,ends(old)); break;
+-        case wait_turn: start = fmax(start,plan[i].available); break;
++        case conclude_old: conclude(old); break;
++        case compress_old: compress_board(old,now,limit); break;
++        case wait_turn: break;
+         }
+     }
+     /* 真机 1968 到 1982、2267 到 2285：只交接冲突变量，旧板仍播放
+@@ -1309,9 +1351,11 @@
+         {
+             if (s->prev || !(last = occupied(old,s->var))) continue;
+             if (plan[i].action == wait_turn && ends(old) <= start+s->start) continue;
+-            last->cut = fmin(last->cut,start+s->start);
+-        }
+-    }
++            for (; last; last = last->prev)
++                last->cut = fmin(last->cut,start+s->start);
++        }
++    }
++    b->deadline = HUGE_VAL;
+     b->start = b->anchor = start;
+     b->delayed = start > now;
+     for (i = 0; i < count; ++i)
+@@ -1420,7 +1464,7 @@
+         {
+             double rate = b->rate, offset = b->offset;
+             check(prepare(b));
+-            b->rate = rate; b->offset = offset;
++            b->rate = rate; b->offset = offset; b->delayed = FALSE;
+         }
+         /* 真机 31 到 36、90 到 91、1572 到 1574：等首段开始；
+          * 首次取样就结束的，直接从排程转到结束。 */
+@@ -1432,7 +1476,7 @@
+         }
+         b->entering = now < ends(b);
+     }
+-    b->elapsed = fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
++    b->elapsed = now >= ends(b) ? b->duration : fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
+     time = timeline(b,b->elapsed,&reverse);
+     loop_events(b);
+     for (s = b->head; s; s = s->next)
+@@ -1440,6 +1484,7 @@
+         struct variable *v = s->var;
+         struct point p;
+ 
++        s->reset = FALSE;
+         if (s->cut <= now) s->done = TRUE;
+         if (s->done || s->start > time) continue;
+         for (next = s->next; next; next = next->next)
+@@ -1538,7 +1583,9 @@
+         for (b = m->active; b; b = b->following)
+         {
+             double shift = now - (m->timed ? m->now : fmin(b->start,now));
+-            b->start += shift; b->anchor += shift;
++            struct segment *s;
++            b->start += shift; b->anchor += shift; b->deadline += shift;
++            for (s = b->head; s; s = s->next) s->cut += shift;
+         }
+     }
+     else
+diff --git a/dlls/uianimation/tests/uianimation.c b/dlls/uianimation/tests/uianimation.c
+--- a/dlls/uianimation/tests/uianimation.c
++++ b/dlls/uianimation/tests/uianimation.c
+@@ -20,6 +20,7 @@
+ 
+ #define COBJMACROS
+ 
++#include <math.h>
+ #include "windows.h"
+ #include "initguid.h"
+ #include "uianimation.h"
+@@ -77,6 +78,18 @@
+                     ok(hr == S_OK, "AddTransition %#lx\n", hr);
+                     hr = IUIAnimationStoryboard_Schedule(storyboard, 0, &result);
+                     ok(hr == S_OK && result == UI_ANIMATION_SCHEDULING_SUCCEEDED, "Schedule %#lx\n", hr);
++                    /* 真机 uianim/windows-2025.tsv 28 到 30、212 到 214。 */
++                    x = -99;
++                    hr = IUIAnimationStoryboard_GetElapsedTime(storyboard, &x);
++                    ok(hr == (HRESULT)0x802a0102 && !x, "GetElapsedTime %#lx %g\n", hr, x);
++                    x = -99;
++                    hr = IUIAnimationTransition_GetDuration(transition, &x);
++                    ok(hr == (HRESULT)0x802a0101 && !x, "GetDuration %#lx %g\n", hr, x);
++                    hr = IUIAnimationStoryboard_Schedule(storyboard, 0, &result);
++                    ok(hr == S_OK && result == UI_ANIMATION_SCHEDULING_ALREADY_SCHEDULED,
++                       "Schedule %#lx %d\n", hr, result);
++                    hr = IUIAnimationManager_Update(manager, 0, &changed);
++                    ok(hr == S_OK && changed == UI_ANIMATION_UPDATE_NO_CHANGE, "Update %#lx\n", hr);
+                     IUIAnimationTransition_Release(transition);
+                     transition = NULL;
+                     hr = IUIAnimationManager_Update(manager, 1, &changed);
+@@ -160,6 +173,56 @@
+     IUIAnimationTransitionFactory_Release(factory);
+ }
+ 
++/* 真机 uianim/windows-2025.tsv 602 到 607、973 到 997、1276 到 1299：
++ * 用非零初速区分匀加速和匀速，正反两个方向都查时长和中间点。 */
++static void test_motion(IUIAnimationTransitionLibrary *library)
++{
++    static const double durations[] = {2, 2.24341649025, 3.7707614934};
++    static const double samples[] = {4.53898537454, 3.75, 3};
++    IUIAnimationManager *m = NULL;
++    IUIAnimationVariable *v;
++    IUIAnimationTransition *t;
++    HRESULT hr;
++    unsigned int i;
++    double d, x;
++
++    hr = CoCreateInstance(&CLSID_UIAnimationManager, NULL, CLSCTX_INPROC_SERVER,
++                          &IID_IUIAnimationManager, (void **)&m);
++    ok(hr == S_OK, "manager %#lx\n", hr);
++    if (FAILED(hr)) return;
++    IUIAnimationManager_SetAnimationMode(m, UI_ANIMATION_MODE_ENABLED);
++    for (i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
++    {
++        hr = IUIAnimationManager_CreateAnimationVariable(m, 2, &v);
++        ok(hr == S_OK, "variable %#lx\n", hr);
++        if (FAILED(hr)) break;
++        if (!i)
++            hr = IUIAnimationTransitionLibrary_CreateAccelerateDecelerateTransition(library, 2, 10, .25, .5, &t);
++        else if (i == 1)
++            hr = IUIAnimationTransitionLibrary_CreateParabolicTransitionFromAcceleration(library, 10, 2, 2, &t);
++        else
++            hr = IUIAnimationTransitionLibrary_CreateParabolicTransitionFromAcceleration(library, -6, 0, 4, &t);
++        ok(hr == S_OK, "transition %u %#lx\n", i, hr);
++        if (SUCCEEDED(hr))
++        {
++            IUIAnimationTransition_SetInitialVelocity(t, 3);
++            IUIAnimationTransition_SetInitialValue(t, 2);
++            d = x = -99;
++            hr = IUIAnimationTransition_GetDuration(t, &d);
++            ok(hr == S_OK && fabs(d - durations[i]) < 1e-10, "duration %u %#lx %.12g\n", i, hr, d);
++            hr = IUIAnimationManager_ScheduleTransition(m, v, t, 5*i);
++            ok(hr == S_OK, "schedule %u %#lx\n", i, hr);
++            IUIAnimationManager_Update(m, 5*i + .5, NULL);
++            hr = IUIAnimationVariable_GetValue(v, &x);
++            ok(hr == S_OK && fabs(x - samples[i]) < 1e-10, "sample %u %#lx %.12g\n", i, hr, x);
++            IUIAnimationManager_Update(m, 5*i + 4, NULL);
++            IUIAnimationTransition_Release(t);
++        }
++        IUIAnimationVariable_Release(v);
++    }
++    IUIAnimationManager_Release(m);
++}
++
+ static void test_IUIAnimationTransitionLibrary(void)
+ {
+     HRESULT hr;
+@@ -189,6 +252,7 @@
+     if  (hr == S_OK)
+         IUIAnimationTransition_Release(smooth);
+ 
++    test_motion(library);
+     IUIAnimationTransitionLibrary_Release(library);
+ }
+ 

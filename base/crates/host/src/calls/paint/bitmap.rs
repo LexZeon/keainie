@@ -263,6 +263,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.read_pixels(target, r)
     }
 
+    /// GetDC 的客户区原点在画面里可能有偏移。只覆盖和 GL 图层相交的部分。
+    fn read_front(&self, top: u32, front: &crate::cocoa::surfaces::Surface, r: Rect, out: &mut [u32]) {
+        let Some((x, y)) = self.windows.with(top.into(), |w| {
+            let area = w.canvas();
+            (w.client.left.saturating_sub(area.left), w.client.top.saturating_sub(area.top))
+        }) else {
+            return;
+        };
+        let whole = Rect {
+            left: x,
+            top: y,
+            right: x.saturating_add(front.width as i32),
+            bottom: y.saturating_add(front.height as i32),
+        };
+        let part = intersect(&r, &whole);
+        if is_empty(&part) {
+            return;
+        }
+        let Some(pixels) =
+            front.read_region((part.left - x) as u32, (part.top - y) as u32, part.width() as u32, part.height() as u32)
+        else {
+            return;
+        };
+        let left = (part.left - r.left) as usize;
+        let rows = out.chunks_exact_mut(r.width() as usize).skip((part.top - r.top) as usize);
+        for (dst, src) in rows.zip(pixels.chunks_exact(part.width() as usize)) {
+            if let Some(to) = dst.get_mut(left..left + src.len()) {
+                to.copy_from_slice(src);
+            }
+        }
+    }
+
     /// 同 [`Self::read_pixels`]，放进 `out`（先清空）。位图已经被别的线程删了的读到的是黑的、答 false
     fn read_pixels_into(&self, target: Target, r: Rect, out: &mut Vec<u32>) -> bool {
         let count = r.width().max(0) as usize * r.height().max(0) as usize;
@@ -272,12 +304,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         match target {
             Target::Canvas(top) => {
+                // GetPixel、BitBlt 读的是客户区里上屏的画面。没有 GL 图层仍从窗口自己那份读。
+                let front = crate::opengl::front(top);
                 let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
                 match canvases.get(&top).and_then(|c| c.surface.as_ref()) {
                     // 窗口变大了还没画的那一截也是（[`Surface::resize`]）
                     Some(surface) => surface.read_whole(r, pixel(0xff_ffff), out),
                     // 还没画过的窗口是白的（和 Mac 那边显示的一样）
                     None => blank(out, 0xff_ffff),
+                }
+                drop(canvases);
+                if let Some(front) = front {
+                    self.read_front(top, &front, r, out);
                 }
             }
             Target::Bitmap { handle, .. } => match held_in(&mut self.bitmaps(), handle).map(|h| h.surface.as_ref()) {

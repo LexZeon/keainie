@@ -1,0 +1,161 @@
+Subject: [PATCH] opengl32：旧选择只看原来的格式，按上下文分派多重采样读回和交帧
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+WGL_ARB_pixel_format、WGL_ARB_multisample、WGL_ARB_framebuffer_sRGB。
+底座的前 16 项始终是普通窗口格式。只要这部分时沿用 0092 的冷启动。
+0071 的每种宿主现在各有普通表、多样本表。PE 的扩展跳板可以跨绑定复用。
+
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -122,6 +122,10 @@
+  */
+ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
+ {
++    /* 旧接口没有采样数，不能把它挑到多样本上。留完整枚举给 Describe 和 ARB。 */
++    struct wgl_pixel_format legacy[16] = {0};
++    struct get_pixel_formats_params args = { .teb = NtCurrentTeb(), .hdc = hdc, .formats = legacy,
++                                             .max_formats = ARRAY_SIZE(legacy) };
+     PIXELFORMATDESCRIPTOR format, best;
+     int i, count, best_format;
+     int bestDBuffer = -1, bestStereo = -1;
+@@ -133,7 +137,8 @@
+            ppfd->cColorBits, ppfd->cRedBits, ppfd->cGreenBits, ppfd->cBlueBits, ppfd->cAlphaBits,
+            ppfd->cAccumBits, ppfd->cDepthBits, ppfd->cStencilBits, ppfd->cAuxBuffers );
+ 
+-    count = wglDescribePixelFormat( hdc, 0, 0, NULL );
++    if (UNIX_CALL( get_pixel_formats, &args )) return 0;
++    count = min( args.num_onscreen_formats, ARRAY_SIZE(legacy) );
+     if (!count) return 0;
+ 
+     if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
+@@ -149,7 +154,7 @@
+ 
+     for (i = 1; i <= count; i++)
+     {
+-        if (!wglDescribePixelFormat( hdc, i, sizeof(format), &format )) continue;
++        format = legacy[i - 1].pfd;
+ 
+         if ((ppfd->iPixelType == PFD_TYPE_COLORINDEX) != (format.iPixelType == PFD_TYPE_COLORINDEX))
+         {
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -1029,9 +1029,8 @@
+     return strcmp( entry_a->name, entry_b->name );
+ }
+ 
+-/* WGL 的 PE 地址是固定的跳板。第一次出现第二张表时，补齐另一边已经
+- * 查过的 GL 入口。以后只在查地址时补，gl 调用仍只读本线程的 glTable。 */
+-static const struct opengl_funcs *primary, *secondary;
++/* 0071：CGL 和 EGL 各有普通、多样本两张表。表常驻，不用在绘图时找。 */
++static const struct opengl_funcs *tables[4];
+ 
+ static void mirror_proc( const struct opengl_funcs *to, const struct registry_entry *entry )
+ {
+@@ -1043,18 +1042,29 @@
+ static const struct opengl_funcs *context_table( const struct opengl_funcs *dc, struct context *ctx )
+ {
+     const struct opengl_funcs *table = ctx->base.internal_context;
+-    int i;
++    const struct opengl_funcs *other;
++    unsigned int i;
++    int j;
+ 
+     if (table == &keainie_probe) return table;
+-    if (table != dc && !__atomic_load_n( &secondary, __ATOMIC_ACQUIRE ))
+-    {
+-        primary = dc;
+-        __atomic_store_n( &secondary, table, __ATOMIC_RELEASE );
+-        for (i = 0; i < extension_registry_size; ++i)
+-        {
+-            const struct registry_entry *entry = extension_registry + i;
+-            void **slot = (void **)((char *)dc + entry->offset);
+-            if (!strncmp( entry->name, "gl", 2 ) && __atomic_load_n( slot, __ATOMIC_ACQUIRE ))
++    __atomic_store_n( &tables[0], dc, __ATOMIC_RELEASE );
++    if (table == dc) return table;
++    for (i = 1; i < ARRAY_SIZE(tables); ++i)
++    {
++        other = NULL;
++        if (__atomic_compare_exchange_n( &tables[i], &other, table, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE ))
++            break;
++        if (other == table) return table;
++    }
++    /* 查过的扩展可能只有某个宿主提供。新表从所有旧表补，查地址时反过来补。 */
++    for (i = 0; i < ARRAY_SIZE(tables); ++i)
++    {
++        if (!(other = __atomic_load_n( &tables[i], __ATOMIC_ACQUIRE )) || other == table) continue;
++        for (j = 0; j < extension_registry_size; ++j)
++        {
++            const struct registry_entry *entry = extension_registry + j;
++            void **slot = (void **)((char *)other + entry->offset);
++            if (!strncmp( entry->name, "gl", 2 ) && __atomic_load_n( slot, __ATOMIC_SEQ_CST ))
+                 mirror_proc( table, entry );
+         }
+     }
+@@ -1093,7 +1103,7 @@
+     }
+     func_ptr = (const void **)((char *)funcs + found->offset);
+     if (!__atomic_load_n( func_ptr, __ATOMIC_ACQUIRE ) ||
+-        (!strncmp( name, "gl", 2 ) && __atomic_load_n( &secondary, __ATOMIC_ACQUIRE )))
++        (!strncmp( name, "gl", 2 ) && __atomic_load_n( &tables[1], __ATOMIC_ACQUIRE )))
+     {
+         const struct opengl_funcs *other;
+         void *driver_func = funcs->p_wglGetProcAddress( name );
+@@ -1126,9 +1136,14 @@
+             return (void *)-1;
+         }
+ 
+-        __atomic_store_n( func_ptr, driver_func, __ATOMIC_RELEASE );
+-        if ((other = __atomic_load_n( &secondary, __ATOMIC_ACQUIRE )) && !strncmp( name, "gl", 2 ))
+-            mirror_proc( funcs == other ? primary : other, found );
++        __atomic_store_n( func_ptr, driver_func, __ATOMIC_SEQ_CST );
++        if (!strncmp( name, "gl", 2 ))
++        {
++            unsigned int i;
++            for (i = 0; i < ARRAY_SIZE(tables); ++i)
++                if ((other = __atomic_load_n( &tables[i], __ATOMIC_SEQ_CST )) && funcs != other)
++                    mirror_proc( other, found );
++        }
+     }
+ 
+     /* Return the index into the extension registry instead of a useless
+@@ -1353,6 +1368,8 @@
+     teb->glReserved1[0] = draw_hdc;
+     teb->glReserved1[1] = read_hdc;
+     teb->glCurrentRC = hglrc;
++    /* WGL_ARB_make_current_read：读 DC 可以单独要求解析，句柄仍归原来的表。 */
++    if (ctx->base.internal_context != funcs) funcs = context_table( dc_table, ctx );
+     teb->glTable = (void *)funcs;
+     if (funcs == &keainie_probe) return;
+     pop_default_fbo( teb );
+@@ -1644,10 +1661,12 @@
+ 
+ BOOL wrap_wglSwapBuffers( TEB *teb, HDC hdc )
+ {
+-    const struct opengl_funcs *funcs = get_dc_funcs( hdc );
++    const struct opengl_funcs *funcs;
+     BOOL ret;
+ 
+     if (teb->glTable == &keainie_probe && !keainie_begin_gl( teb )) return FALSE;
++    /* 0140：DC 的固定表不知道当前上下文用不用解析。代换别的窗口仍由底座查主人。 */
++    funcs = teb->glCurrentRC ? teb->glTable : get_dc_funcs( hdc );
+     resolve_default_fbo( teb, FALSE );
+ 
+     if (!(ret = funcs->p_wglSwapBuffers( hdc )))
+@@ -1922,6 +1941,17 @@
+     struct context *ctx;
+ 
+     if (!(ctx = get_current_context( teb, NULL, NULL ))) return;
++    /* GL_ARB_framebuffer_object：跳板已经把 0 换成宿主名字。查询、换绑和
++     * ReadBuffer 要记应用传入的 0。两个 DC 不同时分别绑它们自己的默认对象。 */
++    if (target == GL_FRAMEBUFFER && ctx->base.draw && ctx->base.read && fbo == ctx->base.draw->draw_fbo)
++    {
++        const struct opengl_funcs *funcs = teb->glTable;
++        if (ctx->base.read->read_fbo != fbo)
++            funcs->p_glBindFramebuffer( GL_READ_FRAMEBUFFER, ctx->base.read->read_fbo );
++        fbo = 0;
++    }
++    if (target == GL_DRAW_FRAMEBUFFER && ctx->base.draw && fbo == ctx->base.draw->draw_fbo) fbo = 0;
++    if (target == GL_READ_FRAMEBUFFER && ctx->base.read && fbo == ctx->base.read->read_fbo) fbo = 0;
+     if (target == GL_FRAMEBUFFER) ctx->draw_fbo = ctx->read_fbo = fbo;
+     if (target == GL_DRAW_FRAMEBUFFER) ctx->draw_fbo = fbo;
+     if (target == GL_READ_FRAMEBUFFER) ctx->read_fbo = fbo;

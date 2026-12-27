@@ -1,0 +1,2532 @@
+CoInitialize(NULL) 00000000
+create(TransitionLibrary,l) 00000000
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(b,GetStatus,&status) 00000000
+initial=0
+
+curve 0
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=0
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=0
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!updated 1
+!board1 1>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 2>10
+!integer 0/1 2>10
+!manager 1>0
+t=0 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/2 end=0/10 i=0/10,0/2,0/10
+t=0.125 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.375 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.749 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.75 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=0.875 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.125 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.75 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.999 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=0
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 1
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.125 update=0/0 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.25 update=0/0 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.375 update=0/0 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.749 update=0/0 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.75 update=0/0 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=0.875 update=0/0 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1 update=0/0 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1.125 update=0/0 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1.25 update=0/0 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1.5 update=0/0 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1.75 update=0/0 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=1.999 update=0/0 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+t=5.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 2
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+t=0.125 update=0/0 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+t=0.25 update=0/0 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+t=0.375 update=0/0 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+t=0.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+t=0.749 update=0/0 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>10
+!integer 1/1 2>10
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/10 prev=0/2 end=0/10 i=0/10,0/2,0/10
+t=0.875 update=0/0 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1 update=0/0 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.125 update=0/0 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.25 update=0/0 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.5 update=0/0 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.75 update=0/0 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.999 update=0/0 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>2
+!integer 1/1 10>2
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2 prev=0/10 end=0/10 i=0/2,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 3
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+call(t,SetInitialValue,3) 802a0004
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.5
+!integer 1/1 2>3
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.5 prev=0/2 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.5>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/3 prev=0/2.5 end=0/10 i=0/3,0/3,0/10
+!updated 1
+!value 1/1 3>3.5
+!integer 1/1 3>4
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.5 prev=0/3 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.5>4
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4 prev=0/3.5 end=0/10 i=0/4,0/4,0/10
+!updated 1
+!value 1/1 4>4.996
+!integer 1/1 4>5
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/4.996 prev=0/4 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 4.996>5
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/5 prev=0/4.996 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 5>5.5
+!integer 1/1 5>6
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/5.5 prev=0/5 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 5.5>6
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/6 prev=0/5.5 end=0/10 i=0/6,0/6,0/10
+!updated 1
+!value 1/1 6>6.5
+!integer 1/1 6>7
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/6.5 prev=0/6 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.5>7
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/7 prev=0/6.5 end=0/10 i=0/7,0/7,0/10
+!updated 1
+!value 1/1 7>8
+!integer 1/1 7>8
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/8 prev=0/7 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 8>9
+!integer 1/1 8>9
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9 prev=0/8 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9>9.996
+!integer 1/1 9>10
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.996 prev=0/9 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.996>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.996 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>4
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 4
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.5
+!integer 1/1 2>3
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.5 prev=0/2 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.5>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/3 prev=0/2.5 end=0/10 i=0/3,0/3,0/10
+!updated 1
+!value 1/1 3>3.5
+!integer 1/1 3>4
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.5 prev=0/3 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.5>4
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4 prev=0/3.5 end=0/10 i=0/4,0/4,0/10
+!updated 1
+!value 1/1 4>4.996
+!integer 1/1 4>5
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/4.996 prev=0/4 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 4.996>5
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/5 prev=0/4.996 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 5>5.5
+!integer 1/1 5>6
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/5.5 prev=0/5 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 5.5>6
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/6 prev=0/5.5 end=0/10 i=0/6,0/6,0/10
+!updated 1
+!value 1/1 6>6.5
+!integer 1/1 6>7
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/6.5 prev=0/6 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.5>7
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/7 prev=0/6.5 end=0/10 i=0/7,0/7,0/10
+!updated 1
+!value 1/1 7>8
+!integer 1/1 7>8
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/8 prev=0/7 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 8>9
+!integer 1/1 8>9
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9 prev=0/8 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9>9.996
+!integer 1/1 9>10
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.996 prev=0/9 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.996>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.996 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>4
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 5
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/2.62024500735 i=0/2,0/2,0/3
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/2.62024500735 i=0/2,0/2,0/3
+!updated 1
+!value 1/1 2>2.35809862196
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.35809862196 prev=0/2 end=0/2.62024500735 i=0/2,0/2,0/3
+!updated 1
+!value 1/1 2.35809862196>2.62024500735
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.62024500735 prev=0/2.35809862196 end=0/2.62024500735 i=0/3,0/2,0/3
+!updated 1
+!value 1/1 2.62024500735>2.71619724391
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2.71619724391 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+!updated 1
+!value 1/1 2.71619724391>2.62024500735
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2.62024500735 prev=0/2.71619724391 end=0/2.62024500735 i=0/3,0/3,0/3
+!updated 1
+!value 1/1 2.62024500735>2.00299999123
+!integer 1/1 3>2
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/2.00299999123 prev=0/2.62024500735 end=0/2.62024500735 i=0/2,0/3,0/3
+!updated 1
+!value 1/1 2.00299999123>2
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/2 prev=0/2.00299999123 end=0/2.62024500735 i=0/2,0/2,0/3
+!updated 1
+!value 1/1 2>1.64190137804
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/1.64190137804 prev=0/2 end=0/2.62024500735 i=0/2,0/2,0/3
+!updated 1
+!value 1/1 1.64190137804>1.37975499265
+!integer 1/1 2>1
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/1.37975499265 prev=0/1.64190137804 end=0/2.62024500735 i=0/1,0/2,0/3
+!updated 1
+!value 1/1 1.37975499265>1.28380275609
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/1.28380275609 prev=0/1.37975499265 end=0/2.62024500735 i=0/1,0/1,0/3
+!updated 1
+!value 1/1 1.28380275609>1.37975499265
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/1.37975499265 prev=0/1.28380275609 end=0/2.62024500735 i=0/1,0/1,0/3
+!updated 1
+!value 1/1 1.37975499265>2
+!integer 1/1 1>2
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/2 prev=0/1.37975499265 end=0/2.62024500735 i=0/2,0/1,0/3
+!updated 1
+!value 1/1 2>2.62024500735
+!integer 1/1 2>3
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/2.62024500735 prev=0/2 end=0/2.62024500735 i=0/3,0/2,0/3
+!updated 1
+!value 1/1 2.62024500735>2.62173956157
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/2.62173956157 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 2.62173956157>2.62024500735
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2.62024500735 prev=0/2.62173956157 end=0/2.62024500735 i=0/3,0/3,0/3
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2.62024500735 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2.62024500735 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2.62024500735 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2.62024500735 prev=0/2.62024500735 end=0/2.62024500735 i=0/3,0/3,0/3
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 6
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/0.101020514434 i=0/2,0/2,0/0
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 2>2
+t=0 update=0/1 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/0.101020514434 i=0/2,0/2,0/0
+!updated 1
+!value 1/1 2>-0.560477932315
+!integer 1/1 2>-1
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/-0.560477932315 prev=0/2 end=0/0.101020514434 i=0/-1,0/2,0/0
+!updated 1
+!value 1/1 -0.560477932315>-1.89897948557
+!integer 1/1 -1>-2
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/-1.89897948557 prev=0/-0.560477932315 end=0/0.101020514434 i=0/-2,0/-1,0/0
+!updated 1
+!value 1/1 -1.89897948557>-1.65685424949
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/-1.65685424949 prev=0/-1.89897948557 end=0/0.101020514434 i=0/-2,0/-2,0/0
+!updated 1
+!value 1/1 -1.65685424949>0.101020514434
+!integer 1/1 -2>0
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.101020514434 prev=0/-1.65685424949 end=0/0.101020514434 i=0/0,0/-2,0/0
+!updated 1
+!value 1/1 0.101020514434>5.97628714769
+!integer 1/1 0>6
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/5.97628714769 prev=0/0.101020514434 end=0/0.101020514434 i=0/6,0/0,0/0
+!updated 1
+!value 1/1 5.97628714769>6
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/6 prev=0/5.97628714769 end=0/0.101020514434 i=0/6,0/6,0/0
+!updated 1
+!value 1/1 6>8.56047793232
+!integer 1/1 6>9
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/8.56047793232 prev=0/6 end=0/0.101020514434 i=0/9,0/6,0/0
+!updated 1
+!value 1/1 8.56047793232>9.89897948557
+!integer 1/1 9>10
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/9.89897948557 prev=0/8.56047793232 end=0/0.101020514434 i=0/10,0/9,0/0
+!updated 1
+!value 1/1 9.89897948557>9.65685424949
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/9.65685424949 prev=0/9.89897948557 end=0/0.101020514434 i=0/10,0/10,0/0
+!updated 1
+!value 1/1 9.65685424949>7.89897948557
+!integer 1/1 10>8
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/7.89897948557 prev=0/9.65685424949 end=0/0.101020514434 i=0/8,0/10,0/0
+!updated 1
+!value 1/1 7.89897948557>2
+!integer 1/1 8>2
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/2 prev=0/7.89897948557 end=0/0.101020514434 i=0/2,0/8,0/0
+!updated 1
+!value 1/1 2>-1.89897948557
+!integer 1/1 2>-2
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/-1.89897948557 prev=0/2 end=0/0.101020514434 i=0/-2,0/2,0/0
+!updated 1
+!value 1/1 -1.89897948557>0.0819518906303
+!integer 1/1 -2>0
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/0.0819518906303 prev=0/-1.89897948557 end=0/0.101020514434 i=0/0,0/-2,0/0
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 0.0819518906303>0.101020514434
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.101020514434 prev=0/0.0819518906303 end=0/0.101020514434 i=0/0,0/0,0/0
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.101020514434 prev=0/0.101020514434 end=0/0.101020514434 i=0/0,0/0,0/0
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.101020514434 prev=0/0.101020514434 end=0/0.101020514434 i=0/0,0/0,0/0
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.101020514434 prev=0/0.101020514434 end=0/0.101020514434 i=0/0,0/0,0/0
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 0.101020514434>0.101020514434
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.101020514434 prev=0/0.101020514434 end=0/0.101020514434 i=0/0,0/0,0/0
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 7
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.45532382515
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.45532382515 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.45532382515>3.07129530059
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/3.07129530059 prev=0/2.45532382515 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 3.07129530059>3.80264477337
+!integer 1/1 3>4
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.80264477337 prev=0/3.07129530059 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.80264477337>4.53898537454
+!integer 1/1 4>5
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.53898537454 prev=0/3.80264477337 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 4.53898537454>6.00577585209
+!integer 1/1 5>6
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/6.00577585209 prev=0/4.53898537454 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 6.00577585209>6.0116665769
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/6.0116665769 prev=0/6.00577585209 end=0/10 i=0/6,0/6,0/10
+!updated 1
+!value 1/1 6.0116665769>6.74688508154
+!integer 1/1 6>7
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/6.74688508154 prev=0/6.0116665769 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.74688508154>7.42963759529
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/7.42963759529 prev=0/6.74688508154 end=0/10 i=0/7,0/7,0/10
+!updated 1
+!value 1/1 7.42963759529>8.0320662839
+!integer 1/1 7>8
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/8.0320662839 prev=0/7.42963759529 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 8.0320662839>8.55417114735
+!integer 1/1 8>9
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/8.55417114735 prev=0/8.0320662839 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 8.55417114735>9.35740939882
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/9.35740939882 prev=0/8.55417114735 end=0/10 i=0/9,0/9,0/10
+!updated 1
+!value 1/1 9.35740939882>9.83935234971
+!integer 1/1 9>10
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9.83935234971 prev=0/9.35740939882 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!value 1/1 9.83935234971>9.99999742964
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.99999742964 prev=0/9.83935234971 end=0/10 i=0/10,0/10,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.99999742964>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.99999742964 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>4.53898537454
+!integer 1/1 10>5
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.53898537454 prev=0/10 end=0/10 i=0/5,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 8
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+!updated 1
+!value 1/1 2>2.3515625
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.3515625 prev=0/2 end=0/2 i=0/2,0/2,0/2
+!updated 1
+!value 1/1 2.3515625>2.65625
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.65625 prev=0/2.3515625 end=0/2 i=0/3,0/2,0/2
+!updated 1
+!value 1/1 2.65625>2.9140625
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2.9140625 prev=0/2.65625 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 2.9140625>3.125
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.125 prev=0/2.9140625 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.125>3.4054985
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/3.4054985 prev=0/3.125 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.4054985>3.40625
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/3.40625 prev=0/3.4054985 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.40625>3.4765625
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/3.4765625 prev=0/3.40625 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.4765625>3.5
+!integer 1/1 3>4
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3.5 prev=0/3.4765625 end=0/2 i=0/4,0/3,0/2
+!updated 1
+!value 1/1 3.5>3.4765625
+!integer 1/1 4>3
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/3.4765625 prev=0/3.5 end=0/2 i=0/3,0/4,0/2
+!updated 1
+!value 1/1 3.4765625>3.40625
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/3.40625 prev=0/3.4765625 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.40625>3.125
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/3.125 prev=0/3.40625 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 3.125>2.65625
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/2.65625 prev=0/3.125 end=0/2 i=0/3,0/3,0/2
+!updated 1
+!value 1/1 2.65625>2.0029985
+!integer 1/1 3>2
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/2.0029985 prev=0/2.65625 end=0/2 i=0/2,0/3,0/2
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 2.0029985>2
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2.0029985 end=0/2 i=0/2,0/2,0/2
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 2>3.125
+!integer 1/1 2>3
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.125 prev=0/2 end=0/2 i=0/3,0/2,0/2
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 9
+transition(l,n,&t) 00000000
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.4267578125
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.4267578125 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.4267578125>2.9453125
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.9453125 prev=0/2.4267578125 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.9453125>3.5380859375
+!integer 1/1 3>4
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.5380859375 prev=0/2.9453125 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.5380859375>4.1875
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.1875 prev=0/3.5380859375 end=0/10 i=0/4,0/4,0/10
+!updated 1
+!value 1/1 4.1875>5.5802188765
+!integer 1/1 4>6
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/5.5802188765 prev=0/4.1875 end=0/10 i=0/6,0/4,0/10
+!updated 1
+!value 1/1 5.5802188765>5.5859375
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/5.5859375 prev=0/5.5802188765 end=0/10 i=0/6,0/6,0/10
+!updated 1
+!value 1/1 5.5859375>6.2998046875
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/6.2998046875 prev=0/5.5859375 end=0/10 i=0/6,0/6,0/10
+!updated 1
+!value 1/1 6.2998046875>7
+!integer 1/1 6>7
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/7 prev=0/6.2998046875 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 7>7.6689453125
+!integer 1/1 7>8
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/7.6689453125 prev=0/7 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 7.6689453125>8.2890625
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/8.2890625 prev=0/7.6689453125 end=0/10 i=0/8,0/8,0/10
+!updated 1
+!value 1/1 8.2890625>9.3125
+!integer 1/1 8>9
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/9.3125 prev=0/8.2890625 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9.3125>9.9296875
+!integer 1/1 9>10
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9.9296875 prev=0/9.3125 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!value 1/1 9.9296875>10.0009945015
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/10.0009945015 prev=0/9.9296875 end=0/10 i=0/10,0/10,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 10.0009945015>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10.0009945015 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>4.1875
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.1875 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 10
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.41943359375
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.41943359375 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.41943359375>2.91796875
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.91796875 prev=0/2.41943359375 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.91796875>3.48095703125
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.48095703125 prev=0/2.91796875 end=0/10 i=0/3,0/3,0/10
+!updated 1
+!value 1/1 3.48095703125>4.09375
+!integer 1/1 3>4
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.09375 prev=0/3.48095703125 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 4.09375>5.40476581375
+!integer 1/1 4>5
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/5.40476581375 prev=0/4.09375 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 5.40476581375>5.41015625
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/5.41015625 prev=0/5.40476581375 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 5.41015625>6.08447265625
+!integer 1/1 5>6
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/6.08447265625 prev=0/5.41015625 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 6.08447265625>6.75
+!integer 1/1 6>7
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/6.75 prev=0/6.08447265625 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.75>7.39208984375
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/7.39208984375 prev=0/6.75 end=0/10 i=0/7,0/7,0/10
+!updated 1
+!value 1/1 7.39208984375>7.99609375
+!integer 1/1 7>8
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/7.99609375 prev=0/7.39208984375 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 7.99609375>9.03125
+!integer 1/1 8>9
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/9.03125 prev=0/7.99609375 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9.03125>9.73828125
+!integer 1/1 9>10
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9.73828125 prev=0/9.03125 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!value 1/1 9.73828125>9.99999550125
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.99999550125 prev=0/9.73828125 end=0/10 i=0/10,0/10,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.99999550125>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.99999550125 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>4.09375
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4.09375 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 11
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2.24341649025
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2.24341649025
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.390625
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.390625 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.390625>2.8125
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.8125 prev=0/2.390625 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.8125>3.265625
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/3.265625 prev=0/2.8125 end=0/10 i=0/3,0/3,0/10
+!updated 1
+!value 1/1 3.265625>3.75
+!integer 1/1 3>4
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.75 prev=0/3.265625 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.75>4.808001
+!integer 1/1 4>5
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/4.808001 prev=0/3.75 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 4.808001>4.8125
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/4.8125 prev=0/4.808001 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 4.8125>5.3906033287
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/5.3906033287 prev=0/4.8125 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 5.3906033287>5.96708245126
+!integer 1/1 5>6
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/5.96708245126 prev=0/5.3906033287 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 5.96708245126>6.51231157383
+!integer 1/1 6>7
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/6.51231157383 prev=0/5.96708245126 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.51231157383>7.02629069639
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/7.02629069639 prev=0/6.51231157383 end=0/10 i=0/7,0/7,0/10
+!updated 1
+!value 1/1 7.02629069639>7.96049894152
+!integer 1/1 7>8
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/7.96049894152 prev=0/7.02629069639 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 7.96049894152>8.76970718664
+!integer 1/1 8>9
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/8.76970718664 prev=0/7.96049894152 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 8.76970718664>9.45142759879
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.45142759879 prev=0/8.76970718664 end=0/10 i=0/9,0/9,0/10
+!updated 1
+!value 1/1 9.45142759879>9.45391543177
+t=2 update=0/1 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/9.45391543177 prev=0/9.45142759879 end=0/10 i=0/9,0/9,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.45391543177>10
+!integer 0/1 9>10
+!manager 1>0
+t=2.25 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.45391543177 end=0/10 i=0/10,0/9,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2.24341649025
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>3.75
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.75 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 12
+create(TransitionFactory,f) 00000000
+transition(l,n,&t) 00000000
+!dependencies
+!init 0 0
+!duration
+!init 0 0
+!duration
+!velocity 2
+duration known=0 hr=0 d=2
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+!init 0 3
+!duration
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+!init 2 3
+!final
+!duration
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/6 i=0/2,0/2,0/6
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!sample 0
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/6 i=0/2,0/2,0/6
+!sample 0.125
+!updated 1
+!value 1/1 2>2.015625
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.015625 prev=0/2 end=0/6 i=0/2,0/2,0/6
+!sample 0.25
+!updated 1
+!value 1/1 2.015625>2.0625
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.0625 prev=0/2.015625 end=0/6 i=0/2,0/2,0/6
+!sample 0.375
+!updated 1
+!value 1/1 2.0625>2.140625
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2.140625 prev=0/2.0625 end=0/6 i=0/2,0/2,0/6
+!sample 0.5
+!updated 1
+!value 1/1 2.140625>2.25
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2.25 prev=0/2.140625 end=0/6 i=0/2,0/2,0/6
+!sample 0.749
+!updated 1
+!value 1/1 2.25>2.561001
+!integer 1/1 2>3
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/2.561001 prev=0/2.25 end=0/6 i=0/3,0/2,0/6
+!sample 0.75
+!updated 1
+!value 1/1 2.561001>2.5625
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/2.5625 prev=0/2.561001 end=0/6 i=0/3,0/3,0/6
+!sample 0.875
+!updated 1
+!value 1/1 2.5625>2.765625
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/2.765625 prev=0/2.5625 end=0/6 i=0/3,0/3,0/6
+!sample 1
+!updated 1
+!value 1/1 2.765625>3
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3 prev=0/2.765625 end=0/6 i=0/3,0/3,0/6
+!sample 1.125
+!updated 1
+!value 1/1 3>3.265625
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/3.265625 prev=0/3 end=0/6 i=0/3,0/3,0/6
+!sample 1.25
+!updated 1
+!value 1/1 3.265625>3.5625
+!integer 1/1 3>4
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/3.5625 prev=0/3.265625 end=0/6 i=0/4,0/3,0/6
+!sample 1.5
+!updated 1
+!value 1/1 3.5625>4.25
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/4.25 prev=0/3.5625 end=0/6 i=0/4,0/4,0/6
+!sample 1.75
+!updated 1
+!value 1/1 4.25>5.0625
+!integer 1/1 4>5
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/5.0625 prev=0/4.25 end=0/6 i=0/5,0/4,0/6
+!sample 1.999
+!updated 1
+!value 1/1 5.0625>5.996001
+!integer 1/1 5>6
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/5.996001 prev=0/5.0625 end=0/6 i=0/6,0/5,0/6
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 5.996001>6
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/6 prev=0/5.996001 end=0/6 i=0/6,0/6,0/6
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/6 prev=0/6 end=0/6 i=0/6,0/6,0/6
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/6 prev=0/6 end=0/6 i=0/6,0/6,0/6
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/6 prev=0/6 end=0/6 i=0/6,0/6,0/6
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!sample 0
+!board1 1>3 query=802a0003/0
+!sample 0.5
+!updated 1
+!value 1/1 6>2.25
+!integer 1/1 6>2
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/2.25 prev=0/6 end=0/6 i=0/2,0/6,0/6
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 13
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=1
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=1
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>3.875
+!integer 1/1 2>4
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/3.875 prev=0/2 end=0/10 i=0/4,0/2,0/10
+!updated 1
+!value 1/1 3.875>5.5
+!integer 1/1 4>6
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/5.5 prev=0/3.875 end=0/10 i=0/6,0/4,0/10
+!updated 1
+!value 1/1 5.5>6.875
+!integer 1/1 6>7
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/6.875 prev=0/5.5 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.875>8
+!integer 1/1 7>8
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/8 prev=0/6.875 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 8>9.495992
+!integer 1/1 8>9
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/9.495992 prev=0/8 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9.495992>9.5
+!integer 1/1 9>10
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/9.5 prev=0/9.495992 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!value 1/1 9.5>9.875
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/9.875 prev=0/9.5 end=0/10 i=0/10,0/10,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.875>10
+!manager 1>0
+t=1 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.875 end=0/10 i=0/10,0/10,0/10
+t=1.125 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.75 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=1.999 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=1
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>8
+!integer 1/1 10>8
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/8 prev=0/10 end=0/10 i=0/8,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 14
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=3.7707614934
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=3.7707614934
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/-6 i=0/2,0/2,0/-6
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/-6 i=0/2,0/2,0/-6
+!updated 1
+!value 1/1 2>2.34375
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.34375 prev=0/2 end=0/-6 i=0/2,0/2,0/-6
+!updated 1
+!value 1/1 2.34375>2.625
+!integer 1/1 2>3
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.625 prev=0/2.34375 end=0/-6 i=0/3,0/2,0/-6
+!updated 1
+!value 1/1 2.625>2.84375
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2.84375 prev=0/2.625 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 2.84375>3
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3 prev=0/2.84375 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 3>3.124998
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/3.124998 prev=0/3 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 3.124998>3.125
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/3.125 prev=0/3.124998 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 3.125>3.09375
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/3.09375 prev=0/3.125 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 3.09375>3
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3 prev=0/3.09375 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 3>2.84375
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/2.84375 prev=0/3 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 2.84375>2.625
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/2.625 prev=0/2.84375 end=0/-6 i=0/3,0/3,0/-6
+!updated 1
+!value 1/1 2.625>2
+!integer 1/1 3>2
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/2 prev=0/2.625 end=0/-6 i=0/2,0/3,0/-6
+!updated 1
+!value 1/1 2>1.125
+!integer 1/1 2>1
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/1.125 prev=0/2 end=0/-6 i=0/1,0/2,0/-6
+!updated 1
+!value 1/1 1.125>0.004998
+!integer 1/1 1>0
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/0.004998 prev=0/1.125 end=0/-6 i=0/0,0/1,0/-6
+!updated 1
+!value 1/1 0.004998>0
+t=2 update=0/1 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/0 prev=0/0.004998 end=0/-6 i=0/0,0/0,0/-6
+!updated 1
+!value 1/1 0>-1.375
+!integer 1/1 0>-1
+t=2.25 update=0/1 m=0/1 b=0/3 elapsed=0/2.25 current=0/1 x=0/-1.375 prev=0/0 end=0/-6 i=0/-1,0/0,0/-6
+!updated 1
+!value 1/1 -1.375>-4.81185344059
+!integer 1/1 -1>-5
+t=3 update=0/1 m=0/1 b=0/3 elapsed=0/3 current=0/1 x=0/-4.81185344059 prev=0/-1.375 end=0/-6 i=0/-5,0/-1,0/-6
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 -4.81185344059>-6
+!integer 0/1 -5>-6
+!manager 1>0
+t=5 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-6 prev=0/-4.81185344059 end=0/-6 i=0/-6,0/-5,0/-6
+duration known=0 hr=0 d=3.7707614934
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 -6>3
+!integer 1/1 -6>3
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3 prev=0/-6 end=0/-6 i=0/3,0/-6,0/-6
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 15
+transition(l,n,&t) 00000000
+duration known=1 hr=802a0006 d=0
+create(Manager,m) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(v,SetVariableChangeHandler,&vh) 00000000
+call(v,SetVariableIntegerChangeHandler,&ih) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/2 prev=0/2 end=0/2 i=0/2,0/2,0/2
+call(t,SetInitialVelocity,n==13?16:n==15?0:3) 00000000
+call(t,SetInitialValue,2) 00000000
+duration known=0 hr=0 d=2
+call(b,AddTransition,v,t) 00000000
+duration known=0 hr=0 d=2
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+duration known=802a0101 hr=802a0101 d=0
+schedule 1 0 0/2
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/2 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2>2.1
+t=0.125 update=0/1 m=0/1 b=0/3 elapsed=0/0.125 current=0/1 x=0/2.1 prev=0/2 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.1>2.4
+t=0.25 update=0/1 m=0/1 b=0/3 elapsed=0/0.25 current=0/1 x=0/2.4 prev=0/2.1 end=0/10 i=0/2,0/2,0/10
+!updated 1
+!value 1/1 2.4>2.9
+!integer 1/1 2>3
+t=0.375 update=0/1 m=0/1 b=0/3 elapsed=0/0.375 current=0/1 x=0/2.9 prev=0/2.4 end=0/10 i=0/3,0/2,0/10
+!updated 1
+!value 1/1 2.9>3.6
+!integer 1/1 3>4
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.6 prev=0/2.9 end=0/10 i=0/4,0/3,0/10
+!updated 1
+!value 1/1 3.6>5.1936
+!integer 1/1 4>5
+t=0.749 update=0/1 m=0/1 b=0/3 elapsed=0/0.749 current=0/1 x=0/5.1936 prev=0/3.6 end=0/10 i=0/5,0/4,0/10
+!updated 1
+!value 1/1 5.1936>5.2
+t=0.75 update=0/1 m=0/1 b=0/3 elapsed=0/0.75 current=0/1 x=0/5.2 prev=0/5.1936 end=0/10 i=0/5,0/5,0/10
+!updated 1
+!value 1/1 5.2>6
+!integer 1/1 5>6
+t=0.875 update=0/1 m=0/1 b=0/3 elapsed=0/0.875 current=0/1 x=0/6 prev=0/5.2 end=0/10 i=0/6,0/5,0/10
+!updated 1
+!value 1/1 6>6.8
+!integer 1/1 6>7
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/6.8 prev=0/6 end=0/10 i=0/7,0/6,0/10
+!updated 1
+!value 1/1 6.8>7.55
+!integer 1/1 7>8
+t=1.125 update=0/1 m=0/1 b=0/3 elapsed=0/1.125 current=0/1 x=0/7.55 prev=0/6.8 end=0/10 i=0/8,0/7,0/10
+!updated 1
+!value 1/1 7.55>8.2
+t=1.25 update=0/1 m=0/1 b=0/3 elapsed=0/1.25 current=0/1 x=0/8.2 prev=0/7.55 end=0/10 i=0/8,0/8,0/10
+!updated 1
+!value 1/1 8.2>9.2
+!integer 1/1 8>9
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/9.2 prev=0/8.2 end=0/10 i=0/9,0/8,0/10
+!updated 1
+!value 1/1 9.2>9.8
+!integer 1/1 9>10
+t=1.75 update=0/1 m=0/1 b=0/3 elapsed=0/1.75 current=0/1 x=0/9.8 prev=0/9.2 end=0/10 i=0/10,0/9,0/10
+!updated 1
+!value 1/1 9.8>9.9999968
+t=1.999 update=0/1 m=0/1 b=0/3 elapsed=0/1.999 current=0/1 x=0/9.9999968 prev=0/9.8 end=0/10 i=0/10,0/10,0/10
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!value 0/1 9.9999968>10
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/9.9999968 end=0/10 i=0/10,0/10,0/10
+t=2.25 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/10 prev=0/10 end=0/10 i=0/10,0/10,0/10
+duration known=0 hr=0 d=2
+!board1 6>1 query=802a0003/0
+!manager 0>1
+schedule 1 5 0/3
+!board1 1>3 query=802a0003/0
+!updated 1
+!value 1/1 10>3.6
+!integer 1/1 10>4
+t=5.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/3.6 prev=0/10 end=0/10 i=0/4,0/10,0/10
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+call(m,Shutdown) 00000000
+held=0
+
+curve 16
+transition(l,n,&t) 00000000
+held=0
+
+curve 17
+transition(l,n,&t) 80070057
+held=0
+
+curve 18
+transition(l,n,&t) 80070057
+held=0
+
+curve 19
+transition(l,n,&t) 80070057
+held=0
+
+case 0
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(v,GetTag,&obj,&id) 802a0005
+call(v,SetTag,(IUnknown *)&mh,42) 00000000
+call(v,GetTag,&obj,&id) 00000000
+tag=42 same=1
+call(b,SetTag,NULL,43) 00000000
+call(b,GetTag,&obj,&id) 00000000
+board tag=43 obj=0
+call(m,GetVariableFromTag,NULL,999,&lookup) 00000000
+missing=1
+call(m,GetVariableFromTag,(IUnknown *)&mh,42,&lookup) 00000000
+call(m,GetStoryboardFromTag,NULL,43,&found) 00000000
+lookup=1/1
+call(w,SetTag,(IUnknown *)&mh,42) 00000000
+call(m,GetVariableFromTag,(IUnknown *)&mh,42,&ambiguous) 802a000a
+call(v,SetRoundingMode,i) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/-1.5 prev=0/-1.5 end=0/-1.5 i=0/-1,0/-1,0/-1
+call(v,SetRoundingMode,i) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/-1.5 prev=0/-1.5 end=0/-1.5 i=0/-2,0/-2,0/-2
+call(v,SetRoundingMode,i) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/-1.5 prev=0/-1.5 end=0/-1.5 i=0/-1,0/-1,0/-1
+call(v,SetRoundingMode,i) 80070057
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/-1.5 prev=0/-1.5 end=0/-1.5 i=0/-1,0/-1,0/-1
+call(v,SetLowerBound,-1) 00000000
+call(v,SetUpperBound,3.5) 00000000
+t=-1 update=1/99 m=0/0 b=0/0 elapsed=802a0102/0 current=0/0 x=0/-1 prev=0/-1 end=0/-1 i=0/-1,0/-1,0/-1
+call(v,SetLowerBound,4) 00000000
+call(b,AddKeyframeAfterTransition,t,&a) 802a0107
+call(b,AddTransition,v,t) 00000000
+call(b,AddTransition,v,t) 802a0106
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/4 prev=0/4 end=0/3.5 i=0/4,0/4,0/4
+t=0.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/4 prev=0/4 end=0/3.5 i=0/4,0/4,0/4
+t=1 update=0/0 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/4 prev=0/4 end=0/3.5 i=0/4,0/4,0/4
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/3.5 prev=0/4 end=0/3.5 i=0/4,0/4,0/4
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/3.5 prev=0/3.5 end=0/3.5 i=0/4,0/4,0/4
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 1
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddKeyframeAtOffset,START,.5,&a) 00000000
+call(b,AddTransitionAtKeyframe,v,t,a) 00000000
+call(b,AddKeyframeAfterTransition,t,&end) 00000000
+call(b,AddTransitionBetweenKeyframes,w,r,a,end) 00000000
+call(b,RepeatBetweenKeyframes,a,end,n==1?2:-1) 00000000
+call(b,RepeatBetweenKeyframes,a,end,3) 802a0105
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=0 update=0/0 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!board1 1>3 query=802a0003/0
+t=0.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/1.75 prev=0/5 end=0/-8 i=0/2,0/5,0/-8
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/-1.5 prev=0/1.75 end=0/-8 i=0/-1,0/2,0/-8
+!updated 1
+t=2 update=0/1 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/-4.75 prev=0/-1.5 end=0/-8 i=0/-5,0/-1,0/-8
+!updated 1
+t=2.5 update=0/1 m=0/1 b=0/3 elapsed=0/2.5 current=0/1 x=0/-1.5 prev=0/5.625 end=0/8 i=0/-1,0/6,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/2.5 current=0/1 x=0/5 prev=0/-4.75 end=0/-8 i=0/5,0/-5,0/-8
+!updated 1
+t=3 update=0/1 m=0/1 b=0/3 elapsed=0/3 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/3 current=0/1 x=0/1.75 prev=0/5 end=0/-8 i=0/2,0/5,0/-8
+!updated 1
+t=3.5 update=0/1 m=0/1 b=0/3 elapsed=0/3.5 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/3.5 current=0/1 x=0/-1.5 prev=0/1.75 end=0/-8 i=0/-1,0/2,0/-8
+!updated 1
+t=4 update=0/1 m=0/1 b=0/3 elapsed=0/4 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/4 current=0/1 x=0/-4.75 prev=0/-1.5 end=0/-8 i=0/-5,0/-1,0/-8
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=4.5 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/5.625 end=0/8 i=0/8,0/6,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-4.75 end=0/-8 i=0/-8,0/-5,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 2
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddKeyframeAtOffset,START,.5,&a) 00000000
+call(b,AddTransitionAtKeyframe,v,t,a) 00000000
+call(b,AddKeyframeAfterTransition,t,&end) 00000000
+call(b,AddTransitionBetweenKeyframes,w,r,a,end) 00000000
+call(b,RepeatBetweenKeyframes,a,end,n==1?2:-1) 00000000
+call(b,RepeatBetweenKeyframes,a,end,3) 802a0105
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+t=0 update=0/0 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!board1 1>3 query=802a0003/0
+t=0.5 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/1.75 prev=0/5 end=0/-8 i=0/2,0/5,0/-8
+call(b,Conclude) 00000000
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/-1.5 prev=0/1.75 end=0/-8 i=0/-1,0/2,0/-8
+!updated 1
+t=2 update=0/1 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/2 current=0/1 x=0/-4.75 prev=0/-1.5 end=0/-8 i=0/-5,0/-1,0/-8
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2.5 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/5.625 end=0/8 i=0/8,0/6,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-4.75 end=0/-8 i=0/-8,0/-5,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 3
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddTransition,v,r) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/-8 i=0/-1,0/-1,0/-8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/-8 i=0/1,0/-1,0/-8
+call(b,Finish,.5) 00000000
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=1 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/0.875 end=0/-8 i=0/-8,0/1,0/-8
+t=1.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 4
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+!board1 3>4 query=802a0003/0
+!board1 4>6 query=802a0003/0
+!manager 1>0
+call(b,Abandon) 00000000
+t=1 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=1.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/0.875 prev=0/0.875 end=0/0.875 i=0/1,0/1,0/1
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 5
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+!manager 1>0
+call(m,Pause) 00000000
+t=1 update=0/0 m=0/0 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/0.875 end=0/8 i=0/1,0/1,0/8
+t=1.5 update=0/0 m=0/0 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/0.875 end=0/8 i=0/1,0/1,0/8
+!manager 0>1
+call(m,Resume) 00000000
+t=2 update=0/0 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/0.875 end=0/8 i=0/1,0/1,0/8
+!updated 1
+t=2.5 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+!updated 1
+t=3 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=3.5 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/5.625 end=0/8 i=0/8,0/6,0/8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 6
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetAnimationMode,UI_ANIMATION_MODE_DISABLED) 00000000
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=1 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/0.875 end=0/8 i=0/8,0/1,0/8
+t=1.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 7
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetTrimPriorityComparison,&pc) 00000000
+call(m,SetCompressPriorityComparison,&no) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!priority 1/2 effect=0 allow=0
+!deny 1/2 effect=0
+!board2 1>7 query=802a0003/0
+!board2 7>6 query=802a0003/0
+schedule 2 0.5 0/1
+t=-1 update=1/99 m=0/1 b=0/6 elapsed=802a0102/0 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+!updated 1
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/5.625 end=0/8 i=0/8,0/6,0/8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 8
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetTrimPriorityComparison,&pc) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!priority 1/2 effect=0 allow=1
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/0.875 prev=0/-1.5 end=0/-8 i=0/1,0/-1,0/-8
+!board2 1>3 query=802a0003/0
+!updated 2
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/2 x=0/-3.5625 prev=0/0.875 end=0/-8 i=0/-4,0/1,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/0 x=0/-8 prev=0/-3.5625 end=0/-8 i=0/-8,0/-4,0/-8
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 9
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetTrimPriorityComparison,&pc) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!priority 1/2 effect=1 allow=1
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/0.875 prev=0/-1.5 end=0/-8 i=0/1,0/-1,0/-8
+!board2 1>3 query=802a0003/0
+!updated 2
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/2 x=0/-3.5625 prev=0/0.875 end=0/-8 i=0/-4,0/1,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/0 x=0/-8 prev=0/-3.5625 end=0/-8 i=0/-8,0/-4,0/-8
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 10
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetTrimPriorityComparison,&no) 00000000
+call(m,SetCompressPriorityComparison,&pc) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!deny 1/2 effect=0
+!priority 1/2 effect=0 allow=1
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/0.875 prev=0/-1.5 end=0/-8 i=0/1,0/-1,0/-8
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!board2 1>3 query=802a0003/0
+!updated 2
+t=1 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/2 x=0/8 prev=0/0.875 end=0/-8 i=0/8,0/1,0/-8
+!updated 2
+t=1.5 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/2 x=0/0 prev=0/8 end=0/-8 i=0/0,0/8,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/0 end=0/-8 i=0/-8,0/0,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 11
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+call(b,AddKeyframeAfterTransition,t,&end) 00000000
+call(b,RepeatBetweenKeyframes,START,end,-1) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(m,SetCompressPriorityComparison,&no) 00000000
+call(m,SetTrimPriorityComparison,&no) 00000000
+call(m,SetConcludePriorityComparison,&pc) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!deny 1/2 effect=0
+!priority 1/2 effect=0 allow=1
+!deny 1/2 effect=1
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/0.875 prev=0/-1.5 end=0/-8 i=0/1,0/-1,0/-8
+!updated 1
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3.25 prev=0/0.875 end=0/-8 i=0/3,0/1,0/-8
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/5.625 prev=0/3.25 end=0/-8 i=0/6,0/3,0/-8
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!board2 1>3 query=802a0003/0
+!updated 2
+t=2 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/2 x=0/8 prev=0/5.625 end=0/-8 i=0/8,0/6,0/-8
+!updated 2
+t=2.5 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/2 x=0/0 prev=0/8 end=0/-8 i=0/0,0/8,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+!manager 1>0
+t=3 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/0 end=0/-8 i=0/-8,0/0,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 12
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 1 0/3
+t=0 update=0/0 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+t=0.5 update=0/0 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+call(m,SetCancelPriorityComparison,&pc) 00000000
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!priority 1/2 effect=0 allow=1
+!board1 1>2 query=802a0003/0
+!board1 2>6 query=802a0003/0
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/2 x=0/-1.5 prev=0/-1.5 end=0/-8 i=0/-1,0/-1,0/-8
+!board2 1>3 query=802a0003/0
+!updated 2
+t=1 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/2 x=0/-4.75 prev=0/-1.5 end=0/-8 i=0/-5,0/-1,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+!manager 1>0
+t=1.5 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-4.75 end=0/-8 i=0/-8,0/-5,0/-8
+t=2 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+case 13
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,-1.5,&v) 00000000
+call(m,CreateAnimationVariable,5,&w) 00000000
+call(l,CreateLinearTransition,2,8,&t) 00000000
+call(l,CreateLinearTransition,1,-8,&r) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetManagerEventHandler,&mh) 00000000
+call(b,SetStoryboardEventHandler,&bh) 00000000
+call(c,SetStoryboardEventHandler,&bh) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,HoldVariable,w) 00000000
+!board1 0>1 query=802a0003/0
+!manager 0>1
+schedule 1 0 0/3
+!board1 1>3 query=802a0003/0
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/-1.5 prev=0/-1.5 end=0/8 i=0/-1,0/-1,0/8
+!updated 1
+t=0.5 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/1 x=0/0.875 prev=0/-1.5 end=0/8 i=0/1,0/-1,0/8
+call(c,SetLongestAcceptableDelay,n==9||n==11?3:n==10?.5:0) 00000000
+call(c,AddTransition,n==13?w:v,r) 00000000
+!board2 0>1 query=802a0003/0
+schedule 2 0.5 0/3
+t=-1 update=1/99 m=0/1 b=0/1 elapsed=802a0102/0 current=0/1 x=0/5 prev=0/5 end=0/-8 i=0/5,0/5,0/-8
+!board2 1>3 query=802a0003/0
+!updated 1
+!updated 2
+t=1 update=0/1 m=0/1 b=0/3 elapsed=0/1 current=0/1 x=0/3.25 prev=0/0.875 end=0/8 i=0/3,0/1,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1 current=0/2 x=0/-1.5 prev=0/5 end=0/-8 i=0/-1,0/5,0/-8
+!updated 2
+!board2 3>5 query=802a0003/0
+!board2 5>6 query=802a0003/0
+!updated 1
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/5.625 prev=0/3.25 end=0/8 i=0/6,0/3,0/8
+t=-1 update=1/99 m=0/1 b=0/3 elapsed=0/1.5 current=0/0 x=0/-8 prev=0/-1.5 end=0/-8 i=0/-8,0/-1,0/-8
+!updated 1
+!board1 3>5 query=802a0003/0
+!board1 5>6 query=802a0003/0
+!manager 1>0
+t=2 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/5.625 end=0/8 i=0/8,0/6,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=2.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=3.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=4.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=5.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6.5 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=7 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=-1 update=1/99 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/-8 prev=0/-8 end=0/-8 i=0/-8,0/-8,0/-8
+t=6 update=802a0109/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,0) 00000000
+call(m,AbandonAllStoryboards) 00000000
+call(m,Shutdown) 00000000
+call(m,Update,8,NULL) 802a0002
+call(v,GetValue,&x) 802a0002
+call(m,Shutdown) 00000000
+held=0
+
+hold 0
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,0,&v) 00000000
+call(m,CreateAnimationVariable,0,&w) 00000000
+call(l,CreateLinearTransition,1,8,&x) 00000000
+call(l,CreateLinearTransition,4,4,&y) 00000000
+call(l,CreateLinearTransition,1,16,&z) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetTrimPriorityComparison,&no) 00000000
+call(m,SetCompressPriorityComparison,&no) 00000000
+call(b,AddTransition,v,x) 00000000
+call(b,AddTransition,w,y) 00000000
+call(c,AddTransition,v,z) 00000000
+schedule 1 0 0/3
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/0 prev=0/0 end=0/8 i=0/0,0/0,0/8
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/8 prev=0/0 end=0/8 i=0/8,0/0,0/8
+!deny 1/2 effect=1
+schedule 2 1.5 0/3
+t=2 update=0/1 m=0/1 b=0/3 elapsed=0/0.5 current=0/2 x=0/12 prev=0/8 end=0/16 i=0/12,0/8,0/16
+t=2.5 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/0 x=0/16 prev=0/12 end=0/16 i=0/16,0/12,0/16
+t=3 update=0/1 m=0/1 b=0/3 elapsed=0/3 current=0/0 x=0/16 prev=0/16 end=0/16 i=0/16,0/16,0/16
+call(m,FinishAllStoryboards,.25) 00000000
+t=3.25 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/4 prev=0/3 end=0/4 i=0/4,0/3,0/4
+call(c,SetLongestAcceptableDelay,-1) 802a0004
+schedule 2 3.25 0/3
+call(m,AbandonAllStoryboards) 00000000
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/16 prev=0/16 end=0/16 i=0/16,0/16,0/16
+call(m,Shutdown) 00000000
+held=0
+
+hold 1
+create(Manager,m) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,CreateStoryboard,&c) 00000000
+call(m,CreateAnimationVariable,0,&v) 00000000
+call(m,CreateAnimationVariable,0,&w) 00000000
+call(l,CreateLinearTransition,1,8,&x) 00000000
+call(l,CreateLinearTransition,4,4,&y) 00000000
+call(l,CreateLinearTransition,1,16,&z) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetTrimPriorityComparison,&no) 00000000
+call(m,SetCompressPriorityComparison,&no) 00000000
+call(b,AddTransition,v,x) 00000000
+call(b,AddTransition,w,y) 00000000
+call(b,HoldVariable,v) 00000000
+call(c,AddTransition,v,z) 00000000
+schedule 1 0 0/3
+t=0 update=0/0 m=0/1 b=0/3 elapsed=0/0 current=0/1 x=0/0 prev=0/0 end=0/8 i=0/0,0/0,0/8
+t=1.5 update=0/1 m=0/1 b=0/3 elapsed=0/1.5 current=0/1 x=0/8 prev=0/0 end=0/8 i=0/8,0/0,0/8
+!deny 1/2 effect=0
+!deny 1/2 effect=0
+schedule 2 1.5 0/1
+t=2 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/1 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=2.5 update=0/1 m=0/1 b=0/6 elapsed=802a0102/0 current=0/1 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+t=3 update=0/1 m=0/1 b=0/3 elapsed=0/3 current=0/1 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,FinishAllStoryboards,.25) 00000000
+t=3.25 update=0/1 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/4 prev=0/3 end=0/4 i=0/4,0/3,0/4
+call(c,SetLongestAcceptableDelay,-1) 802a0004
+schedule 2 3.25 0/3
+call(m,AbandonAllStoryboards) 00000000
+t=4 update=0/0 m=0/0 b=0/6 elapsed=802a0102/0 current=0/0 x=0/8 prev=0/8 end=0/8 i=0/8,0/8,0/8
+call(m,Shutdown) 00000000
+held=0
+
+vector
+create(Manager2,m) 00000000
+create(TransitionLibrary2,l) 00000000
+call(m,CreateAnimationVectorVariable,x,3,&v) 00000000
+call(v,SetVariableChangeHandler,&vh2,TRUE) 00000000
+call(v,GetDimension,&dim) 00000000
+dim=3
+call(v,GetVectorValue,a,2) 802a010b
+call(v,GetValue,a) 802a010b
+call(l,CreateLinearVectorTransition,2,y,3,&t) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,Schedule,0,NULL) 00000000
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 0 -2 1 4 end=2 7 -6 next=0
+!vector 3 -2>-1.5 1>1.75 4>2.75
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 1 -1.5 1.75 2.75 end=2 7 -6 next=0
+!vector 3 -1.5>-1 1.75>2.5 2.75>1.5
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 2 -1 2.5 1.5 end=2 7 -6 next=0
+!vector 3 -1>-0.5 2.5>3.25 1.5>0.25
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 3 -0.5 3.25 0.25 end=2 7 -6 next=0
+!vector 3 -0.5>0 3.25>4 0.25>-1
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 4 0 4 -1 end=2 7 -6 next=0
+!vector 3 0>0.5 4>4.75 -1>-2.25
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 5 0.5 4.75 -2.25 end=2 7 -6 next=0
+!vector 3 0.5>1 4.75>5.5 -2.25>-3.5
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 6 1 5.5 -3.5 end=2 7 -6 next=0
+!vector 3 1>1.5 5.5>6.25 -3.5>-4.75
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 7 1.5 6.25 -4.75 end=2 7 -6 next=0
+!vector 3 1.5>2 6.25>7 -4.75>-6
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 8 2 7 -6 end=2 7 -6 next=-1
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 9 2 7 -6 end=2 7 -6 next=-1
+call(m,Update,i*.25,NULL) 00000000
+call(m,EstimateNextEventTime,&next) 00000000
+call(v,GetVectorValue,a,3) 00000000
+call(v,GetFinalVectorValue,z,3) 00000000
+vector 10 2 7 -6 end=2 7 -6 next=-1
+call(l,CreateLinearVectorTransitionFromSpeed,2,x,3,&t) 00000000
+call(t,SetInitialVectorValue,y,3) 00000000
+call(t,GetDuration,&next) 00000000
+speed before=6.16441
+call(m,ScheduleTransition,v,t,2.5) 00000000
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 0 2 7 -6
+!vector 3 2>1.35111 7>6.02667 -6>-4.37779
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 1 1.35111 6.02667 -4.37779
+!vector 3 1.35111>0.702229 6.02667>5.05334 -4.37779>-2.75557
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 2 0.702229 5.05334 -2.75557
+!vector 3 0.702229>0.0533429 5.05334>4.08001 -2.75557>-1.13336
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 3 0.0533429 4.08001 -1.13336
+!vector 3 0.0533429>-0.595543 4.08001>3.10669 -1.13336>0.488857
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 4 -0.595543 3.10669 0.488857
+!vector 3 -0.595543>-1.24443 3.10669>2.13336 0.488857>2.11107
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 5 -1.24443 2.13336 2.11107
+!vector 3 -1.24443>-1.89331 2.13336>1.16003 2.11107>3.73329
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 6 -1.89331 1.16003 3.73329
+!vector 3 -1.89331>-2 1.16003>1 3.73329>4
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 7 -2 1 4
+call(m,Update,2.5+i,NULL) 00000000
+call(v,GetVectorValue,a,3) 00000000
+speed 8 -2 1 4
+call(t,GetDuration,&next) 802a0106
+speed after=0
+call(m,Shutdown) 00000000
+held=0
+
+timer
+create(Timer,timer) 00000000
+create(Manager,m) 00000000
+call(m,QueryInterface,&IID_IUIAnimationTimerUpdateHandler,(void **)&u) 00000000
+call(timer,IsEnabled) 00000001
+call(timer,SetFrameRateThreshold,20) 00000000
+call(timer,Enable) 00000000
+call(timer,Enable) 00000001
+call(timer,IsEnabled) 00000000
+call(timer,Disable) 00000000
+call(timer,Disable) 00000001
+call(timer,SetTimerEventHandler,&th) 00000000
+call(timer,SetTimerUpdateHandler,u,UI_ANIMATION_IDLE_BEHAVIOR_DISABLE) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,0,&v) 00000000
+call(l,CreateLinearTransition,.12,1,&t) 00000000
+call(timer,GetTime,&now) 00000000
+clock finite=1
+call(m,ScheduleTransition,v,t,now) 00000000
+call(timer,IsEnabled) 00000000
+call(timer,Enable) 00000001
+!pre
+!post
+call(v,GetValue,&x) 00000000
+timer x=1 pre=1 post=1
+call(timer,IsEnabled) 00000001
+call(timer,Disable) 00000001
+call(timer,SetTimerUpdateHandler,NULL,UI_ANIMATION_IDLE_BEHAVIOR_DISABLE) 00000000
+call(m,Shutdown) 00000000
+held=0

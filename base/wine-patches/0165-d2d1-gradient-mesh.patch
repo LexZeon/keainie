@@ -1,0 +1,190 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：用双三次贝塞尔面画渐变网格
+
+依据：Learn D2D1_GRADIENT_MESH_PATCH。细分曲面，按参数插值四角颜色。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3200,6 +3200,7 @@
+ }
+ 
+ #include "rest_ink.h"
++#include "rest_mesh.h"
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateInk(ID2D1DeviceContext6 *iface,
+         const D2D1_INK_POINT *start_point, ID2D1Ink **ink)
+@@ -3233,10 +3234,17 @@
+         const D2D1_GRADIENT_MESH_PATCH *patches, UINT32 patches_count,
+         ID2D1GradientMesh **gradient_mesh)
+ {
+-    FIXME("iface %p, patches %p, patches_count %u, gradient_mesh %p stub!\n", iface, patches,
+-            patches_count, gradient_mesh);
+-
+-    return E_NOTIMPL;
++    struct rest_mesh *v;
++    if (!gradient_mesh) return E_POINTER;
++    *gradient_mesh = NULL;
++    if (!patches || !patches_count) return E_INVALIDARG;
++    if (patches_count > (SIZE_MAX-sizeof(*v))/sizeof(*patches) ||
++            !(v = calloc(1,sizeof(*v)+patches_count*sizeof(*patches)))) return E_OUTOFMEMORY;
++    REST_INIT(v,rest_mesh,impl_from_ID2D1DeviceContext(iface));
++    memcpy(v->patches,patches,patches_count*sizeof(*patches));
++    v->count = patches_count;
++    *gradient_mesh = &v->iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateImageSourceFromWic(ID2D1DeviceContext6 *iface,
+@@ -3382,9 +3390,8 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetGradientMeshWorldBounds(ID2D1DeviceContext6 *iface,
+         ID2D1GradientMesh *gradient_mesh, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, gradient_mesh %p, bounds %p stub!\n", iface, gradient_mesh, bounds);
+-
+-    return E_NOTIMPL;
++    if (!bounds) return E_POINTER;
++    return mesh_walk(impl_from_ID2D1DeviceContext(iface),gradient_mesh,bounds);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawInk(ID2D1DeviceContext6 *iface, ID2D1Ink *ink,
+@@ -3413,7 +3420,10 @@
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGradientMesh(ID2D1DeviceContext6 *iface,
+         ID2D1GradientMesh *gradient_mesh)
+ {
+-    FIXME("iface %p, gradient_mesh %p stub!\n", iface, gradient_mesh);
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    HRESULT hr;
++    if (!d2d_device_context_can_draw(ctx)) return;
++    if (FAILED(hr = mesh_walk(ctx,gradient_mesh,NULL))) d2d_device_context_set_error(ctx,hr);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext2_DrawGdiMetafile(
+--- /dev/null
++++ b/dlls/d2d1/rest_mesh.h
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn D2D1_GRADIENT_MESH_PATCH。位置是两个方向各三次的张量积，四角颜色双线性插值。 */
++struct rest_mesh
++{
++    ID2D1GradientMesh iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    UINT count;
++    D2D1_GRADIENT_MESH_PATCH patches[];
++};
++static void rest_mesh_free(struct rest_mesh *v) {}
++REST_RESOURCE(rest_mesh,ID2D1GradientMesh,FALSE)
++static UINT WINAPI mesh_count(ID2D1GradientMesh *obj) { return ((struct rest_mesh *)obj)->count; }
++static HRESULT WINAPI mesh_get(ID2D1GradientMesh *obj, UINT first, D2D1_GRADIENT_MESH_PATCH *out, UINT n)
++{
++    struct rest_mesh *v = (struct rest_mesh *)obj;
++    if (first>v->count || n>v->count-first || (n && !out)) return E_INVALIDARG;
++    if (n) memcpy(out,v->patches+first,n*sizeof(*out));
++    return S_OK;
++}
++static const ID2D1GradientMeshVtbl rest_mesh_vtbl = {REST_BASE(rest_mesh),mesh_count,mesh_get};
++
++struct mesh_vertex { D2D1_POINT_2F p; float color[4]; };
++static struct mesh_vertex mesh_eval(const D2D1_GRADIENT_MESH_PATCH *patch, float u, float v,
++        const D2D1_MATRIX_3X2_F *m)
++{
++    D2D1_POINT_2F p[16];
++    struct mesh_vertex a = {0};
++    float color[4][4],x[4],y[4];
++    UINT i,j;
++    memcpy(p,patch,sizeof(p));
++    memcpy(color,&patch->color00,sizeof(color));
++    rest_weights(u,x); rest_weights(v,y);
++    for (i=0;i<4;i++)
++    {
++        for (j=0;j<4;j++)
++        {
++            a.p.x += x[j]*y[i]*p[i*4+j].x;
++            a.p.y += x[j]*y[i]*p[i*4+j].y;
++        }
++        a.color[i] = (1-v)*((1-u)*color[0][i]+u*color[1][i]) + v*((1-u)*color[2][i]+u*color[3][i]);
++    }
++    a.p = rest_point(a.p,m);
++    return a;
++}
++static void mesh_triangle(float *pixels, UINT width, UINT height, struct mesh_vertex a,
++        struct mesh_vertex b, struct mesh_vertex c)
++{
++    float det = ink_cross(a.p,b.p,c.p);
++    D2D1_RECT_F r = {a.p.x,a.p.y,a.p.x,a.p.y};
++    UINT x,y,i;
++    if (!isfinite(det) || !det) return;
++    rest_extend(&r,b.p); rest_extend(&r,c.p);
++    for (y=(UINT)fminf(height,fmaxf(0,r.top));y<height && y<r.bottom;y++)
++        for (x=(UINT)fminf(width,fmaxf(0,r.left));x<width && x<r.right;x++)
++        {
++            D2D1_POINT_2F p = {x+.5f,y+.5f};
++            float s = ink_cross(b.p,c.p,p)/det, t = ink_cross(c.p,a.p,p)/det, q = 1-s-t;
++            float *dst = pixels+4*(y*width+x);
++            if (s < -1e-6f || t < -1e-6f || q < -1e-6f) continue;
++            for (i=0;i<4;i++) dst[i] = s*a.color[i]+t*b.color[i]+q*c.color[i];
++            for (i=0;i<3;i++) dst[i] *= dst[3];
++        }
++}
++
++/* 求范围和画图共用细分点。画图时先转到设备像素，限制临时位图在目标内。 */
++static HRESULT mesh_walk(struct d2d_device_context *ctx, ID2D1GradientMesh *obj, D2D1_RECT_F *bounds)
++{
++    D2D1_MATRIX_3X2_F save = ctx->drawing_state.transform, m = save;
++    D2D1_BITMAP_PROPERTIES props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
++    UINT w = ctx->pixel_size.width, h = ctx->pixel_size.height;
++    UINT count,i,j,k;
++    float *pixels = NULL;
++    HRESULT hr = S_OK;
++    if (!obj) return E_INVALIDARG;
++    count = ID2D1GradientMesh_GetPatchCount(obj);
++    if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    else
++    {
++        if (!w || !h) return D2DERR_WRONG_STATE;
++        if ((UINT64)w*h > 16777216 || !(pixels = calloc(w*h,16))) return E_OUTOFMEMORY;
++        if (!ctx->drawing_state.unitMode)
++        {
++            D2D1_MATRIX_3X2_F scale = {ctx->desc.dpiX/96,0,0,ctx->desc.dpiY/96,0,0};
++            d2d_matrix_multiply(&m,&scale);
++            props.dpiX = ctx->desc.dpiX; props.dpiY = ctx->desc.dpiY;
++        }
++    }
++    for (i=0;i<count;i++)
++    {
++        D2D1_GRADIENT_MESH_PATCH patch;
++        struct mesh_vertex row[2][33];
++        if (FAILED(hr = ID2D1GradientMesh_GetPatches(obj,i,&patch,1))) break;
++        for (j=0;j<=32;j++)
++        {
++            struct mesh_vertex *a = row[j%2], *b = row[1-j%2];
++            for (k=0;k<=32;k++)
++            {
++                a[k] = mesh_eval(&patch,k/32.f,j/32.f,&m);
++                if (bounds) rest_extend(bounds,a[k].p);
++                else if (j && k)
++                {
++                    mesh_triangle(pixels,w,h,b[k-1],b[k],a[k]);
++                    mesh_triangle(pixels,w,h,b[k-1],a[k],a[k-1]);
++                }
++            }
++        }
++    }
++    if (pixels && SUCCEEDED(hr))
++    {
++        ID2D1Bitmap *b;
++        hr = d2d_device_context_CreateBitmap(&ctx->ID2D1DeviceContext6_iface,(D2D1_SIZE_U){w,h},pixels,16*w,&props,&b);
++        if (SUCCEEDED(hr))
++        {
++            ctx->drawing_state.transform = (D2D1_MATRIX_3X2_F){1,0,0,1,0,0};
++            d2d_device_context_draw_bitmap(ctx,b,NULL,1,0,NULL,NULL,NULL);
++            ctx->drawing_state.transform = save;
++            ID2D1Bitmap_Release(b);
++        }
++    }
++    free(pixels);
++    return hr;
++}

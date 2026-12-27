@@ -1,0 +1,206 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11：设备再答 IDXGIDevice4
+
+依据：微软 Learn「IDXGIDevice4::OfferResources1」「ReclaimResources1」。
+原来只认到第三版。核对参数、设备归属和资源能否交出，内容仍在，逐项答 OK。
+只记交没交出去，不实际释放内存，也不跟踪交出后的管线绑定。D3D12 不变。
+题见 tools/nt-answers/dxgidc.c，返回码照真 Windows 的答案。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -186,7 +186,7 @@ public:
+         break;
+       }
+       }
+-      return S_OK;
++      return GetResourceCommon(pResource)->mapped();
+     }
+     if (auto dynamic = GetDynamicTexture(pResource, Subresource, &row_pitch, &depth_pitch)) {
+       if (!pMappedResource)
+@@ -208,7 +208,7 @@ public:
+         break;
+       }
+       }
+-      return S_OK;
++      return GetResourceCommon(pResource)->mapped();
+     }
+     if (auto dynamic = GetDynamicLinearTexture(pResource, &row_pitch, &depth_pitch)) {
+       if (!pMappedResource)
+@@ -241,7 +241,7 @@ public:
+         break;
+       }
+       }
+-      return S_OK;
++      return GetResourceCommon(pResource)->mapped();
+     }
+     if (auto staging = GetStagingResource(pResource, Subresource)) {
+       if (!pMappedResource)
+@@ -273,7 +273,7 @@ public:
+           pMappedResource->pData = staging->mappedImmediateMemory();
+           pMappedResource->RowPitch = staging->bytesPerRow;
+           pMappedResource->DepthPitch = staging->bytesPerImage;
+-          return S_OK;
++          return GetResourceCommon(pResource)->mapped();
+         }
+         if (MapFlags & D3D11_MAP_FLAG_DO_NOT_WAIT) {
+           return DXGI_ERROR_WAS_STILL_DRAWING;
+@@ -306,6 +306,7 @@ public:
+ 
+     if (unlikely(!pResource))
+       return;
++    GetResourceCommon(pResource)->unmapped();
+     UINT row_pitch = 0;
+     UINT depth_pitch = 0;
+     if (auto staging = GetStagingResource(pResource, Subresource)) {
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1180,7 +1180,7 @@ public:
+     if (riid == __uuidof(IUnknown) || riid == __uuidof(IDXGIObject) ||
+         riid == __uuidof(IDXGIDevice) || riid == __uuidof(IDXGIDevice1) ||
+         riid == __uuidof(IDXGIDevice2) || riid == __uuidof(IDXGIDevice3) ||
+-        riid == __uuidof(IMTLDXGIDevice)) {
++        riid == __uuidof(IDXGIDevice4) || riid == __uuidof(IMTLDXGIDevice)) {
+       *ppvObject = ref(this);
+       return S_OK;
+     }
+@@ -1303,6 +1303,55 @@ public:
+     return S_OK;
+   }
+ 
++  // Learn「IDXGIDevice4::OfferResources1」「ReclaimResources1」：先核对整张表，不在发现错误前改一部分。
++  // 真 Windows（dxgidc.c）：零个答成功；没交过的收、交过的再交都答参数错；认不得的标志不挑。
++  bool validResources(UINT count, IDXGIResource *const *resources, bool offer) {
++    if (!resources)
++      return false;
++    for (UINT i = 0; i < count; ++i) {
++      Com<ID3D11Resource> resource;
++      Com<ID3D11Device> owner;
++      if (!resources[i] || FAILED(resources[i]->QueryInterface(IID_PPV_ARGS(&resource))) || !resource)
++        return false;
++      resource->GetDevice(&owner);
++      auto common = GetResourceCommon(resource.ptr());
++      if (owner.ptr() != &d3d11_device_ || !(offer ? common->canOffer() : common->offered_.load()))
++        return false;
++    }
++    return true;
++  }
++
++  void setOffered(UINT count, IDXGIResource *const *resources, bool offered) {
++    for (UINT i = 0; i < count; ++i) {
++      Com<ID3D11Resource> resource;
++      if (SUCCEEDED(resources[i]->QueryInterface(IID_PPV_ARGS(&resource))))
++        GetResourceCommon(resource.ptr())->offered_ = offered;
++    }
++  }
++
++  HRESULT STDMETHODCALLTYPE
++  OfferResources1(UINT count, IDXGIResource *const *resources, DXGI_OFFER_RESOURCE_PRIORITY priority, UINT flags) override {
++    if (!count)
++      return S_OK;
++    if (priority < DXGI_OFFER_RESOURCE_PRIORITY_LOW || priority > DXGI_OFFER_RESOURCE_PRIORITY_HIGH ||
++        !validResources(count, resources, true))
++      return E_INVALIDARG;
++    setOffered(count, resources, true);
++    return S_OK;
++  }
++
++  HRESULT STDMETHODCALLTYPE
++  ReclaimResources1(UINT count, IDXGIResource *const *resources, DXGI_RECLAIM_RESOURCE_RESULTS *results) override {
++    if (!count)
++      return S_OK;
++    if (!results || !validResources(count, resources, false))
++      return E_INVALIDARG;
++    // 没有实际回收过内存，内容一直有效。
++    setOffered(count, resources, false);
++    std::fill_n(results, count, DXGI_RECLAIM_RESOURCE_RESULT_OK);
++    return S_OK;
++  }
++
+   HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE hEvent) override {
+     return E_FAIL;
+   }
+--- a/src/d3d11/d3d11_resource.hpp
++++ b/src/d3d11/d3d11_resource.hpp
+@@ -117,6 +117,22 @@ struct D3D11ResourceCommon : ID3D11Resource {
+     /* ID3D11Texture3D1::GetDesc */
+   virtual void STDMETHODCALLTYPE GetDesc1(void *pDesc) = 0;
+ 
++  // Learn「OfferResources1」：有任一子资源仍由 CPU 映射时不能交出。
++  // 即时上下文串行写，设备可在别的线程上查。只记成功的 Map。
++  HRESULT mapped() {
++    map_count_.store(map_count_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
++    return S_OK;
++  }
++
++  void unmapped() {
++    if (UINT count = map_count_.load(std::memory_order_relaxed))
++      map_count_.store(count - 1, std::memory_order_relaxed);
++  }
++
++  // 交出去以后、收回来以前。真 Windows：再交答参数错，取不了 DC（dxgidc.c）。
++  std::atomic<bool> offered_{false};
++
++  virtual bool canOffer() const = 0;
+   virtual void AddRefPrivate() = 0;
+   virtual void ReleasePrivate() = 0;
+   virtual HRESULT STDMETHODCALLTYPE
+@@ -140,6 +156,7 @@ struct D3D11ResourceCommon : ID3D11Resource {
+   Rc<Buffer> buffer_{};
+   Rc<Texture> texture_{};
+   uint32_t bind_flags_{};
++  std::atomic<UINT> map_count_{0};
+   Rc<KeyedMutex> keyed_mutex_{};
+ 
+   const Rc<Buffer> &buffer() const {
+@@ -284,6 +301,16 @@ public:
+ 
+   UINT STDMETHODCALLTYPE GetEvictionPriority() final { return DXGI_RESOURCE_PRIORITY_NORMAL; }
+ 
++  // Learn「OfferResources1」：只读资源不能交出，共享资源须由本设备持有键控互斥锁。
++  bool canOffer() const final {
++    constexpr UINT shared = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
++                            D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
++    return !this->offered_.load(std::memory_order_relaxed) && desc.Usage != D3D11_USAGE_IMMUTABLE &&
++           !dxgi_surface.dcOutstanding() &&
++           !this->map_count_.load(std::memory_order_relaxed) &&
++           (!(desc.MiscFlags & shared) || (this->keyed_mutex_ && this->keyed_mutex_->owned()));
++  }
++
+   virtual HRESULT GetDeviceInterface(REFIID riid, void **ppDevice) {
+     Com<ID3D11Device> device;
+     this->GetDevice(&device);
+--- a/src/d3d11/d3d11_surface.cpp
++++ b/src/d3d11/d3d11_surface.cpp
+@@ -335,7 +335,7 @@ D3D11DXGISurface::prepareDC(BOOL discard, HDC *out) {
+   GetResourceCommon(resource_)->GetDesc(&desc);
+   // 真 Windows：无类型的 BGRA 取得到，带键控互斥的建得出、取不到（dxgidc.c）。
+   if (!(desc.MiscFlags & D3D11_RESOURCE_MISC_GDI_COMPATIBLE) ||
+-      (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
++      (desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX) || GetResourceCommon(resource_)->offered_)
+     return DXGI_ERROR_INVALID_CALL;
+ 
+   if (!gdi_) {
+--- a/src/dxgi/dxgi_interfaces.h
++++ b/src/dxgi/dxgi_interfaces.h
+@@ -12,7 +12,7 @@ DEFINE_COM_INTERFACE("acdf3ef1-b33a-4cb6-97bd-1c1974827e6d", IMTLDXGIAdapter)
+ };
+ 
+ DEFINE_COM_INTERFACE("6bfa1657-9cb1-471a-a4fb-7cacf8a81207", IMTLDXGIDevice)
+-    : public IDXGIDevice3 {
++    : public IDXGIDevice4 {
+   virtual WMT::Device STDMETHODCALLTYPE GetMTLDevice() = 0;
+   virtual D3DKMT_HANDLE STDMETHODCALLTYPE GetLocalD3DKMT() = 0;
+   virtual HRESULT STDMETHODCALLTYPE CreateSwapChain(
+--- a/src/dxmt/dxmt_keyed_mutex.hpp
++++ b/src/dxmt/dxmt_keyed_mutex.hpp
+@@ -39,6 +39,8 @@ public:
+   static Rc<KeyedMutex> create(WMT::Device device);
+   static Rc<KeyedMutex> import(WMT::Device device, D3DKMT_HANDLE global_kmt);
+ 
++  bool owned() const { return owned_.load(std::memory_order_acquire); }
++
+   HRESULT acquire(KeyedMutexAcquire&& func_acquire, uint64_t key, uint32_t milliseconds);
+   HRESULT release(KeyedMutexRelease&& func_release, uint64_t key);
+ 

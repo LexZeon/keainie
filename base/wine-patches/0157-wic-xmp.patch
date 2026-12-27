@@ -1,0 +1,390 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 用公开的文本属性和块偏移读取图像元数据
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/Makefile.in
++++ b/dlls/windowscodecs/Makefile.in
+@@ -1,6 +1,6 @@
+ MODULE    = windowscodecs.dll
+ IMPORTLIB = windowscodecs
+-IMPORTS   = $(TIFF_PE_LIBS) $(JPEG_PE_LIBS) $(PNG_PE_LIBS) windowscodecs uuid ole32 oleaut32 propsys rpcrt4 shlwapi user32 gdi32 advapi32
++IMPORTS   = xmllite $(TIFF_PE_LIBS) $(JPEG_PE_LIBS) $(PNG_PE_LIBS) windowscodecs uuid ole32 oleaut32 propsys rpcrt4 shlwapi user32 gdi32 advapi32
+ EXTRAINCL = $(TIFF_PE_CFLAGS) $(JPEG_PE_CFLAGS) $(PNG_PE_CFLAGS)
+ 
+ SOURCES = \
+--- a/dlls/windowscodecs/metadatahandler.c
++++ b/dlls/windowscodecs/metadatahandler.c
+@@ -26,6 +26,7 @@
+ #include "winternl.h"
+ #include "objbase.h"
+ #include "propvarutil.h"
++#include "xmllite.h"
+ 
+ #include "wincodecs_private.h"
+ 
+@@ -506,31 +507,50 @@
+ 
+     TRACE("(%p,%p,%s,%lx)\n", iface, stream, debugstr_guid(pguidPreferredVendor), dwPersistOptions);
+ 
+-    EnterCriticalSection(&This->lock);
+-
+-    This->origin.QuadPart = 0;
++    /* IWICPersistStream::LoadEx：读流和创建子读器可能重入。先在独立的
++     * 结果里解析，成功才在锁内交换所有权，旧流和旧条目在锁外释放。 */
+     if (stream)
+     {
++        MetadataHandler result = {0}, old = {0};
++        result.vtable = This->vtable;
+         move.QuadPart = 0;
+-        hr = IStream_Seek(stream, move, STREAM_SEEK_CUR, &This->origin);
++        hr = IStream_Seek(stream, move, STREAM_SEEK_CUR, &result.origin);
+         if (SUCCEEDED(hr))
+-            hr = This->vtable->fnLoad(This, stream, pguidPreferredVendor, dwPersistOptions);
+-    }
+-
+-    if (This->stream)
+-        IStream_Release(This->stream);
+-    This->stream = NULL;
+-
+-    if (!(dwPersistOptions & WICPersistOptionNoCacheStream))
+-    {
+-        This->stream = stream;
+-        if (This->stream)
+-            IStream_AddRef(This->stream);
+-    }
+-    This->persist_options = dwPersistOptions & WICPersistOptionMask;
+-
+-    LeaveCriticalSection(&This->lock);
+-
++            hr = This->vtable->fnLoad(&result, stream, pguidPreferredVendor, dwPersistOptions);
++        if (FAILED(hr))
++        {
++            MetadataHandler_FreeItems(&result);
++            return hr;
++        }
++        if (!(dwPersistOptions & WICPersistOptionNoCacheStream))
++        {
++            IStream_AddRef(stream);
++            result.stream = stream;
++        }
++        EnterCriticalSection(&This->lock);
++        old.stream = This->stream;
++        old.items = This->items;
++        old.item_count = This->item_count;
++        This->items = result.items;
++        This->item_count = result.item_count;
++        This->stream = result.stream;
++        This->origin = result.origin;
++        This->persist_options = dwPersistOptions & WICPersistOptionMask;
++        LeaveCriticalSection(&This->lock);
++        if (old.stream) IStream_Release(old.stream);
++        MetadataHandler_FreeItems(&old);
++    }
++    else
++    {
++        IStream *old;
++        EnterCriticalSection(&This->lock);
++        old = This->stream;
++        This->stream = NULL;
++        This->origin.QuadPart = 0;
++        This->persist_options = dwPersistOptions & WICPersistOptionMask;
++        LeaveCriticalSection(&This->lock);
++        if (old) IStream_Release(old);
++    }
+     return hr;
+ }
+ 
+@@ -1733,3 +1753,114 @@
+ {
+     return MetadataReader_Create(&App1MetadataWriter_Vtbl, iid, ppv);
+ }
++
++/* Learn「Native Image Format Metadata Queries」的 XMP 属性：以命名空间
++ * URI 作 schema，本地名作 id。这里只取 rdf:Description 的简单文本属性，
++ * 不把嵌套的 Bag、Seq、Alt 当成一串文字。 */
++static const WCHAR rdf_uri[] = L"http://www.w3.org/1999/02/22-rdf-syntax-ns#";
++
++static HRESULT xmp_property(IXmlReader *xml, MetadataItem *item)
++{
++    const WCHAR *uri, *name;
++    HRESULT hr;
++    if (FAILED(hr = IXmlReader_GetNamespaceUri(xml, &uri, NULL))) return hr;
++    if (!uri || !*uri || !wcscmp(uri, rdf_uri) || !wcscmp(uri, L"http://www.w3.org/2000/xmlns/"))
++        return S_FALSE;
++    if (FAILED(hr = IXmlReader_GetLocalName(xml, &name, NULL))) return hr;
++    if (FAILED(hr = init_propvar_from_string(uri, &item->schema))) return hr;
++    return init_propvar_from_string(name, &item->id);
++}
++
++static HRESULT xmp_add(MetadataHandler *handler, size_t *capacity, MetadataItem *item)
++{
++    if (!wincodecs_array_reserve((void **)&handler->items, capacity,
++            (size_t)handler->item_count + 1, sizeof(*item))) return E_OUTOFMEMORY;
++    handler->items[handler->item_count++] = *item;
++    memset(item, 0, sizeof(*item));
++    return S_OK;
++}
++
++static HRESULT load_xmp(MetadataHandler *handler, IStream *stream, const GUID *vendor, DWORD options)
++{
++    MetadataItem item = {0};
++    IXmlReader *xml;
++    XmlNodeType node;
++    UINT depth, description = UINT_MAX;
++    const WCHAR *name, *uri, *value;
++    size_t capacity = 0;
++    HRESULT hr;
++    BOOL found = FALSE;
++
++    if (FAILED(hr = CreateXmlReader(&IID_IXmlReader, (void **)&xml, NULL))) return hr;
++    hr = IXmlReader_SetInput(xml, (IUnknown *)stream);
++    while (SUCCEEDED(hr) && (hr = IXmlReader_Read(xml, &node)) == S_OK)
++    {
++        if (FAILED(hr = IXmlReader_GetDepth(xml, &depth))) break;
++        if (node == XmlNodeType_Element)
++        {
++            if (description == UINT_MAX)
++            {
++                if (FAILED(hr = IXmlReader_GetLocalName(xml, &name, NULL))) break;
++                if (wcscmp(name, L"Description")) continue;
++                if (FAILED(hr = IXmlReader_GetNamespaceUri(xml, &uri, NULL))) break;
++                if (!uri || wcscmp(uri, rdf_uri)) continue;
++                found = TRUE;
++                if (!IXmlReader_IsEmptyElement(xml)) description = depth;
++                hr = IXmlReader_MoveToFirstAttribute(xml);
++                while (hr == S_OK)
++                {
++                    hr = xmp_property(xml, &item);
++                    if (FAILED(hr)) break;
++                    if (hr == S_OK)
++                    {
++                        if (FAILED(hr = IXmlReader_GetValue(xml, &value, NULL))) break;
++                        if (FAILED(hr = init_propvar_from_string(value, &item.value))) break;
++                        if (FAILED(hr = xmp_add(handler, &capacity, &item))) break;
++                    }
++                    hr = IXmlReader_MoveToNextAttribute(xml);
++                }
++                if (FAILED(hr)) break;
++                IXmlReader_MoveToElement(xml);
++            }
++            else if (depth == description + 1 && !IXmlReader_IsEmptyElement(xml))
++                hr = xmp_property(xml, &item);
++            else clear_metadata_item(&item);
++        }
++        else if (node == XmlNodeType_EndElement && description != UINT_MAX)
++        {
++            if (depth == description) description = UINT_MAX;
++            else if (depth == description + 1)
++            {
++                if (item.value.vt != VT_EMPTY) hr = xmp_add(handler, &capacity, &item);
++                else clear_metadata_item(&item);
++            }
++        }
++        else if ((node == XmlNodeType_Text || node == XmlNodeType_CDATA) && item.id.vt != VT_EMPTY)
++        {
++            UINT len;
++            size_t old = item.value.vt == VT_EMPTY ? 0 : wcslen(item.value.pwszVal);
++            WCHAR *text;
++            if (FAILED(hr = IXmlReader_GetValue(xml, &value, &len))) break;
++            if (len >= SIZE_MAX / sizeof(WCHAR) - old) { hr = E_OUTOFMEMORY; break; }
++            if (!(text = CoTaskMemRealloc(item.value.vt == VT_EMPTY ? NULL : item.value.pwszVal, (old + len + 1) * sizeof(WCHAR))))
++            {
++                hr = E_OUTOFMEMORY;
++                break;
++            }
++            memcpy(text + old, value, len * sizeof(WCHAR));
++            text[old + len] = 0;
++            item.value.vt = VT_LPWSTR;
++            item.value.pwszVal = text;
++        }
++    }
++    clear_metadata_item(&item);
++    IXmlReader_Release(xml);
++    if (FAILED(hr)) return hr;
++    return found ? S_OK : WINCODEC_ERR_BADMETADATAHEADER;
++}
++
++HRESULT XmpMetadataReader_CreateInstance(REFIID iid, void **out)
++{
++    static const MetadataHandlerVtbl vtbl = {0, &CLSID_WICXMPMetadataReader, load_xmp};
++    return MetadataReader_Create(&vtbl, iid, out);
++}
+--- a/dlls/windowscodecs/libjpeg.c
++++ b/dlls/windowscodecs/libjpeg.c
+@@ -353,7 +353,7 @@
+     if (FAILED(hr))
+         return hr;
+ 
+-    /* TODO: support for App0, Xmp, and chrominance/luminance blocks is missing. */
++    /* wic.c reader_*：APP1 既可以放 Exif 也可以放 XMP。 */
+ 
+     marker = 0;
+     offset = 2;
+@@ -365,12 +365,15 @@
+         offset += 4;
+ 
+         marker = header[0] << 8 | header[1];
++        if (header[2] * 256 + header[3] < 2) break;
+         length = header[2] * 256 + header[3] - 2;
+ 
+         add_block = false;
+         if (marker == APP1)
+         {
+-            /* APP1 marker might appear multiple times, it's reused for different metadata blocks. */
++            static const char xmp[] = "http://ns.adobe.com/xap/1.0/";
++            BYTE sig[sizeof(xmp)];
++            if (length < 4) break;
+             if (stream_read(This->stream, header, 4, NULL) != S_OK)
+                 break;
+             stream_seek(This->stream, -4, STREAM_SEEK_CUR, NULL);
+@@ -383,6 +386,19 @@
+                 block.reader_clsid = CLSID_WICApp1MetadataReader;
+ 
+                 add_block = true;
++            }
++            else if (length >= sizeof(xmp))
++            {
++                if (stream_read(This->stream, sig, sizeof(sig), NULL) != S_OK) break;
++                if (FAILED(stream_seek(This->stream, offset, STREAM_SEEK_SET, NULL))) break;
++                if (!memcmp(sig, xmp, sizeof(xmp)))
++                {
++                    block.offset = offset + sizeof(xmp);
++                    block.length = length - sizeof(xmp);
++                    block.options = DECODER_BLOCK_READER_CLSID;
++                    block.reader_clsid = CLSID_WICXMPMetadataReader;
++                    add_block = true;
++                }
+             }
+         }
+         else if (marker == EOI || marker == SOS)
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -2002,7 +2002,21 @@
+     { NULL } /* list terminator */
+ };
+ 
++/* wic.c reader_72b624df 的 JPEG APP1 特征。 */
++static const struct metadata_pattern xmp_pattern[] = {
++    {0, 33, (const BYTE *)"\xff\xe1\0\0http://ns.adobe.com/xap/1.0/",
++        (const BYTE *)"\xff\xff\0\0" "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
++        "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" "\xff\xff\xff\xff\xff\xff\xff\xff\xff", 33},
++    {0}
++};
++static const struct reader_containers xmp_containers[] = {
++    {&GUID_ContainerFormatJpeg, xmp_pattern},
++    {NULL}
++};
++
+ static struct regsvr_metadatareader const metadatareader_list[] = {
++    { &CLSID_WICXMPMetadataReader, "The Wine Project", "XMP Reader", "1.0.0.0", "1.0.0.0",
++        &GUID_VendorMicrosoft, &GUID_MetadataFormatXMP, 0, 1, 0, xmp_containers },
+     {   &CLSID_WICUnknownMetadataReader,
+         "The Wine Project",
+         "Unknown Metadata Reader",
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -1766,8 +1766,9 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI MetadataReaderInfo_MatchesPattern(IWICMetadataReaderInfo *iface,
+-    REFGUID container_guid, IStream *stream, BOOL *matches)
++/* wic.c reader_* 的 DataOffset 从匹配块开头算。工厂需要知道匹配的是哪条。 */
++HRESULT metadata_match(IWICMetadataReaderInfo *iface, REFGUID container_guid, IStream *stream,
++        BOOL *matches, LARGE_INTEGER *offset)
+ {
+     MetadataReaderInfo *This = impl_from_IWICMetadataReaderInfo(iface);
+     struct metadata_container *container;
+@@ -1815,6 +1816,8 @@
+         if (pos == container->patterns[i].Length) /* matches pattern */
+         {
+             hr = S_OK;
++            if (offset && container->patterns[i].DataOffset.QuadPart != ~(ULONGLONG)0)
++                offset->QuadPart = container->patterns[i].DataOffset.QuadPart;
+             *matches = TRUE;
+             break;
+         }
+@@ -1829,6 +1832,12 @@
+     free(data);
+ 
+     return hr;
++}
++
++static HRESULT WINAPI MetadataReaderInfo_MatchesPattern(IWICMetadataReaderInfo *iface,
++    REFGUID container_guid, IStream *stream, BOOL *matches)
++{
++    return metadata_match(iface, container_guid, stream, matches, NULL);
+ }
+ 
+ static HRESULT WINAPI MetadataReaderInfo_CreateInstance(IWICMetadataReaderInfo *iface,
+--- a/dlls/windowscodecs/imgfactory.c
++++ b/dlls/windowscodecs/imgfactory.c
+@@ -1302,7 +1302,7 @@
+     IWICPersistStream *persist_stream = NULL;
+     IWICMetadataReaderInfo *readerinfo;
+     IWICMetadataReader *reader = NULL;
+-    LARGE_INTEGER zero = {{0}};
++    LARGE_INTEGER offset = {{0}};
+     BOOL matches;
+     HRESULT hr;
+     GUID guid;
+@@ -1321,11 +1321,11 @@
+         }
+     }
+ 
+-    hr = IWICMetadataReaderInfo_MatchesPattern(readerinfo, context->format, context->stream, &matches);
++    hr = metadata_match(readerinfo, context->format, context->stream, &matches, &offset);
+ 
+     if (SUCCEEDED(hr) && matches)
+     {
+-        hr = IStream_Seek(context->stream, zero, STREAM_SEEK_SET, NULL);
++        hr = IStream_Seek(context->stream, offset, STREAM_SEEK_SET, NULL);
+ 
+         if (SUCCEEDED(hr))
+             hr = IWICMetadataReaderInfo_CreateInstance(readerinfo, &reader);
+--- a/dlls/windowscodecs/clsfactory.c
++++ b/dlls/windowscodecs/clsfactory.c
+@@ -28,6 +28,7 @@
+ #include "wincodec.h"
+ #include "wincodecsdk.h"
+ #include "initguid.h"
++#include "xmllite.h"
+ 
+ #include "wincodecs_private.h"
+ 
+@@ -63,6 +64,7 @@
+     {&CLSID_WICFormatConverterHighColor, FormatConverter_CreateInstance},
+     {&CLSID_WICFormatConverterNChannel, FormatConverter_CreateInstance},
+     {&CLSID_WICFormatConverterWMPhoto, FormatConverter_CreateInstance},
++    {&CLSID_WICXMPMetadataReader, XmpMetadataReader_CreateInstance},
+     {&CLSID_WICUnknownMetadataReader, UnknownMetadataReader_CreateInstance},
+     {&CLSID_WICUnknownMetadataWriter, UnknownMetadataWriter_CreateInstance},
+     {&CLSID_WICIfdMetadataReader, IfdMetadataReader_CreateInstance},
+--- a/dlls/windowscodecs/windowscodecs_wincodec.idl
++++ b/dlls/windowscodecs/windowscodecs_wincodec.idl
+@@ -158,6 +158,12 @@
+ coclass WICFormatConverterWMPhoto { interface IWICFormatConverter; }
+ 
+ [
++    threading(both),
++    uuid(72b624df-ae11-4948-a65c-351eb0829419)
++]
++coclass WICXMPMetadataReader { interface IWICMetadataReader; }
++
++[
+     helpstring("WIC Unknown Metadata Reader"),
+     threading(both),
+     uuid(699745c2-5066-4b82-a8e3-d40478dbec8c)
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -246,6 +246,8 @@
+     CRITICAL_SECTION lock;
+ } MetadataHandler;
+ 
++extern HRESULT metadata_match(IWICMetadataReaderInfo *, REFGUID, IStream *, BOOL *, LARGE_INTEGER *);
++extern HRESULT XmpMetadataReader_CreateInstance(REFIID, void **);
+ extern HRESULT MetadataReader_Create(const MetadataHandlerVtbl *vtable, REFIID iid, void** ppv);
+ extern void MetadataHandler_FreeItems(MetadataHandler *handler);
+ extern void clear_metadata_item(MetadataItem *item);

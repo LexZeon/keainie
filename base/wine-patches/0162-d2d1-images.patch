@@ -1,0 +1,292 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：保留 WIC 图像源并按方向和比例绘制
+
+依据：Learn ID2D1ImageSourceFromWic 和 D2D1_ORIENTATION。按需缓存整图。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -1197,7 +1197,8 @@
+     HRESULT hr;
+     size_t pos;
+ 
+-    if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOTIMPL;
++    if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl)
++        return d2d_source_bounds(image,r) ? S_OK : E_NOTIMPL;
+     list = impl_from_ID2D1CommandList((ID2D1CommandList *)image);
+     if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
+     *r = (D2D1_RECT_F){0};
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -956,6 +956,7 @@
+         const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE filter, D2D1_COMPOSITE_MODE mode);
+ HRESULT d2d_graph_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_list_image(ID2D1Image *image, ID2D1Image **child, D2D1_POINT_2F *offset);
++BOOL d2d_source_bounds(ID2D1Image *img, D2D1_RECT_F *out);
+ HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth);
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2969,6 +2969,8 @@
+     d2d_device_context_draw_glyph_run(context, baseline_origin, glyph_run, glyph_run_desc, brush, measuring_mode);
+ }
+ 
++#include "rest_source.h"
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
+         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
+         D2D1_COMPOSITE_MODE composite_mode)
+@@ -3007,6 +3009,11 @@
+ 
+     {
+         HRESULT hr = d2d_draw_graph(context, image, target_offset, image_rect, interpolation_mode, composite_mode);
++        if (hr == E_NOTIMPL && image)
++        {
++            HRESULT source_hr = rest_draw_source(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
++            if (source_hr != E_NOINTERFACE) hr = source_hr;
++        }
+         if (FAILED(hr)) d2d_device_context_set_error(context, hr);
+     }
+ }
+@@ -3222,10 +3229,27 @@
+         IWICBitmapSource *wic_bitmap_source, D2D1_IMAGE_SOURCE_LOADING_OPTIONS loading_options,
+         D2D1_ALPHA_MODE alpha_mode, ID2D1ImageSourceFromWic **image_source)
+ {
+-    FIXME("iface %p, wic_bitmap_source %p, loading_options %#x, alpha_mode %u, image_source %p stub!\n",
+-            iface, wic_bitmap_source, loading_options, alpha_mode, image_source);
+-
+-    return E_NOTIMPL;
++    struct rest_source *s;
++    HRESULT hr;
++    if (!image_source) return E_POINTER;
++    *image_source = NULL;
++    if (!wic_bitmap_source || loading_options > D2D1_IMAGE_SOURCE_LOADING_OPTIONS_CACHE_ON_DEMAND)
++        return E_INVALIDARG;
++    if (!(s = calloc(1,sizeof(*s)))) return E_OUTOFMEMORY;
++    REST_INIT(s,rest_source,impl_from_ID2D1DeviceContext(iface));
++    IWICBitmapSource_AddRef(s->wic = wic_bitmap_source);
++    s->alpha = alpha_mode;
++    hr = IWICBitmapSource_GetSize(s->wic,&s->width,&s->height);
++    if (SUCCEEDED(hr) && loading_options != D2D1_IMAGE_SOURCE_LOADING_OPTIONS_CACHE_ON_DEMAND)
++        hr = rest_cache(&s->iface,NULL);
++    if (FAILED(hr)) { rest_source_release(&s->iface); return hr; }
++    if (loading_options == D2D1_IMAGE_SOURCE_LOADING_OPTIONS_RELEASE_SOURCE)
++    {
++        IWICBitmapSource_Release(s->wic);
++        s->wic = NULL;
++    }
++    *image_source = &s->iface;
++    return S_OK;
+ }
+ 
+ /* Learn「ID2D1LookupTable3D」：只派生自 ID2D1Resource。用不可变的三维贴图
+@@ -3373,9 +3397,18 @@
+         ID2D1ImageSource *source, const D2D1_TRANSFORMED_IMAGE_SOURCE_PROPERTIES *props,
+         ID2D1TransformedImageSource **transformed)
+ {
+-    FIXME("iface %p, source %p, props %p, transformed %p stub!\n", iface, source, props, transformed);
+-
+-    return E_NOTIMPL;
++    struct rest_transformed *t;
++    if (!transformed) return E_POINTER;
++    *transformed = NULL;
++    if (!source || !props || props->orientation < 1 || props->orientation > 8 ||
++            !(props->scaleX > 0 && props->scaleY > 0) || !isfinite(props->scaleX) || !isfinite(props->scaleY))
++        return E_INVALIDARG;
++    if (!(t = calloc(1,sizeof(*t)))) return E_OUTOFMEMORY;
++    REST_INIT(t,rest_transformed,impl_from_ID2D1DeviceContext(iface));
++    ID2D1ImageSource_AddRef(t->source = source);
++    t->props = *props;
++    *transformed = &t->iface;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSpriteBatch(ID2D1DeviceContext6 *iface,
+--- /dev/null
++++ b/dlls/d2d1/rest_source.h
+@@ -0,0 +1,182 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn ID2D1Resource。所有新资源持有工厂，不反向持有正在录制它的上下文。 */
++#define REST_RESOURCE(N,T,extra) \
++static HRESULT WINAPI N##_query(T *obj, REFIID id, void **out) \
++{ \
++    if (!out) return E_POINTER; \
++    *out = NULL; \
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID2D1Resource) \
++            && !IsEqualGUID(id,&IID_##T) && !(extra)) return E_NOINTERFACE; \
++    *out = obj; InterlockedIncrement(&((struct N *)obj)->refs); return S_OK; \
++} \
++static ULONG WINAPI N##_addref(T *obj) { return InterlockedIncrement(&((struct N *)obj)->refs); } \
++static ULONG WINAPI N##_release(T *obj) \
++{ \
++    struct N *v = (struct N *)obj; \
++    ULONG refs = InterlockedDecrement(&v->refs); \
++    if (!refs) { N##_free(v); ID2D1Factory_Release(v->factory); free(v); } \
++    return refs; \
++} \
++static void WINAPI N##_factory(T *obj, ID2D1Factory **out) \
++{ ID2D1Factory_AddRef(*out = ((struct N *)obj)->factory); }
++
++#define REST_BASE(N) N##_query, N##_addref, N##_release, N##_factory
++#define REST_INIT(v,N,ctx) do { (v)->iface.lpVtbl = &N##_vtbl; (v)->refs = 1; \
++        ID2D1Factory_AddRef((v)->factory = (ctx)->factory); } while (0)
++
++/* Learn ID2D1ImageSourceFromWic。按整图缓存，允许丢弃的资源仍保留到 TrimCache。 */
++struct rest_source
++{
++    ID2D1ImageSourceFromWic iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    IWICBitmapSource *wic;
++    IWICBitmap *cache;
++    UINT width, height;
++    D2D1_ALPHA_MODE alpha;
++};
++
++static void rest_source_free(struct rest_source *s)
++{
++    if (s->wic) IWICBitmapSource_Release(s->wic);
++    if (s->cache) IWICBitmap_Release(s->cache);
++}
++REST_RESOURCE(rest_source,ID2D1ImageSourceFromWic,IsEqualGUID(id,&IID_ID2D1ImageSource) || IsEqualGUID(id,&IID_ID2D1Image))
++
++static HRESULT WINAPI rest_offer(ID2D1ImageSourceFromWic *obj) { return S_OK; }
++static HRESULT WINAPI rest_reclaim(ID2D1ImageSourceFromWic *obj, BOOL *discarded)
++{
++    if (!discarded) return E_POINTER;
++    *discarded = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI rest_cache(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
++{
++    struct rest_source *s = (struct rest_source *)obj;
++    IWICImagingFactory *f;
++    HRESULT hr;
++    if (s->cache) return S_OK;
++    if (FAILED(hr = CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
++            &IID_IWICImagingFactory,(void **)&f))) return hr;
++    hr = IWICImagingFactory_CreateBitmapFromSource(f,s->wic,WICBitmapCacheOnLoad,&s->cache);
++    IWICImagingFactory_Release(f);
++    return hr;
++}
++
++static HRESULT WINAPI rest_trim(ID2D1ImageSourceFromWic *obj, const D2D1_RECT_U *rect)
++{
++    struct rest_source *s = (struct rest_source *)obj;
++    if (!rect && s->wic && s->cache)
++    {
++        IWICBitmap *old = s->cache;
++        s->cache = NULL;
++        IWICBitmap_Release(old);
++    }
++    return S_OK;
++}
++
++static void WINAPI rest_get_wic(ID2D1ImageSourceFromWic *obj, IWICBitmapSource **out)
++{
++    if ((*out = ((struct rest_source *)obj)->wic)) IWICBitmapSource_AddRef(*out);
++}
++static const ID2D1ImageSourceFromWicVtbl rest_source_vtbl =
++{
++    REST_BASE(rest_source), rest_offer, rest_reclaim, rest_cache, rest_trim, rest_get_wic
++};
++
++/* Learn ID2D1TransformedImageSource。保留源和参数，绘制时合并方向和缩放。 */
++struct rest_transformed
++{
++    ID2D1TransformedImageSource iface;
++    LONG refs;
++    ID2D1Factory *factory;
++    ID2D1ImageSource *source;
++    D2D1_TRANSFORMED_IMAGE_SOURCE_PROPERTIES props;
++};
++static void rest_transformed_free(struct rest_transformed *t) { ID2D1ImageSource_Release(t->source); }
++REST_RESOURCE(rest_transformed,ID2D1TransformedImageSource,IsEqualGUID(id,&IID_ID2D1Image))
++static void WINAPI rest_get_source(ID2D1TransformedImageSource *obj, ID2D1ImageSource **out)
++{
++    ID2D1ImageSource_AddRef(*out = ((struct rest_transformed *)obj)->source);
++}
++static void WINAPI rest_props(ID2D1TransformedImageSource *obj, D2D1_TRANSFORMED_IMAGE_SOURCE_PROPERTIES *out)
++{
++    *out = ((struct rest_transformed *)obj)->props;
++}
++static const ID2D1TransformedImageSourceVtbl rest_transformed_vtbl =
++{
++    REST_BASE(rest_transformed), rest_get_source, rest_props
++};
++
++/* Learn D2D1_ORIENTATION，按枚举名先旋转再水平翻转，左上角移回零。 */
++static struct rest_source *rest_mapping(ID2D1Image *img, D2D1_MATRIX_3X2_F *m, D2D1_INTERPOLATION_MODE *mode)
++{
++    static const D2D1_MATRIX_3X2_F axes[] =
++    {
++        {1,0,0,1,0,0}, {-1,0,0,1,0,0}, {-1,0,0,-1,0,0}, {1,0,0,-1,0,0},
++        {0,1,1,0,0,0}, {0,-1,1,0,0,0}, {0,-1,-1,0,0,0}, {0,1,-1,0,0,0}
++    };
++    struct rest_source *s;
++    *m = axes[0];
++    if (img->lpVtbl == (ID2D1ImageVtbl *)&rest_transformed_vtbl)
++    {
++        struct rest_transformed *t = (struct rest_transformed *)img;
++        *m = axes[t->props.orientation - 1];
++        m->_11 *= t->props.scaleX; m->_12 *= t->props.scaleX;
++        m->_21 *= t->props.scaleY; m->_22 *= t->props.scaleY;
++        if (mode) *mode = t->props.interpolationMode;
++        img = (ID2D1Image *)t->source;
++    }
++    if (img->lpVtbl != (ID2D1ImageVtbl *)&rest_source_vtbl) return NULL;
++    s = (struct rest_source *)img;
++    m->_31 = -min(0.f,m->_11*s->width + m->_21*s->height);
++    m->_32 = -min(0.f,m->_12*s->width + m->_22*s->height);
++    return s;
++}
++
++BOOL d2d_source_bounds(ID2D1Image *img, D2D1_RECT_F *out)
++{
++    D2D1_MATRIX_3X2_F m;
++    struct rest_source *s = rest_mapping(img,&m,NULL);
++    if (!s) return FALSE;
++    *out = d2d_graph_transform((D2D1_RECT_F){0,0,s->width,s->height},&m);
++    return TRUE;
++}
++
++static HRESULT rest_draw_source(struct d2d_device_context *ctx, ID2D1Image *img,
++        const D2D1_POINT_2F *offset, const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE mode,
++        D2D1_COMPOSITE_MODE composite)
++{
++    D2D1_MATRIX_3X2_F m, save = ctx->drawing_state.transform, inv;
++    struct rest_source *s = rest_mapping(img,&m,&mode);
++    D2D1_BITMAP_PROPERTIES1 props = {0};
++    struct d2d_bitmap *b;
++    D2D1_RECT_F src;
++    HRESULT hr;
++    if (!s) return E_NOINTERFACE;
++    if (FAILED(hr = rest_cache(&s->iface,NULL))) return hr;
++    props.pixelFormat.alphaMode = s->alpha;
++    props.dpiX = props.dpiY = 96;
++    if (FAILED(hr = d2d_bitmap_create_from_wic_bitmap(ctx,(IWICBitmapSource *)s->cache,&props,&b))) return hr;
++    if (ctx->drawing_state.unitMode == D2D1_UNIT_MODE_DIPS)
++    {
++        m._11 *= 96/ctx->desc.dpiX; m._21 *= 96/ctx->desc.dpiX; m._31 *= 96/ctx->desc.dpiX;
++        m._12 *= 96/ctx->desc.dpiY; m._22 *= 96/ctx->desc.dpiY; m._32 *= 96/ctx->desc.dpiY;
++    }
++    src = (D2D1_RECT_F){0,0,s->width,s->height};
++    if (rect && d2d_matrix_invert(&inv,&m))
++    {
++        src = d2d_graph_transform(*rect,&inv);
++        m._31 -= rect->left; m._32 -= rect->top;
++    }
++    if (offset) { m._31 += offset->x; m._32 += offset->y; }
++    d2d_matrix_multiply(&m,&save);
++    ctx->drawing_state.transform = m;
++    if (composite == D2D1_COMPOSITE_MODE_SOURCE_OVER)
++        d2d_device_context_draw_bitmap(ctx,(ID2D1Bitmap *)&b->ID2D1Bitmap1_iface,&src,1,mode,&src,NULL,NULL);
++    else hr = E_NOTIMPL;
++    ctx->drawing_state.transform = save;
++    ID2D1Bitmap1_Release(&b->ID2D1Bitmap1_iface);
++    return hr;
++}

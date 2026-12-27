@@ -1,0 +1,221 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机量长插值切线并处理段末、越界和退化折返
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -149,8 +149,16 @@
+     if (!f->sink && SUCCEEDED(f->hr))
+     {
+         struct geom_vertex *end = &f->v[f->n-1];
+-        end->tangent0 = geom_unit(u,geom_unit(v,w));
+-        end->tangent1 = geom_unit(w,geom_unit(v,u));
++        /* ellipse/0/at2、curve/0/at2：先插值再单位化。相邻子段步长不同时，
++         * 共用点的导数取前一段留下的长度。 */
++        end->tangent0 = gnorm(u) ? u : v;
++        end->tangent1 = gnorm(w) ? w : v;
++        if (f->n >= 2 && (f->flags & D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN))
++        {
++            geom_pt prev = end[-1].tangent1;
++            if (gnorm(prev) && gcross(prev,u) == 0 && prev.x*u.x+prev.y*u.y > 0)
++                end->tangent0 = prev;
++        }
+     }
+ }
+ 
+@@ -342,6 +350,9 @@
+         unsigned int i;
+         for (i = 0; i < g->u.group.geometry_count && SUCCEEDED(f->hr); ++i)
+             geom_walk(f,(const struct d2d_geometry *)g->u.group.src_geometries[i],m,depth+1);
++        /* zero-group/0/cubics：组结束恢复段标记。 */
++        f->flags = 0;
++        if (f->sink && SUCCEEDED(f->hr)) geom_flags(f);
+     }
+     else if (GEOM_IS(g,path_geometry))
+         geom_path_commands(f,g,m);
+@@ -421,42 +432,55 @@
+     return geom_flat(&f,g,m,tol);
+ }
+ 
+-/* Learn「ComputePointAtLength」「ComputePointAndSegmentAtLength」。
+- * 子路径间没有连接段。落在细分边内时继续累计到原段末。 */
++/* 真机 rect/0/at3 正好到顶点，采用下一段方向；负距离取起点，过长取末点。
++ * hole、open、curve 的 segment2 越界给末点和段数、图数；segment0/1 的
++ * lengthToEndSegment 在段内为零。empty 和 zero-path 区分无点和无方向。 */
+ static HRESULT geom_measure(struct d2d_geometry *g, const geom_matrix *m, float tol,
+         float *length, double distance, UINT32 start, D2D1_POINT_DESCRIPTION *out)
+ {
+     struct geom_path f = {0};
+     D2D1_POINT_DESCRIPTION d = {{NAN,NAN},{NAN,NAN},0,0,0};
+-    double total = 0;
++    double total = 0, prefix = 0;
+     size_t i;
+     unsigned int figure = 0;
+-    BOOL found = FALSE;
+     HRESULT hr;
+     if (!isfinite(distance)) return E_INVALIDARG;
++    f.dense = TRUE;
+     hr = geom_flat(&f,g,m,tol);
+     if (SUCCEEDED(hr))
+     {
+-        if (start && start >= f.segment) hr = E_INVALIDARG;
++        if (f.n) d.point = gfloat(f.v[f.n-1].p);
+         for (i = 1; i < f.n; ++i)
+         {
+-            geom_pt p = f.v[i-1].p, delta = gsub(f.v[i].p,p);
+-            double len = gnorm(delta);
+-            if (f.v[i].begin) { ++figure; continue; }
+-            if (f.v[i].segment < start || !len) continue;
+-            if (found && f.v[i].segment != d.endSegment) break;
+-            if (out && !found)
++            const struct geom_vertex *v = f.v+i;
++            geom_pt p = v[-1].p, delta = gsub(v->p,p);
++            double len = gnorm(delta);
++            if (v->begin) { ++figure; continue; }
++            if (!len) continue;
++            if (out)
+             {
+-                double t = fmin(1,fmax(0,(distance-total)/len));
+-                d.point = gfloat(gadd(p,gmul(delta,t)));
+-                d.unitTangentVector = gfloat(gmul(delta,1/len));
+-                d.endSegment = f.v[i].segment;
+-                d.endFigure = figure;
+-                found = distance <= total + len;
++                geom_pt chord = gmul(delta,1/len);
++                if (v->segment >= start && distance < total+len)
++                {
++                    double t = fmax(0,(distance-total)/len);
++                    d.point = gfloat(gadd(p,gmul(delta,t)));
++                    d.unitTangentVector = gfloat(geom_tangent(v,t,chord));
++                    d.endSegment = v->segment;
++                    d.endFigure = figure;
++                    d.lengthToEndSegment = prefix;
++                    break;
++                }
++                d.unitTangentVector = gfloat(geom_tangent(v,1,chord));
++                if (v->segment < start) continue;
+             }
+             total += len;
++            if (i+1 < f.n && f.v[i+1].segment != v->segment) prefix = total;
+         }
+-        d.lengthToEndSegment = total;
++        if (i >= f.n && f.n)
++        {
++            d.endSegment = f.segment;
++            d.endFigure = figure+1;
++        }
+         if (length) *length = total;
+         if (out) *out = d;
+     }
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -5,7 +5,7 @@
+ struct geom_pen
+ {
+     struct geom_path shape;
+-    double r, limit, period, offset;
++    double r, limit, period, offset, tolerance;
+     D2D1_CAP_STYLE start, end, dash;
+     D2D1_LINE_JOIN join;
+     unsigned int count, budget;
+@@ -21,6 +21,7 @@
+ {
+     geom_pt a, b, dir, end;
+     unsigned int flags;
++    BOOL dot;
+ };
+ 
+ static geom_pt geom_normal(geom_pt d) { return gp(-d.y,d.x); }
+@@ -63,7 +64,7 @@
+     geom_pen_line(pen,gadd(p,n));
+ }
+ 
+-static void geom_join(struct geom_pen *pen, geom_pt p, geom_pt u, geom_pt v, unsigned int flags)
++static void geom_join(struct geom_pen *pen, geom_pt p, geom_pt u, geom_pt v, unsigned int flags, BOOL reverse)
+ {
+     double cross = gcross(u,v), dot = u.x*v.x + u.y*v.y;
+     geom_pt a = geom_right(pen,u), b = geom_right(pen,v);
+@@ -71,9 +72,10 @@
+             D2D1_LINE_JOIN_ROUND : pen->join;
+     if (dot > 0 && fabs(cross) < 1e-12) return;
+     /* flat/0/widen0：折返的一边过中心，另一边补半圆。 */
+-    if (dot < 0 && !cross && join == D2D1_LINE_JOIN_ROUND && pen->shape.tol < pen->r)
++    if (dot < 0 && !cross && join == D2D1_LINE_JOIN_ROUND && reverse)
+     {
+-        geom_cap(pen,p,u,D2D1_CAP_STYLE_ROUND);
++        if (pen->tolerance < pen->r) geom_cap(pen,p,u,D2D1_CAP_STYLE_ROUND);
++        else geom_pen_line(pen,gadd(p,b));
+         return;
+     }
+     if (cross < 0 || (!cross && dot < 0))
+@@ -117,20 +119,20 @@
+     geom_cap(pen,v->a,gmul(v->dir,-1),start);
+     for (i = 0; i < pen->n; ++i)
+     {
+-        if (i) geom_join(pen,v[i].a,v[i-1].end,v[i].dir,v[i].flags);
+-        geom_pen_line(pen,gadd(v[i].b,geom_right(pen,v[i].end)));
++        if (i) geom_join(pen,v[i].a,v[i-1].end,v[i].dir,v[i].flags,FALSE);
++        if (!v[i].dot) geom_pen_line(pen,gadd(v[i].b,geom_right(pen,v[i].end)));
+     }
+     if (seam)
+     {
+-        geom_join(pen,last->b,last->end,seam->dir,seam->flags);
++        geom_join(pen,last->b,last->end,seam->dir,seam->flags,FALSE);
+         geom_cap(pen,last->b,seam->dir,D2D1_CAP_STYLE_FLAT);
+-        geom_join(pen,last->b,gmul(seam->dir,-1),gmul(last->end,-1),seam->flags);
++        geom_join(pen,last->b,gmul(seam->dir,-1),gmul(last->end,-1),seam->flags,TRUE);
+     }
+     else geom_cap(pen,last->b,last->end,end);
+     for (i = pen->n; i; --i)
+     {
+-        geom_pen_line(pen,gsub(v[i-1].a,geom_right(pen,v[i-1].dir)));
+-        if (i > 1) geom_join(pen,v[i-1].a,gmul(v[i-1].dir,-1),gmul(v[i-2].end,-1),v[i-1].flags);
++        if (!v[i-1].dot) geom_pen_line(pen,gsub(v[i-1].a,geom_right(pen,v[i-1].dir)));
++        if (i > 1) geom_join(pen,v[i-1].a,gmul(v[i-1].dir,-1),gmul(v[i-2].end,-1),v[i-1].flags,TRUE);
+     }
+     geom_end(&pen->shape,FALSE);
+     pen->n = 0;
+@@ -216,7 +218,8 @@
+                 if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                     return E_OUTOFMEMORY;
+                 pen->pieces[pen->n++] = (struct geom_piece){a,b,geom_tangent(v+i,pos/len,dir),
+-                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags};
++                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,
++                        !step && gnorm(v[i].tangent0)};
+                 if (initial) { first = pen->pieces[0]; deferred = TRUE; }
+                 if (finish && (step < len-pos || i+1 < n))
+                     geom_run(pen,cap,pen->dash,NULL);
+@@ -243,6 +246,18 @@
+         BOOL join = deferred && closed;
+         geom_run(pen,cap,closed ? pen->dash : pen->end,join ? &first : NULL);
+         if (join) deferred = FALSE;
++    }
++    /* open/0/widen7、8：空隙恰好耗尽时，末端还有一对线头。 */
++    if (!closed && pen->count && !(index & 1) && remain == geom_dash(pen,index) && n > 1)
++    {
++        geom_pt p = v[n-1].p, d = geom_unit(gsub(p,v[n-2].p),gp(0,0));
++        if (gnorm(d))
++        {
++            geom_put(&pen->shape,gmap(pen->m,gsub(p,geom_right(pen,d))),TRUE,FALSE,FALSE);
++            geom_cap(pen,p,gmul(d,-1),pen->dash);
++            geom_cap(pen,p,d,pen->end);
++            geom_end(&pen->shape,FALSE);
++        }
+     }
+     cap = closed ? pen->dash : pen->start;
+     if (deferred && cap != D2D1_CAP_STYLE_FLAT)
+@@ -410,10 +425,12 @@
+             return geom_solid(g,m,tol < 0 ? .25 : tol,NULL,hit,p);
+         return S_OK;
+     }
+-    if (!style && !sink && (GEOM_IS(g,ellipse_geometry) || GEOM_IS(g,rectangle_geometry)))
++    if (!style && !sink && (rect || (GEOM_IS(g,ellipse_geometry)
++            && g->u.ellipse.ellipse.radiusX && g->u.ellipse.ellipse.radiusY)))
+         return geom_solid(g,m,width*.5,bounds,hit,p);
+     /* ellipse/1/widen0 的分点和同组 lines 一致。按世界坐标判误差，本地偏移。 */
+     path.metric = m;
++    pen.tolerance = tol > 0 ? tol : .25;
+     pen.shape.tol = (tol > 0 ? tol : .25)*.5 / fmax(1,sqrt((double)m->_11*m->_11 +
+             (double)m->_12*m->_12 + (double)m->_21*m->_21 + (double)m->_22*m->_22));
+     if (FAILED(hr = geom_pen_init(&pen,style,width))) goto done;

@@ -1,0 +1,119 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 限制异常控制点的绘制并用投影求矩形和椭圆边界
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -420,12 +420,52 @@
+ {
+     if (r->left > r->right)
+         *r = (D2D1_RECT_F){INFINITY,INFINITY,FLT_MAX,FLT_MAX};
++}
++
++/* 真机 ellipse/1/bounds、cubics：取四段三次曲线在坐标轴上的支撑值。
++ * 对称后只需求正象限，两投影为 a、b，控制点投影 a、a+kb、b+ka、b。
++ * 取导数在 [0,1] 的根，用有理化避免 a 与 b 相等时除零。 */
++static double geom_support(double a, double b)
++{
++    const double k = .5522847498307934;
++    double x, y, z, t;
++    a = fabs(a);
++    b = fabs(b);
++    if (!a || !b) return a+b;
++    x = (2-3*k)*(a-b);
++    y = (1-k)*a+(2*k-1)*b;
++    z = k*b;
++    t = z/(y+sqrt(y*y-x*z));
++    return a+t*(3*z+t*(x*t-3*y));
+ }
+ 
+ static HRESULT geom_GetBounds(struct d2d_geometry *g, const geom_matrix *m, D2D1_RECT_F *bounds)
+ {
+     struct geom_path f = {0};
+     if (!bounds) return E_POINTER;
++    if (!m) m = &identity;
++    if (GEOM_IS(g,ellipse_geometry))
++    {
++        /* limits 0～3：异常矩阵也返回成功。只做有界次浮点运算，
++         * 溢出保留为无穷，不用浮点结果决定数组大小或循环次数。 */
++        const D2D1_ELLIPSE *e = &g->u.ellipse.ellipse;
++        geom_pt o = gmap(m,gpt(e->point));
++        double x = geom_support((double)m->_11*e->radiusX,(double)m->_21*e->radiusY);
++        double y = geom_support((double)m->_12*e->radiusX,(double)m->_22*e->radiusY);
++        *bounds = (D2D1_RECT_F){o.x-x,o.y-y,o.x+x,o.y+y};
++        return S_OK;
++    }
++    if (GEOM_IS(g,rectangle_geometry))
++    {
++        /* rect/1/bounds：中心变换后加减两根半轴投影的绝对值之和。 */
++        D2D1_RECT_F r = g->u.rectangle.rect;
++        geom_pt o = gmap(m,gp(((double)r.left+r.right)*.5,((double)r.top+r.bottom)*.5));
++        double w = ((double)r.right-r.left)*.5, h = ((double)r.bottom-r.top)*.5;
++        double x = fabs(w*m->_11)+fabs(h*m->_21), y = fabs(w*m->_12)+fabs(h*m->_22);
++        if (!gfinite(gp(fabs(o.x)+x,fabs(o.y)+y))) return E_INVALIDARG;
++        *bounds = (D2D1_RECT_F){o.x-x,o.y-y,o.x+x,o.y+y};
++        return S_OK;
++    }
+     *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+     f.bounds = bounds;
+     geom_flat(&f,g,m,.25);
+--- a/dlls/d2d1/geom_stream.h
++++ b/dlls/d2d1/geom_stream.h
+@@ -22,6 +22,14 @@
+     return isfinite(p.x) && isfinite(p.y);
+ }
+ 
++/* 真机 limits 0～3：控制点异常仍可 Close。原始命令留给 Stream，
++ * 坐标平方会超出单精度时不交给绘制侧的求交和细分。 */
++static BOOL geom_drawable(const D2D1_BEZIER_SEGMENT *c)
++{
++    return fabs(c->point1.x) <= sqrt(FLT_MAX) && fabs(c->point1.y) <= sqrt(FLT_MAX)
++            && fabs(c->point2.x) <= sqrt(FLT_MAX) && fabs(c->point2.y) <= sqrt(FLT_MAX);
++}
++
+ static BOOL geom_record(struct d2d_geometry *g, enum geom_kind kind, const void *data, UINT32 n, UINT32 mode)
+ {
+     UINT32 i;
+@@ -49,8 +57,7 @@
+                 break;
+             case GEOM_CUBIC:
+                 v->u.c = ((const D2D1_BEZIER_SEGMENT *)data)[i];
+-                if (!geom_valid(v->u.c.point1) || !geom_valid(v->u.c.point2) || !geom_valid(v->u.c.point3))
+-                    goto invalid;
++                if (!geom_valid(v->u.c.point3)) goto invalid;
+                 break;
+             case GEOM_QUAD:
+                 v->u.q = ((const D2D1_QUADRATIC_BEZIER_SEGMENT *)data)[i];
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -2714,6 +2714,15 @@
+     if (!geom_record(geometry, GEOM_CUBIC, beziers, count, 0))
+         return;
+ 
++    /* limits 0～3 的 Close 成功，具体画面未测。异常段不生成绘制顶点。 */
++    for (UINT32 i = 0; i < count; ++i)
++    {
++        if (!geom_drawable(&beziers[i]))
++        {
++            geometry->u.path.segment_count += count;
++            return;
++        }
++    }
+     if (!d2d_figure_add_beziers(figure, beziers, count))
+     {
+         ERR("Failed to add Bézier curves.\n");
+@@ -3256,6 +3265,13 @@
+ static HRESULT geom_close_fill(struct d2d_geometry *g)
+ {
+     struct geom_scan s = {0};
++    size_t i;
++    /* limits 0～3：没有安全的控制多边形时不生成填充网格。 */
++    for (i = 0; i < g->u.path.command_count; ++i)
++    {
++        const struct geom_command *v = g->u.path.commands+i;
++        if (v->kind == GEOM_CUBIC && !geom_drawable(&v->u.c)) return S_OK;
++    }
+     s.target = g;
+     return geom_boolean(g,NULL,NULL,.25f,0,&s);
+ }

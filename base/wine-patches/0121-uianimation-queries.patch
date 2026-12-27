@@ -1,0 +1,70 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 清空失败出参并区分重复排程和重入
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -163,6 +163,9 @@
+ static HRESULT WINAPI get_duration(Trans *iface, double *d)
+ {
+     struct transition *t = (struct transition *)iface;
++    /* 真机 uianim/windows-2025.tsv 29、289：失败也清空时长。 */
++    if (!d) return E_POINTER;
++    *d = 0;
+     check(known(iface));
+     if (!t->known) return UI_E_VALUE_NOT_DETERMINED;
+     output(d,t->actual);
+@@ -632,7 +635,8 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     for (b = v->owner->active; b; b = b->following)
+-        if (b->status == UI_ANIMATION_STORYBOARD_PLAYING && occupied(b,v))
++        /* 真机 28、2205：已排程，尚未播放也有当前板。 */
++        if (occupied(b,v))
+         {
+             board_add(&b->iface);
+             *out = &b->iface;
+@@ -930,13 +934,18 @@
+ static HRESULT WINAPI board_status(Board *iface, Status *out)
+ {
+     struct board *b = (struct board *)iface;
+-    alive(b->owner);
++    /* 真机 19、25、28、32：事件内不能重入查询，先清出参。 */
++    if (!out) return E_POINTER;
++    *out = 0;
++    writable(b->owner);
+     output(out,b->status);
+ }
+ static HRESULT WINAPI elapsed_time(Board *iface, double *out)
+ {
+     struct board *b = (struct board *)iface;
+-    alive(b->owner);
++    if (!out) return E_POINTER;
++    *out = 0;
++    writable(b->owner);
+     if (b->status != UI_ANIMATION_STORYBOARD_PLAYING) return UI_E_STORYBOARD_NOT_PLAYING;
+     output(out,b->elapsed);
+ }
+@@ -1150,7 +1159,8 @@
+     if (scheduled(b))
+     {
+         if (result) *result = UI_ANIMATION_SCHEDULING_ALREADY_SCHEDULED;
+-        return UI_E_STORYBOARD_ACTIVE;
++        /* 真机 30、212：重复排程只改结果枚举。 */
++        return S_OK;
+     }
+     for (old = m->active; old; old = old->following) count++;
+     if (count && !(plan = calloc(count,sizeof(*plan)))) return E_OUTOFMEMORY;
+@@ -1353,6 +1363,8 @@
+ static HRESULT WINAPI shutdown_manager(Manager *iface)
+ {
+     struct manager *m = (struct manager *)iface;
++    /* 真机 1545 到 1548：重复 Shutdown 成功。 */
++    if (m->shutdown) return S_OK;
+     writable(m);
+     mgr_add(iface);
+     disconnect_manager(m);

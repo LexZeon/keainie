@@ -1,0 +1,160 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：给 WIC 的 CMYK 像素返回通用输入配置
+
+依据：d2dget 的 CMYK 类型、ICC.1 和 CSS Color 5。另接位图颜色上下文读回。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -92,6 +92,7 @@
+         if (bitmap->surface)
+             IDXGISurface_Release(bitmap->surface);
+         ID3D11Resource_Release(bitmap->resource);
++        if (bitmap->color_context) ID2D1ColorContext_Release(bitmap->color_context);
+         ID2D1Factory_Release(bitmap->factory);
+         free(bitmap);
+     }
+@@ -251,7 +252,9 @@
+ 
+ static void STDMETHODCALLTYPE d2d_bitmap_GetColorContext(ID2D1Bitmap1 *iface, ID2D1ColorContext **context)
+ {
+-    FIXME("iface %p, context %p stub!\n", iface, context);
++    /* Learn ID2D1Bitmap1::GetColorContext 返回创建时提供的上下文。 */
++    if (context && (*context = impl_from_ID2D1Bitmap1(iface)->color_context))
++        ID2D1ColorContext_AddRef(*context);
+ }
+ 
+ static D2D1_BITMAP_OPTIONS STDMETHODCALLTYPE d2d_bitmap_GetOptions(ID2D1Bitmap1 *iface)
+@@ -409,6 +412,7 @@
+     bitmap->dpi_x = desc->dpiX;
+     bitmap->dpi_y = desc->dpiY;
+     bitmap->options = desc->bitmapOptions;
++    if ((bitmap->color_context = desc->colorContext)) ID2D1ColorContext_AddRef(bitmap->color_context);
+ 
+     if (d2d_device_context_is_dxgi_target(context))
+         ID3D11Resource_QueryInterface(resource, &IID_IDXGISurface, (void **)&bitmap->surface);
+@@ -590,7 +594,7 @@
+             d.dpiX = src_impl->dpi_x;
+             d.dpiY = src_impl->dpi_y;
+             d.bitmapOptions = src_impl->options;
+-            d.colorContext = NULL;
++            d.colorContext = src_impl->color_context;
+         }
+         desc = &d;
+ 
+@@ -756,6 +760,14 @@
+         }
+     }
+ 
++    /* WIC 的无配置 CMYK 按 CSS Color 5 的朴素换算，C、M、Y 各自取补再乘 (1-K)。 */
++    if (!d2d_format && IsEqualGUID(&wic_format,&GUID_WICPixelFormat32bppCMYK))
++    {
++        static const D2D1_PIXEL_FORMAT opaque = {DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE};
++        if (bitmap_desc.pixelFormat.format && bitmap_desc.pixelFormat.format != opaque.format)
++            return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
++        d2d_format = &opaque;
++    }
+     if (!d2d_format)
+     {
+         WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&wic_format));
+@@ -807,6 +819,20 @@
+         return hr;
+     }
+ 
++    if (IsEqualGUID(&wic_format,&GUID_WICPixelFormat32bppCMYK))
++    {
++        UINT x,y;
++        for (y=0;y<size.height;y++)
++            for (x=0;x<size.width;x++)
++            {
++                BYTE *p = (BYTE *)data + y*pitch + 4*x;
++                UINT c=p[0], k=255-p[3];
++                p[0]=(255-p[2])*k/255;
++                p[1]=(255-p[1])*k/255;
++                p[2]=(255-c)*k/255;
++                p[3]=255;
++            }
++    }
+     hr = d2d_bitmap_create(context, size, data, pitch, &bitmap_desc, bitmap);
+ 
+     free(data);
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -456,6 +456,7 @@
+ 
+     ID2D1Factory *factory;
+     BOOL owned;
++    ID2D1ColorContext *color_context;
+     LONG64 revision;
+     ID3D11ShaderResourceView *srv;
+     ID3D11RenderTargetView *rtv;
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -1332,8 +1332,50 @@
+     return S_OK;
+ }
+ 
+-/* d2dget 的 GetColorContext：整型 RGB、灰度和索引色给 sRGB，
+- * 浮点没有配置。没有可分发的 CMYK 配置，也明确报不支持。 */
++/* d2dget 的 32bppCMYK 要 WICColorContextProfile。按 ICC.1 的输入配置和 lut16Type
++ * 写 2×2×2×2 个端点，使用 CSS Color 5 的无配置换算和 D50 的 RGB 到 XYZ 矩阵。
++ * 这份通用输入配置不描述任何具体打印机。 */
++static UINT pixel_cmyk_profile(BYTE *p)
++{
++    static const double xyz[3][3] = {{.436075,.385065,.143080},{.222505,.716879,.060617},
++            {.013932,.097105,.714173}};
++    UINT i,j,k,pos;
++    BYTE *lut;
++    memset(p,0,KEAINIE_ICC_CAPACITY);
++    icc_u32(p+8,0x04300000);
++    memcpy(p+12,"scnrCMYKXYZ ",12);
++    p[24]=7; p[25]=234; p[27]=p[29]=1;
++    memcpy(p+36,"acsp",4);
++    icc_u32(p+68,0xf6d6); icc_u32(p+72,0x10000); icc_u32(p+76,0xd32d);
++    icc_u32(p+128,4);
++    pos = icc_text(p,0,"desc",180,"Keainie generic CMYK");
++    pos = icc_text(p,1,"cprt",pos,"Keainie contributors");
++    icc_tag(p,2,"wtpt",pos,20);
++    memcpy(p+pos,"XYZ ",4);
++    memcpy(p+pos+8,p+68,12);
++    pos += 20;
++    icc_tag(p,3,"A2B0",pos,176);
++    lut = p+pos;
++    memcpy(lut,"mft2",4);
++    lut[8]=4; lut[9]=3; lut[10]=2;
++    for (i=0;i<3;i++) icc_fixed(lut+12+i*16,1);
++    lut[49]=lut[51]=2;
++    for (i=0;i<4;i++) icc_u32(lut+52+4*i,65535);
++    for (i=0;i<16;i++)
++        for (j=0;j<3;j++)
++        {
++            double value=0;
++            UINT n, at=68+2*(3*i+j);
++            for (k=0;k<3;k++) if (!(i & (1 | (8 >> k)))) value+=xyz[j][k];
++            n = value*32768+.5;
++            lut[at]=n>>8; lut[at+1]=n;
++        }
++    for (i=0;i<3;i++) icc_u32(lut+164+4*i,65535);
++    icc_u32(p,pos+176);
++    return pos+176;
++}
++
++/* d2dget 的 GetColorContext：整型 RGB、灰度和索引色给 sRGB，浮点没有配置。 */
+ static HRESULT pixel_color_context(REFGUID format, IWICColorContext **out)
+ {
+     static const GUID *const srgb[] =
+@@ -1357,9 +1399,10 @@
+     if (!out) return E_INVALIDARG;
+     *out = NULL;
+     for (i=0; i<ARRAY_SIZE(srgb); ++i) if (IsEqualGUID(format,srgb[i])) break;
+-    if (i == ARRAY_SIZE(srgb)) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++    if (i == ARRAY_SIZE(srgb) && !IsEqualGUID(format,&GUID_WICPixelFormat32bppCMYK))
++        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+     if (FAILED(hr = ColorContext_Create(&context))) return hr;
+-    size = keainie_icc(profile,KEAINIE_SRGB);
++    size = i == ARRAY_SIZE(srgb) ? pixel_cmyk_profile(profile) : keainie_icc(profile,KEAINIE_SRGB);
+     hr = IWICColorContext_InitializeFromMemory(context,profile,size);
+     if (FAILED(hr)) IWICColorContext_Release(context);
+     else *out = context;

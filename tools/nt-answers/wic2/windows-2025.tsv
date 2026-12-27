@@ -1,0 +1,364 @@
+Wic2/format_{4c9c9f45-1d89-4e31-9bc7-69343a0dca69}	0 8 1 2 0 0/ff
+Wic2/format_{a884022a-af13-4c16-b746-619bf618b878}	0 8 1 2 0 0/ff
+Wic2/format_{a5022b24-7109-443b-9948-25b6ed8f39fd}	0 24 3 2 0 0/ff0000 0/00ff00 0/0000ff
+Wic2/format_{837d6738-208a-43e0-8995-79ab74407402}	0 32 3 2 0 0/ff000000 0/00ff0000 0/0000ff00
+Wic2/forward/Wic/bitmap_112bpp6ChannelsAlpha	0 5x3 same=1 lock=0 stride=70 size=210 first=160
+Wic2/forward/Wic/bitmap_112bpp7Channels	0 5x3 same=1 lock=0 stride=70 size=210 first=160
+Wic2/forward/Wic/bitmap_128bpp7ChannelsAlpha	0 5x3 same=1 lock=0 stride=80 size=240 first=160
+Wic2/forward/Wic/bitmap_128bpp8Channels	0 5x3 same=1 lock=0 stride=80 size=240 first=160
+Wic2/forward/Wic/bitmap_128bppPRGBAFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/forward/Wic/bitmap_128bppRGBAFixedPoint	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/forward/Wic/bitmap_128bppRGBAFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/forward/Wic/bitmap_128bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=80 size=240 first=192
+Wic2/forward/Wic/bitmap_128bppRGBFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/forward/Wic/bitmap_144bpp8ChannelsAlpha	0 5x3 same=1 lock=0 stride=90 size=270 first=192
+Wic2/forward/Wic/bitmap_16bppBGR555	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppBGR565	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppBGRA5551	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppCbCr	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppCbQuantizedDctCoefficients	88982f50
+Wic2/forward/Wic/bitmap_16bppCrQuantizedDctCoefficients	88982f50
+Wic2/forward/Wic/bitmap_16bppGray	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppGrayFixedPoint	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/forward/Wic/bitmap_16bppGrayHalf	0 5x3 same=1 lock=0 stride=10 size=30 first=0
+Wic2/forward/Wic/bitmap_16bppYQuantizedDctCoefficients	88982f50
+Wic2/forward/Wic/bitmap_1bppIndexed	0 5x3 same=1 lock=0 stride=4 size=9 first=0
+Wic2/forward/Wic/bitmap_24bpp3Channels	0 5x3 same=1 lock=0 stride=15 size=45 first=0
+Wic2/forward/Wic/bitmap_24bppBGR	0 5x3 same=1 lock=0 stride=16 size=47 first=0
+Wic2/forward/Wic/bitmap_24bppRGB	0 5x3 same=1 lock=0 stride=16 size=47 first=0
+Wic2/forward/Wic/bitmap_2bppGray	0 5x3 same=1 lock=0 stride=4 size=10 first=0
+Wic2/forward/Wic/bitmap_2bppIndexed	0 5x3 same=1 lock=0 stride=4 size=10 first=0
+Wic2/forward/Wic/bitmap_32bpp3ChannelsAlpha	0 5x3 same=1 lock=0 stride=20 size=60 first=105
+Wic2/forward/Wic/bitmap_32bpp4Channels	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/forward/Wic/bitmap_32bppBGR	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppBGR101010	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppBGRA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppCMYK	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppGrayFixedPoint	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/forward/Wic/bitmap_32bppGrayFloat	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppPBGRA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppPRGBA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppR10G10B10A2	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppR10G10B10A2HDR10	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppRGB	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppRGBA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/forward/Wic/bitmap_32bppRGBA1010102	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/forward/Wic/bitmap_32bppRGBA1010102XR	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/forward/Wic/bitmap_32bppRGBE	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/forward/Wic/bitmap_40bpp4ChannelsAlpha	0 5x3 same=1 lock=0 stride=25 size=75 first=216
+Wic2/forward/Wic/bitmap_40bpp5Channels	0 5x3 same=1 lock=0 stride=25 size=75 first=216
+Wic2/forward/Wic/bitmap_40bppCMYKAlpha	0 5x3 same=1 lock=0 stride=28 size=81 first=0
+Wic2/forward/Wic/bitmap_48bpp3Channels	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/forward/Wic/bitmap_48bpp5ChannelsAlpha	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/forward/Wic/bitmap_48bpp6Channels	0 5x3 same=1 lock=0 stride=30 size=90 first=0
+Wic2/forward/Wic/bitmap_48bppBGR	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/forward/Wic/bitmap_48bppBGRFixedPoint	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/forward/Wic/bitmap_48bppRGB	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/forward/Wic/bitmap_48bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/forward/Wic/bitmap_48bppRGBHalf	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/forward/Wic/bitmap_4bppGray	0 5x3 same=1 lock=0 stride=4 size=11 first=0
+Wic2/forward/Wic/bitmap_4bppIndexed	0 5x3 same=1 lock=0 stride=4 size=11 first=0
+Wic2/forward/Wic/bitmap_56bpp6ChannelsAlpha	0 5x3 same=1 lock=0 stride=35 size=105 first=160
+Wic2/forward/Wic/bitmap_56bpp7Channels	0 5x3 same=1 lock=0 stride=35 size=105 first=160
+Wic2/forward/Wic/bitmap_64bpp3ChannelsAlpha	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bpp4Channels	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bpp7ChannelsAlpha	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bpp8Channels	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bppBGRA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppBGRAFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppCMYK	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppPBGRA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppPRGBA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppPRGBAHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bppRGB	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppRGBA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppRGBAFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/forward/Wic/bitmap_64bppRGBAHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_64bppRGBHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/forward/Wic/bitmap_72bpp8ChannelsAlpha	0 5x3 same=1 lock=0 stride=45 size=135 first=0
+Wic2/forward/Wic/bitmap_80bpp4ChannelsAlpha	0 5x3 same=1 lock=0 stride=50 size=150 first=240
+Wic2/forward/Wic/bitmap_80bpp5Channels	0 5x3 same=1 lock=0 stride=50 size=150 first=240
+Wic2/forward/Wic/bitmap_80bppCMYKAlpha	0 5x3 same=1 lock=0 stride=52 size=154 first=0
+Wic2/forward/Wic/bitmap_8bppAlpha	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_8bppCb	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_8bppCr	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_8bppGray	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_8bppIndexed	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_8bppY	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/forward/Wic/bitmap_96bpp5ChannelsAlpha	0 5x3 same=1 lock=0 stride=60 size=180 first=32
+Wic2/forward/Wic/bitmap_96bpp6Channels	0 5x3 same=1 lock=0 stride=60 size=180 first=32
+Wic2/forward/Wic/bitmap_96bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=60 size=180 first=0
+Wic2/forward/Wic/bitmap_96bppRGBFloat	0 5x3 same=1 lock=0 stride=60 size=180 first=0
+Wic2/forward/Wic/bitmap_BlackWhite	0 5x3 same=1 lock=0 stride=4 size=9 first=0
+Wic2/forward/Wic/bitmap_DontCare	88982f50
+Wic2/reverse/Wic/bitmap_DontCare	88982f50
+Wic2/reverse/Wic/bitmap_BlackWhite	0 5x3 same=1 lock=0 stride=4 size=9 first=0
+Wic2/reverse/Wic/bitmap_96bppRGBFloat	0 5x3 same=1 lock=0 stride=60 size=180 first=0
+Wic2/reverse/Wic/bitmap_96bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=60 size=180 first=0
+Wic2/reverse/Wic/bitmap_96bpp6Channels	0 5x3 same=1 lock=0 stride=60 size=180 first=32
+Wic2/reverse/Wic/bitmap_96bpp5ChannelsAlpha	0 5x3 same=1 lock=0 stride=60 size=180 first=32
+Wic2/reverse/Wic/bitmap_8bppY	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_8bppIndexed	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_8bppGray	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_8bppCr	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_8bppCb	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_8bppAlpha	0 5x3 same=1 lock=0 stride=8 size=21 first=0
+Wic2/reverse/Wic/bitmap_80bppCMYKAlpha	0 5x3 same=1 lock=0 stride=52 size=154 first=0
+Wic2/reverse/Wic/bitmap_80bpp5Channels	0 5x3 same=1 lock=0 stride=50 size=150 first=240
+Wic2/reverse/Wic/bitmap_80bpp4ChannelsAlpha	0 5x3 same=1 lock=0 stride=50 size=150 first=240
+Wic2/reverse/Wic/bitmap_72bpp8ChannelsAlpha	0 5x3 same=1 lock=0 stride=45 size=135 first=0
+Wic2/reverse/Wic/bitmap_64bppRGBHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bppRGBAHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bppRGBAFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppRGBA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppRGB	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppPRGBAHalf	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bppPRGBA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppPBGRA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppCMYK	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppBGRAFixedPoint	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bppBGRA	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bpp8Channels	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bpp7ChannelsAlpha	0 5x3 same=1 lock=0 stride=40 size=120 first=160
+Wic2/reverse/Wic/bitmap_64bpp4Channels	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_64bpp3ChannelsAlpha	0 5x3 same=1 lock=0 stride=40 size=120 first=0
+Wic2/reverse/Wic/bitmap_56bpp7Channels	0 5x3 same=1 lock=0 stride=35 size=105 first=0
+Wic2/reverse/Wic/bitmap_56bpp6ChannelsAlpha	0 5x3 same=1 lock=0 stride=35 size=105 first=0
+Wic2/reverse/Wic/bitmap_4bppIndexed	0 5x3 same=1 lock=0 stride=4 size=11 first=0
+Wic2/reverse/Wic/bitmap_4bppGray	0 5x3 same=1 lock=0 stride=4 size=11 first=0
+Wic2/reverse/Wic/bitmap_48bppRGBHalf	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/reverse/Wic/bitmap_48bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/reverse/Wic/bitmap_48bppRGB	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/reverse/Wic/bitmap_48bppBGRFixedPoint	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/reverse/Wic/bitmap_48bppBGR	0 5x3 same=1 lock=0 stride=32 size=94 first=0
+Wic2/reverse/Wic/bitmap_48bpp6Channels	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/reverse/Wic/bitmap_48bpp5ChannelsAlpha	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/reverse/Wic/bitmap_48bpp3Channels	0 5x3 same=1 lock=0 stride=30 size=90 first=216
+Wic2/reverse/Wic/bitmap_40bppCMYKAlpha	0 5x3 same=1 lock=0 stride=28 size=81 first=0
+Wic2/reverse/Wic/bitmap_40bpp5Channels	0 5x3 same=1 lock=0 stride=25 size=75 first=216
+Wic2/reverse/Wic/bitmap_40bpp4ChannelsAlpha	0 5x3 same=1 lock=0 stride=25 size=75 first=216
+Wic2/reverse/Wic/bitmap_32bppRGBE	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_32bppRGBA1010102XR	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_32bppRGBA1010102	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_32bppRGBA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppRGB	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppR10G10B10A2HDR10	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppR10G10B10A2	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppPRGBA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppPBGRA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppGrayFloat	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppGrayFixedPoint	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_32bppCMYK	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppBGRA	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppBGR101010	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bppBGR	0 5x3 same=1 lock=0 stride=20 size=60 first=0
+Wic2/reverse/Wic/bitmap_32bpp4Channels	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_32bpp3ChannelsAlpha	0 5x3 same=1 lock=0 stride=20 size=60 first=216
+Wic2/reverse/Wic/bitmap_2bppIndexed	0 5x3 same=1 lock=0 stride=4 size=10 first=0
+Wic2/reverse/Wic/bitmap_2bppGray	0 5x3 same=1 lock=0 stride=4 size=10 first=0
+Wic2/reverse/Wic/bitmap_24bppRGB	0 5x3 same=1 lock=0 stride=16 size=47 first=0
+Wic2/reverse/Wic/bitmap_24bppBGR	0 5x3 same=1 lock=0 stride=16 size=47 first=0
+Wic2/reverse/Wic/bitmap_24bpp3Channels	0 5x3 same=1 lock=0 stride=15 size=45 first=0
+Wic2/reverse/Wic/bitmap_1bppIndexed	0 5x3 same=1 lock=0 stride=4 size=9 first=0
+Wic2/reverse/Wic/bitmap_16bppYQuantizedDctCoefficients	88982f50
+Wic2/reverse/Wic/bitmap_16bppGrayHalf	0 5x3 same=1 lock=0 stride=10 size=30 first=224
+Wic2/reverse/Wic/bitmap_16bppGrayFixedPoint	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_16bppGray	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_16bppCrQuantizedDctCoefficients	88982f50
+Wic2/reverse/Wic/bitmap_16bppCbQuantizedDctCoefficients	88982f50
+Wic2/reverse/Wic/bitmap_16bppCbCr	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_16bppBGRA5551	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_16bppBGR565	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_16bppBGR555	0 5x3 same=1 lock=0 stride=12 size=34 first=0
+Wic2/reverse/Wic/bitmap_144bpp8ChannelsAlpha	0 5x3 same=1 lock=0 stride=90 size=270 first=48
+Wic2/reverse/Wic/bitmap_128bppRGBFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/reverse/Wic/bitmap_128bppRGBFixedPoint	0 5x3 same=1 lock=0 stride=80 size=240 first=48
+Wic2/reverse/Wic/bitmap_128bppRGBAFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/reverse/Wic/bitmap_128bppRGBAFixedPoint	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/reverse/Wic/bitmap_128bppPRGBAFloat	0 5x3 same=1 lock=0 stride=80 size=240 first=0
+Wic2/reverse/Wic/bitmap_128bpp8Channels	0 5x3 same=1 lock=0 stride=80 size=240 first=48
+Wic2/reverse/Wic/bitmap_128bpp7ChannelsAlpha	0 5x3 same=1 lock=0 stride=80 size=240 first=48
+Wic2/reverse/Wic/bitmap_112bpp7Channels	0 5x3 same=1 lock=0 stride=70 size=210 first=48
+Wic2/reverse/Wic/bitmap_112bpp6ChannelsAlpha	0 5x3 same=1 lock=0 stride=70 size=210 first=48
+Wic2/112bpp6ChannelsAlpha_32bppBGRA	0 a5,a5 657b8edf7992a5cd7f7000bb968200a9632e52972a3c5e85334a6f730c111061
+Wic2/112bpp7Channels_32bppBGRA	0 a5,a5 657b8eff7992a5ff7f7000ff968200ff632e52ff2a3c5eff334a6fff0c1110ff
+Wic2/128bpp7ChannelsAlpha_32bppBGRA	0 a5,a5 657b8e0255697b11475969213a4a58312f3c4941242f38511a232861131a1c71
+Wic2/128bpp8Channels_32bppBGRA	0 a5,a5 657b8eff55697bff475969ff3a4a58ff2f3c49ff242f38ff1a2328ff131a1cff
+Wic2/128bppPRGBAFloat_32bppBGRA	0 a5,a5 00ffff000000ff000000ff000000ff000000ffff000000000000000000000000
+Wic2/128bppRGBAFixedPoint_32bppBGRA	0 a5,a5 00ffffff0000ffff0000ffff0000ffff0000ffffff0000ffff0000ffff0000ff
+Wic2/128bppRGBAFloat_32bppBGRA	0 a5,a5 00ff00000000ff000000ff000000ff000000ffff000000000000000000000000
+Wic2/128bppRGBFixedPoint_32bppBGRA	0 a5,a5 00ffffff0000ffff0000ffff0000ffff0000ffffff0000ffff0000ffff0000ff
+Wic2/128bppRGBFloat_32bppBGRA	0 a5,a5 00ff00ff0000ffff0000ffff0000ffff0000ffff000000ff000000ff000000ff
+Wic2/144bpp8ChannelsAlpha_32bppBGRA	0 a5,a5 657b8e23394856551720248731486db9552645eb6b82951d3d4e5d4f1b242a81
+Wic2/16bppBGR555_32bppBGRA	0 a5,a5 180029ff298c6bff3910b5ff4a9cf7ff5a2139ff6bad7bff7b31c6ff8cbd00ff
+Wic2/16bppBGR565_32bppBGRA	0 a5,a5 188210ff29c731ff39085aff4a4d7bff5a929cff6bd7bdff7b18e7ff8c5d00ff
+Wic2/16bppBGRA5551_32bppBGRA	0 a5,a5 18002900298c6b003910b5004a9cf7005a2139ff6bad7bff7b31c6ff8cbd0000
+Wic2/source_16bppCbQuantizedDctCoefficients	88982f50
+Wic2/source_16bppCrQuantizedDctCoefficients	88982f50
+Wic2/16bppGray_32bppBGRA	0 a5,a5 141414ff363636ff585858ff7a7a7aff9c9c9cffbebebeffe0e0e0ff030303ff
+Wic2/16bppGrayFixedPoint_32bppBGRA	0 a5,a5 d0d0d0ffffffffffffffffffffffffff000000ff000000ff000000ff555555ff
+Wic2/16bppGrayHalf_32bppBGRA	0 a5,a5 030303ffa7a7a7ffffffffffffffffff000000ff000000ff000000ff000000ff
+Wic2/source_16bppYQuantizedDctCoefficients	88982f50
+Wic2/1bppIndexed_32bppBGRA	0 a5,a5 000000ff000000ff000000ff000000ff000000ff000000ff550000ff550000ff
+Wic2/24bpp3Channels_32bppBGRA	0 a5,a5 251403ff584736ff8b7a69ffbead9cfff1e0cfff241302ff574635ff8a7968ff
+Wic2/24bppBGR_32bppBGRA	0 a5,a5 031425ff364758ff697a8bff9cadbeffcfe0f1ff021324ff354657ff68798aff
+Wic2/24bppRGB_32bppBGRA	0 a5,a5 251403ff584736ff8b7a69ffbead9cfff1e0cfff241302ff574635ff8a7968ff
+Wic2/2bppGray_32bppBGRA	0 a5,a5 000000ff000000ff000000ffffffffff000000ff555555ff555555ff000000ff
+Wic2/2bppIndexed_32bppBGRA	0 a5,a5 000000ff000000ff000000ffff0000ff000000ff550000ff550000ff000000ff
+Wic2/32bpp3ChannelsAlpha_32bppBGRA	0 a5,a5 251403366958477aad9c8bbef1e0cf02352413467968578abdac9bce01f0df12
+Wic2/32bpp4Channels_32bppBGRA	0 a5,a5 abbfcdff576574ff252e36ff2f3e5cff92a4b4ff485664ff1c232aff722e4fff
+Wic2/32bppBGR_32bppBGRA	0 a5,a5 031425ff475869ff8b9cadffcfe0f1ff132435ff576879ff9bacbdffdff001ff
+Wic2/32bppBGR101010_32bppBGRA	0 a5,a5 0151d8ff1295e9ff22d9faff331e0cff055219ff159629ff27da3bff381f48ff
+Wic2/32bppBGRA_112bpp6ChannelsAlpha	0 a5,a5 000000000000fdff00000000ffff00000e000600000000000000ffff0600fdff9dffc50200000000ffffaba30000fdff000000000000ffff7dfd02a90000e72a00000000ffffc8657dcfe9e8563000000000ffffc8657dcfe9e85630000000008080000000000000fdff000000000000
+Wic2/32bppBGRA_112bpp7Channels	0 a5,a5 000000000000fdffa5a5a5a5a5a500000e0006000000a5a5a5a5a5a50600fdff9dffc502a5a5a5a5a5a5aba30000fdff0000a5a5a5a5a5a57dfd02a90000e72aa5a5a5a5a5a5c8657dcfe9e85630a5a5a5a5a5a5c8657dcfe9e85630a5a5a5a5a5a5000000000000fdffa5a5a5a5a5a5
+Wic2/32bppBGRA_128bpp7ChannelsAlpha	0 a5,a5 000000000000fdff000000000000ffff00000e0006000000000000000000ffff0600fdff9dffc502000000000000ffffaba30000fdff0000000000000000ffff7dfd02a90000e72a000000000000ffffc8657dcfe9e85630000000000000ffffc8657dcfe9e856300000000000008080000000000000fdff0000000000000000
+Wic2/32bppBGRA_128bpp8Channels	0 a5,a5 000000000000fdffa5a5a5a5a5a5a5a500000e0006000000a5a5a5a5a5a5a5a50600fdff9dffc502a5a5a5a5a5a5a5a5aba30000fdff0000a5a5a5a5a5a5a5a57dfd02a90000e72aa5a5a5a5a5a5a5a5c8657dcfe9e85630a5a5a5a5a5a5a5a5c8657dcfe9e85630a5a5a5a5a5a5a5a5000000000000fdffa5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_128bppPRGBAFloat	0 a5,a5 0000000000000000000000000000803f0000803f0000803f0000803f0000803f0000803f00000000000000000000803f000000000000803f000000000000803f00000000000000000000803f0000803f890a5d3eedff513ddfa56c3c0000803f72e8dd3dc1d2d23c7393ed3b8180003f00000000000000000000000000000000
+Wic2/32bppBGRA_128bppRGBAFixedPoint	0 a5,a5 0000000000000000000000000000000100000001000000010000000100000001000000010000000000000000000000010000000000000001000000000000000100000000000000000000000100000001a2423700ff1f0d0097b2030000000001a2423700ff1f0d0097b203008280800000000000000000000000000000000000
+Wic2/32bppBGRA_128bppRGBAFloat	0 a5,a5 0000000000000000000000000000803f0000803f0000803f0000803f0000803f0000803f00000000000000000000803f000000000000803f000000000000803f00000000000000000000803f0000803f890a5d3eedff513ddfa56c3c0000803f890a5d3eedff513ddfa56c3c8180003f00000000000000000000000000000000
+Wic2/32bppBGRA_128bppRGBFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_128bppRGBFloat	0 a5,a5 0000000000000000000000000000803f0000803f0000803f0000803f0000803f0000803f00000000000000000000803f000000000000803f000000000000803f00000000000000000000803f0000803f890a5d3eedff513ddfa56c3c0000803f890a5d3eedff513ddfa56c3c8180003f00000000000000000000000000000000
+Wic2/32bppBGRA_144bpp8ChannelsAlpha	0 a5,a5 000000000000fdff0000000000000000ffff00000e00060000000000000000000000ffff0600fdff9dffc5020000000000000000ffffaba30000fdff00000000000000000000ffff7dfd02a90000e72a0000000000000000ffffc8657dcfe9e856300000000000000000ffffc8657dcfe9e8563000000000000000008080000000000000fdff00000000000000000000
+Wic2/32bppBGRA_16bppBGR555	0 a5,a5 0000ff7f007ce0031f00044104410000
+Wic2/32bppBGRA_16bppBGR565	0 a5,a5 0000ffff00f8e0071f00048204820000
+Wic2/32bppBGRA_16bppBGRA5551	0 a5,a5 0080ffff00fce0831f8004c104c10000
+Wic2/32bppBGRA_16bppGray	0 a5,a5 0000ffff997fcbdc424cf251f2510000
+Wic2/32bppBGRA_16bppGrayFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_16bppGrayHalf	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_1bppIndexed	0 a5,a5 48
+Wic2/32bppBGRA_24bpp3Channels	0 a5,a5 000000ffffffff000000ff000000ff804020804020000000
+Wic2/32bppBGRA_24bppBGR	0 a5,a5 000000ffffff0000ff00ff00ff0000204080204080000000
+Wic2/32bppBGRA_24bppRGB	0 a5,a5 000000ffffffff000000ff000000ff804020804020000000
+Wic2/32bppBGRA_2bppGray	0 a5,a5 3754
+Wic2/32bppBGRA_2bppIndexed	0 a5,a5 30c0
+Wic2/32bppBGRA_32bpp3ChannelsAlpha	0 a5,a5 000000ffffffffffff0000ff00ff00ff0000ffff804020ff8040208000000000
+Wic2/32bppBGRA_32bpp4Channels	0 a5,a5 000000fe0000000000fefe02a300fe00fca8002a65cee83065cee830000000fe
+Wic2/32bppBGRA_32bppBGR	0 a5,a5 000000ffffffffff0000ffff00ff00ffff0000ff204080ff2040808000000000
+Wic2/32bppBGRA_32bppBGR101010	0 a5,a5 000000c0ffffffff0000f0ff00fc0fc0ff0300c0800424e0800424e0000000c0
+Wic2/32bppBGRA_32bppBGRA	0 a5,a5 000000ffffffffff0000ffff00ff00ffff0000ff204080ff2040808000000000
+Wic2/32bppBGRA_32bppCMYK	0 a5,a5 000000fe0000000000fefe02a300fe00fca8002a65cee83065cee830000000fe
+Wic2/32bppBGRA_32bppGrayFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_32bppGrayFloat	0 a5,a5 000000000000803fd0b3593e5917373f98dd933de437ab3de437ab3d00000000
+Wic2/32bppBGRA_32bppPBGRA	0 a5,a5 000000ffffffffff0000ffff00ff00ffff0000ff204080ff1020408000000000
+Wic2/32bppBGRA_32bppPRGBA	0 a5,a5 000000ffffffffffff0000ff00ff00ff0000ffff804020ff4020108000000000
+Wic2/32bppBGRA_32bppRGB	0 a5,a5 000000ffffffffffff0000ff00ff00ff0000ffff804020ff804020ff000000ff
+Wic2/32bppBGRA_32bppRGBA	0 a5,a5 000000ffffffffffff0000ff00ff00ff0000ffff804020ff8040208000000000
+Wic2/32bppBGRA_32bppRGBA1010102	0 a5,a5 000000c0ffffffffff0300c000fc0fc00000f0ff020604c80206048800000000
+Wic2/32bppBGRA_32bppRGBA1010102XR	0 a5,a5 800106d87efbedf77e0306d880f90dd88001e6f7800208dc8002089c80010618
+Wic2/32bppBGRA_32bppRGBE	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_40bpp4ChannelsAlpha	0 a5,a5 000000feff00000000ff00fefe02ffa300fe00fffca8002aff65cee830ff65cee83080000000fe00
+Wic2/32bppBGRA_40bpp5Channels	0 a5,a5 000000fea500000000a500fefe02a5a300fe00a5fca8002aa565cee830a565cee830a5000000fea5
+Wic2/32bppBGRA_40bppCMYKAlpha	0 a5,a5 000000feff00000000ff00fefe02ffa300fe00fffca8002aff65cee830ff65cee83080000000fe00
+Wic2/32bppBGRA_48bpp3Channels	0 a5,a5 000000000000ffffffffffffffff000000000000ffff000000000000ffff808040402020808040402020000000000000
+Wic2/32bppBGRA_48bpp5ChannelsAlpha	0 a5,a5 000000fe00ff0000000000ff00fefe0200ffa300fe0000fffca8002a00ff65cee83000ff65cee8300080000000fe0000
+Wic2/32bppBGRA_48bpp6Channels	0 a5,a5 000000fea5a500000000a5a500fefe02a5a5a300fe00a5a5fca8002aa5a565cee830a5a565cee830a5a5000000fea5a5
+Wic2/32bppBGRA_48bppBGR	0 a5,a5 000000000000ffffffffffff00000000ffff0000ffff0000ffff00000000202040408080202040408080000000000000
+Wic2/32bppBGRA_48bppBGRFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_48bppRGB	0 a5,a5 000000000000ffffffffffffffff000000000000ffff000000000000ffff808040402020808040402020000000000000
+Wic2/32bppBGRA_48bppRGBFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_48bppRGBHalf	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_4bppGray	0 a5,a5 0f7d4550
+Wic2/32bppBGRA_4bppIndexed	0 a5,a5 0f0c3880
+Wic2/32bppBGRA_56bpp6ChannelsAlpha	0 a5,a5 000000fe0000ff000000000000ff00fefe020000ffa300fe000000fffca8002a0000ff65cee8300000ff65cee830000080000000fe000000
+Wic2/32bppBGRA_56bpp7Channels	0 a5,a5 000000fea5a5a500000000a5a5a500fefe02a5a5a5a300fe00a5a5a5fca8002aa5a5a565cee830a5a5a565cee830a5a5a5000000fea5a5a5
+Wic2/32bppBGRA_64bpp3ChannelsAlpha	0 a5,a5 000000000000ffffffffffffffffffffffff00000000ffff0000ffff0000ffff00000000ffffffff808040402020ffff80804040202080800000000000000000
+Wic2/32bppBGRA_64bpp4Channels	0 a5,a5 000000000000fdff00000e00060000000600fdff9dffc502aba30000fdff00007dfd02a90000e72ac8657dcfe9e85630c8657dcfe9e85630000000000000fdff
+Wic2/32bppBGRA_64bpp7ChannelsAlpha	0 a5,a5 000000fe000000ff00000000000000ff00fefe02000000ffa300fe00000000fffca8002a000000ff65cee830000000ff65cee83000000080000000fe00000000
+Wic2/32bppBGRA_64bpp8Channels	0 a5,a5 000000fea5a5a5a500000000a5a5a5a500fefe02a5a5a5a5a300fe00a5a5a5a5fca8002aa5a5a5a565cee830a5a5a5a565cee830a5a5a5a5000000fea5a5a5a5
+Wic2/32bppBGRA_64bppBGRA	0 a5,a5 000000000000ffffffffffffffffffff00000000ffffffff0000ffff0000ffffffff00000000ffff202040408080ffff20204040808080800000000000000000
+Wic2/32bppBGRA_64bppBGRAFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_64bppCMYK	0 a5,a5 000000000000fdff00000e00060000000600fdff9dffc502aba30000fdff00007dfd02a90000e72ac8657dcfe9e85630c8657dcfe9e85630000000000000fdff
+Wic2/32bppBGRA_64bppPBGRA	0 a5,a5 000000000000ffffffffffffffffffff00000000ffffffff0000ffff0000ffffffff00000000ffff202040408080ffff20104020804080800000000000000000
+Wic2/32bppBGRA_64bppPRGBA	0 a5,a5 000000000000ffffffffffffffffffffffff00000000ffff0000ffff0000ffff00000000ffffffff808040402020ffff80404020201080800000000000000000
+Wic2/32bppBGRA_64bppPRGBAHalf	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_64bppRGB	0 a5,a5 000000000000ffffffffffffffffffffffff00000000ffff0000ffff0000ffff00000000ffffffff808040402020ffff808040402020ffff000000000000ffff
+Wic2/32bppBGRA_64bppRGBA	0 a5,a5 000000000000ffffffffffffffffffffffff00000000ffff0000ffff0000ffff00000000ffffffff808040402020ffff80804040202080800000000000000000
+Wic2/32bppBGRA_64bppRGBAFixedPoint	0 a5,a5 00000000000000200020002000200020002000000000002000000020000000200000000000200020e806a40176000020e806a401760010100000000000000000
+Wic2/32bppBGRA_64bppRGBAHalf	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_64bppRGBFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_64bppRGBHalf	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_72bpp8ChannelsAlpha	0 a5,a5 000000fe00000000ff0000000000000000ff00fefe0200000000ffa300fe0000000000fffca8002a00000000ff65cee83000000000ff65cee8300000000080000000fe0000000000
+Wic2/32bppBGRA_80bpp4ChannelsAlpha	0 a5,a5 000000000000fdffffff00000e0006000000ffff0600fdff9dffc502ffffaba30000fdff0000ffff7dfd02a90000e72affffc8657dcfe9e85630ffffc8657dcfe9e856308080000000000000fdff0000
+Wic2/32bppBGRA_80bpp5Channels	0 a5,a5 000000000000fdffa5a500000e0006000000a5a50600fdff9dffc502a5a5aba30000fdff0000a5a57dfd02a90000e72aa5a5c8657dcfe9e85630a5a5c8657dcfe9e85630a5a5000000000000fdffa5a5
+Wic2/32bppBGRA_80bppCMYKAlpha	0 a5,a5 000000000000fdffffff00000e0006000000ffff0600fdff9dffc502ffffaba30000fdff0000ffff7dfd02a90000e72affffc8657dcfe9e85630ffffc8657dcfe9e856308080000000000000fdff0000
+Wic2/32bppBGRA_8bppAlpha	0 a5,a5 ffffffffffff8000
+Wic2/32bppBGRA_8bppGray	0 a5,a5 00ff7fdc4c525200
+Wic2/32bppBGRA_8bppIndexed	0 a5,a5 00dfe01c038888ff
+Wic2/32bppBGRA_96bpp5ChannelsAlpha	0 a5,a5 000000000000fdff0000ffff00000e00060000000000ffff0600fdff9dffc5020000ffffaba30000fdff00000000ffff7dfd02a90000e72a0000ffffc8657dcfe9e856300000ffffc8657dcfe9e8563000008080000000000000fdff00000000
+Wic2/32bppBGRA_96bpp6Channels	0 a5,a5 000000000000fdffa5a5a5a500000e0006000000a5a5a5a50600fdff9dffc502a5a5a5a5aba30000fdff0000a5a5a5a57dfd02a90000e72aa5a5a5a5c8657dcfe9e85630a5a5a5a5c8657dcfe9e85630a5a5a5a5000000000000fdffa5a5a5a5
+Wic2/32bppBGRA_96bppRGBFixedPoint	88982f8c a5,a5 a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5
+Wic2/32bppBGRA_96bppRGBFloat	0 a5,a5 0000000000000000000000000000803f0000803f0000803f0000803f0000000000000000000000000000803f0000000000000000000000000000803f890a5d3eedff513ddfa56c3c890a5d3eedff513ddfa56c3c000000000000000000000000
+Wic2/32bppBGRA_BlackWhite	0 a5,a5 50
+Wic2/32bppCMYK_32bppBGRA	0 a5,a5 abbfcdff576574ff252e36ff2f3e5cff92a4b4ff485664ff1c232aff722e4fff
+Wic2/32bppGrayFixedPoint_32bppBGRA	0 a5,a5 ffffffffffffffff000000ffffffffffffffffff000000ff000000ffffffffff
+Wic2/32bppGrayFloat_32bppBGRA	0 a5,a5 000000ffffffffff000000ff000000ffffffffff000000ff000000ff000000ff
+Wic2/32bppPBGRA_32bppBGRA	0 a5,a5 0e5eae3694b7db7abad1e8beffffff024583c146a0c0df8abfd4e9ceffff0e12
+Wic2/32bppPRGBA_32bppBGRA	0 a5,a5 ae5e0e36dbb7947ae8d1babeffffff02c1834546dfc0a08ae9d4bfce0effff12
+Wic2/32bppRGB_32bppBGRA	0 a5,a5 251403ff695847ffad9c8bfff1e0cfff352413ff796857ffbdac9bff01f0dfff
+Wic2/32bppRGBA_32bppBGRA	0 a5,a5 251403366958477aad9c8bbef1e0cf02352413467968578abdac9bce01f0df12
+Wic2/32bppRGBA1010102_32bppBGRA	0 a5,a5 d8510000e9951155fad922aa0b1e330018520455299615aa3ada26ff481f3700
+Wic2/32bppRGBA1010102XR_32bppBGRA	0 a5,a5 f1000000ff6b0055fff300aa0000000000000055006d00aa00f600ff00000000
+Wic2/32bppRGBE_32bppBGRA	0 a5,a5 000000ff12100effffffffff000000ff000000ffffffffffffffffff000000ff
+Wic2/40bpp4ChannelsAlpha_32bppBGRA	0 a5,a5 abbfcd474855639c13191df1adc0ce464856649b14191df0aec2d0454957659a
+Wic2/40bpp5Channels_32bppBGRA	0 a5,a5 abbfcdff485563ff13191dffadc0ceff485664ff14191dffaec2d0ff495765ff
+Wic2/40bppCMYKAlpha_32bppBGRA	0 a5,a5 abbfcd474855639c13191df1adc0ce464856649b14191df0aec2d0454957659a
+Wic2/48bpp3Channels_32bppBGRA	0 a5,a5 573513ffbd9b79ff2302dfff896745ffefcdabff553311ffbb9977ff2100ddff
+Wic2/48bpp5ChannelsAlpha_32bppBGRA	0 a5,a5 abbfcd583b4653be2f3e5c246978888a1c232af0aec2d0563c4855bc303f5e22
+Wic2/48bpp6Channels_32bppBGRA	0 a5,a5 abbfcdff3b4653ff2f3e5cff697888ff1c232affaec2d0ff3c4855ff303f5eff
+Wic2/48bppBGR_32bppBGRA	0 a5,a5 143658ff7a9cbeffe00224ff46688affaccef0ff123456ff789abcffde0022ff
+Wic2/48bppBGRFixedPoint_32bppBGRA	0 a5,a5 d0ffffffff0000ff0055ffffffff00ff000000ffc6ffffffff0000ff002fffff
+Wic2/48bppRGB_32bppBGRA	0 a5,a5 583614ffbe9c7aff2402e0ff8a6846fff0ceacff563412ffbc9a78ff2200deff
+Wic2/48bppRGBFixedPoint_32bppBGRA	0 a5,a5 ffffd0ff0000ffffff5500ff00ffffff000000ffffffc6ff0000ffffff2f00ff
+Wic2/48bppRGBHalf_32bppBGRA	0 a5,a5 ffa703ff0000ffff220000ff00ffffff000000ffff8b02ff0000ffff1c0000ff
+Wic2/4bppGray_32bppBGRA	0 a5,a5 000000ff333333ff111111ff444444ff222222ff555555ff333333ff666666ff
+Wic2/4bppIndexed_32bppBGRA	0 a5,a5 000000ffff0000ff550000ff002400ffaa0000ff552400ffff0000ffaa2400ff
+Wic2/56bpp6ChannelsAlpha_32bppBGRA	0 a5,a5 abbfcd692f3944e0b08e00573b4754ce722e4f45495765bc303f5e33596878aa
+Wic2/56bpp7Channels_32bppBGRA	0 a5,a5 abbfcdff2f3944ffb08e00ff3b4754ff722e4fff495765ff303f5eff596878ff
+Wic2/64bpp3ChannelsAlpha_32bppBGRA	0 a5,a5 57351379dfbd9b0267452389efcdab117755339900ddbb21876543a910edcb31
+Wic2/64bpp4Channels_32bppBGRA	0 a5,a5 657b8eff39547bff55697bff31476cff475969ff733760ff3a4a58ff632e52ff
+Wic2/64bpp7ChannelsAlpha_32bppBGRA	0 a5,a5 abbfcd7a252e360292a4b48a1c232a127d8e9e9a141a1e226b7a8baa0d121532
+Wic2/64bpp8Channels_32bppBGRA	0 a5,a5 abbfcdff252e36ff92a4b4ff1c232aff7d8e9eff141a1eff6b7a8bff0d1215ff
+Wic2/64bppBGRA_32bppBGRA	0 a5,a5 1436587a9cbee0022446688aaccef0123456789abcde0022446688aaccee1032
+Wic2/64bppBGRAFixedPoint_32bppBGRA	0 a5,a5 d0ffffff00000017ffffff000000008fffffff0000002fffffff00000000c1ff
+Wic2/64bppCMYK_32bppBGRA	0 a5,a5 657b8eff39547bff55697bff31476cff475969ff733760ff3a4a58ff632e52ff
+Wic2/64bppPBGRA_32bppBGRA	0 a5,a5 2971b87affffff024281c08affffff12568ec79affff07226699ccaaffff5632
+Wic2/64bppPRGBA_32bppBGRA	0 a5,a5 b871297affffff02c081428affffff12c78e569a07ffff22cc9966aa56ffff32
+Wic2/64bppPRGBAHalf_32bppBGRA	0 a5,a5 090000ff0000000000000000000000000000000004000003090000000b000031
+Wic2/64bppRGB_32bppBGRA	0 a5,a5 583614ffe0be9cff684624fff0ceacff785634ff00debcff886644ff10eeccff
+Wic2/64bppRGBA_32bppBGRA	0 a5,a5 5836147ae0be9c026846248af0ceac127856349a00debc22886644aa10eecc32
+Wic2/64bppRGBAFixedPoint_32bppBGRA	0 a5,a5 ffffd0ff00000017ffffff000000008fffffff002f0000ff00ffff00c10000ff
+Wic2/64bppRGBAHalf_32bppBGRA	0 a5,a5 ffa703ff00000000ffff220000000000ffff8b000000000300ffff0002000031
+Wic2/64bppRGBFixedPoint_32bppBGRA	0 a5,a5 ffffd0ff000000ffffffffff000000ffffffffff2f0000ff00ffffffc10000ff
+Wic2/64bppRGBHalf_32bppBGRA	0 a5,a5 ffa703ff000000ffffff22ff000000ffffff8bff000000ff00ffffff020000ff
+Wic2/72bpp8ChannelsAlpha_32bppBGRA	0 a5,a5 abbfcd8b1b232924697888bd303f5d563c4855efb0c4d1881d252b216c7c8cba
+Wic2/80bpp4ChannelsAlpha_32bppBGRA	0 a5,a5 657b8e9b71365e45212c33ef677e919973376043222d35ed698093972a3c5e41
+Wic2/80bpp5Channels_32bppBGRA	0 a5,a5 657b8eff71365eff212c33ff677e91ff733760ff222d35ff698093ff2a3c5eff
+Wic2/80bppCMYKAlpha_32bppBGRA	0 a5,a5 657b8e9b71365e45212c33ef677e919973376043222d35ed698093972a3c5e41
+Wic2/8bppAlpha_32bppBGRA	0 a5,a5 ffffff03ffffff14ffffff25ffffff36ffffff47ffffff58ffffff69ffffff7a
+Wic2/8bppGray_32bppBGRA	0 a5,a5 030303ff141414ff252525ff363636ff474747ff585858ff696969ff7a7a7aff
+Wic2/8bppIndexed_32bppBGRA	0 a5,a5 ff0000ff00b600ff552424ffaab624ffff2449ff00db49ff55496dffaadb6dff
+Wic2/96bpp5ChannelsAlpha_32bppBGRA	0 a5,a5 657b8ebd9380008931476c55172024213a4a58ed698093b955264585334a6f51
+Wic2/96bpp6Channels_32bppBGRA	0 a5,a5 657b8eff938000ff31476cff172024ff3a4a58ff698093ff552645ff334a6fff
+Wic2/96bppRGBFixedPoint_32bppBGRA	0 a5,a5 00ffffff00ffffffffff00ffff0000ff0000ffff00ffffff00ff00ffffff00ff
+Wic2/96bppRGBFloat_32bppBGRA	0 a5,a5 00ff00ff00ff00ffff0000ff000000ff0000ffff00ff00ff00ff00ffff0000ff
+Wic2/BlackWhite_32bppBGRA	0 a5,a5 000000ff000000ff000000ff000000ff000000ff000000ffffffffffffffffff
+Wic2/source_DontCare	88982f50
+Wic2/matrix	tested=159 bad=14 skipped=4
+Wic2/meta_Ifd	0 n=1 112=18/6
+Wic2/meta_Exif	0 n=1 8827=18/100
+Wic2/meta_Gps	0 n=1 1=30/N
+Wic2/meta_PngText	0 n=1 Note=30/ok
+Wic2/meta_LSD	0 n=9 Signature=4113/6 Width=18/2 Height=18/3 GlobalColorTableFlag=11/0 ColorResolution=17/0 SortFlag=11/0 GlobalColorTableSize=17/0 BackgroundColorIndex=17/0 PixelAspectRatio=17/0
+Wic2/meta_IMD	0 n=8 Left=18/0 Top=18/0 Width=18/2 Height=18/3 LocalColorTableFlag=11/0 InterlaceFlag=11/0 SortFlag=11/0 LocalColorTableSize=17/0
+Wic2/meta_GCE	0 n=5 Disposal=17/0 UserInputFlag=11/0 TransparencyFlag=11/1 Delay=18/7 TransparentColorIndex=17/5
+Wic2/meta_APE	0 n=2 Application=4113/11 Data=4113/4
+Wic2/meta_GifComment	0 n=1 TextEntry=30/ok
+Wic2/meta_XMP	0 n=2 [http://ns.adobe.com/xap/1.0/] CreatorTool=31/Brush [http://ns.adobe.com/xap/1.0/] Label=31/Blue & Red
+Wic2/container_xmp	0 same=1 n=1
+Wic2/container_ChunktEXt	0 same=1 n=1
+Wic2/container_GCE	0 same=1 n=5
+Wic2/container_IMD	0 same=1 n=8
+!! 退出码 1
+!! 退出码 1

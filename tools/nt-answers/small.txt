@@ -19,7 +19,7 @@ threadid.c	threadid/windows-2025.txt	16	-m32 -luser32
 startup.c	startup/windows-2025.tsv	32	-
 sysreg.c	sysreg/windows-2025.tsv	157	-ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	targets/windows-2025.tsv	40	-
-wic.c	wic/windows-2025.tsv	178	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic.c	wic/windows-2025.tsv	317	-lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
 winscard.c	winscard/windows-2025.tsv	221	-lwinscard -ladvapi32
 chromium/closeport.c	chromium/closeport.windows-2025.txt	15	-
 chromium/deskparent.c	chromium/deskparent.windows-2025.txt	53	-luser32
@@ -79,7 +79,7 @@ rename.c	small32/rename.windows-2025.txt	95	-m32 -lntdll
 startup.c	small32/startup.windows-2025.txt	32	-m32
 sysreg.c	small32/sysreg.windows-2025.txt	155	-m32 -ladvapi32 -luser32 -lws2_32 -lshell32
 targets.c	small32/targets.windows-2025.txt	39	-m32
-wic.c	small32/wic.windows-2025.txt	185	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
+wic.c	small32/wic.windows-2025.txt	324	-m32 -lole32 -loleaut32 -lwindowscodecs -lgdiplus -lshlwapi -ladvapi32 -lgdi32 -luuid
 winscard.c	small32/winscard.windows-2025.txt	222	-m32 -lwinscard -ladvapi32
 chromium/closeport.c	small32/closeport.windows-2025.txt	15	-m32
 chromium/deskparent.c	small32/deskparent.windows-2025.txt	52	-m32 -luser32

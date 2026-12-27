@@ -1,0 +1,213 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：保存设备设置并查询格式支持
+
+依据：Learn ID2D1Device 和 ID2D1DeviceContext。零时限清理请求转给 DXGI。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -362,7 +362,7 @@
+     d2d_bitmap_Unmap,
+ };
+ 
+-static BOOL format_supported(const D2D1_PIXEL_FORMAT *format)
++BOOL d2d_format_supported(const D2D1_PIXEL_FORMAT *format)
+ {
+     unsigned int i;
+ 
+@@ -464,7 +464,7 @@
+     ID3D11Texture2D *texture;
+     HRESULT hr;
+ 
+-    if (!format_supported(&desc->pixelFormat))
++    if (!d2d_format_supported(&desc->pixelFormat))
+     {
+         WARN("Tried to create bitmap with unsupported format {%#x / %#x}.\n",
+                 desc->pixelFormat.format, desc->pixelFormat.alphaMode);
+@@ -598,7 +598,7 @@
+         }
+         desc = &d;
+ 
+-        if (!format_supported(&desc->pixelFormat))
++        if (!d2d_format_supported(&desc->pixelFormat))
+         {
+             WARN("Tried to create bitmap with unsupported format {%#x / %#x}.\n",
+                     desc->pixelFormat.format, desc->pixelFormat.alphaMode);
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -223,6 +223,7 @@
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
+     UINT replay_depth;
++    D2D1_RENDERING_CONTROLS controls;
+ 
+     struct d2d_indexed_objects vertex_buffers;
+ };
+@@ -470,6 +471,7 @@
+     D2D1_BITMAP_OPTIONS options;
+ };
+ 
++BOOL d2d_format_supported(const D2D1_PIXEL_FORMAT *format);
+ HRESULT d2d_bitmap_create(struct d2d_device_context *context, D2D1_SIZE_U size, const void *src_data,
+         UINT32 pitch, const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
+ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid, void *data,
+@@ -668,6 +670,9 @@
+     ID2D1Factory1 *factory;
+     IDXGIDevice *dxgi_device;
+     bool allow_get_dxgi_device;
++    /* Learn ID2D1Device、Device1 和 Device4，设置属于设备，跨上下文共享。 */
++    UINT64 texture_limit, glyph_limit;
++    D2D1_RENDERING_PRIORITY priority;
+ 
+     ID3D10Blob *precompiled_shape_vs[D2D_SHAPE_TYPE_COUNT];
+     ID3D10Blob *precompiled_shape_ps;
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -18,6 +18,7 @@
+ 
+ #include "d2d1_private.h"
+ #include <d3dcompiler.h>
++#include "dxgi1_3.h"
+ #include "wincodec.h"
+ #include "keainie_icc.h"
+ 
+@@ -2209,9 +2210,16 @@
+ static BOOL STDMETHODCALLTYPE d2d_device_context_IsSupported(ID2D1DeviceContext6 *iface,
+         const D2D1_RENDER_TARGET_PROPERTIES *desc)
+ {
+-    FIXME("iface %p, desc %p stub!\n", iface, desc);
+-
+-    return FALSE;
++    /* Learn IsSupported。未知格式沿用目标，检查指定的最低功能级别和可渲染格式。 */
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    D2D1_PIXEL_FORMAT fmt;
++    UINT flags;
++    if (!desc || desc->minLevel > (UINT)ID3D11Device1_GetFeatureLevel(ctx->d3d_device)) return FALSE;
++    fmt = desc->pixelFormat;
++    if (!fmt.format) fmt.format = ctx->desc.pixelFormat.format;
++    if (!fmt.alphaMode) fmt.alphaMode = ctx->desc.pixelFormat.alphaMode;
++    return d2d_format_supported(&fmt) && SUCCEEDED(ID3D11Device1_CheckFormatSupport(ctx->d3d_device,fmt.format,&flags))
++            && (flags & D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_CreateBitmap(ID2D1DeviceContext6 *iface,
+@@ -2657,9 +2665,13 @@
+ 
+ static BOOL STDMETHODCALLTYPE d2d_device_context_IsDxgiFormatSupported(ID2D1DeviceContext6 *iface, DXGI_FORMAT format)
+ {
+-    FIXME("iface %p, format %#x stub!\n", iface, format);
+-
+-    return FALSE;
++    /* Learn IsDxgiFormatSupported、CheckFormatSupport。与位图可接受的通道布局取交集。 */
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    UINT flags;
++    if (!d2d_format_supported(&(D2D1_PIXEL_FORMAT){format,D2D1_ALPHA_MODE_PREMULTIPLIED}) &&
++            !d2d_format_supported(&(D2D1_PIXEL_FORMAT){format,D2D1_ALPHA_MODE_IGNORE})) return FALSE;
++    return SUCCEEDED(ID3D11Device1_CheckFormatSupport(ctx->d3d_device,format,&flags)) &&
++            (flags & D3D11_FORMAT_SUPPORT_TEXTURE2D) && (flags & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
+ }
+ 
+ static BOOL STDMETHODCALLTYPE d2d_device_context_IsBufferPrecisionSupported(ID2D1DeviceContext6 *iface,
+@@ -2893,13 +2905,14 @@
+ static void STDMETHODCALLTYPE d2d_device_context_SetRenderingControls(ID2D1DeviceContext6 *iface,
+         const D2D1_RENDERING_CONTROLS *rendering_controls)
+ {
+-    FIXME("iface %p, rendering_controls %p stub!\n", iface, rendering_controls);
++    /* Learn D2D1_RENDERING_CONTROLS，保留请求的精度与分块尺寸。 */
++    if (rendering_controls) impl_from_ID2D1DeviceContext(iface)->controls = *rendering_controls;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_GetRenderingControls(ID2D1DeviceContext6 *iface,
+         D2D1_RENDERING_CONTROLS *rendering_controls)
+ {
+-    FIXME("iface %p, rendering_controls %p stub!\n", iface, rendering_controls);
++    if (rendering_controls) *rendering_controls = impl_from_ID2D1DeviceContext(iface)->controls;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_SetPrimitiveBlend(ID2D1DeviceContext6 *iface,
+@@ -5151,33 +5164,36 @@
+ 
+ static void WINAPI d2d_device_SetMaximumTextureMemory(ID2D1Device6 *iface, UINT64 max_texture_memory)
+ {
+-    FIXME("iface %p, max_texture_memory %s stub!\n", iface, wine_dbgstr_longlong(max_texture_memory));
++    impl_from_ID2D1Device(iface)->texture_limit = max_texture_memory;
+ }
+ 
+ static UINT64 WINAPI d2d_device_GetMaximumTextureMemory(ID2D1Device6 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID2D1Device(iface)->texture_limit;
+ }
+ 
+ static HRESULT WINAPI d2d_device_ClearResources(ID2D1Device6 *iface, UINT msec_since_use)
+ {
+-    FIXME("iface %p, msec_since_use %u stub!\n", iface, msec_since_use);
+-
+-    return E_NOTIMPL;
++    /* Learn ClearResources、IDXGIDevice3::Trim。设备本身没有按年龄保留的闲置位图。
++     * 零时限时还请求驱动清理临时分配。不能删除应用仍持有的着色器。 */
++    IDXGIDevice3 *device;
++    if (!msec_since_use && SUCCEEDED(IDXGIDevice_QueryInterface(impl_from_ID2D1Device(iface)->dxgi_device,
++            &IID_IDXGIDevice3,(void **)&device)))
++    {
++        IDXGIDevice3_Trim(device);
++        IDXGIDevice3_Release(device);
++    }
++    return S_OK;
+ }
+ 
+ static D2D1_RENDERING_PRIORITY WINAPI d2d_device_GetRenderingPriority(ID2D1Device6 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return D2D1_RENDERING_PRIORITY_NORMAL;
++    return impl_from_ID2D1Device(iface)->priority;
+ }
+ 
+ static void WINAPI d2d_device_SetRenderingPriority(ID2D1Device6 *iface, D2D1_RENDERING_PRIORITY priority)
+ {
+-    FIXME("iface %p, priority %#x stub!\n", iface, priority);
++    impl_from_ID2D1Device(iface)->priority = priority;
+ }
+ 
+ static HRESULT WINAPI d2d_device_CreateDeviceContext1(ID2D1Device6 *iface, D2D1_DEVICE_CONTEXT_OPTIONS options,
+@@ -5203,7 +5219,17 @@
+ static void STDMETHODCALLTYPE d2d_device_FlushDeviceContexts(ID2D1Device6 *iface,
+         ID2D1Bitmap *bitmap)
+ {
+-    FIXME("iface %p, bitmap %p stub!\n", iface, bitmap);
++    /* Learn FlushDeviceContexts。这里同一设备的绘制共用 D3D11 即时上下文。 */
++    ID3D11Device *device;
++    ID3D11DeviceContext *dc;
++    if (SUCCEEDED(IDXGIDevice_QueryInterface(impl_from_ID2D1Device(iface)->dxgi_device,
++            &IID_ID3D11Device,(void **)&device)))
++    {
++        ID3D11Device_GetImmediateContext(device,&dc);
++        ID3D11DeviceContext_Flush(dc);
++        ID3D11DeviceContext_Release(dc);
++        ID3D11Device_Release(device);
++    }
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_GetDxgiDevice(ID2D1Device6 *iface,
+@@ -5247,14 +5273,12 @@
+ static void STDMETHODCALLTYPE d2d_device_SetMaximumColorGlyphCacheMemory(ID2D1Device6 *iface,
+         UINT64 size)
+ {
+-    FIXME("iface %p, size %s stub!\n", iface, wine_dbgstr_longlong(size));
++    impl_from_ID2D1Device(iface)->glyph_limit = size;
+ }
+ 
+ static UINT64 STDMETHODCALLTYPE d2d_device_GetMaximumColorGlyphCacheMemory(ID2D1Device6 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-
+-    return 0;
++    return impl_from_ID2D1Device(iface)->glyph_limit;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_ID2D1Device5_CreateDeviceContext(ID2D1Device6 *iface,

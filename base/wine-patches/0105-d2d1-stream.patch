@@ -1,0 +1,226 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 在三角化以前记下路径，按原段回放
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -2860,6 +2860,8 @@
+     geometry->u.path.code = code;
+ }
+ 
++#include "geom_stream.h"
++
+ static void STDMETHODCALLTYPE d2d_geometry_sink_SetSegmentFlags(ID2D1GeometrySink *iface, D2D1_PATH_SEGMENT flags)
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
+@@ -2872,8 +2874,7 @@
+         return;
+     }
+ 
+-    if (flags != D2D1_PATH_SEGMENT_NONE)
+-        FIXME("Ignoring flags %#x.\n", flags);
++    geometry->u.path.flags = flags;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_geometry_sink_BeginFigure(ID2D1GeometrySink *iface,
+@@ -2890,6 +2891,9 @@
+         d2d_geometry_set_error(geometry, D2DERR_WRONG_STATE);
+         return;
+     }
++
++    if (!geom_record(geometry, GEOM_MOVE, &start_point, 1, figure_begin))
++        return;
+ 
+     if (!d2d_path_geometry_add_figure(geometry))
+     {
+@@ -2922,6 +2926,9 @@
+         return;
+     }
+ 
++    if (!geom_record(geometry, GEOM_LINE, points, count, 0))
++        return;
++
+     if (!d2d_figure_add_lines(figure, points, count))
+     {
+         ERR("Failed to add vertex.\n");
+@@ -2946,6 +2953,9 @@
+         return;
+     }
+ 
++    if (!geom_record(geometry, GEOM_CUBIC, beziers, count, 0))
++        return;
++
+     if (!d2d_figure_add_beziers(figure, beziers, count))
+     {
+         ERR("Failed to add Bézier curves.\n");
+@@ -2970,6 +2980,9 @@
+     }
+ 
+     figure = &geometry->u.path.figures[geometry->u.path.figure_count - 1];
++    if (!geom_record(geometry, GEOM_END, NULL, 1, figure_end))
++        return;
++
+     d2d_figure_end(figure, figure_end);
+ 
+     if (figure_end == D2D1_FIGURE_END_CLOSED)
+@@ -3320,6 +3333,9 @@
+         return;
+     }
+ 
++    if (!geom_record(geometry, GEOM_QUAD, beziers, bezier_count, 0))
++        return;
++
+     for (i = 0; i < bezier_count; ++i)
+     {
+         D2D1_RECT_F bezier_bounds;
+@@ -3363,13 +3379,16 @@
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
+ 
+-    FIXME("iface %p, arc %p stub!\n", iface, arc);
++    TRACE("iface %p, arc %p.\n", iface, arc);
+ 
+     if (geometry->u.path.state != D2D_GEOMETRY_STATE_FIGURE)
+     {
+         d2d_geometry_set_error(geometry, D2DERR_WRONG_STATE);
+         return;
+     }
++
++    if (!geom_record(geometry, GEOM_ARC, arc, 1, 0))
++        return;
+ 
+     if (!d2d_figure_add_vertex(&geometry->u.path.figures[geometry->u.path.figure_count - 1], arc->point))
+     {
+@@ -3444,6 +3463,7 @@
+ 
+     if (!refcount)
+     {
++        free(geometry->u.path.commands);
+         d2d_path_geometry_free_figures(geometry);
+         d2d_geometry_cleanup(geometry);
+         free(geometry);
+@@ -4042,9 +4062,7 @@
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Stream(ID2D1PathGeometry1 *iface, ID2D1GeometrySink *sink)
+ {
+-    FIXME("iface %p, sink %p stub!\n", iface, sink);
+-
+-    return E_NOTIMPL;
++    return geom_stream((struct d2d_geometry *)iface, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetSegmentCount(ID2D1PathGeometry1 *iface, UINT32 *count)
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -588,6 +588,9 @@
+             HRESULT code;
+             D2D1_FILL_MODE fill_mode;
+             UINT32 segment_count;
++            struct geom_command *commands;
++            size_t command_count, command_capacity;
++            D2D1_PATH_SEGMENT flags;
+ 
+             D2D1_RECT_F bounds;
+         } path;
+--- /dev/null
++++ b/dlls/d2d1/geom_stream.h
+@@ -0,0 +1,98 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「ID2D1PathGeometry::Stream」「ID2D1GeometrySink」。
++ * 画图用的顶点在 Close 会被拆分，不能从那里还原原始弧、控制点和线段标志。 */
++enum geom_kind { GEOM_MOVE, GEOM_LINE, GEOM_CUBIC, GEOM_QUAD, GEOM_ARC, GEOM_END };
++
++struct geom_command
++{
++    enum geom_kind kind;
++    D2D1_PATH_SEGMENT flags;
++    UINT32 mode;
++    union
++    {
++        D2D1_POINT_2F p;
++        D2D1_BEZIER_SEGMENT c;
++        D2D1_QUADRATIC_BEZIER_SEGMENT q;
++        D2D1_ARC_SEGMENT a;
++    } u;
++};
++
++static BOOL geom_valid(D2D1_POINT_2F p)
++{
++    return isfinite(p.x) && isfinite(p.y);
++}
++
++static BOOL geom_record(struct d2d_geometry *g, enum geom_kind kind, const void *data, UINT32 n, UINT32 mode)
++{
++    UINT32 i;
++
++    if (kind != GEOM_END && n && !data)
++        goto invalid;
++    if (n > 1048576 - g->u.path.command_count || (n && !d2d_array_reserve((void **)&g->u.path.commands,
++            &g->u.path.command_capacity, g->u.path.command_count + n, sizeof(*g->u.path.commands))))
++    {
++        d2d_geometry_set_error(g, E_OUTOFMEMORY);
++        return FALSE;
++    }
++    for (i = 0; i < n; ++i)
++    {
++        struct geom_command *v = &g->u.path.commands[g->u.path.command_count++];
++        v->kind = kind;
++        v->flags = g->u.path.flags;
++        v->mode = mode;
++        switch (kind)
++        {
++            case GEOM_MOVE:
++            case GEOM_LINE:
++                v->u.p = ((const D2D1_POINT_2F *)data)[i];
++                if (!geom_valid(v->u.p)) goto invalid;
++                break;
++            case GEOM_CUBIC:
++                v->u.c = ((const D2D1_BEZIER_SEGMENT *)data)[i];
++                if (!geom_valid(v->u.c.point1) || !geom_valid(v->u.c.point2) || !geom_valid(v->u.c.point3))
++                    goto invalid;
++                break;
++            case GEOM_QUAD:
++                v->u.q = ((const D2D1_QUADRATIC_BEZIER_SEGMENT *)data)[i];
++                if (!geom_valid(v->u.q.point1) || !geom_valid(v->u.q.point2)) goto invalid;
++                break;
++            case GEOM_ARC:
++                v->u.a = *(const D2D1_ARC_SEGMENT *)data;
++                if (!geom_valid(v->u.a.point) || !isfinite(v->u.a.size.width)
++                        || !isfinite(v->u.a.size.height) || !isfinite(v->u.a.rotationAngle)) goto invalid;
++                break;
++            case GEOM_END:
++                break;
++        }
++    }
++    return TRUE;
++
++invalid:
++    d2d_geometry_set_error(g, E_INVALIDARG);
++    return FALSE;
++}
++
++static HRESULT geom_stream(struct d2d_geometry *g, ID2D1GeometrySink *sink)
++{
++    D2D1_PATH_SEGMENT flags = 0;
++    size_t i;
++    if (!sink) return E_POINTER;
++    if (g->u.path.state != D2D_GEOMETRY_STATE_CLOSED) return D2DERR_WRONG_STATE;
++    ID2D1GeometrySink_SetFillMode(sink, g->u.path.fill_mode);
++    for (i = 0; i < g->u.path.command_count; ++i)
++    {
++        const struct geom_command *v = &g->u.path.commands[i];
++        if (v->flags != flags)
++            ID2D1GeometrySink_SetSegmentFlags(sink, flags = v->flags);
++        switch (v->kind)
++        {
++            case GEOM_MOVE: ID2D1GeometrySink_BeginFigure(sink, v->u.p, v->mode); break;
++            case GEOM_LINE: ID2D1GeometrySink_AddLine(sink, v->u.p); break;
++            case GEOM_CUBIC: ID2D1GeometrySink_AddBezier(sink, &v->u.c); break;
++            case GEOM_QUAD: ID2D1GeometrySink_AddQuadraticBezier(sink, &v->u.q); break;
++            case GEOM_ARC: ID2D1GeometrySink_AddArc(sink, &v->u.a); break;
++            case GEOM_END: ID2D1GeometrySink_EndFigure(sink, v->mode); break;
++        }
++    }
++    return S_OK;
++}

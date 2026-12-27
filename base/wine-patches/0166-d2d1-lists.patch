@@ -1,0 +1,351 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：转交新版绘制命令并回放嵌套列表
+
+依据：Learn ID2D1CommandSink2、3 和 DrawImage。回放后恢复外层状态。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -49,6 +49,7 @@
+     D2D_COMMAND_PUSH_LAYER,
+     D2D_COMMAND_POP_CLIP,
+     D2D_COMMAND_POP_LAYER,
++    D2D_COMMAND_EXTENDED,
+ };
+ 
+ struct d2d_command
+@@ -208,6 +209,12 @@
+     D2D1_RECT_F *image_rect;
+ };
+ 
++struct rest_extended
++{
++    struct d2d_command c;
++    struct rest_draw draw;
++};
++
+ static inline struct d2d_command_list *impl_from_ID2D1CommandList(ID2D1CommandList *iface)
+ {
+     return CONTAINING_RECORD(iface, struct d2d_command_list, ID2D1CommandList_iface);
+@@ -281,7 +288,8 @@
+ 
+     TRACE("iface %p, sink %p.\n", iface, sink);
+ 
+-    if (command_list->state != D2D_COMMAND_LIST_STATE_CLOSED) return S_OK;
++    if (!sink) return E_INVALIDARG;
++    if (command_list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
+ 
+     if (FAILED(hr = ID2D1CommandSink_BeginDraw(sink)))
+         return hr;
+@@ -453,6 +461,28 @@
+             case D2D_COMMAND_POP_CLIP:
+                 hr = ID2D1CommandSink_PopAxisAlignedClip(sink);
+                 break;
++            case D2D_COMMAND_EXTENDED:
++            {
++                const struct rest_draw *d = &((const struct rest_extended *)data)->draw;
++                if (d->batch)
++                {
++                    ID2D1CommandSink3 *s;
++                    hr = ID2D1CommandSink_QueryInterface(sink,&IID_ID2D1CommandSink3,(void **)&s);
++                    if (FAILED(hr)) return hr;
++                    hr = ID2D1CommandSink3_DrawSpriteBatch(s,d->batch,d->start,d->count,d->bitmap,d->mode,d->options);
++                    ID2D1CommandSink3_Release(s);
++                }
++                else
++                {
++                    ID2D1CommandSink2 *s;
++                    hr = ID2D1CommandSink_QueryInterface(sink,&IID_ID2D1CommandSink2,(void **)&s);
++                    if (FAILED(hr)) return hr;
++                    hr = d->ink ? ID2D1CommandSink2_DrawInk(s,d->ink,d->brush,d->style) :
++                            ID2D1CommandSink2_DrawGradientMesh(s,d->mesh);
++                    ID2D1CommandSink2_Release(s);
++                }
++                break;
++            }
+             case D2D_COMMAND_POP_LAYER:
+                 hr = ID2D1CommandSink_PopLayer(sink);
+                 break;
+@@ -472,8 +502,6 @@
+ static HRESULT STDMETHODCALLTYPE d2d_command_list_Close(ID2D1CommandList *iface)
+ {
+     struct d2d_command_list *command_list = impl_from_ID2D1CommandList(iface);
+-
+-    FIXME("iface %p stub.\n", iface);
+ 
+     if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
+         return D2DERR_WRONG_STATE;
+@@ -1086,6 +1114,13 @@
+     if (target_offset) size += sizeof(*target_offset);
+     if (image_rect) size += sizeof(*image_rect);
+ 
++    /* Learn DrawImage 只接已关闭的列表，禁止未封口的列表之间互相持有。 */
++    if (!image || (image->lpVtbl == (ID2D1ImageVtbl *)&d2d_command_list_vtbl &&
++            ((struct d2d_command_list *)image)->state != D2D_COMMAND_LIST_STATE_CLOSED))
++    {
++        command_list->state = D2D_COMMAND_LIST_STATE_ERROR;
++        return;
++    }
+     d2d_command_list_reference_object(command_list, image);
+ 
+     command = d2d_command_list_require_space(command_list, size);
+@@ -1280,3 +1315,173 @@
+     }
+     return S_OK;
+ }
++
++HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw d)
++{
++    struct d2d_command_list *list = ctx->target.command_list;
++    struct rest_extended *c;
++    HRESULT hr;
++    if (!d.ink && !d.mesh && !d.batch) return E_INVALIDARG;
++    if ((d.ink && !d.brush) || (d.batch && !d.bitmap)) return E_INVALIDARG;
++    if (list->objects_count > SIZE_MAX-3 || !d2d_array_reserve((void **)&list->objects,&list->objects_capacity,
++            list->objects_count+3,sizeof(*list->objects))) return E_OUTOFMEMORY;
++    if (d.brush && FAILED(hr = d2d_command_list_create_brush(list,ctx,d.brush,&d.brush))) return hr;
++    d2d_command_list_reference_object(list,d.ink);
++    d2d_command_list_reference_object(list,d.style);
++    d2d_command_list_reference_object(list,d.mesh);
++    d2d_command_list_reference_object(list,d.batch);
++    d2d_command_list_reference_object(list,d.bitmap);
++    if (!(c = d2d_command_list_require_space(list,sizeof(*c)))) return E_OUTOFMEMORY;
++    c->c.op = D2D_COMMAND_EXTENDED;
++    c->draw = d;
++    return S_OK;
++}
++
++/* Learn CommandList、DrawImage。对子列表叠加外层变换，回到调用者时恢复状态和裁剪。 */
++HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
++        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite)
++{
++    struct d2d_command_list *list;
++    ID2D1DeviceContext6 *dc = &ctx->ID2D1DeviceContext6_iface;
++    D2D1_DRAWING_STATE_DESCRIPTION1 saved = ctx->drawing_state;
++    D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
++    IDWriteRenderingParams *text = ctx->text_rendering_params;
++    size_t pos, clips = ctx->clip_stack.count, base;
++    HRESULT hr = S_OK;
++    if (img->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOINTERFACE;
++    list = (struct d2d_command_list *)img;
++    if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
++    if (ctx->replay_depth >= 64) return D2DERR_CYCLIC_GRAPH;
++    if (composite != D2D1_COMPOSITE_MODE_SOURCE_OVER) return E_NOTIMPL;
++    if (text) IDWriteRenderingParams_AddRef(text);
++    ctx->replay_depth++;
++    if (offset) { m._31 = offset->x; m._32 = offset->y; }
++    if (rect) { m._31 -= rect->left; m._32 -= rect->top; }
++    d2d_matrix_multiply(&m,&saved.transform);
++    ctx->drawing_state.transform = m;
++    if (rect) ID2D1DeviceContext6_PushAxisAlignedClip(dc,rect,D2D1_ANTIALIAS_MODE_ALIASED);
++    base = ctx->clip_stack.count;
++    for (pos=0;pos<list->size && SUCCEEDED(ctx->error.code) && SUCCEEDED(hr);)
++    {
++        const struct d2d_command *cmd = (const void *)((BYTE *)list->data+pos);
++        pos += cmd->size;
++        switch (cmd->op)
++        {
++            case D2D_COMMAND_SET_TRANSFORM:
++            {
++                const struct d2d_command_set_transform *c = (const void *)cmd;
++                ctx->drawing_state.transform = c->transform; d2d_matrix_multiply(&ctx->drawing_state.transform,&m);
++                break;
++            }
++            case D2D_COMMAND_SET_ANTIALIAS_MODE:
++            {
++                const struct d2d_command_set_antialias_mode *c = (const void *)cmd;
++                ctx->drawing_state.antialiasMode = c->mode;
++                break;
++            }
++            case D2D_COMMAND_SET_TEXT_ANTIALIAS_MODE:
++            {
++                const struct d2d_command_set_text_antialias_mode *c = (const void *)cmd;
++                ctx->drawing_state.textAntialiasMode = c->mode;
++                break;
++            }
++            case D2D_COMMAND_SET_PRIMITIVE_BLEND:
++            {
++                const struct d2d_command_set_primitive_blend *c = (const void *)cmd;
++                ctx->drawing_state.primitiveBlend = c->primitive_blend;
++                break;
++            }
++            case D2D_COMMAND_SET_TAGS:
++            {
++                const struct d2d_command_set_tags *c = (const void *)cmd;
++                ID2D1DeviceContext6_SetTags(dc,c->tag1,c->tag2);
++                break;
++            }
++            case D2D_COMMAND_SET_UNIT_MODE:
++            {
++                const struct d2d_command_set_unit_mode *c = (const void *)cmd;
++                ID2D1DeviceContext6_SetUnitMode(dc,c->mode);
++                break;
++            }
++            case D2D_COMMAND_SET_TEXT_RENDERING_PARAMS:
++            {
++                const struct d2d_command_set_text_rendering_params *c = (const void *)cmd;
++                ID2D1DeviceContext6_SetTextRenderingParams(dc,c->params);
++                break;
++            }
++            case D2D_COMMAND_DRAW_LINE:
++            {
++                const struct d2d_command_draw_line *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawLine(dc,c->p0,c->p1,c->brush,c->stroke_width,c->stroke_style);
++                break;
++            }
++            case D2D_COMMAND_DRAW_RECTANGLE:
++            {
++                const struct d2d_command_draw_rectangle *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawRectangle(dc,&c->rect,c->brush,c->stroke_width,c->stroke_style);
++                break;
++            }
++            case D2D_COMMAND_FILL_RECTANGLE:
++            {
++                const struct d2d_command_fill_rectangle *c = (const void *)cmd;
++                ID2D1DeviceContext6_FillRectangle(dc,&c->rect,c->brush);
++                break;
++            }
++            case D2D_COMMAND_DRAW_GEOMETRY:
++            {
++                const struct d2d_command_draw_geometry *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawGeometry(dc,c->geometry,c->brush,c->stroke_width,c->stroke_style);
++                break;
++            }
++            case D2D_COMMAND_FILL_GEOMETRY:
++            {
++                const struct d2d_command_fill_geometry *c = (const void *)cmd;
++                ID2D1DeviceContext6_FillGeometry(dc,c->geometry,c->brush,c->opacity_brush);
++                break;
++            }
++            case D2D_COMMAND_DRAW_BITMAP:
++            {
++                const struct d2d_command_draw_bitmap *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawBitmap(dc,c->bitmap,c->dst_rect,c->opacity,c->interpolation_mode,c->src_rect,c->perspective_transform);
++                break;
++            }
++            case D2D_COMMAND_DRAW_IMAGE:
++            {
++                const struct d2d_command_draw_image *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawImage(dc,c->image,c->target_offset,c->image_rect,c->interpolation_mode,c->composite_mode);
++                break;
++            }
++            case D2D_COMMAND_DRAW_GLYPH_RUN:
++            {
++                const struct d2d_command_draw_glyph_run *c = (const void *)cmd;
++                ID2D1DeviceContext6_DrawGlyphRun(dc,c->origin,&c->run,c->run_desc,c->brush,c->measuring_mode);
++                break;
++            }
++            case D2D_COMMAND_PUSH_CLIP:
++            {
++                const struct d2d_command_push_clip *c = (const void *)cmd;
++                ID2D1DeviceContext6_PushAxisAlignedClip(dc,&c->rect,c->mode);
++                break;
++            }
++            case D2D_COMMAND_POP_CLIP:
++                if (ctx->clip_stack.count > base) ID2D1DeviceContext6_PopAxisAlignedClip(dc);
++                else hr = D2DERR_PUSH_POP_UNBALANCED;
++                break;
++            case D2D_COMMAND_EXTENDED:
++            {
++                const struct rest_draw *d = &((const struct rest_extended *)cmd)->draw;
++                if (d->ink) ID2D1DeviceContext6_DrawInk(dc,d->ink,d->brush,d->style);
++                else if (d->mesh) ID2D1DeviceContext6_DrawGradientMesh(dc,d->mesh);
++                else ID2D1DeviceContext6_DrawSpriteBatch(dc,d->batch,d->start,d->count,d->bitmap,d->mode,d->options);
++                break;
++            }
++            default: hr = E_NOTIMPL;
++        }
++    }
++    ctx->clip_stack.count = clips;
++    ctx->drawing_state = saved;
++    if (ctx->text_rendering_params) IDWriteRenderingParams_Release(ctx->text_rendering_params);
++    ctx->text_rendering_params = text;
++    ctx->replay_depth--;
++    return hr;
++}
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -222,6 +222,7 @@
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    UINT replay_depth;
+ 
+     struct d2d_indexed_objects vertex_buffers;
+ };
+@@ -1007,6 +1008,22 @@
+     IUnknown **objects;
+ };
+ 
++/* Learn ID2D1CommandSink2、3 的三种绘制记录。 */
++struct rest_draw
++{
++    ID2D1Ink *ink;
++    ID2D1Brush *brush;
++    ID2D1InkStyle *style;
++    ID2D1GradientMesh *mesh;
++    ID2D1SpriteBatch *batch;
++    ID2D1Bitmap *bitmap;
++    UINT start, count;
++    D2D1_BITMAP_INTERPOLATION_MODE mode;
++    D2D1_SPRITE_OPTIONS options;
++};
++HRESULT d2d_record_extended(struct d2d_device_context *ctx, struct rest_draw draw);
++HRESULT d2d_replay(struct d2d_device_context *ctx, ID2D1Image *img, const D2D1_POINT_2F *offset,
++        const D2D1_RECT_F *rect, D2D1_COMPOSITE_MODE composite);
+ HRESULT d2d_command_list_create(ID2D1Factory *factory, struct d2d_command_list **command_list);
+ struct d2d_command_list *unsafe_impl_from_ID2D1CommandList(ID2D1CommandList *iface);
+ void d2d_command_list_begin_draw(struct d2d_command_list *command_list, const struct d2d_device_context *context);
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -3012,6 +3012,8 @@
+         if (hr == E_NOTIMPL && image)
+         {
+             HRESULT source_hr = rest_draw_source(context,image,target_offset,image_rect,interpolation_mode,composite_mode);
++            if (source_hr == E_NOINTERFACE)
++                source_hr = d2d_replay(context,image,target_offset,image_rect,composite_mode);
+             if (source_hr != E_NOINTERFACE) hr = source_hr;
+         }
+         if (FAILED(hr)) d2d_device_context_set_error(context, hr);
+@@ -3402,6 +3404,12 @@
+     ID2D1GeometrySink *sink;
+     HRESULT hr;
+     if (!d2d_device_context_can_draw(ctx)) return;
++    if (ctx->target.type == D2D_TARGET_COMMAND_LIST)
++    {
++        hr = d2d_record_extended(ctx,(struct rest_draw){.ink=ink,.brush=brush,.style=ink_style});
++        if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
++        return;
++    }
+     if (!ink || !brush) { d2d_device_context_set_error(ctx,E_INVALIDARG); return; }
+     if (SUCCEEDED(hr = ID2D1Factory_CreatePathGeometry(ctx->factory,&path)))
+     {
+@@ -3423,6 +3431,12 @@
+     struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
+     HRESULT hr;
+     if (!d2d_device_context_can_draw(ctx)) return;
++    if (ctx->target.type == D2D_TARGET_COMMAND_LIST)
++    {
++        hr = d2d_record_extended(ctx,(struct rest_draw){.mesh=gradient_mesh});
++        if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
++        return;
++    }
+     if (FAILED(hr = mesh_walk(ctx,gradient_mesh,NULL))) d2d_device_context_set_error(ctx,hr);
+ }
+ 
+@@ -3473,6 +3487,13 @@
+     struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
+     HRESULT hr;
+     if (!d2d_device_context_can_draw(ctx)) return;
++    if (ctx->target.type == D2D_TARGET_COMMAND_LIST)
++    {
++        hr = d2d_record_extended(ctx,(struct rest_draw){.batch=sprite_batch,.start=start_index,.count=sprite_count,
++                .bitmap=bitmap,.mode=interpolation_mode,.options=sprite_options});
++        if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
++        return;
++    }
+     hr = rest_sprites(ctx,sprite_batch,start_index,sprite_count,bitmap,interpolation_mode,sprite_options);
+     if (FAILED(hr)) d2d_device_context_set_error(ctx,hr);
+ }

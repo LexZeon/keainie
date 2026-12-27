@@ -1,0 +1,992 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 开始和结束要配对，虚线真的是虚线，渐变照给的方式插值
+
+Flush 以前没做，EndDraw 不看有没有开始、裁剪有没有退完。照 d2dflush.c 问来的：没开始画答
+D2DERR_WRONG_STATE，中间出的错报一次就清掉，三种目标的 Flush 都不把画面送出去。
+
+DrawGeometry 忽略描边样式，虚线、圆头、圆角全画成平头实线。现在先扩成轮廓再填。
+
+渐变的平铺方式、颜色空间、插值方式都给忽略了，半透明的也没有预乘。新接口
+ID2D1GradientStopCollection1 一起补上，答案在 d2dgrad.c（288 行，差 1 行在重复的接缝上）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/brush.c
++++ b/dlls/d2d1/brush.c
+@@ -20,21 +20,22 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+-static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection(ID2D1GradientStopCollection *iface)
++static inline struct d2d_gradient *impl_from_ID2D1GradientStopCollection1(ID2D1GradientStopCollection1 *iface)
+ {
+-    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
++    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection1_iface);
+ }
+ 
+-static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection *iface,
++static HRESULT STDMETHODCALLTYPE d2d_gradient_QueryInterface(ID2D1GradientStopCollection1 *iface,
+         REFIID iid, void **out)
+ {
+     TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+-    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
++    if (IsEqualGUID(iid, &IID_ID2D1GradientStopCollection1)
++            || IsEqualGUID(iid, &IID_ID2D1GradientStopCollection)
+             || IsEqualGUID(iid, &IID_ID2D1Resource)
+             || IsEqualGUID(iid, &IID_IUnknown))
+     {
+-        ID2D1GradientStopCollection_AddRef(iface);
++        ID2D1GradientStopCollection1_AddRef(iface);
+         *out = iface;
+         return S_OK;
+     }
+@@ -45,9 +46,9 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection *iface)
++static ULONG STDMETHODCALLTYPE d2d_gradient_AddRef(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+     ULONG refcount = InterlockedIncrement(&gradient->refcount);
+ 
+     TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+@@ -55,9 +56,9 @@
+     return refcount;
+ }
+ 
+-static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection *iface)
++static ULONG STDMETHODCALLTYPE d2d_gradient_Release(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+     ULONG refcount = InterlockedDecrement(&gradient->refcount);
+ 
+     TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+@@ -65,6 +66,7 @@
+     if (!refcount)
+     {
+         free(gradient->stops);
++        free(gradient->pre_stops);
+         ID3D11ShaderResourceView_Release(gradient->view);
+         ID2D1Factory_Release(gradient->factory);
+         free(gradient);
+@@ -73,50 +75,93 @@
+     return refcount;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection *iface, ID2D1Factory **factory)
++static void STDMETHODCALLTYPE d2d_gradient_GetFactory(ID2D1GradientStopCollection1 *iface, ID2D1Factory **factory)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p, factory %p.\n", iface, factory);
+ 
+     ID2D1Factory_AddRef(*factory = gradient->factory);
+ }
+ 
+-static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection *iface)
++static UINT32 STDMETHODCALLTYPE d2d_gradient_GetGradientStopCount(ID2D1GradientStopCollection1 *iface)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p.\n", iface);
+ 
+     return gradient->stop_count;
+ }
+ 
+-static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection *iface,
++static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops(ID2D1GradientStopCollection1 *iface,
+         D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
+ {
+-    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection(iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+     TRACE("iface %p, stops %p, stop_count %u.\n", iface, stops, stop_count);
+ 
+     memcpy(stops, gradient->stops, min(gradient->stop_count, stop_count) * sizeof(*stops));
+ }
+ 
+-static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection *iface)
++static D2D1_GAMMA STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationGamma(ID2D1GradientStopCollection1 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+-    return D2D1_GAMMA_1_0;
++    TRACE("iface %p.\n", iface);
++
++    return gradient->desc.pre_space == D2D1_COLOR_SPACE_SCRGB ? D2D1_GAMMA_1_0 : D2D1_GAMMA_2_2;
+ }
+ 
+-static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection *iface)
++static D2D1_EXTEND_MODE STDMETHODCALLTYPE d2d_gradient_GetExtendMode(ID2D1GradientStopCollection1 *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
+ 
+-    return D2D1_EXTEND_MODE_CLAMP;
++    TRACE("iface %p.\n", iface);
++
++    return gradient->desc.extend_mode;
+ }
+ 
+-static const struct ID2D1GradientStopCollectionVtbl d2d_gradient_vtbl =
++static void STDMETHODCALLTYPE d2d_gradient_GetGradientStops1(ID2D1GradientStopCollection1 *iface,
++        D2D1_GRADIENT_STOP *stops, UINT32 stop_count)
+ {
++    struct d2d_gradient *gradient = impl_from_ID2D1GradientStopCollection1(iface);
++
++    TRACE("iface %p, stops %p, stop_count %u.\n", iface, stops, stop_count);
++
++    memcpy(stops, gradient->pre_stops, min(gradient->stop_count, stop_count) * sizeof(*stops));
++}
++
++static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPreInterpolationSpace(ID2D1GradientStopCollection1 *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return impl_from_ID2D1GradientStopCollection1(iface)->desc.pre_space;
++}
++
++static D2D1_COLOR_SPACE STDMETHODCALLTYPE d2d_gradient_GetPostInterpolationSpace(ID2D1GradientStopCollection1 *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return impl_from_ID2D1GradientStopCollection1(iface)->desc.post_space;
++}
++
++static D2D1_BUFFER_PRECISION STDMETHODCALLTYPE d2d_gradient_GetBufferPrecision(ID2D1GradientStopCollection1 *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return impl_from_ID2D1GradientStopCollection1(iface)->desc.precision;
++}
++
++static D2D1_COLOR_INTERPOLATION_MODE STDMETHODCALLTYPE d2d_gradient_GetColorInterpolationMode(
++        ID2D1GradientStopCollection1 *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return impl_from_ID2D1GradientStopCollection1(iface)->desc.interpolation_mode;
++}
++
++static const struct ID2D1GradientStopCollection1Vtbl d2d_gradient_vtbl =
++{
+     d2d_gradient_QueryInterface,
+     d2d_gradient_AddRef,
+     d2d_gradient_Release,
+@@ -125,11 +170,31 @@
+     d2d_gradient_GetGradientStops,
+     d2d_gradient_GetColorInterpolationGamma,
+     d2d_gradient_GetExtendMode,
++    d2d_gradient_GetGradientStops1,
++    d2d_gradient_GetPreInterpolationSpace,
++    d2d_gradient_GetPostInterpolationSpace,
++    d2d_gradient_GetBufferPrecision,
++    d2d_gradient_GetColorInterpolationMode,
+ };
+ 
++static float d2d_srgb_to_linear(float v)
++{
++    v = min(max(v, 0.0f), 1.0f);
++    return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
++}
++
++static void d2d_gradient_clamp(D2D1_COLOR_F *colour)
++{
++    colour->r = min(max(colour->r, 0.0f), 1.0f);
++    colour->g = min(max(colour->g, 0.0f), 1.0f);
++    colour->b = min(max(colour->b, 0.0f), 1.0f);
++    colour->a = min(max(colour->a, 0.0f), 1.0f);
++}
++
+ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const D2D1_GRADIENT_STOP *stops,
+-        UINT32 stop_count, D2D1_GAMMA gamma, D2D1_EXTEND_MODE extend_mode, struct d2d_gradient **out)
++        UINT32 stop_count, const struct d2d_gradient_desc *desc, BOOL srgb_stops, struct d2d_gradient **out)
+ {
++    D2D1_GRADIENT_STOP *sorted, *pre_stops, stop;
+     D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc;
+     D3D11_SUBRESOURCE_DATA buffer_data;
+     ID3D11ShaderResourceView *view;
+@@ -137,24 +202,67 @@
+     D3D11_BUFFER_DESC buffer_desc;
+     struct d2d_vec4 *data;
+     ID3D11Buffer *buffer;
+-    unsigned int i;
++    unsigned int i, j;
++    float alpha;
+     HRESULT hr;
+ 
++    /* 收什么、答什么、画成什么颜色都在 d2dgrad.c 里问过。 */
+     *out = NULL;
+-    if (!(data = calloc(stop_count, 2 * sizeof(*data))))
++    if (!stop_count || desc->pre_space < D2D1_COLOR_SPACE_SRGB || desc->pre_space > D2D1_COLOR_SPACE_SCRGB
++            || desc->post_space < D2D1_COLOR_SPACE_SRGB || desc->post_space > D2D1_COLOR_SPACE_SCRGB
++            || (UINT32)desc->extend_mode > D2D1_EXTEND_MODE_MIRROR
++            || (UINT32)desc->precision > D2D1_BUFFER_PRECISION_32BPC_FLOAT
++            || (UINT32)desc->interpolation_mode > D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
++        return E_INVALIDARG;
++    if (desc->precision == D2D1_BUFFER_PRECISION_UNKNOWN)
++        return D2DERR_INVALID_CALL;
++    if (stop_count > UINT_MAX / 2 / sizeof(*data))
++        return E_OUTOFMEMORY;
++
++    data = calloc(stop_count, 2 * sizeof(*data));
++    sorted = calloc(stop_count, sizeof(*sorted));
++    pre_stops = calloc(stop_count, sizeof(*pre_stops));
++    if (!data || !sorted || !pre_stops)
+     {
+         ERR("Failed to allocate data.\n");
++        free(data);
++        free(sorted);
++        free(pre_stops);
+         return E_OUTOFMEMORY;
+     }
+ 
+     for (i = 0; i < stop_count; ++i)
+     {
+-        data[i * 2].x = stops[i].position;
+-        data[i * 2 + 1].x = stops[i].color.r;
+-        data[i * 2 + 1].y = stops[i].color.g;
+-        data[i * 2 + 1].z = stops[i].color.b;
+-        data[i * 2 + 1].w = stops[i].color.a;
++        stop = stops[i];
++        if (srgb_stops && desc->pre_space == D2D1_COLOR_SPACE_SCRGB)
++        {
++            stop.color.r = d2d_srgb_to_linear(stop.color.r);
++            stop.color.g = d2d_srgb_to_linear(stop.color.g);
++            stop.color.b = d2d_srgb_to_linear(stop.color.b);
++            d2d_gradient_clamp(&stop.color);
++        }
++        pre_stops[i] = stop;
++        if (desc->precision != D2D1_BUFFER_PRECISION_16BPC_FLOAT
++                && desc->precision != D2D1_BUFFER_PRECISION_32BPC_FLOAT)
++            d2d_gradient_clamp(&stop.color);
++        for (j = i; j && sorted[j - 1].position > stop.position; --j)
++            sorted[j] = sorted[j - 1];
++        sorted[j] = stop;
+     }
++    for (i = 0; i < stop_count; ++i)
++    {
++        alpha = desc->interpolation_mode == D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED ? sorted[i].color.a : 1.0f;
++        data[i * 2].x = sorted[i].position;
++        data[i * 2 + 1].x = sorted[i].color.r * alpha;
++        data[i * 2 + 1].y = sorted[i].color.g * alpha;
++        data[i * 2 + 1].z = sorted[i].color.b * alpha;
++        data[i * 2 + 1].w = sorted[i].color.a;
++    }
++    free(sorted);
++    /* sample_gradient() 从第一格剩下的三个数里读平铺、转换和插值方式。 */
++    data[0].y = desc->extend_mode;
++    data[0].z = desc->pre_space == desc->post_space ? 0.0f : desc->pre_space == D2D1_COLOR_SPACE_SCRGB ? 1.0f : 2.0f;
++    data[0].w = desc->interpolation_mode;
+ 
+     buffer_desc.ByteWidth = 2 * stop_count * sizeof(*data);
+     buffer_desc.Usage = D3D11_USAGE_DEFAULT;
+@@ -171,6 +279,7 @@
+     if (FAILED(hr))
+     {
+         ERR("Failed to create buffer, hr %#lx.\n", hr);
++        free(pre_stops);
+         return hr;
+     }
+ 
+@@ -184,28 +293,29 @@
+     if (FAILED(hr))
+     {
+         ERR("Failed to create view, hr %#lx.\n", hr);
++        free(pre_stops);
+         return hr;
+     }
+ 
+     if (!(gradient = calloc(1, sizeof(*gradient))))
+     {
++        free(pre_stops);
+         ID3D11ShaderResourceView_Release(view);
+         return E_OUTOFMEMORY;
+     }
+ 
+-    if (gamma != D2D1_GAMMA_2_2)
+-        FIXME("Ignoring gamma %#x.\n", gamma);
+-    if (extend_mode != D2D1_EXTEND_MODE_CLAMP)
+-        FIXME("Ignoring extend mode %#x.\n", extend_mode);
+-
+-    gradient->ID2D1GradientStopCollection_iface.lpVtbl = &d2d_gradient_vtbl;
++    gradient->ID2D1GradientStopCollection1_iface.lpVtbl = &d2d_gradient_vtbl;
+     gradient->refcount = 1;
+     ID2D1Factory_AddRef(gradient->factory = factory);
+     gradient->view = view;
+ 
++    gradient->desc = *desc;
+     gradient->stop_count = stop_count;
++    gradient->pre_stops = pre_stops;
+     if (!(gradient->stops = calloc(stop_count, sizeof(*stops))))
+     {
++        ID2D1Factory_Release(gradient->factory);
++        free(pre_stops);
+         ID3D11ShaderResourceView_Release(view);
+         free(gradient);
+         return E_OUTOFMEMORY;
+@@ -221,8 +331,8 @@
+ {
+     if (!iface)
+         return NULL;
+-    assert(iface->lpVtbl == &d2d_gradient_vtbl);
+-    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection_iface);
++    assert(iface->lpVtbl == (const ID2D1GradientStopCollectionVtbl *)&d2d_gradient_vtbl);
++    return CONTAINING_RECORD(iface, struct d2d_gradient, ID2D1GradientStopCollection1_iface);
+ }
+ 
+ static void d2d_gradient_bind(struct d2d_gradient *gradient, ID3D11Device1 *device, unsigned int brush_idx)
+@@ -445,7 +555,7 @@
+ 
+     if (!refcount)
+     {
+-        ID2D1GradientStopCollection_Release(&brush->u.linear.gradient->ID2D1GradientStopCollection_iface);
++        ID2D1GradientStopCollection1_Release(&brush->u.linear.gradient->ID2D1GradientStopCollection1_iface);
+         d2d_brush_destroy(brush);
+     }
+ 
+@@ -549,7 +659,8 @@
+ 
+     TRACE("iface %p, gradient %p.\n", iface, gradient);
+ 
+-    ID2D1GradientStopCollection_AddRef(*gradient = &brush->u.linear.gradient->ID2D1GradientStopCollection_iface);
++    *gradient = (ID2D1GradientStopCollection *)&brush->u.linear.gradient->ID2D1GradientStopCollection1_iface;
++    ID2D1GradientStopCollection_AddRef(*gradient);
+ }
+ 
+ static const struct ID2D1LinearGradientBrushVtbl d2d_linear_gradient_brush_vtbl =
+@@ -579,7 +690,7 @@
+     d2d_brush_init(*brush, factory, D2D_BRUSH_TYPE_LINEAR, brush_desc,
+             (ID2D1BrushVtbl *)&d2d_linear_gradient_brush_vtbl);
+     (*brush)->u.linear.gradient = unsafe_impl_from_ID2D1GradientStopCollection(gradient);
+-    ID2D1GradientStopCollection_AddRef(&(*brush)->u.linear.gradient->ID2D1GradientStopCollection_iface);
++    ID2D1GradientStopCollection1_AddRef(&(*brush)->u.linear.gradient->ID2D1GradientStopCollection1_iface);
+     (*brush)->u.linear.start = gradient_brush_desc->startPoint;
+     (*brush)->u.linear.end = gradient_brush_desc->endPoint;
+ 
+@@ -632,7 +743,7 @@
+ 
+     if (!refcount)
+     {
+-        ID2D1GradientStopCollection_Release(&brush->u.radial.gradient->ID2D1GradientStopCollection_iface);
++        ID2D1GradientStopCollection1_Release(&brush->u.radial.gradient->ID2D1GradientStopCollection1_iface);
+         d2d_brush_destroy(brush);
+     }
+ 
+@@ -772,7 +883,8 @@
+ 
+     TRACE("iface %p, gradient %p.\n", iface, gradient);
+ 
+-    ID2D1GradientStopCollection_AddRef(*gradient = &brush->u.radial.gradient->ID2D1GradientStopCollection_iface);
++    *gradient = (ID2D1GradientStopCollection *)&brush->u.radial.gradient->ID2D1GradientStopCollection1_iface;
++    ID2D1GradientStopCollection_AddRef(*gradient);
+ }
+ 
+ static const struct ID2D1RadialGradientBrushVtbl d2d_radial_gradient_brush_vtbl =
+@@ -807,7 +919,7 @@
+ 
+     d2d_brush_init(b, factory, D2D_BRUSH_TYPE_RADIAL, brush_desc, (ID2D1BrushVtbl *)&d2d_radial_gradient_brush_vtbl);
+     b->u.radial.gradient = unsafe_impl_from_ID2D1GradientStopCollection(gradient);
+-    ID2D1GradientStopCollection_AddRef(&b->u.radial.gradient->ID2D1GradientStopCollection_iface);
++    ID2D1GradientStopCollection1_AddRef(&b->u.radial.gradient->ID2D1GradientStopCollection1_iface);
+     b->u.radial.centre = gradient_desc->center;
+     b->u.radial.offset = gradient_desc->gradientOriginOffset;
+     b->u.radial.radius.x = gradient_desc->radiusX;
+--- a/dlls/d2d1/command_list.c	2026-12-27 05:05:21
++++ b/dlls/d2d1/command_list.c	2026-12-27 05:07:33
+@@ -573,7 +573,7 @@
+             linear_properties.startPoint = brush->u.linear.start;
+             linear_properties.endPoint = brush->u.linear.end;
+             hr = ID2D1DeviceContext_CreateLinearGradientBrush(context, &linear_properties,
+-                    &properties, &brush->u.linear.gradient->ID2D1GradientStopCollection_iface,
++                    &properties, (ID2D1GradientStopCollection *)&brush->u.linear.gradient->ID2D1GradientStopCollection1_iface,
+                     (ID2D1LinearGradientBrush **)ret);
+             break;
+         case D2D_BRUSH_TYPE_RADIAL:
+@@ -582,7 +582,7 @@
+             radial_properties.radiusX = brush->u.radial.radius.x;
+             radial_properties.radiusY = brush->u.radial.radius.y;
+             hr = ID2D1DeviceContext_CreateRadialGradientBrush(context, &radial_properties,
+-                    &properties, &brush->u.radial.gradient->ID2D1GradientStopCollection_iface,
++                    &properties, (ID2D1GradientStopCollection *)&brush->u.radial.gradient->ID2D1GradientStopCollection1_iface,
+                     (ID2D1RadialGradientBrush **)ret);
+             break;
+         case D2D_BRUSH_TYPE_BITMAP:
+--- a/dlls/d2d1/d2d1_private.h	2026-12-27 04:55:21
++++ b/dlls/d2d1/d2d1_private.h	2026-12-27 05:07:33
+@@ -214,6 +214,7 @@
+             [D2D_SAMPLER_EXTEND_MODE_COUNT];
+ 
+     struct d2d_error_state error;
++    BOOL drawing;
+     D2D1_DRAWING_STATE_DESCRIPTION1 drawing_state;
+     IDWriteRenderingParams *text_rendering_params;
+     IDWriteRenderingParams *default_text_rendering_params;
+@@ -305,19 +306,30 @@
+         const D2D1_SIZE_U *pixel_size, const D2D1_PIXEL_FORMAT *format,
+         D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS options);
+ 
++struct d2d_gradient_desc
++{
++    D2D1_COLOR_SPACE pre_space;
++    D2D1_COLOR_SPACE post_space;
++    D2D1_BUFFER_PRECISION precision;
++    D2D1_EXTEND_MODE extend_mode;
++    D2D1_COLOR_INTERPOLATION_MODE interpolation_mode;
++};
++
+ struct d2d_gradient
+ {
+-    ID2D1GradientStopCollection ID2D1GradientStopCollection_iface;
++    ID2D1GradientStopCollection1 ID2D1GradientStopCollection1_iface;
+     LONG refcount;
+ 
+     ID2D1Factory *factory;
+     ID3D11ShaderResourceView *view;
+     D2D1_GRADIENT_STOP *stops;
++    D2D1_GRADIENT_STOP *pre_stops;
+     UINT32 stop_count;
++    struct d2d_gradient_desc desc;
+ };
+ 
+ HRESULT d2d_gradient_create(ID2D1Factory *factory, ID3D11Device1 *device, const D2D1_GRADIENT_STOP *stops,
+-        UINT32 stop_count, D2D1_GAMMA gamma, D2D1_EXTEND_MODE extend_mode,
++        UINT32 stop_count, const struct d2d_gradient_desc *desc, BOOL srgb_stops,
+         struct d2d_gradient **gradient);
+ 
+ struct d2d_brush
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -111,11 +111,12 @@
+     return TRUE;
+ }
+ 
+-static void d2d_clip_stack_pop(struct d2d_clip_stack *stack)
++static BOOL d2d_clip_stack_pop(struct d2d_clip_stack *stack)
+ {
+     if (!stack->count)
+-        return;
++        return FALSE;
+     --stack->count;
++    return TRUE;
+ }
+ 
+ static void d2d_device_context_draw(struct d2d_device_context *render_target, enum d2d_shape_type shape_type,
+@@ -206,6 +207,41 @@
+     context->error.tag2 = context->drawing_state.tag2;
+ }
+ 
++/* 没有 BeginDraw 就画，什么都不画，记下的错会让下一次 BeginDraw 开不了头（d2dflush.c）。 */
++static BOOL d2d_device_context_can_draw(struct d2d_device_context *context)
++{
++    if (FAILED(context->error.code))
++        return FALSE;
++    if (context->drawing)
++        return TRUE;
++    d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
++    return FALSE;
++}
++
++static BOOL d2d_device_context_can_use_brush(struct d2d_device_context *context, const struct d2d_brush *brush)
++{
++    if (!brush || brush->factory == context->factory)
++        return TRUE;
++    d2d_device_context_set_error(context, D2DERR_WRONG_FACTORY);
++    return FALSE;
++}
++
++static HRESULT d2d_device_context_take_error(struct d2d_device_context *context, D2D1_TAG *tag1, D2D1_TAG *tag2)
++{
++    HRESULT hr;
++
++    if (!context->drawing && SUCCEEDED(context->error.code))
++        d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
++    hr = context->error.code;
++    if (tag1)
++        *tag1 = context->error.tag1;
++    if (tag2)
++        *tag2 = context->error.tag2;
++    memset(&context->error, 0, sizeof(context->error));
++
++    return hr;
++}
++
+ static inline struct d2d_device_context *impl_from_IUnknown(IUnknown *iface)
+ {
+     return CONTAINING_RECORD(iface, struct d2d_device_context, IUnknown_iface);
+@@ -474,15 +510,23 @@
+         ID2D1GradientStopCollection **gradient)
+ {
+     struct d2d_device_context *render_target = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_gradient_desc desc = {D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_8BPC_UNORM,
++            extend_mode, D2D1_COLOR_INTERPOLATION_MODE_STRAIGHT};
+     struct d2d_gradient *object;
+     HRESULT hr;
+ 
+     TRACE("iface %p, stops %p, stop_count %u, gamma %#x, extend_mode %#x, gradient %p.\n",
+             iface, stops, stop_count, gamma, extend_mode, gradient);
+ 
++    *gradient = NULL;
++    if ((UINT32)gamma > D2D1_GAMMA_1_0)
++        return E_INVALIDARG;
++    if (gamma == D2D1_GAMMA_1_0)
++        desc.pre_space = D2D1_COLOR_SPACE_SCRGB;
++
+     if (SUCCEEDED(hr = d2d_gradient_create(render_target->factory, render_target->d3d_device,
+-            stops, stop_count, gamma, extend_mode, &object)))
+-        *gradient = &object->ID2D1GradientStopCollection_iface;
++            stops, stop_count, &desc, TRUE, &object)))
++        *gradient = (ID2D1GradientStopCollection *)&object->ID2D1GradientStopCollection1_iface;
+ 
+     return hr;
+ }
+@@ -591,7 +635,7 @@
+     TRACE("iface %p, p0 %s, p1 %s, brush %p, stroke_width %.8e, stroke_style %p.\n",
+             iface, debug_d2d_point_2f(&p0), debug_d2d_point_2f(&p1), brush, stroke_width, stroke_style);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+@@ -634,7 +678,7 @@
+     TRACE("iface %p, rect %s, brush %p, stroke_width %.8e, stroke_style %p.\n",
+             iface, debug_d2d_rect_f(rect), brush, stroke_width, stroke_style);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+@@ -662,7 +706,7 @@
+ 
+     TRACE("iface %p, rect %s, brush %p.\n", iface, debug_d2d_rect_f(rect), brush);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+@@ -691,7 +735,7 @@
+     TRACE("iface %p, rect %p, brush %p, stroke_width %.8e, stroke_style %p.\n",
+             iface, rect, brush, stroke_width, stroke_style);
+ 
+-    if (FAILED(render_target->error.code))
++    if (!d2d_device_context_can_draw(render_target))
+         return;
+ 
+     if (FAILED(hr = ID2D1Factory_CreateRoundedRectangleGeometry(render_target->factory, rect, &geometry)))
+@@ -713,7 +757,7 @@
+ 
+     TRACE("iface %p, rect %p, brush %p.\n", iface, rect, brush);
+ 
+-    if (FAILED(render_target->error.code))
++    if (!d2d_device_context_can_draw(render_target))
+         return;
+ 
+     if (FAILED(hr = ID2D1Factory_CreateRoundedRectangleGeometry(render_target->factory, rect, &geometry)))
+@@ -736,7 +780,7 @@
+     TRACE("iface %p, ellipse %p, brush %p, stroke_width %.8e, stroke_style %p.\n",
+             iface, ellipse, brush, stroke_width, stroke_style);
+ 
+-    if (FAILED(render_target->error.code))
++    if (!d2d_device_context_can_draw(render_target))
+         return;
+ 
+     if (FAILED(hr = ID2D1Factory_CreateEllipseGeometry(render_target->factory, ellipse, &geometry)))
+@@ -758,7 +802,7 @@
+ 
+     TRACE("iface %p, ellipse %p, brush %p.\n", iface, ellipse, brush);
+ 
+-    if (FAILED(render_target->error.code))
++    if (!d2d_device_context_can_draw(render_target))
+         return;
+ 
+     if (FAILED(hr = ID2D1Factory_CreateEllipseGeometry(render_target->factory, ellipse, &geometry)))
+@@ -976,6 +1020,45 @@
+     }
+ }
+ 
++static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
++        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush);
++
++/* 原来那条路画的就是平头、尖角、实线。 */
++static BOOL d2d_stroke_style_changes_shape(const struct d2d_stroke_style *style)
++{
++    const D2D1_STROKE_STYLE_PROPERTIES1 *desc = &style->desc;
++
++    return desc->dashStyle != D2D1_DASH_STYLE_SOLID || desc->startCap != D2D1_CAP_STYLE_FLAT
++            || desc->endCap != D2D1_CAP_STYLE_FLAT || desc->lineJoin != D2D1_LINE_JOIN_MITER;
++}
++
++/* 虚线、线头、线角先扩成轮廓再填。scale 是图形坐标一格合几个像素，误差留四分之一个像素。 */
++static BOOL d2d_device_context_fill_stroke(struct d2d_device_context *context, ID2D1Geometry *geometry,
++        struct d2d_brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style, float scale)
++{
++    ID2D1PathGeometry *path;
++    ID2D1GeometrySink *sink;
++    HRESULT hr;
++
++    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(context->factory, &path)))
++        return FALSE;
++    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
++    {
++        hr = ID2D1Geometry_Widen(geometry, stroke_width, stroke_style, NULL,
++                0.25f / max(scale, 0.001f), (ID2D1SimplifiedGeometrySink *)sink);
++        if (FAILED(ID2D1GeometrySink_Close(sink)))
++            hr = E_FAIL;
++        ID2D1GeometrySink_Release(sink);
++    }
++    if (SUCCEEDED(hr))
++        d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path), brush, NULL);
++    else
++        WARN("Failed to widen the stroke, hr %#lx.\n", hr);
++    ID2D1PathGeometry_Release(path);
++
++    return SUCCEEDED(hr);
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGeometry(ID2D1DeviceContext6 *iface,
+         ID2D1Geometry *geometry, ID2D1Brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style)
+ {
+@@ -987,9 +1070,12 @@
+     TRACE("iface %p, geometry %p, brush %p, stroke_width %.8e, stroke_style %p.\n",
+             iface, geometry, brush, stroke_width, stroke_style);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
++    if (!d2d_device_context_can_use_brush(context, brush_impl))
++        return;
++
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+     {
+         d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
+@@ -1003,13 +1089,21 @@
+         return;
+     }
+ 
+-    if (stroke_style)
+-        FIXME("Ignoring stroke style %p.\n", stroke_style);
+-
+     if (stroke_style_impl)
+     {
+-        if (stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_FIXED)
+-            stroke_width /= context->drawing_state.transform.m11;
++        const D2D1_MATRIX_3X2_F *m = &context->drawing_state.transform;
++        float scale = sqrtf(fabsf(m->m11 * m->m22 - m->m12 * m->m21));
++
++        /* D2D1_STROKE_TRANSFORM_TYPE：FIXED 不跟着变换变粗，HAIRLINE 永远一个像素。 */
++        if (scale > 0.0f && stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_FIXED)
++            stroke_width /= scale;
++        else if (scale > 0.0f && stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE)
++            stroke_width = 96.0f / context->desc.dpiX / scale;
++
++        if (d2d_stroke_style_changes_shape(stroke_style_impl)
++                && d2d_device_context_fill_stroke(context, geometry, brush_impl, stroke_width, stroke_style,
++                scale * context->desc.dpiX / 96.0f))
++            return;
+     }
+ 
+     d2d_device_context_draw_geometry(context, geometry_impl, brush_impl, stroke_width);
+@@ -1120,7 +1214,7 @@
+ 
+     TRACE("iface %p, geometry %p, brush %p, opacity_brush %p.\n", iface, geometry, brush, opacity_brush);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -1129,6 +1223,10 @@
+         return;
+     }
+ 
++    if (!d2d_device_context_can_use_brush(context, brush_impl)
++            || !d2d_device_context_can_use_brush(context, opacity_brush_impl))
++        return;
++
+     if (opacity_brush && brush_impl->type != D2D_BRUSH_TYPE_BITMAP)
+     {
+         d2d_device_context_set_error(context, D2DERR_INCOMPATIBLE_BRUSH_TYPES);
+@@ -1161,7 +1259,7 @@
+     FIXME("iface %p, mask %p, brush %p, content %#x, dst_rect %s, src_rect %s stub!\n",
+             iface, mask, brush, content, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->drawing_state.antialiasMode != D2D1_ANTIALIAS_MODE_ALIASED)
+@@ -1257,7 +1355,7 @@
+     TRACE("iface %p, bitmap %p, dst_rect %s, opacity %.8e, interpolation_mode %#x, src_rect %s.\n",
+             iface, bitmap, debug_d2d_rect_f(dst_rect), opacity, interpolation_mode, debug_d2d_rect_f(src_rect));
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -1551,7 +1649,7 @@
+     DWRITE_RENDERING_MODE rendering_mode;
+     HRESULT hr;
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -1597,7 +1695,7 @@
+             break;
+     }
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     rendering_mode = DWRITE_RENDERING_MODE_DEFAULT;
+@@ -1799,12 +1897,10 @@
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, tag1 %p, tag2 %p stub!\n", iface, tag1, tag2);
++    TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
+-    if (context->ops && context->ops->device_context_present)
+-        context->ops->device_context_present(context->outer_unknown);
+-
+-    return E_NOTIMPL;
++    /* d2dflush.c：报一次就清掉，接着还能画。三种目标都等 EndDraw 才送出画面。 */
++    return d2d_device_context_take_error(context, tag1, tag2);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_SaveDrawingState(ID2D1DeviceContext6 *iface,
+@@ -1899,7 +1995,11 @@
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_pop_clip(context->target.command_list);
+ 
+-    d2d_clip_stack_pop(&context->clip_stack);
++    if (!d2d_device_context_can_draw(context))
++        return;
++
++    if (!d2d_clip_stack_pop(&context->clip_stack))
++        d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_Clear(ID2D1DeviceContext6 *iface, const D2D1_COLOR_F *colour)
+@@ -1914,7 +2014,7 @@
+ 
+     TRACE("iface %p, colour %p.\n", iface, colour);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -1994,36 +2094,48 @@
+ 
+     TRACE("iface %p.\n", iface);
+ 
++    if (context->drawing)
++    {
++        if (SUCCEEDED(context->error.code))
++            d2d_device_context_set_error(context, D2DERR_WRONG_STATE);
++        return;
++    }
++
++    if (FAILED(context->error.code))
++        return;
++
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_begin_draw(context->target.command_list, context);
+ 
+-    memset(&context->error, 0, sizeof(context->error));
++    context->drawing = TRUE;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6 *iface,
+         D2D1_TAG *tag1, D2D1_TAG *tag2)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+-    HRESULT hr;
++    HRESULT hr, present;
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
+ 
++    if (!context->drawing)
++        return d2d_device_context_take_error(context, tag1, tag2);
++
+     /* d2ddraw/list/record：EndDraw 结束记录，Close 才封住命令列表。 */
+     if (context->target.type == D2D_TARGET_BITMAP)
+         context->target.bitmap->revision = d2d_next_revision();
+ 
+-    if (tag1)
+-        *tag1 = context->error.tag1;
+-    if (tag2)
+-        *tag2 = context->error.tag2;
++    if (context->clip_stack.count && SUCCEEDED(context->error.code))
++        d2d_device_context_set_error(context, D2DERR_PUSH_POP_UNBALANCED);
++    context->clip_stack.count = 0;
++    hr = d2d_device_context_take_error(context, tag1, tag2);
++    context->drawing = FALSE;
+ 
+-    if (context->ops && context->ops->device_context_present)
+-    {
+-        if (FAILED(hr = context->ops->device_context_present(context->outer_unknown)))
+-            context->error.code = hr;
+-    }
++    if (context->ops && context->ops->device_context_present
++            && FAILED(present = context->ops->device_context_present(context->outer_unknown)))
++        hr = present;
+ 
+-    return context->error.code;
++    return hr;
+ }
+ 
+ static D2D1_PIXEL_FORMAT * STDMETHODCALLTYPE d2d_device_context_GetPixelFormat(ID2D1DeviceContext6 *iface,
+@@ -2474,12 +2586,23 @@
+         D2D1_BUFFER_PRECISION buffer_precision, D2D1_EXTEND_MODE extend_mode,
+         D2D1_COLOR_INTERPOLATION_MODE color_interpolation_mode, ID2D1GradientStopCollection1 **gradient)
+ {
+-    FIXME("iface %p, stops %p, stop_count %u, preinterpolation_space %#x, postinterpolation_space %#x, "
+-            "buffer_precision %#x, extend_mode %#x, color_interpolation_mode %#x, gradient %p stub!\n",
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_gradient_desc desc = {preinterpolation_space, postinterpolation_space, buffer_precision,
++            extend_mode, color_interpolation_mode};
++    struct d2d_gradient *object;
++    HRESULT hr;
++
++    TRACE("iface %p, stops %p, stop_count %u, preinterpolation_space %#x, postinterpolation_space %#x, "
++            "buffer_precision %#x, extend_mode %#x, color_interpolation_mode %#x, gradient %p.\n",
+             iface, stops, stop_count, preinterpolation_space, postinterpolation_space,
+             buffer_precision, extend_mode, color_interpolation_mode, gradient);
+ 
+-    return E_NOTIMPL;
++    *gradient = NULL;
++    if (SUCCEEDED(hr = d2d_gradient_create(context->factory, context->d3d_device,
++            stops, stop_count, &desc, FALSE, &object)))
++        *gradient = &object->ID2D1GradientStopCollection1_iface;
++
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateImageBrush(ID2D1DeviceContext6 *iface,
+@@ -2835,7 +2958,7 @@
+             iface, image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect),
+             interpolation_mode, composite_mode);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -2884,7 +3007,7 @@
+             iface, bitmap, debug_d2d_rect_f(dst_rect), opacity, interpolation_mode,
+             debug_d2d_rect_f(src_rect), perspective_transform);
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->target.type == D2D_TARGET_UNKNOWN)
+@@ -2953,7 +3076,7 @@
+     FIXME("iface %p, mask %p, brush %p, dst_rect %s, src_rect %s stub!\n",
+             iface, mask, brush, debug_d2d_rect_f(dst_rect), debug_d2d_rect_f(src_rect));
+ 
+-    if (FAILED(context->error.code))
++    if (!d2d_device_context_can_draw(context))
+         return;
+ 
+     if (context->drawing_state.antialiasMode != D2D1_ANTIALIAS_MODE_ALIASED)
+@@ -4099,6 +4222,7 @@
+     "            * float2(transform_rtx.w, transform_rty.w);\n"
+     "    o.position = float4(position + float2(-1.0f, 1.0f), 0.0f, 1.0f);\n"
+     "}\n";
++/* 色带第一格：x 位置，y 平铺（0 夹住、1 重复、2 来回），z 转换（1 线性到 sRGB、2 反过来），w 是不是预乘着插值。 */
+ static const char shape_ps_code[] =
+     "#define BRUSH_TYPE_SOLID    0\n"
+     "#define BRUSH_TYPE_LINEAR   1\n"
+@@ -4126,33 +4250,53 @@
+     "    nointerpolation float2x2 stroke_transform : STROKE_TRANSFORM;\n"
+     "};\n"
+     "\n"
++    "float4 finish_gradient(float4 head, float4 colour)\n"
++    "{\n"
++    "    float3 rgb = colour.rgb;\n"
++    "\n"
++    "    if (head.w != 0.0)\n"
++    "    {\n"
++    "        if (head.z == 0.0)\n"
++    "            return colour;\n"
++    "        rgb = colour.a > 0.0 ? rgb / colour.a : 0.0;\n"
++    "    }\n"
++    "    if (head.z == 1.0)\n"
++    "        rgb = rgb <= 0.0031308 ? rgb * 12.92 : 1.055 * pow(max(rgb, 0.0031308), 1.0 / 2.4) - 0.055;\n"
++    "    else if (head.z == 2.0)\n"
++    "        rgb = rgb <= 0.04045 ? rgb / 12.92 : pow((max(rgb, 0.04045) + 0.055) / 1.055, 2.4);\n"
++    "    return float4(rgb * colour.a, colour.a);\n"
++    "}\n"
++    "\n"
+     "float4 sample_gradient(Buffer<float4> gradient, uint stop_count, float position)\n"
+     "{\n"
+-    "    float4 c_low, c_high;\n"
+-    "    float p_low, p_high;\n"
++    "    float4 head, next, c_low, c_high;\n"
++    "    float p_low;\n"
+     "    uint i;\n"
+     "\n"
+-    "    p_low = gradient.Load(0).x;\n"
+-    "    c_low = gradient.Load(1);\n"
+-    "    c_high = c_low;\n"
++    "    head = gradient.Load(0);\n"
++    "    if (head.y == 1.0)\n"
++    "        position = frac(position);\n"
++    "    else if (head.y == 2.0)\n"
++    "        position = 1.0 - abs(frac(position * 0.5) * 2.0 - 1.0);\n"
++    "    position = saturate(position);\n"
+     "\n"
++    "    p_low = head.x;\n"
++    "    c_low = gradient.Load(1);\n"
+     "    if (position < p_low)\n"
+-    "        return c_low;\n"
++    "        return finish_gradient(head, c_low);\n"
+     "\n"
+     "    [loop]\n"
+     "    for (i = 1; i < stop_count; ++i)\n"
+     "    {\n"
+-    "        p_high = gradient.Load(i * 2).x;\n"
++    "        next = gradient.Load(i * 2);\n"
+     "        c_high = gradient.Load(i * 2 + 1);\n"
+-    "\n"
+-    "        if (position >= p_low && position <= p_high)\n"
+-    "            return lerp(c_low, c_high, (position - p_low) / (p_high - p_low));\n"
+-    "\n"
+-    "        p_low = p_high;\n"
++    "        if (position < next.x)\n"
++    "            return finish_gradient(head, lerp(c_low, c_high, (position - p_low) / (next.x - p_low)));\n"
++    "        p_low = next.x;\n"
+     "        c_low = c_high;\n"
+     "    }\n"
+     "\n"
+-    "    return c_high;\n"
++    "    return finish_gradient(head, c_low);\n"
+     "}\n"
+     "\n"
+     "float4 brush_linear(struct brush brush, Buffer<float4> gradient, float2 position)\n"
+@@ -4198,6 +4342,8 @@
+     "     * c = q⃑·q⃑ - 1\n"
+     "     * t = -b + √(b² - c) */\n"
+     "    l = length(v_p);\n"
++    "    if (l == 0.0)\n"
++    "        return sample_gradient(gradient, stop_count, 0.0);\n"
+     "    b = dot(v_p, v_q) / l;\n"
+     "    c = dot(v_q, v_q) - 1.0;\n"
+     "    t = -b + sqrt(b * b - c);\n"

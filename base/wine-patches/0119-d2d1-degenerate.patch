@@ -1,0 +1,450 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机保留交点、空心段与退化轮廓并先量化网格控制点
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -34,7 +34,7 @@
+     double tol;
+     D2D1_RECT_F *bounds;
+     geom_sink *sink;
+-    BOOL cubics, include_hollow, dense;
++    BOOL cubics, include_hollow, dense, mesh;
+     const geom_matrix *metric;
+ };
+ 
+@@ -183,10 +183,18 @@
+     if (q && (t = z/q) > 0 && t < 1) geom_line(f, geom_eval(p,a,b,c,t));
+ }
+ 
++/* arc、trans、round 的 2/mesh：先把变换后的控制点放在 1/64 格上，
++ * 再细分，最后对折线顶点再取整。只量化顶点会差一格。 */
++static geom_pt geom_snap(geom_pt p)
++{
++    return gp(round(p.x*64)/64,round(p.y*64)/64);
++}
++
+ static void geom_cubic(struct geom_path *f, geom_pt p, geom_pt a, geom_pt b, geom_pt c)
+ {
+     geom_pt u = gsub(a,p), v = gsub(gsub(b,a),u), w = gsub(gsub(c,b),gsub(b,a));
+     unsigned int flags = f->flags;
++    if (FAILED(f->hr)) return;
+     if (!gfinite(a) || !gfinite(b) || !gfinite(c)) { f->hr = E_INVALIDARG; return; }
+     if (f->bounds)
+     {
+@@ -197,13 +205,18 @@
+     else if (f->cubics)
+     {
+         D2D1_BEZIER_SEGMENT seg = {gfloat(a), gfloat(b), gfloat(c)};
++        if (f->n >= GEOM_LIMIT) { f->hr = E_OUTOFMEMORY; return; }
++        ++f->n;
+         geom_flags(f);
+         ID2D1SimplifiedGeometrySink_AddBeziers(f->sink, &seg, 1);
+     }
+     else
+     {
+         size_t start = f->n;
+-        geom_split(f,p,a,b,c,0);
++        if (f->mesh)
++            geom_split(f,geom_snap(p),geom_snap(a),geom_snap(b),geom_snap(c),0);
++        else
++            geom_split(f,p,a,b,c,0);
+         /* ellipse/0、3/widen4：从切点法线倒推，两端权重相对相邻子弦为
+          * 4/18、2/18。内部差分随步长缩放，端点直接取原控制向量的 1/18。 */
+         if (f->metric && SUCCEEDED(f->hr) && f->n > start)
+@@ -336,7 +349,10 @@
+     if (!geom_valid((D2D1_POINT_2F){r.left,r.top}) || !geom_valid((D2D1_POINT_2F){r.right,r.bottom})
+             || !isfinite(rx) || !isfinite(ry)) { f->hr = E_INVALIDARG; return; }
+     if (rx && ry)
+-        return geom_rounded(f,l,t,h,b,fmin(fabs(rx),(h-l)*.5),fmin(fabs(ry),(b-t)*.5),m);
++    {
++        geom_rounded(f,l,t,h,b,fmin(fabs(rx),(h-l)*.5),fmin(fabs(ry),(b-t)*.5),m);
++        return;
++    }
+     geom_put(f,gmap(m,gp(l,t)),TRUE,FALSE,FALSE);
+     geom_line(f,gmap(m,gp(h,t)));
+     geom_line(f,gmap(m,gp(h,b)));
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -33,6 +33,8 @@
+ {
+     double *y;
+     size_t ny, cy;
++    geom_pt *cuts;
++    size_t nc, cc;
+     struct geom_side *sides;
+     size_t ns, cs;
+     double area;
+@@ -144,6 +146,21 @@
+     return TRUE;
+ }
+ 
++/* wind/1/intersect、flat/0/union：保留另一图切出的交点和重合端点。
++ * 不能把同一扫描行上无关的顶点也当成切点。 */
++static int __cdecl geom_compare_cut(const void *a, const void *b)
++{
++    return geom_order(*(const geom_pt *)a,*(const geom_pt *)b);
++}
++
++static BOOL geom_cut(struct geom_scan *s, double x, double y)
++{
++    if (s->nc >= GEOM_LIMIT || !d2d_array_reserve((void **)&s->cuts,&s->cc,s->nc+1,sizeof(*s->cuts)))
++        return FALSE;
++    s->cuts[s->nc++] = gpt(gfloat(gp(x,y)));
++    return TRUE;
++}
++
+ static double geom_x(const struct geom_edge *e, double y)
+ {
+     if (y == e->a.y) return e->a.x;
+@@ -168,6 +185,13 @@
+     return TRUE;
+ }
+ 
++static void geom_emit_point(struct geom_scan *s)
++{
++    ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(s->single),D2D1_FIGURE_BEGIN_HOLLOW);
++    ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
++    s->point = FALSE;
++}
++
+ /* 左右边已按内部在右定向。逐行抵消相反的端点，剩下的区间就是水平轮廓。
+  * 由此去掉梯形间的接缝，否则二次描边会画出内部横线。 */
+ static HRESULT geom_contours(struct geom_scan *s)
+@@ -178,11 +202,7 @@
+     /* 真机 rect、hole、cross 的 outline 和 union：奇偶填充，按起点的
+      * 纵坐标从大到小，同排从右到左。每圈显式回到起点再闭合。 */
+     ID2D1SimplifiedGeometrySink_SetFillMode(s->sink,D2D1_FILL_MODE_ALTERNATE);
+-    if (s->point && !n)
+-    {
+-        ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(s->single),D2D1_FIGURE_BEGIN_HOLLOW);
+-        ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
+-    }
++    if (s->point && !n) geom_emit_point(s);
+     if (!n) return S_OK;
+     if (!(rows = malloc(n*sizeof(*rows)))) return E_OUTOFMEMORY;
+     for (i = 0; i < s->ns; ++i)
+@@ -243,6 +263,8 @@
+     {
+         size_t k = head;
+         geom_pt prev = s->sides[k].a;
++        /* zero-path/1/union、xor：孤点也按起点纵坐标插进各圈之间。 */
++        if (s->point && geom_order(s->single,prev) > 0) geom_emit_point(s);
+         ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(prev),D2D1_FIGURE_BEGIN_FILLED);
+         do
+         {
+@@ -252,8 +274,9 @@
+             geom_pt p = side->b;
+             D2D1_POINT_2F q = gfloat(p);
+             k = side->next;
+-            if (k != head && ((edge && edge == s->sides[k].edge) ||
+-                    (!v || !v->curved) && !gcross(gsub(p,prev),gsub(s->sides[k].b,p)))) continue;
++            if (k != head && !(s->nc && bsearch(&p,s->cuts,s->nc,sizeof(*s->cuts),geom_compare_cut))
++                    && ((edge && edge == s->sides[k].edge) ||
++                    ((!v || !v->curved) && !gcross(gsub(p,prev),gsub(s->sides[k].b,p))))) continue;
+             /* ellipse/0/intersect：被交点截断的弦保留直线，完整的还原控制点。 */
+             if (v && v->curved && ((!geom_order(prev,gpt(gfloat(edge->a))) && !geom_order(p,gpt(gfloat(edge->b))))
+                     || (!geom_order(prev,gpt(gfloat(edge->b))) && !geom_order(p,gpt(gfloat(edge->a))))))
+@@ -268,6 +291,7 @@
+         } while (k != head);
+         ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_CLOSED);
+     }
++    if (s->point) geom_emit_point(s);
+     return S_OK;
+ }
+ 
+@@ -341,9 +365,17 @@
+             double y = q->a.y, z = fmin(e->b.y,q->b.y);
+             double u = geom_x(e,y)-q->a.x, v = geom_x(e,z)-geom_x(q,z);
+             if (!budget--) goto done;
+-            if (u*v < 0 && !geom_event(s,y+(z-y)*(u/(u-v)))) goto done;
++            if (u*v < 0)
++            {
++                double cut = y+(z-y)*(u/(u-v));
++                if (!geom_event(s,cut)) goto done;
++                if (s->sink && e->set != q->set && !geom_cut(s,geom_x(e,cut),cut)) goto done;
++            }
++            else if (s->sink && e->set != q->set && !u && !v
++                    && (!geom_cut(s,geom_x(e,y),y) || !geom_cut(s,geom_x(e,z),z))) goto done;
+         }
+     }
++    if (s->nc) qsort(s->cuts,s->nc,sizeof(*s->cuts),geom_compare_cut);
+     if (s->ny) qsort(s->y,s->ny,sizeof(*s->y),geom_compare_y);
+     for (i = 1; i < s->ny; ++i)
+     {
+@@ -370,6 +402,7 @@
+             do
+             {
+                 const struct geom_edge *q = active[j++].edge;
++                if (e->source && e->source->curved && (!q->source || !q->source->curved)) e = q;
+                 winding[q->set] += q->winding;
+             } while (j < count && active[j].x == x);
+             region = geom_inside(winding[0],a->mode) + 2*geom_inside(winding[1],b->mode);
+@@ -389,8 +422,11 @@
+ done:
+     free(edges);
+     free(active);
++    free(s->cuts);
+     free(s->sides);
+     free(s->y);
++    s->cuts = NULL;
++    s->y = NULL;
+     return hr;
+ }
+ 
+@@ -454,6 +490,171 @@
+     return hr;
+ }
+ 
++/* flat、zero-group 的 outline、intersect、exclude：零半轴的椭圆只沿
++ * 纵坐标递减方向走一遍，输出空心三次段，重合的直边保留分点。
++ * 只处理交点已经落在端点上的情况，不能拿中点代替真正的求交。 */
++static void geom_thin(struct geom_scan *s, const struct geom_path *a, const struct geom_path *b,
++        D2D1_COMBINE_MODE op)
++{
++    size_t i, j, first = 0, top = 0;
++    geom_pt axis, start;
++    BOOL live = FALSE, point = FALSE;
++    if (!a->n || b->n > 32000000/a->n) return;
++    if (!a->v[0].hollow)
++    {
++        for (i = 1; i < a->n && !a->v[i].begin; ++i)
++            if (geom_order(a->v[i].p,a->v[0].p)) break;
++        if (i < a->n && a->v[i].begin)
++        {
++            first = top = i;
++            point = !b->n || (geom_hit(b,a->v[0].p,0,NULL) == (op == D2D1_COMBINE_MODE_INTERSECT));
++        }
++    }
++    if (a->v[first].hollow || !a->v[a->n-1].close) return;
++    start = a->v[first].p;
++    for (i = first+1; i < a->n; ++i)
++    {
++        if (a->v[i].begin) return;
++        if (a->v[i].p.y > a->v[top].p.y) top = i;
++    }
++    axis = gsub(a->v[top].p,start);
++    if (!axis.y) return;
++    for (i = first+1; i < a->n; ++i)
++    {
++        const struct geom_vertex *v = a->v+i;
++        geom_pt p = v[-1].p, u = gsub(v->p,p);
++        if (!geom_order(p,v->p) && !v->curved) continue;
++        if (!v->curved || fabs(gcross(axis,gsub(v->p,start))) > 64*DBL_EPSILON*gnorm(axis)*gnorm(axis)
++                || fabs(gcross(axis,gsub(v->control0,start))) > 64*DBL_EPSILON*gnorm(axis)*gnorm(axis)
++                || fabs(gcross(axis,gsub(v->control1,start))) > 64*DBL_EPSILON*gnorm(axis)*gnorm(axis)) return;
++        for (j = 1; j < b->n; ++j)
++        {
++            geom_pt q = b->v[j-1].p, w = gsub(b->v[j].p,q), d = gsub(q,p);
++            double det = gcross(u,w), t, r;
++            if (b->v[j].begin || !det) continue;
++            t = gcross(d,w)/det;
++            r = gcross(d,u)/det;
++            if (t > 0 && t < 1 && r >= 0 && r <= 1) return;
++        }
++    }
++    if (point)
++    {
++        ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(a->v[0].p),D2D1_FIGURE_BEGIN_HOLLOW);
++        ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
++    }
++    for (j = 0; j < a->n-first; ++j)
++    {
++        const struct geom_vertex *v = a->v+first+(top-first+j)%(a->n-first);
++        D2D1_BEZIER_SEGMENT curve;
++        BOOL keep;
++        if (!v->curved || v->p.y >= v[-1].p.y) continue;
++        keep = !b->n || (geom_hit(b,gmul(gadd(v->p,v[-1].p),.5),0,NULL)
++                == (op == D2D1_COMBINE_MODE_INTERSECT));
++        if (!keep)
++        {
++            if (live) ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
++            live = FALSE;
++            continue;
++        }
++        if (!live) ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(v[-1].p),D2D1_FIGURE_BEGIN_HOLLOW);
++        live = TRUE;
++        curve = (D2D1_BEZIER_SEGMENT){gfloat(v->control0),gfloat(v->control1),gfloat(v->p)};
++        /* zero-group/0、1、2/outline 与 flat 对照：孤点所在扫描行穿过
++         * 的下降子弧会同下一条合并。仅在同一四分之一弧、等步长且连续时合并。 */
++        if (first && v[-1].p.y > a->v[0].p.y && v->p.y < a->v[0].p.y
++                && v+1 < a->v+a->n && v[1].curved && v[1].p.y < v->p.y
++                && (!b->n || (geom_hit(b,gmul(gadd(v->p,v[1].p),.5),0,NULL)
++                        == (op == D2D1_COMBINE_MODE_INTERSECT))))
++        {
++            geom_pt delta = gsub(v->p,v->control1);
++            if (gnorm(gsub(gsub(v[1].control0,v->p),delta)) <= 64*DBL_EPSILON*gnorm(axis))
++            {
++                curve.point1 = gfloat(gsub(gmul(v->control0,2),v[-1].p));
++                curve.point2 = gfloat(gsub(gmul(v[1].control1,2),v[1].p));
++                curve.point3 = gfloat(v[1].p);
++                ++j;
++            }
++        }
++        ID2D1SimplifiedGeometrySink_AddBeziers(s->sink,&curve,1);
++    }
++    if (live) ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
++}
++
++/* hollow/1 的四种组合：空心边不贡献面积，仍在交点处切开。
++ * 交集保留内部片段，另三种保留外部。切下的开图沿原链输出，跨起点的
++ * 两截相连。只有一组横穿的答案，还不知道各片段的顺序和翻转条件。 */
++static HRESULT geom_clip_hollow(struct geom_scan *s, const struct geom_path *a,
++        const struct geom_path *b, D2D1_COMBINE_MODE op)
++{
++    struct geom_part { geom_pt p; BOOL keep; } *parts = NULL;
++    size_t i, j, n = 0, cap = 0, start = 0, budget = 32000000;
++    double *cuts;
++    BOOL live = FALSE;
++    HRESULT hr = E_OUTOFMEMORY;
++    for (i = 1; i < a->n; ++i)
++        if (a->v[i].begin || a->v[i].curved) return geom_scan_paths(s,a,b,op);
++    if (!(cuts = malloc((b->n+2)*sizeof(*cuts)))) return E_OUTOFMEMORY;
++    for (i = 1; i < a->n; ++i)
++    {
++        geom_pt p = a->v[i-1].p, u = gsub(a->v[i].p,p);
++        size_t count = 0;
++        if (budget < b->n) goto done;
++        budget -= b->n;
++        cuts[count++] = 0;
++        for (j = 1; j < b->n; ++j)
++        {
++            geom_pt q = b->v[j-1].p, v = gsub(b->v[j].p,q), d = gsub(q,p), cut;
++            double det = gcross(u,v), t, r;
++            if (b->v[j].begin || !det) continue;
++            t = gcross(d,v)/det;
++            r = gcross(d,u)/det;
++            if (t <= 0 || t >= 1 || r < 0 || r > 1) continue;
++            cuts[count++] = t;
++            cut = gadd(p,gmul(u,t));
++            if (!geom_cut(s,cut.x,cut.y) || !geom_event(s,cut.y)) goto done;
++        }
++        cuts[count++] = 1;
++        qsort(cuts,count,sizeof(*cuts),geom_compare_y);
++        for (j = 1; j < count; ++j)
++        {
++            geom_pt mid = gadd(p,gmul(u,(cuts[j-1]+cuts[j])*.5));
++            BOOL keep;
++            if (cuts[j] == cuts[j-1]) continue;
++            if (budget < b->n || n >= GEOM_LIMIT ||
++                    !d2d_array_reserve((void **)&parts,&cap,n+1,sizeof(*parts))) goto done;
++            budget -= b->n;
++            keep = geom_hit(b,mid,0,NULL) == (op == D2D1_COMBINE_MODE_INTERSECT);
++            if (!keep) start = n;
++            parts[n++] = (struct geom_part){gadd(p,gmul(u,cuts[j-1])),keep};
++        }
++    }
++    hr = geom_scan_paths(s,a,b,op);
++    if (FAILED(hr)) goto done;
++    for (i = 0; i < n; ++i)
++    {
++        size_t k = (start+i)%n;
++        D2D1_POINT_2F q;
++        if (!parts[k].keep)
++        {
++            if (live) ID2D1SimplifiedGeometrySink_EndFigure(s->sink,D2D1_FIGURE_END_OPEN);
++            live = FALSE;
++            continue;
++        }
++        if (!live) ID2D1SimplifiedGeometrySink_BeginFigure(s->sink,gfloat(parts[k].p),D2D1_FIGURE_BEGIN_HOLLOW);
++        live = TRUE;
++        q = gfloat(parts[(k+1)%n].p);
++        ID2D1SimplifiedGeometrySink_AddLines(s->sink,&q,1);
++    }
++    if (live) ID2D1SimplifiedGeometrySink_EndFigure(s->sink,parts[start].keep ?
++            D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
++done:
++    free(cuts);
++    free(parts);
++    free(s->cuts);
++    free(s->y);
++    return hr;
++}
++
+ static HRESULT geom_boolean(struct d2d_geometry *g, ID2D1Geometry *other, const geom_matrix *m,
+         float tol, D2D1_COMBINE_MODE op, struct geom_scan *scan)
+ {
+@@ -470,7 +671,7 @@
+         {
+             BOOL inside = geom_hit(&b,a.v[0].p,0,NULL);
+             scan->point = !other || (op == D2D1_COMBINE_MODE_INTERSECT && inside)
+-                    || (op == D2D1_COMBINE_MODE_EXCLUDE && !inside);
++                    || (op != D2D1_COMBINE_MODE_INTERSECT && !inside);
+             scan->single = a.v[0].p;
+         }
+     }
+@@ -497,7 +698,14 @@
+             return S_OK;
+         }
+     }
+-    if (SUCCEEDED(hr)) hr = geom_scan_paths(scan,&a,&b,op);
++    if (SUCCEEDED(hr) && other && scan->sink && a.n > 1 && a.v[0].hollow && a.v[a.n-1].close
++            && op <= D2D1_COMBINE_MODE_EXCLUDE)
++        hr = geom_clip_hollow(scan,&a,&b,op);
++    else if (SUCCEEDED(hr)) hr = geom_scan_paths(scan,&a,&b,op);
++    if (SUCCEEDED(hr) && scan->sink && !(scan->regions & (2|8))
++            && (GEOM_IS(g,ellipse_geometry) || GEOM_IS(g,geometry_group))
++            && (!other || b.n || op != D2D1_COMBINE_MODE_INTERSECT))
++        geom_thin(scan,&a,&b,op);
+     /* zero、zero-round、zero-trans 的 relation 在环内，zero-path、flat 在边上；
+      * hollow 与外边相接。无面积时也要查接触，空图仍分离。 */
+     if (SUCCEEDED(hr) && scan->compare && a.n && b.n && !(scan->regions & (2|8)))
+@@ -546,11 +754,6 @@
+ /* rect、open、cross、hole 的 mesh（第 0、1 组）：顶点落在 1/64 格，
+  * 先给下方的三角形。四边形按右上到左下分开，自交先在交点拆开。
+  * 这里只认两条横边在纵向分离、左右次序明确的情形。 */
+-static geom_pt geom_snap(geom_pt p)
+-{
+-    return gp(round(p.x*64)/64,round(p.y*64)/64);
+-}
+-
+ static BOOL geom_quad(const struct geom_path *f, size_t *offset, geom_pt *p)
+ {
+     size_t i = *offset, j, n = 0;
+@@ -637,7 +840,7 @@
+     if (!sink) return E_POINTER;
+     s.mesh = sink;
+     /* ellipse/4、5/mesh 与 lines 同样细分到上限；只在公开网格接口量化。 */
+-    f.dense = TRUE;
++    f.dense = f.mesh = TRUE;
+     hr = geom_flat(&f,g,m,tol);
+     if (SUCCEEDED(hr) && !geom_quad_mesh(&f,sink))
+     {
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -459,11 +459,31 @@
+         }
+         if (FAILED(hr = geom_flat(&path,g,NULL,tol))) goto done;
+         if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+-        for (i = 0; i < path.n; i = j)
++        /* zero/1/widen4、7、8：点矩形的四条虚线边退化到同一点，
++         * 方向取变换后圆盘在上下左右极值处的切向，尖角为相邻切线交点。 */
++        if (rect && pen.count && pen.offset < geom_dash(&pen,0) && path.n == 5
++                && !geom_order(path.v[0].p,path.v[2].p)
++                && (double)m->_11*m->_22 > (double)m->_12*m->_21)
+         {
+-            for (j = i+1; j < path.n && !path.v[j].begin; ++j) ;
+-            if (FAILED(hr = geom_stroke_figure(&pen,path.v+i,j-i))) goto done;
++            geom_pt p = path.v[0].p;
++            geom_pt u = geom_unit(gp(m->_22,-m->_12),gp(1,0));
++            geom_pt v = geom_unit(gp(-m->_21,m->_11),gp(0,1));
++            geom_pt dirs[] = {u,v,gmul(u,-1),gmul(v,-1)};
++            if (!(pen.pieces = malloc(4*sizeof(*pen.pieces)))) { hr = E_OUTOFMEMORY; goto done; }
++            for (i = 0; i < 4; ++i)
++                pen.pieces[i] = (struct geom_piece){p,p,dirs[i],dirs[i],0,TRUE};
++            pen.n = 4;
++            geom_run(&pen,D2D1_CAP_STYLE_FLAT,D2D1_CAP_STYLE_FLAT,pen.pieces);
++            hr = pen.shape.hr;
+         }
++        else
++        {
++            for (i = 0; i < path.n; i = j)
++            {
++                for (j = i+1; j < path.n && !path.v[j].begin; ++j) ;
++                if (FAILED(hr = geom_stroke_figure(&pen,path.v+i,j-i))) goto done;
++            }
++        }
+     }
+     if (bounds) geom_finish_bounds(bounds);
+     /* rect/3、5/stroke9-3 和 zero/3/stroke0-2：沿实际外框量距离，角外也按圆算。 */

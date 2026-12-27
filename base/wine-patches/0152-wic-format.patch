@@ -1,0 +1,32 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 沿用底座预登记的像素格式并区分找不到组件
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/regsvr.c
++++ b/dlls/windowscodecs/regsvr.c
+@@ -1148,6 +1148,11 @@
+         HKEY instance_clsid_key;
+ 
+         StringFromGUID2(list->clsid, buf, 39);
++        /* wic.c format_*、pixel_*：底座按真实通道掩码预登记的格式已完整，
++         * 不要再用较短的旧表覆盖名称、作者及通道信息。 */
++        if (!RegGetValueW(coclass_key, buf, L"BitLength", RRF_RT_REG_DWORD, NULL, NULL, NULL) &&
++            !RegGetValueW(instance_key, buf, L"CLSID", RRF_RT_REG_SZ, NULL, NULL, NULL))
++            continue;
+         res = RegCreateKeyExW(coclass_key, buf, 0, NULL, 0,
+                               KEY_READ | KEY_WRITE, NULL, &clsid_key, NULL);
+         if (res != ERROR_SUCCESS) goto error_close_coclass_key;
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -2360,7 +2360,8 @@
+     else
+     {
+         FIXME("%s is not supported\n", wine_dbgstr_guid(clsid));
+-        hr = E_FAIL;
++        /* wic.c format_DontCare 和未登记的 DCT 系数格式。 */
++        hr = WINCODEC_ERR_COMPONENTNOTFOUND;
+     }
+ 
+     RegCloseKey(clsidkey);

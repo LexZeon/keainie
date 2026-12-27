@@ -38,13 +38,17 @@
 
 | 在查什么 | 到哪一步 | 记录 |
 |---|---|---|
+| 图片编解码（WIC，B154） | 无参数 64 位 178 → 317，32 位 184 → 323（各 349 行）。6410 对转换能取像素，颜色细节和缺的组件待补 | [wic.md](wic.md) |
 | Direct2D 内建和自定义特效（B151） | 登记 66 种，自定义特效 339 行一字不差，真显卡上画图 228 组对 218 组；31 种还没做 | [d2deffects.md](d2deffects.md) |
+| Direct2D 图形运算（B151） | 六类图形的查询、布尔和描边都接上了，13483 题和真 Windows 对上 13392；第二卷新问的 409 题对 227 | [第一轮](d2dgeom.md)、[第二轮](d2dgeom2.md) |
+| Windows 动画库（uianimation） | 变量、过渡、故事板、计时器都接上了，paint.net 过得去；2536 行和真 Windows 对上 2535；第二卷 1569 行对 1389，差的是循环 | [uianimation.md](uianimation.md) |
+| Direct2D 内建和自定义特效（B151） | 已收 Server 2025 答案，登记 65 项。两种位数编过，单测矩形和回调，像素待在沙盒外对照 | [d2deffects.md](d2deffects.md) |
 | 从访达拖进文件 | 两种位数在台子上收到 OLE 和文件消息，拆文件清单的 33 行和真 Windows 一字不差；待看真窗口 | [drop.md](drop.md) |
 | 常驻软件：全局热键、气泡、听别的程序的窗口事件 | 热键 6 行和真 Windows 一字不差，气泡 6／7，窗口事件 3／4；待看真窗口 | [resident.md](resident.md) |
 | 自己的底座跑 32 位 Windows 程序 | 探路走通：Notepad++ 32 位版能打字存盘，NSIS 安装包走到许可页，真 Windows 的 32 位整卷 2422 / 2542。挡着「装得上」的是登记项不留、32 位那份不分开 | [wow64.md](wow64.md) |
 | 底座上的终端（伪控制台） | 两种位数的 ptyscreen、ptyvt、ptyvt2 已有答案共 177 行相符，系统消息补了 822 条，AF_UNIX 先关后接待实测 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md)、[conpty4.md](conpty4.md) |
 | 底座的 Vulkan 和新 OpenGL | Mesa 的 KosmicKrisp 直接接上，两种位数画对；叠 Zink 有 OpenGL 3.3，ImHex、WezTerm、PPSSPP 开得了，还没打进运行时 | [vulkan.md](vulkan.md)、[ADR 0326](../adr/0326-vulkan-through-kosmickrisp.md) |
-| 底座按上下文选 Mac 版 Mesa | 真显卡上两种位数 40 项全过，没指定核心版的都给 4.5 兼容；每画一笔比苹果慢一倍多，在改 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
+| 底座按上下文选 Mac 版 Mesa | 真显卡上两种位数 40 项全过，没指定核心版的都给 4.5 兼容；每画一笔比苹果快一倍，老 Direct3D 也走它 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
 | 没有终端时的控制台窗口（B153），头一轮 | 和控制台服务放在同一个进程，真 Windows 49 行，台子全过 | [conwin.md](conwin.md)、[ADR 0330](../adr/0330-console-window.md) |
 | 控制台窗口第二轮 | 归属、9001 行、改大小折行、关窗口的退出码照真 Windows；滚一万行 4.5 秒变 0.02 秒 | [conwin2.md](conwin2.md) |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |

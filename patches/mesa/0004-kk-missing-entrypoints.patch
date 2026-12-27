@@ -1,0 +1,122 @@
+SPDX-License-Identifier: MIT
+Mesa 26.3.3，B149。没有的入口改成自己一段里的弱定义：原来三千个没定义的弱符号，dyld 每次装载都把所有映像找一遍，190 毫秒。
+
+--- a/src/vulkan/runtime/vk_instance.c
++++ b/src/vulkan/runtime/vk_instance.c
+@@ -309,7 +309,7 @@
+ 
+ #define LOOKUP_VK_ENTRYPOINT(entrypoint) \
+    if (strcmp(name, "vk" #entrypoint) == 0) \
+-      return (PFN_vkVoidFunction)entrypoints->entrypoint
++      return vk_entrypoint_or_null((PFN_vkVoidFunction)entrypoints->entrypoint)
+ 
+    LOOKUP_VK_ENTRYPOINT(EnumerateInstanceExtensionProperties);
+    LOOKUP_VK_ENTRYPOINT(EnumerateInstanceLayerProperties);
+--- a/src/vulkan/util/vk_dispatch_table_gen.py
++++ b/src/vulkan/util/vk_dispatch_table_gen.py
+@@ -69,6 +69,18 @@
+ VKAPI_ATTR void VKAPI_CALL vk_entrypoint_stub(void);
+ #endif
+ 
++/* An entrypoint table holds something other than NULL for a missing
++ * entrypoint on macOS. Read it through this.
++ */
++#ifdef __APPLE__
++PFN_vkVoidFunction vk_entrypoint_or_null(PFN_vkVoidFunction func);
++#else
++static inline PFN_vkVoidFunction vk_entrypoint_or_null(PFN_vkVoidFunction func)
++{
++   return func;
++}
++#endif
++
+ <%def name="dispatch_table(entrypoints)">
+ % for e in entrypoints:
+   % if e.alias:
+@@ -597,6 +609,17 @@
+ }
+ #endif
+ 
++#ifdef __APPLE__
++extern const char vk_absent_start[] __asm("section$start$__TEXT$__vk_absent");
++extern const char vk_absent_end[] __asm("section$end$__TEXT$__vk_absent");
++
++PFN_vkVoidFunction vk_entrypoint_or_null(PFN_vkVoidFunction func)
++{
++   uintptr_t at = (uintptr_t)func;
++   return at >= (uintptr_t)vk_absent_start && at < (uintptr_t)vk_absent_end ? NULL : func;
++}
++#endif
++
+ <%def name="dispatch_table_from_entrypoints(type)">
+ void vk_${type}_dispatch_table_from_entrypoints(
+     struct vk_${type}_dispatch_table *dispatch_table,
+@@ -613,7 +636,7 @@
+             assert(entry[i] != NULL);
+             if (vk_function_is_stub(entry[i]))
+ #else
+-            if (entry[i] == NULL)
++            if (vk_entrypoint_or_null(entry[i]) == NULL)
+ #endif
+                 continue;
+             unsigned disp_index = ${type}_compaction_table[i];
+@@ -629,7 +652,7 @@
+ #else
+             if (disp[disp_index] == NULL)
+ #endif
+-                disp[disp_index] = entry[i];
++                disp[disp_index] = vk_entrypoint_or_null(entry[i]);
+         }
+     }
+ }
+--- a/src/vulkan/util/vk_entrypoints_gen.py
++++ b/src/vulkan/util/vk_entrypoints_gen.py
+@@ -58,8 +58,11 @@
+  * the fallback symbols with the absolute value of 0.
+  * On MSVC, weak symbols are not well supported, so we use the functionally
+  * equivalent /alternatename.
++ * On macOS, an undefined weak symbol costs a search of every loaded image
++ * each time the library is loaded, so we use weak definitions in a section
++ * of their own; see vk_entrypoint_or_null().
+  */
+-#if !defined(_MSC_VER) && defined(VK_ENTRY_USE_WEAK)
++#if !defined(_MSC_VER) && !defined(__APPLE__) && defined(VK_ENTRY_USE_WEAK)
+ #define VK_ENTRY_WEAK __attribute__ ((weak))
+ #else
+ #define VK_ENTRY_WEAK
+@@ -158,6 +161,26 @@
+ #define VK_ENTRY_USE_WEAK 1
+ #include "${header}"
+ 
++#ifdef __APPLE__
++/* A regular definition in another object replaces this one when linking.
++ * Each needs a size: labels at one address would all be replaced together.
++ */
++#ifdef __x86_64__
++#define VK_ENTRY_TRAP "int3"
++#else
++#define VK_ENTRY_TRAP "brk #1"
++#endif
++#define VK_ENTRY_ABSENT(name) \\
++   __asm__(".section __TEXT,__vk_absent,regular,pure_instructions\\n" \\
++           ".globl _" #name "\\n" \\
++           ".private_extern _" #name "\\n" \\
++           ".weak_definition _" #name "\\n" \\
++           ".p2align 2\\n" \\
++           "_" #name ":\\n" \\
++           VK_ENTRY_TRAP "\\n" \\
++           ".previous")
++#endif
++
+ /* Weak aliases for all potential implementations. These will resolve to
+  * NULL if they're not defined, which lets the resolve_entrypoint() function
+  * either pick the correct entry point.
+@@ -185,6 +208,8 @@
+     #pragma comment(linker, "/alternatename:#${p}_${e.name}=#vk_entrypoint_stub")
+ #endif
+ #endif
++#elif defined(__APPLE__)
++    VK_ENTRY_ABSENT(${p}_${e.name});
+ #else
+     % if entrypoints == device_entrypoints:
+       % for v in tmpl_variants:

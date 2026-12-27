@@ -1,0 +1,48 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 按格式决定行距并检查位图大小
+
+依据 tools/nt-answers/wic.c 和 Learn 的 WIC 文档（B154）。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/bitmap.c
++++ b/dlls/windowscodecs/bitmap.c
+@@ -786,6 +786,19 @@
+     IMILUnknown2Impl_unknown3
+ };
+ 
++/* wic.c bitmap_*：通用多通道、半精度逐行紧排。两种位数的 first
++ * 不稳定，仍然清零分配，不能把上一张图的内容交给新调用方。 */
++static BOOL tight_rows(REFGUID fmt)
++{
++    return IsEqualGUID(fmt, &GUID_WICPixelFormat16bppGrayHalf) ||
++           IsEqualGUID(fmt, &GUID_WICPixelFormat48bppRGBHalf) ||
++           (!memcmp(fmt, &GUID_WICPixelFormat24bpp3Channels, sizeof(GUID)-1) &&
++            !IsEqualGUID(fmt, &GUID_WICPixelFormat40bppCMYKAlpha) &&
++            !IsEqualGUID(fmt, &GUID_WICPixelFormat80bppCMYKAlpha) &&
++            fmt->Data4[7] >= GUID_WICPixelFormat24bpp3Channels.Data4[7] &&
++            fmt->Data4[7] <= GUID_WICPixelFormat144bpp8ChannelsAlpha.Data4[7]);
++}
++
+ HRESULT BitmapImpl_Create(UINT uiWidth, UINT uiHeight, UINT stride, UINT datasize, void *view,
+     UINT offset, REFWICPixelFormatGUID pixelFormat, WICBitmapCreateCacheOption option,
+     IWICBitmap **ppIBitmap)
+@@ -795,10 +808,15 @@
+     BYTE *data;
+     UINT bpp;
+ 
+-    hr = get_pixelformat_bpp(pixelFormat, &bpp);
+-    if (FAILED(hr)) return hr;
+-
+-    if (!stride) stride = (((bpp*uiWidth)+31)/32)*4;
++    /* bitmap_32bppR10G10B10A2 成功，format_ 同名项却没有组件。 */
++    if (IsEqualGUID(pixelFormat, &GUID_WICPixelFormat32bppR10G10B10A2))
++        bpp = 32;
++    else if (FAILED(hr = get_pixelformat_bpp(pixelFormat, &bpp)))
++        return hr;
++
++    if (!bpp || uiWidth > (UINT_MAX - 31) / bpp) return E_INVALIDARG;
++    if (!stride) stride = tight_rows(pixelFormat) ? (bpp*uiWidth + 7)/8 : ((bpp*uiWidth + 31)/32)*4;
++    if ((ULONGLONG)stride * uiHeight > UINT_MAX) return E_OUTOFMEMORY;
+     if (!datasize) datasize = stride * uiHeight;
+ 
+     if (datasize < stride * uiHeight) return WINCODEC_ERR_INSUFFICIENTBUFFER;

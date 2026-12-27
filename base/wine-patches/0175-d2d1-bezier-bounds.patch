@@ -1,0 +1,189 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：按投影控制点收紧笔画和曲面范围
+
+依据：贝塞尔曲线的凸包性质。以控制点上界限定投影范围，避免采样漏掉极值。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/rest_ink.h
++++ b/dlls/d2d1/rest_ink.h
+@@ -134,7 +134,7 @@
+ }
+ 
+ static HRESULT ink_walk(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *world,
+-        float tolerance, ID2D1SimplifiedGeometrySink *sink, D2D1_RECT_F *bounds)
++        float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+     struct rest_ink *v = (struct rest_ink *)obj;
+     D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
+@@ -156,8 +156,7 @@
+         if (!(copy = malloc(count*sizeof(*copy)))) return E_OUTOFMEMORY;
+         memcpy(copy,v->segments,count*sizeof(*copy));
+     }
+-    if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+-    if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+     if (!(tolerance>0)) tolerance = .25f;
+     n = square ? 4 : 32;
+     for (i=0;i<n;i++)
+@@ -188,11 +187,10 @@
+             {
+                 D2D1_POINT_2F p = {b.x+b.radius*nib[k].x,b.y+b.radius*nib[k].y};
+                 p = rest_point(p,world);
+-                if (bounds) rest_extend(bounds,p);
+                 pair[k] = i ? prev[k] : p;
+                 pair[k+n] = prev[k] = p;
+             }
+-            if (sink && (i || !count)) ink_hull(sink,pair,2*n);
++            if (i || !count) ink_hull(sink,pair,2*n);
+         }
+         a = s.point3;
+     }
+@@ -202,11 +200,70 @@
+ static HRESULT WINAPI ink_stream(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *m,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    return sink ? ink_walk(obj,style,m,tolerance,sink,NULL) : E_INVALIDARG;
+-}
++    return sink ? ink_walk(obj,style,m,tolerance,sink) : E_INVALIDARG;
++}
++/* Learn D2D1_INK_BEZIER_SEGMENT 和 SVG 2 的仿射坐标。沿一个轴投影，圆笔尖的
++ * 支撑函数是投影向量的二范数，方笔尖是一范数。中心加减支撑半径仍是三次曲线。
++ * 用 de Casteljau 二分，控制点凸包给出保守上界。曲面也复用一维的分割。 */
++static void rest_split(const double p[4], double a[4], double b[4])
++{
++    double mid = (p[1]+p[2])*.5;
++    a[0] = p[0]; b[3] = p[3];
++    a[1] = (p[0]+p[1])*.5; b[2] = (p[2]+p[3])*.5;
++    a[2] = (a[1]+mid)*.5; b[1] = (b[2]+mid)*.5;
++    a[3] = b[0] = (a[2]+b[1])*.5;
++}
++
++static double ink_maximum(const double p[4], UINT depth)
++{
++    double edge = max(p[0],p[3]), bound = max(edge,max(p[1],p[2]));
++    double a[4],b[4],x,y;
++    if (bound <= edge+.00001 || !depth) return bound;
++    rest_split(p,a,b);
++    x = ink_maximum(a,depth-1);
++    y = ink_maximum(b,depth-1);
++    return max(x,y);
++}
++
+ static HRESULT WINAPI ink_bounds(ID2D1Ink *obj, ID2D1InkStyle *style, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *out)
+ {
+-    return out ? ink_walk(obj,style,m,.01f,NULL,out) : E_POINTER;
++    struct rest_ink *v = (struct rest_ink *)obj;
++    D2D1_MATRIX_3X2_F nib = identity, world = m ? *m : identity;
++    BOOL square = FALSE;
++    UINT axis,i,j;
++    float results[4];
++    if (!out) return E_POINTER;
++    if (style)
++    {
++        ID2D1InkStyle_GetNibTransform(style,&nib);
++        square = ID2D1InkStyle_GetNibShape(style)==D2D1_INK_NIB_SHAPE_SQUARE;
++    }
++    for (axis=0;axis<4;axis++)
++    {
++        double x = axis%2 ? world._12 : world._11, y = axis%2 ? world._22 : world._21;
++        double offset = axis%2 ? world._32 : world._31, sign = axis<2 ? -1 : 1;
++        double u = x*nib._11+y*nib._12, w = x*nib._21+y*nib._22;
++        double radius = (square ? fabs(u)+fabs(w) : hypot(u,w)) + sign*(x*nib._31+y*nib._32);
++        D2D1_INK_POINT a = v->start;
++        double largest = sign*(x*a.x+y*a.y+offset)+radius*a.radius;
++        for (i=0;i<v->count;i++)
++        {
++            const D2D1_INK_BEZIER_SEGMENT *s = &v->segments[i];
++            D2D1_INK_POINT c[4] = {a,s->point1,s->point2,s->point3};
++            double p[4],high;
++            for (j=0;j<4;j++)
++            {
++                p[j] = sign*(x*c[j].x+y*c[j].y+offset)+radius*c[j].radius;
++                if (!isfinite(p[j])) return E_INVALIDARG;
++            }
++            high = ink_maximum(p,16);
++            largest = max(largest,high);
++            a = s->point3;
++        }
++        results[axis] = sign*largest;
++    }
++    *out = (D2D1_RECT_F){results[0],results[1],results[2],results[3]};
++    return S_OK;
+ }
+ static const ID2D1InkVtbl rest_ink_vtbl =
+ {
+--- a/dlls/d2d1/rest_mesh.h
++++ b/dlls/d2d1/rest_mesh.h
+@@ -63,21 +63,64 @@
+         }
+ }
+ 
+-/* 求范围和画图共用细分点。画图时先转到设备像素，限制临时位图在目标内。 */
++/* 贝塞尔曲面的凸包性质。沿变化较大的方向分割控制网，四角给下界，
++ * 全部控制点给上界。预算耗尽仍取上界，避免采样没落在极值处时漏掉边缘。 */
++static double mesh_maximum(const double p[16], double lower, UINT depth, UINT *budget)
++{
++    double upper=p[0], dx=0, dy=0, a[16],b[16],x,y;
++    UINT i,j;
++    for (i=0;i<16;i++)
++    {
++        double delta;
++        upper = max(upper,p[i]);
++        if (i%4) { delta=fabs(p[i]-p[i-1]); dx=max(dx,delta); }
++        if (i>=4) { delta=fabs(p[i]-p[i-4]); dy=max(dy,delta); }
++    }
++    lower = max(lower,max(max(p[0],p[3]),max(p[12],p[15])));
++    if (upper<=lower+.00001 || !depth || !*budget) return upper;
++    --*budget;
++    if (dx>=dy)
++        for (i=0;i<16;i+=4) rest_split(p+i,a+i,b+i);
++    else
++        for (i=0;i<4;i++)
++        {
++            double row[4],left[4],right[4];
++            for (j=0;j<4;j++) row[j]=p[i+4*j];
++            rest_split(row,left,right);
++            for (j=0;j<4;j++) { a[i+4*j]=left[j]; b[i+4*j]=right[j]; }
++        }
++    x=mesh_maximum(a,lower,depth-1,budget);
++    y=mesh_maximum(b,lower,depth-1,budget);
++    return max(x,y);
++}
++
+ HRESULT d2d_mesh_bounds(ID2D1GradientMesh *obj, const D2D1_MATRIX_3X2_F *m, D2D1_RECT_F *bounds)
+ {
+     UINT i,j,k,count;
++    double high[4]={-DBL_MAX,-DBL_MAX,-DBL_MAX,-DBL_MAX};
+     HRESULT hr;
+-    if (!obj || !bounds) return E_INVALIDARG;
+-    *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+-    count = ID2D1GradientMesh_GetPatchCount(obj);
++    if (!obj || !bounds || !(count=ID2D1GradientMesh_GetPatchCount(obj))) return E_INVALIDARG;
+     for (i=0;i<count;i++)
+     {
+         D2D1_GRADIENT_MESH_PATCH patch;
++        D2D1_POINT_2F points[16];
+         if (FAILED(hr = ID2D1GradientMesh_GetPatches(obj,i,&patch,1))) return hr;
+-        for (j=0;j<=32;j++) for (k=0;k<=32;k++)
+-            rest_extend(bounds,mesh_eval(&patch,k/32.f,j/32.f,m).p);
++        memcpy(points,&patch,sizeof(points));
++        for (j=0;j<16;j++) points[j]=rest_point(points[j],m);
++        for (k=0;k<4;k++)
++        {
++            UINT budget=4096;
++            double p[16],v;
++            for (j=0;j<16;j++)
++            {
++                p[j]=(k<2?-1:1)*(k%2?points[j].y:points[j].x);
++                if (!isfinite(p[j])) return E_INVALIDARG;
++            }
++            v=mesh_maximum(p,high[k],32,&budget);
++            high[k]=max(high[k],v);
++        }
+     }
++    *bounds=(D2D1_RECT_F){-high[0],-high[1],high[2],high[3]};
+     return S_OK;
+ }
+ 

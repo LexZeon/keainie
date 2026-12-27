@@ -1,0 +1,164 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 对齐四边形网格顺序和量化坐标并保留空心轮廓
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -136,7 +136,12 @@
+ {
+     if (y == e->a.y) return e->a.x;
+     if (y == e->b.y) return e->b.x;
+-    return e->a.x + (e->b.x-e->a.x)*((y-e->a.y)/(e->b.y-e->a.y));
++    /* rect/1/union：与纵轴相交时抵消掉插值的舍入尾数，避免多出一条水平短边。 */
++    {
++        double dx = (e->b.x-e->a.x)*((y-e->a.y)/(e->b.y-e->a.y));
++        double x = e->a.x + dx;
++        return fabs(x) <= 8*DBL_EPSILON*(fabs(e->a.x)+fabs(dx)) ? 0 : x;
++    }
+ }
+ 
+ static BOOL geom_side_add(struct geom_scan *s, geom_pt a, geom_pt b, const struct geom_edge *edge)
+@@ -443,6 +448,29 @@
+             scan->point = !other || (op == D2D1_COMBINE_MODE_INTERSECT && inside)
+                     || (op == D2D1_COMBINE_MODE_EXCLUDE && !inside);
+             scan->single = a.v[0].p;
++        }
++    }
++    /* hollow/0/outline、intersect：与另一图的同向外边完全重合时也保留空心圈。 */
++    if (SUCCEEDED(hr) && scan->sink && a.n > 1 && a.v[0].hollow && a.v[a.n-1].close
++            && (!other || (op == D2D1_COMBINE_MODE_INTERSECT && b.n >= a.n)))
++    {
++        size_t i;
++        for (i = 0; i < a.n; ++i)
++            if ((i && a.v[i].begin) || a.v[i].curved || (other &&
++                    (geom_order(a.v[i].p,b.v[i].p) || a.v[i].close != b.v[i].close))) break;
++        if (i == a.n)
++        {
++            ID2D1SimplifiedGeometrySink_SetFillMode(scan->sink,D2D1_FILL_MODE_ALTERNATE);
++            ID2D1SimplifiedGeometrySink_BeginFigure(scan->sink,gfloat(a.v[0].p),D2D1_FIGURE_BEGIN_HOLLOW);
++            for (i = 1; i < a.n; ++i)
++            {
++                D2D1_POINT_2F q = gfloat(a.v[i].p);
++                ID2D1SimplifiedGeometrySink_AddLines(scan->sink,&q,1);
++            }
++            ID2D1SimplifiedGeometrySink_EndFigure(scan->sink,D2D1_FIGURE_END_CLOSED);
++            free(a.v);
++            free(b.v);
++            return S_OK;
+         }
+     }
+     if (SUCCEEDED(hr)) hr = geom_scan_paths(scan,&a,&b,op);
+@@ -462,14 +490,111 @@
+     hr = geom_boolean(g,NULL,m,tol,0,&s);
+     if (SUCCEEDED(hr)) *area = s.area;
+     return hr;
++}
++
++/* rect、open、cross、hole 的 mesh（第 0、1 组）：顶点落在 1/64 格，
++ * 先给下方的三角形。四边形按右上到左下分开，自交先在交点拆开。
++ * 这里只认两条横边在纵向分离、左右次序明确的情形。 */
++static geom_pt geom_snap(geom_pt p)
++{
++    return gp(round(p.x*64)/64,round(p.y*64)/64);
+ }
+ 
++static BOOL geom_quad(const struct geom_path *f, size_t *offset, geom_pt *p)
++{
++    size_t i = *offset, j, n = 0;
++    if (i == f->n || f->v[i].hollow) return FALSE;
++    for (j = i; j < f->n && (j == i || !f->v[j].begin); ++j)
++    {
++        if (f->v[j].close) continue;
++        if (n == 4 || f->v[j].curved) return FALSE;
++        p[n++] = f->v[j].p;
++    }
++    *offset = j;
++    return n == 4;
++}
++
++static BOOL geom_quad_mesh(const struct geom_path *f, ID2D1TessellationSink *sink)
++{
++    geom_pt p[8], u, v;
++    D2D1_POINT_2F q[8];
++    D2D1_TRIANGLE t[8];
++    size_t offset = 0;
++    unsigned int i, j, n = 2;
++    BOOL pair;
++    if (!geom_quad(f,&offset,p)) return FALSE;
++    pair = offset < f->n;
++    if (pair && (!geom_quad(f,&offset,p+4) || offset < f->n)) return FALSE;
++    for (i = 0; i < (pair ? 8 : 4); ++i) q[i] = gfloat(geom_snap(p[i]));
++    if (!pair && fmax(p[0].y,p[3].y) < fmin(p[1].y,p[2].y) && p[0].x < p[3].x && p[2].x < p[1].x)
++    {
++        double a, b;
++        D2D1_POINT_2F cut;
++        u = gsub(p[1],p[0]);
++        v = gsub(p[3],p[2]);
++        if (!gcross(u,v)) return FALSE;
++        a = gcross(gsub(p[2],p[0]),v)/gcross(u,v);
++        b = gcross(gsub(p[2],p[0]),u)/gcross(u,v);
++        if (!(a > 0 && a < 1 && b > 0 && b < 1)) return FALSE;
++        cut = gfloat(geom_snap(gadd(p[0],gmul(u,a))));
++        t[0] = (D2D1_TRIANGLE){q[2],cut,q[1]};
++        t[1] = (D2D1_TRIANGLE){cut,q[0],q[3]};
++        ID2D1TessellationSink_AddTriangles(sink,t,2);
++        return TRUE;
++    }
++    if (p[1].x <= p[0].x || p[2].x <= p[3].x || fmax(p[0].y,p[1].y) >= fmin(p[2].y,p[3].y))
++        return FALSE;
++    for (i = 0; i < 4; ++i)
++    {
++        u = gsub(p[(i+1)%4],p[i]);
++        v = gsub(p[(i+2)%4],p[(i+1)%4]);
++        if (gcross(u,v) <= 0) return FALSE;
++        if (!pair) continue;
++        /* 同向嵌套只在奇偶填充下挖洞；内外对应边平行才用这条带。 */
++        v = gsub(p[4+(i+1)%4],p[4+i]);
++        if (fabs(gcross(u,v)) > FLT_EPSILON*gnorm(u)*gnorm(v) || u.x*v.x+u.y*v.y <= 0) return FALSE;
++        for (j = 4; j < 8; ++j)
++            if (gcross(u,gsub(p[j],p[i])) <= 0) return FALSE;
++    }
++    if (pair && f->mode == D2D1_FILL_MODE_ALTERNATE)
++    {
++        n = 8;
++        t[0] = (D2D1_TRIANGLE){q[3],q[6],q[2]};
++        t[1] = (D2D1_TRIANGLE){q[7],q[6],q[3]};
++        t[2] = (D2D1_TRIANGLE){q[6],q[5],q[2]};
++        t[3] = (D2D1_TRIANGLE){q[4],q[7],q[3]};
++        t[4] = (D2D1_TRIANGLE){q[1],q[2],q[5]};
++        t[5] = (D2D1_TRIANGLE){q[1],q[5],q[4]};
++        t[6] = (D2D1_TRIANGLE){q[3],q[0],q[4]};
++        t[7] = (D2D1_TRIANGLE){q[4],q[0],q[1]};
++    }
++    else
++    {
++        t[0] = (D2D1_TRIANGLE){q[1],q[2],q[3]};
++        t[1] = (D2D1_TRIANGLE){q[3],q[0],q[1]};
++    }
++    ID2D1TessellationSink_AddTriangles(sink,t,n);
++    return TRUE;
++}
++
+ static HRESULT geom_Tessellate(struct d2d_geometry *g, const geom_matrix *m, float tol, ID2D1TessellationSink *sink)
+ {
+     struct geom_scan s = {0};
++    struct geom_path f = {0}, empty = {0};
++    HRESULT hr;
++    size_t i;
+     if (!sink) return E_POINTER;
+     s.mesh = sink;
+-    return geom_boolean(g,NULL,m,tol,0,&s);
++    /* ellipse/4、5/mesh 与 lines 同样细分到上限；只在公开网格接口量化。 */
++    f.dense = TRUE;
++    hr = geom_flat(&f,g,m,tol);
++    if (SUCCEEDED(hr) && !geom_quad_mesh(&f,sink))
++    {
++        for (i = 0; i < f.n; ++i) f.v[i].p = geom_snap(f.v[i].p);
++        hr = geom_scan_paths(&s,&f,&empty,0);
++    }
++    free(f.v);
++    return hr;
+ }
+ 
+ static HRESULT geom_Outline(struct d2d_geometry *g, const geom_matrix *m, float tol, geom_sink *sink)

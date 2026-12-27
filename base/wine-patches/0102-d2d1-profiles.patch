@@ -287,3 +287,13 @@ License: LGPL-2.1-or-later
  }
  
  static BOOL d2d_bitmap_check_options_with_surface(unsigned int options, unsigned int surface_options)
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -416,6 +416,7 @@
+ 	isguids.h \
+ 	ivectorchangedeventargs.idl \
+ 	kbd.h \
++	keainie_icc.h \
+ 	knownfolders.h \
+ 	ks.h \
+ 	ksguid.h \

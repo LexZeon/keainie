@@ -1,0 +1,91 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机处理负线宽、零宽矩形和空边界
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -376,13 +376,22 @@
+     return f->hr;
+ }
+ 
++/* 真机 empty/0/bounds、empty/1/wide0。只在输出时换空框，累计仍从反向极值开始。 */
++static void geom_finish_bounds(D2D1_RECT_F *r)
++{
++    if (r->left > r->right)
++        *r = (D2D1_RECT_F){INFINITY,INFINITY,FLT_MAX,FLT_MAX};
++}
++
+ static HRESULT geom_GetBounds(struct d2d_geometry *g, const geom_matrix *m, D2D1_RECT_F *bounds)
+ {
+     struct geom_path f = {0};
+     if (!bounds) return E_POINTER;
+     *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+     f.bounds = bounds;
+-    return geom_flat(&f,g,m,.25);
++    geom_flat(&f,g,m,.25);
++    geom_finish_bounds(bounds);
++    return f.hr;
+ }
+ 
+ static HRESULT geom_Simplify(struct d2d_geometry *g, D2D1_GEOMETRY_SIMPLIFICATION_OPTION option,
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -255,6 +255,21 @@
+     return S_OK;
+ }
+ 
++/* 真机 rect、zero 的 widen0/9/10：矩形用奇偶填充，外框在前，内框同向。
++ * 内框缩没了只输出外框。 */
++static HRESULT geom_rect_stroke(D2D1_RECT_F box, double r, const geom_matrix *m, geom_sink *sink)
++{
++    struct geom_path f = {0};
++    double l = fmin(box.left,box.right), h = fmax(box.left,box.right);
++    double t = fmin(box.top,box.bottom), b = fmax(box.top,box.bottom);
++    f.sink = sink;
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_ALTERNATE);
++    geom_box(&f,(D2D1_RECT_F){l-r,t-r,h+r,b+r},0,0,m);
++    if (h-l > 2*r && b-t > 2*r)
++        geom_box(&f,(D2D1_RECT_F){l+r,t+r,h-r,b-r},0,0,m);
++    return f.hr;
++}
++
+ static HRESULT geom_stroke(struct d2d_geometry *g, float width, ID2D1StrokeStyle *style,
+         const geom_matrix *m, double tol, D2D1_RECT_F *bounds, geom_sink *sink, BOOL *hit, geom_pt p)
+ {
+@@ -263,12 +278,25 @@
+     struct geom_scan scan = {0};
+     size_t i, j;
+     HRESULT hr;
+-    if (!isfinite(width) || width < 0 || !isfinite(tol) || !geom_matrix_ok(m) || !gfinite(p))
++    if (!isfinite(width) || !isfinite(tol) || !geom_matrix_ok(m) || !gfinite(p))
+         return E_INVALIDARG;
+     if (bounds) *bounds = (D2D1_RECT_F){FLT_MAX,FLT_MAX,-FLT_MAX,-FLT_MAX};
+     if (hit) *hit = FALSE;
+-    if (!width) return S_OK;
++    /* 真机 rect、open、hole 的 wide9/10、widen9/10。负宽取绝对值，
++     * 零宽的查询仍取原边界。普通路径不输出图，矩形保留重合的两圈。 */
++    width = fabsf(width);
+     if (!m) m = &identity;
++    if (!style && sink && GEOM_IS(g,rectangle_geometry))
++        return geom_rect_stroke(g->u.rectangle.rect,width*.5,m,sink);
++    if (!width)
++    {
++        if (bounds) return geom_GetBounds(g,m,bounds);
++        if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
++        /* rect/0、2、3、4、5 的 stroke10-1/2/3：命中范围随容差变化。 */
++        if (hit && !style && tol && GEOM_IS(g,rectangle_geometry))
++            return geom_solid(g,m,tol < 0 ? .25 : tol,NULL,hit,p);
++        return S_OK;
++    }
+     if (!style && !sink && (GEOM_IS(g,ellipse_geometry) || GEOM_IS(g,rectangle_geometry)))
+         return geom_solid(g,m,width*.5,bounds,hit,p);
+     /* Frobenius 范数给出放大率上界。两次拉直各用一半预算。 */
+@@ -288,6 +316,7 @@
+         pen.shape.v[i].p = q;
+         if (bounds) geom_include(bounds,q);
+     }
++    if (bounds) geom_finish_bounds(bounds);
+     if (hit) *hit = geom_hit(&pen.shape,p);
+     if (sink)
+     {

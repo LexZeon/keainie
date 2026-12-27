@@ -1,0 +1,98 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 修正虚线切点导数、恰好落在折点的线头和命中边界
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_flat.h
++++ b/dlls/d2d1/geom_flat.h
+@@ -202,7 +202,15 @@
+     }
+     else
+     {
++        size_t start = f->n;
+         geom_split(f,p,a,b,c,0);
++        /* ellipse/0、3/widen4：从切点法线倒推，两端权重相对相邻子弦为
++         * 4/18、2/18。内部差分随步长缩放，端点直接取原控制向量的 1/18。 */
++        if (f->metric && SUCCEEDED(f->hr) && f->n > start)
++        {
++            if (gnorm(u)) f->v[start].tangent0 = gmul(u,1./18);
++            if (gnorm(gsub(c,b))) f->v[f->n-1].tangent1 = gmul(gsub(c,b),1./18);
++        }
+         f->flags = flags;
+     }
+ }
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -101,7 +101,8 @@
+                     double t = u.x*v.x+u.y*v.y, len = u.x*u.x+u.y*u.y;
+                     if (t >= len) v = gsub(p,b);
+                     else if (t > 0) v = gsub(v,gmul(u,t/len));
+-                    if (v.x*v.x+v.y*v.y <= tol*tol)
++                    /* open、flat 的 3/stroke5：恰好隔一个容差不算命中。 */
++                    if ((!v.x && !v.y) || v.x*v.x+v.y*v.y < tol*tol)
+                     {
+                         if (boundary) *boundary = TRUE;
+                         return TRUE;
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -218,8 +218,14 @@
+                 if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
+                     return E_OUTOFMEMORY;
+                 pen->pieces[pen->n++] = (struct geom_piece){a,b,geom_tangent(v+i,pos/len,dir),
+-                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,
+-                        !step && gnorm(v[i].tangent0)};
++                        geom_tangent(v+i,(pos+step)/len,dir),v[i].flags,!step && v[i].curved};
++                /* hole、wind 的 widen8：实段恰好走到折点，线头前后保留重合端点。 */
++                if (finish && step == len-pos && i+1 < n && !v[i].curved && pen->dash == D2D1_CAP_STYLE_FLAT)
++                {
++                    if (!d2d_array_reserve((void **)&pen->pieces,&pen->capacity,pen->n+1,sizeof(*pen->pieces)))
++                        return E_OUTOFMEMORY;
++                    pen->pieces[pen->n++] = (struct geom_piece){b,b,dir,dir,v[i].flags,FALSE};
++                }
+                 if (initial) { first = pen->pieces[0]; deferred = TRUE; }
+                 if (finish && (step < len-pos || i+1 < n))
+                     geom_run(pen,cap,pen->dash,NULL);
+@@ -265,7 +271,8 @@
+         geom_pt p = gsub(first.a,geom_right(pen,first.dir));
+         geom_put(&pen->shape,gmap(pen->m,p),TRUE,FALSE,FALSE);
+         geom_cap(pen,first.a,gmul(first.dir,-1),cap);
+-        geom_pen_line(pen,p);
++        /* open/0/widen6、7：开图的起点补片另一端用虚线头。 */
++        geom_cap(pen,first.a,first.dir,closed || !pen->count ? D2D1_CAP_STYLE_FLAT : pen->dash);
+         geom_end(&pen->shape,FALSE);
+     }
+     return pen->shape.hr;
+@@ -331,8 +338,8 @@
+         if (!isfinite(box.left) || !isfinite(box.right) || !isfinite(box.top) || !isfinite(box.bottom))
+             return E_INVALIDARG;
+         if (hit)
+-            *hit = p.x >= l-r && p.x <= h+r && p.y >= t-r && p.y <= b+r
+-                    && (p.x <= l+r || p.x >= h-r || p.y <= t+r || p.y >= b-r);
++            *hit = p.x > l-r && p.x < h+r && p.y > t-r && p.y < b+r
++                    && (p.x < l+r || p.x > h-r || p.y < t+r || p.y > b-r);
+         else
+         {
+             geom_include(bounds,gmap(m,gp(l-r,t-r)));
+@@ -425,10 +432,9 @@
+             return geom_solid(g,m,fabs(tol),NULL,hit,p);
+         return S_OK;
+     }
+-    if (!style && !sink && (rect || (GEOM_IS(g,ellipse_geometry)
++    if (!style && !sink && ((rect && bounds) || (GEOM_IS(g,ellipse_geometry)
+             && g->u.ellipse.ellipse.radiusX && g->u.ellipse.ellipse.radiusY)))
+-        /* rect/3、5/stroke9-3：矩形实线的命中另加容差绝对值。 */
+-        return geom_solid(g,m,width*.5 + (hit && rect ? fabs(tol) : 0),bounds,hit,p);
++        return geom_solid(g,m,width*.5,bounds,hit,p);
+     /* ellipse/1/widen0 的分点和同组 lines 一致。按世界坐标判误差，本地偏移。 */
+     path.metric = m;
+     pen.tolerance = tol > 0 ? tol : .25;
+@@ -460,7 +466,8 @@
+         }
+     }
+     if (bounds) geom_finish_bounds(bounds);
+-    if (hit) *hit = geom_hit(&pen.shape,p,pen.tolerance,NULL);
++    /* rect/3、5/stroke9-3 和 zero/3/stroke0-2：沿实际外框量距离，角外也按圆算。 */
++    if (hit) *hit = geom_hit(&pen.shape,p,rect && !style ? fabs(tol) : pen.tolerance,NULL);
+ done:
+     free(path.v);
+     free(pen.pieces);

@@ -1,0 +1,240 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：沿字形轮廓和列表命令求图像范围
+
+依据：Learn GetGlyphRunOutline 和 GetImageLocalBounds。保留命令缓冲扩容前的字段引用关系。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/command_list.c
++++ b/dlls/d2d1/command_list.c
+@@ -517,13 +517,62 @@
+     return CONTAINING_RECORD(iface, struct d2d_command_list, ID2D1CommandList_iface);
+ }
+ 
++/* Learn CommandList::Stream 要在录完后仍能访问变长字段。只在扩容搬家时修正内部指针。 */
++static void relocate_commands(struct d2d_command_list *list, UINT_PTR delta)
++{
++    size_t pos;
++#define MOVE(p) do { if (p) (p) = (void *)((UINT_PTR)(p) + delta); } while (0)
++    for (pos = 0; pos < list->size;)
++    {
++        struct d2d_command *cmd = (void *)((BYTE *)list->data + pos);
++        pos += cmd->size;
++        switch (cmd->op)
++        {
++            case D2D_COMMAND_DRAW_IMAGE:
++            {
++                struct d2d_command_draw_image *c = (void *)cmd;
++                MOVE(c->target_offset); MOVE(c->image_rect);
++                break;
++            }
++            case D2D_COMMAND_DRAW_BITMAP:
++            {
++                struct d2d_command_draw_bitmap *c = (void *)cmd;
++                MOVE(c->src_rect); MOVE(c->dst_rect); MOVE(c->perspective_transform);
++                break;
++            }
++            case D2D_COMMAND_FILL_OPACITY_MASK:
++            {
++                struct d2d_command_fill_opacity_mask *c = (void *)cmd;
++                MOVE(c->src_rect); MOVE(c->dst_rect);
++                break;
++            }
++            case D2D_COMMAND_DRAW_GLYPH_RUN:
++            {
++                struct d2d_command_draw_glyph_run *c = (void *)cmd;
++                MOVE(c->run.glyphIndices); MOVE(c->run.glyphAdvances); MOVE(c->run.glyphOffsets);
++                MOVE(c->run_desc);
++                if (c->run_desc)
++                {
++                    MOVE(c->run_desc->localeName); MOVE(c->run_desc->string); MOVE(c->run_desc->clusterMap);
++                }
++                break;
++            }
++            default: break;
++        }
++    }
++#undef MOVE
++}
++
+ static void * d2d_command_list_require_space(struct d2d_command_list *command_list, size_t size)
+ {
+     struct d2d_command *command;
++    UINT_PTR old = (UINT_PTR)command_list->data;
+ 
+     if (!d2d_array_reserve(&command_list->data, &command_list->capacity, command_list->size + size, 1))
+         return NULL;
+ 
++    if (old && old != (UINT_PTR)command_list->data)
++        relocate_commands(command_list, (UINT_PTR)command_list->data - old);
+     command = (struct d2d_command *)((char *)command_list->data + command_list->size);
+     command->size = size;
+ 
+@@ -985,7 +1034,7 @@
+         memset(d, 0, sizeof(*d));
+         data += sizeof(*d);
+ 
+-        d2d_command_list_write_field(&data, &d->localeName, run_desc->localeName, (wcslen(run_desc->localeName) + 1) * sizeof(*run_desc->localeName));
++        d2d_command_list_write_field(&data, &d->localeName, run_desc->localeName, run_desc->localeName ? (wcslen(run_desc->localeName) + 1) * sizeof(*run_desc->localeName) : 0);
+         d2d_command_list_write_field(&data, &d->string, run_desc->string, run_desc->stringLength * sizeof(*run_desc->string));
+         d->stringLength = run_desc->stringLength;
+         d2d_command_list_write_field(&data, &d->clusterMap, run_desc->clusterMap, run_desc->stringLength * sizeof(*run_desc->clusterMap));
+@@ -1138,15 +1187,95 @@
+     return S_OK;
+ }
+ 
++/* Learn GetImageLocalBounds、DrawImage。每条命令先换到列表坐标，再合并。
++ * 子列表由 d2d_graph_bounds 限制递归深度。 */
+ HRESULT d2d_list_bounds(ID2D1Image *image, D2D1_RECT_F *r, unsigned int depth)
+ {
+-    D2D1_POINT_2F offset;
+-    ID2D1Image *child;
++    D2D1_MATRIX_3X2_F m = {1,0,0,1,0,0};
++    struct d2d_command_list *list;
++    BOOL empty = TRUE;
+     HRESULT hr;
+-
+-    if (FAILED(hr = d2d_list_image(image, &child, &offset))) return hr;
+-    if (FAILED(hr = d2d_graph_bounds(child, r, depth))) return hr;
+-    r->left += offset.x; r->right += offset.x;
+-    r->top += offset.y; r->bottom += offset.y;
++    size_t pos;
++
++    if (image->lpVtbl != (ID2D1ImageVtbl *)&d2d_command_list_vtbl) return E_NOTIMPL;
++    list = impl_from_ID2D1CommandList((ID2D1CommandList *)image);
++    if (list->state != D2D_COMMAND_LIST_STATE_CLOSED) return D2DERR_WRONG_STATE;
++    *r = (D2D1_RECT_F){0};
++    for (pos = 0; pos < list->size;)
++    {
++        const struct d2d_command *cmd = (const void *)((BYTE *)list->data + pos);
++        D2D1_RECT_F b;
++        float pad = 0;
++        pos += cmd->size;
++        switch (cmd->op)
++        {
++            case D2D_COMMAND_SET_TRANSFORM:
++                m = ((const struct d2d_command_set_transform *)cmd)->transform;
++                continue;
++            case D2D_COMMAND_DRAW_IMAGE:
++            {
++                const struct d2d_command_draw_image *c = (const void *)cmd;
++                D2D1_POINT_2F d = {0};
++                if (FAILED(hr = d2d_graph_bounds(c->image, &b, depth))) return hr;
++                if (c->target_offset) d = *c->target_offset;
++                if (c->image_rect)
++                {
++                    const D2D1_RECT_F *s = c->image_rect;
++                    b.left = max(b.left,s->left); b.top = max(b.top,s->top);
++                    b.right = min(b.right,s->right); b.bottom = min(b.bottom,s->bottom);
++                    if (b.left >= b.right || b.top >= b.bottom) continue;
++                    d.x -= s->left; d.y -= s->top;
++                }
++                b.left += d.x; b.top += d.y; b.right += d.x; b.bottom += d.y;
++                break;
++            }
++            case D2D_COMMAND_DRAW_BITMAP:
++            {
++                const struct d2d_command_draw_bitmap *c = (const void *)cmd;
++                D2D1_SIZE_F size = ID2D1Bitmap_GetSize(c->bitmap);
++                b = c->dst_rect ? *c->dst_rect : (D2D1_RECT_F){0,0,size.width,size.height};
++                break;
++            }
++            case D2D_COMMAND_FILL_RECTANGLE:
++                b = ((const struct d2d_command_fill_rectangle *)cmd)->rect;
++                break;
++            case D2D_COMMAND_DRAW_RECTANGLE:
++            {
++                const struct d2d_command_draw_rectangle *c = (const void *)cmd;
++                b = c->rect; pad = fabsf(c->stroke_width) / 2;
++                break;
++            }
++            case D2D_COMMAND_DRAW_LINE:
++            {
++                const struct d2d_command_draw_line *c = (const void *)cmd;
++                b = (D2D1_RECT_F){min(c->p0.x,c->p1.x),min(c->p0.y,c->p1.y),
++                        max(c->p0.x,c->p1.x),max(c->p0.y,c->p1.y)};
++                pad = fabsf(c->stroke_width) / 2;
++                break;
++            }
++            case D2D_COMMAND_FILL_GEOMETRY:
++                if (FAILED(hr = ID2D1Geometry_GetBounds(((const struct d2d_command_fill_geometry *)cmd)->geometry,
++                        NULL, &b))) return hr;
++                break;
++            case D2D_COMMAND_DRAW_GEOMETRY:
++            {
++                const struct d2d_command_draw_geometry *c = (const void *)cmd;
++                if (FAILED(hr = ID2D1Geometry_GetWidenedBounds(c->geometry,c->stroke_width,c->stroke_style,
++                        NULL,0.25f,&b))) return hr;
++                break;
++            }
++            default:
++                if (cmd->op >= D2D_COMMAND_CLEAR) return E_NOTIMPL;
++                continue;
++        }
++        b.left -= pad; b.top -= pad; b.right += pad; b.bottom += pad;
++        b = d2d_graph_transform(b,&m);
++        if (empty) { *r = b; empty = FALSE; }
++        else
++        {
++            r->left = min(r->left,b.left); r->top = min(r->top,b.top);
++            r->right = max(r->right,b.right); r->bottom = max(r->bottom,b.bottom);
++        }
++    }
+     return S_OK;
+ }
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -2700,6 +2700,7 @@
+     ID2D1Bitmap *bitmap;
+     D2D_SIZE_F size;
+ 
++    if (!image || !local_bounds) return E_INVALIDARG;
+     TRACE("iface %p, image %p, local_bounds %p.\n", iface, image, local_bounds);
+ 
+     if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
+@@ -2748,7 +2749,9 @@
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+     D2D1_RECT_F local;
+-    HRESULT hr = d2d_device_context_GetImageLocalBounds(iface, image, &local);
++    HRESULT hr;
++    if (!world_bounds) return E_INVALIDARG;
++    hr = d2d_device_context_GetImageLocalBounds(iface, image, &local);
+     if (SUCCEEDED(hr)) *world_bounds = d2d_graph_transform(local, &context->drawing_state.transform);
+     return hr;
+ }
+@@ -2757,10 +2760,29 @@
+         D2D1_POINT_2F baseline_origin, const DWRITE_GLYPH_RUN *glyph_run,
+         DWRITE_MEASURING_MODE measuring_mode, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, baseline_origin %s, glyph_run %p, measuring_mode %#x, bounds %p stub!\n",
+-            iface, debug_d2d_point_2f(&baseline_origin), glyph_run, measuring_mode, bounds);
+-
+-    return E_NOTIMPL;
++    /* Learn GetGlyphRunWorldBounds、GetGlyphRunOutline。先平移基线，再对轮廓求世界坐标极值。 */
++    struct d2d_device_context *ctx = impl_from_ID2D1DeviceContext(iface);
++    D2D1_MATRIX_3X2_F m = ctx->drawing_state.transform;
++    ID2D1PathGeometry *path;
++    ID2D1GeometrySink *sink;
++    HRESULT hr;
++
++    if (!bounds || !glyph_run || !glyph_run->fontFace || measuring_mode > DWRITE_MEASURING_MODE_GDI_NATURAL)
++        return E_INVALIDARG;
++    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(ctx->factory, &path))) return hr;
++    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
++    {
++        hr = IDWriteFontFace_GetGlyphRunOutline(glyph_run->fontFace, glyph_run->fontEmSize,
++                glyph_run->glyphIndices, glyph_run->glyphAdvances, glyph_run->glyphOffsets, glyph_run->glyphCount,
++                glyph_run->isSideways, glyph_run->bidiLevel & 1, (IDWriteGeometrySink *)sink);
++        if (SUCCEEDED(hr)) hr = ID2D1GeometrySink_Close(sink);
++        ID2D1GeometrySink_Release(sink);
++        m._31 += baseline_origin.x * m._11 + baseline_origin.y * m._21;
++        m._32 += baseline_origin.x * m._12 + baseline_origin.y * m._22;
++        if (SUCCEEDED(hr)) hr = ID2D1PathGeometry_GetBounds(path, &m, bounds);
++    }
++    ID2D1PathGeometry_Release(path);
++    return hr;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_GetDevice(ID2D1DeviceContext6 *iface, ID2D1Device **device)

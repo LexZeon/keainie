@@ -1,0 +1,257 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 向调用方的合成动画写入分段多项式
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/animation2.h b/dlls/uianimation/animation2.h
+--- a/dlls/uianimation/animation2.h
++++ b/dlls/uianimation/animation2.h
+@@ -1,6 +1,8 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later
+  * Learn「UIAnimation.h」第二版接口。Wine 的 IDL 只有第一版，在模块内
+  * 声明用到的 ABI；类和接口号按 MinGW-w64 的公开 COM 声明核对。 */
++#include "dcompanimation.h"
++
+ static const GUID CLSID_Manager2 = {0xd25d8842,0x8884,0x4a4a,{0xb3,0x21,0x09,0x13,0x14,0x37,0x9b,0xdd}};
+ static const GUID CLSID_Library2 = {0x812f944a,0xc5c8,0x4cd9,{0xb0,0xa6,0xb3,0xda,0x80,0x2f,0x22,0x8d}};
+ static const GUID IID_Manager2 = {0xd8b6f7d4,0x4109,0x4d3f,{0xac,0xee,0x87,0x99,0x26,0x96,0x8c,0xb1}};
+@@ -21,6 +23,16 @@
+ typedef struct Integer2 { const struct Integer2Vtbl *lpVtbl; } Integer2;
+ 
+ typedef struct LoopEvents2 { const struct LoopEvents2Vtbl *lpVtbl; } LoopEvents2;
++
++/* Learn IUIAnimationVariableCurveChangeHandler2。 */
++typedef struct CurveEvents2 { const struct CurveEvents2Vtbl *lpVtbl; } CurveEvents2;
++struct CurveEvents2Vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(CurveEvents2 *, REFIID, void **);
++    ULONG (WINAPI *AddRef)(CurveEvents2 *);
++    ULONG (WINAPI *Release)(CurveEvents2 *);
++    HRESULT (WINAPI *OnCurveChanged)(CurveEvents2 *, Var2 *);
++};
+ 
+ struct Manager2Vtbl
+ {
+@@ -81,8 +93,8 @@
+     HRESULT (WINAPI *GetDimension)(Var2 *, UINT*);
+     HRESULT (WINAPI *GetValue)(Var2 *, double*);
+     HRESULT (WINAPI *GetVectorValue)(Var2 *, double*, UINT);
+-    HRESULT (WINAPI *GetCurve)(Var2 *, IUnknown*);
+-    HRESULT (WINAPI *GetVectorCurve)(Var2 *, IUnknown**, UINT);
++    HRESULT (WINAPI *GetCurve)(Var2 *, IDCompositionAnimation*);
++    HRESULT (WINAPI *GetVectorCurve)(Var2 *, IDCompositionAnimation**, UINT);
+     HRESULT (WINAPI *GetFinalValue)(Var2 *, double*);
+     HRESULT (WINAPI *GetFinalVectorValue)(Var2 *, double*, UINT);
+     HRESULT (WINAPI *GetPreviousValue)(Var2 *, double*);
+@@ -103,7 +115,7 @@
+     HRESULT (WINAPI *GetTag)(Var2 *, IUnknown**, UINT*);
+     HRESULT (WINAPI *SetVariableChangeHandler)(Var2 *, Change2*, LONG);
+     HRESULT (WINAPI *SetVariableIntegerChangeHandler)(Var2 *, Integer2*, LONG);
+-    HRESULT (WINAPI *SetVariableCurveChangeHandler)(Var2 *, IUnknown*);
++    HRESULT (WINAPI *SetVariableCurveChangeHandler)(Var2 *, CurveEvents2*);
+ };
+ struct Trans2Vtbl
+ {
+diff --git a/dlls/uianimation/composition.h b/dlls/uianimation/composition.h
+new file mode 100644
+--- /dev/null
++++ b/dlls/uianimation/composition.h
+@@ -0,0 +1,139 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn IUIAnimationVariable2::GetCurve、GetVectorCurve，IDCompositionAnimation::
++ * Reset、AddCubic、End。对每个分量，从当前时刻起把曲线写入调用者的对象。
++ * 不创建设备。先检查能否完整表示，不能就保留调用方的曲线。 */
++static HRESULT polynomial(IDCompositionAnimation *out, double at, double x, double v, double a, double b)
++{
++    if (!isfinite(at) || !(fabs(x) <= FLT_MAX && fabs(v) <= FLT_MAX &&
++                           fabs(a) <= FLT_MAX && fabs(b) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
++    return INVOKE(out,AddCubic,at,x,v,a,b);
++}
++
++/* 真机 602 到 653、973 到 1042、1276 到 1348：在加速度改变处切段。
++ * 每一段至多三次，按起点、导数和时间倍率变换系数，不按帧采样。 */
++static HRESULT write_segment(IDCompositionAnimation *out, struct segment *s, double now, double rate)
++{
++    struct transition *t = s->tr;
++    double a = t->a, b = t->b, dx = t->target-s->initial.x, v = s->initial.v;
++    double d = s->end-s->start, begin = fmax(now,s->start);
++    double cuts[4], k = 0;
++    unsigned int n = 0, i;
++    if (begin >= s->end) return S_OK;
++    if (t->kind == accel)
++    {
++        ramps(dx,d*v,&a,&b,&k);
++        cuts[n++] = s->start+d*a;
++        cuts[n++] = s->end-d*b;
++    }
++    else if (t->kind == parabola)
++    {
++        k = parabolic_accel(dx,v,a,b);
++        cuts[n++] = s->start+(d+(a-v)/k)/2;
++    }
++    else if (t->kind == discrete && t->duration)
++        cuts[n++] = s->start+d*a/t->duration;
++    cuts[n++] = s->end;
++    for (i = 0; i < n; ++i)
++    {
++        double q = 0, r = 0;
++        struct point p;
++        if (cuts[i] <= begin) continue;
++        check(evaluate(s,begin,&p));
++        switch (t->kind)
++        {
++        case smooth: case cubic:
++            if (t->kind == smooth) a = 0;
++            r = ((v+a)-2*dx/d)/(d*d);
++            q = (3*dx/d-2*v-a)/d + 3*r*(begin-s->start);
++            break;
++        case reversal: q = -v/d; break;
++        case parabola: q = i ? -k/2 : k/2; break;
++        case accel:
++            if (!i && a) q = (k-d*v)/(2*a*d*d);
++            if (i == 2 && b) q = -k/(2*b*d*d);
++            break;
++        case discrete: p.x = i ? t->target : s->initial.x; break;
++        default: break;
++        }
++        check(polynomial(out,(begin-now)/rate,p.x,p.v*rate,q*rate*rate,r*rate*rate*rate));
++        begin = cuts[i];
++    }
++    return S_OK;
++}
++
++static HRESULT export_component(struct variable *v, IDCompositionAnimation *out, BOOL write)
++{
++    struct board *b, *owner = NULL;
++    struct segment *s;
++    double now, cursor, x = v->value;
++    for (b = v->owner->active; b; b = b->following)
++        if (occupied(b,v))
++        {
++            /* 复合排程、循环及非多项式的拆段方式待 uianim2.c 核对。 */
++            if (owner || b->loops || b->delayed || v->lower != -DBL_MAX ||
++                v->upper != DBL_MAX) return E_NOTIMPL;
++            owner = b;
++            for (s = b->head; s; s = s->next)
++            {
++                if (s->var != v || !s->tr) continue;
++                if (s->tr->kind == wave || s->tr->kind == range_wave ||
++                    s->tr->kind == bezier || s->tr->kind == custom ||
++                    (s->prev && s->prev->end > s->start)) return E_NOTIMPL;
++            }
++        }
++    if (!write) return S_OK;
++    check(INVOKE(out,Reset));
++    if (!owner) return INVOKE(out,End,0,x);
++    b = owner;
++    now = fmax(b->offset,b->elapsed);
++    cursor = now;
++    for (s = b->head; s; s = s->next)
++    {
++        if (s->var != v || !s->tr) continue;
++        if (cursor < s->start) check(polynomial(out,(cursor-now)/b->rate,x,0,0,0));
++        check(write_segment(out,s,now,b->rate));
++        cursor = fmax(now,s->end);
++        x = s->final.x;
++    }
++    if (!(fabs(x) <= FLT_MAX)) return UI_E_FP_OVERFLOW;
++    return INVOKE(out,End,(cursor-now)/b->rate,x);
++}
++
++static HRESULT WINAPI vec_curves(Var2 *iface, IDCompositionAnimation **animations, UINT n)
++{
++    struct vector *vec = (struct vector *)iface;
++    struct manager *m = ((struct variable *)first_var(iface))->owner;
++    HRESULT hr = S_OK;
++    BOOL editing;
++    UINT i;
++    alive(m);
++    if (!animations) return E_POINTER;
++    if (vec->n != n) return UI_E_INVALID_DIMENSION;
++    for (i = 0; i < n; i++)
++    {
++        if (!animations[i]) return E_POINTER;
++        check(export_component((struct variable *)vec->items[i],animations[i],FALSE));
++    }
++    /* Learn COM 引用计数规则。外部对象可能释放管理器或变量。 */
++    mgr_add(&m->iface);
++    vec_add(iface);
++    editing = m->editing;
++    m->editing = TRUE;
++    for (i = 0; i < n && SUCCEEDED(hr); i++)
++        hr = export_component((struct variable *)vec->items[i],animations[i],TRUE);
++    vec_release(iface);
++    m->editing = editing;
++    mgr_release(&m->iface);
++    return hr;
++}
++static HRESULT WINAPI vec_curve(Var2 *iface, IDCompositionAnimation *animation)
++{
++    return vec_curves(iface,&animation,1);
++}
++static HRESULT WINAPI vec_curve_handler(Var2 *iface, CurveEvents2 *p)
++{
++    struct variable *v = (struct variable *)first_var(iface);
++    writable(v->owner);
++    replace(v->curve2,p);
++    return S_OK;
++}
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -431,6 +431,7 @@
+     Var2 *vector;
+     BOOL estimate_value, estimate_integer;
+     Change2 *change2;
++    CurveEvents2 *curve2;
+     Integer2 *integer2;
+     struct manager *owner;
+     struct tag tag;
+@@ -508,6 +509,7 @@
+     replace(v->change,NULL);
+     replace(v->integer,NULL);
+     replace(v->change2,NULL);
++    replace(v->curve2,NULL);
+     replace(v->integer2,NULL);
+     replace(v->tag.object,NULL);
+ }
+@@ -1247,6 +1249,14 @@
+     if (hr == S_OK) c->action = compress_old;
+     return hr;
+ }
++/* Learn OnCurveChanged：排程改写后续曲线才通知，同一向量只通知一次。 */
++static void curves_changed(struct board *b)
++{
++    struct segment *s;
++    for (s = b->head; s; s = s->next)
++        if (!s->prev && s->vector && s->var->curve2)
++            INVOKE(s->var->curve2,OnCurveChanged,s->vector);
++}
+ static HRESULT schedule_inner(struct board *b, double now, ScheduleResult *result, struct conflict *plan)
+ {
+     struct manager *m = b->owner;
+@@ -1313,6 +1323,7 @@
+     *slot = b;
+     set_active(b,TRUE);
+     status_change(b,UI_ANIMATION_STORYBOARD_SCHEDULED);
++    curves_changed(b);
+     activity(m);
+     if (result) *result = UI_ANIMATION_SCHEDULING_SUCCEEDED;
+     return S_OK;
+diff --git a/dlls/uianimation/vector.h b/dlls/uianimation/vector.h
+--- a/dlls/uianimation/vector.h
++++ b/dlls/uianimation/vector.h
+@@ -192,10 +192,7 @@
+     }
+     return S_OK;
+ }
+-/* DirectComposition 曲线输出另需 IDCompositionAnimation，暂不承诺。 */
+-static HRESULT WINAPI vec_curve(Var2 *iface, IUnknown *animation) { return E_NOTIMPL; }
+-static HRESULT WINAPI vec_curves(Var2 *iface, IUnknown **animations, UINT n) { return E_NOTIMPL; }
+-static HRESULT WINAPI vec_curve_handler(Var2 *iface, IUnknown *p) { return E_NOTIMPL; }
++#include "composition.h"
+ static const struct Var2Vtbl vector_vt =
+ {
+     unknown(vec), dimension, vec_value, vec_value_all, vec_curve, vec_curves,

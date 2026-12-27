@@ -44,7 +44,7 @@ pub(super) struct Egl {
     pub(super) gl: InternalGl,
 }
 
-unsafe extern "C" fn lookup(name: *const c_char) -> Cgl {
+pub(super) unsafe extern "C" fn lookup(name: *const c_char) -> Cgl {
     EGL.get().and_then(Option::as_ref).map_or(null_mut(), |e| (e.get)(name))
 }
 
@@ -119,7 +119,7 @@ pub(super) unsafe fn create(core: bool, with: Cgl) -> Option<*mut Native> {
         return None;
     }
     static READY: std::sync::Once = std::sync::Once::new();
-    READY.call_once(|| fill(&MESA, lookup, false));
+    READY.call_once(|| fill(&MESA, false, false));
     clock.mark("建表");
     let profile = if core { Profile::Core } else { Profile::Legacy };
     Some(Box::into_raw(Box::new(Native { raw, egl: Some(egl), profile })))

@@ -1,0 +1,150 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 把容差用于边界命中并区分退化图形的包含和接触
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/geom_scan.h
++++ b/dlls/d2d1/geom_scan.h
+@@ -41,7 +41,7 @@
+     unsigned int regions;
+     ID2D1TessellationSink *mesh;
+     geom_sink *sink;
+-    BOOL point;
++    BOOL point, compare;
+     geom_pt single;
+ };
+ 
+@@ -77,7 +77,7 @@
+ }
+ 
+ /* Jordan 射线法，顶点只计较低坐标的一端。 */
+-static BOOL geom_hit(const struct geom_path *f, geom_pt p)
++static BOOL geom_hit(const struct geom_path *f, geom_pt p, double tol, BOOL *boundary)
+ {
+     size_t i, j;
+     int w = 0;
+@@ -94,8 +94,19 @@
+                 double d = gcross(gsub(b,a),gsub(p,a));
+                 if (a.y <= p.y && p.y < b.y && d > 0) ++w;
+                 if (b.y <= p.y && p.y < a.y && d < 0) --w;
+-                if (!d && (a.x != b.x || a.y != b.y) && (p.x-a.x)*(p.x-b.x) <= 0
+-                        && (p.y-a.y)*(p.y-b.y) <= 0) return TRUE;
++                /* cross、zero-path 的 fill1/2，arc 的 stroke0-0：容差也用在边上。
++                 * 将点投到有限线段，退化成点时只量端点距离。 */
++                {
++                    geom_pt u = gsub(b,a), v = gsub(p,a);
++                    double t = u.x*v.x+u.y*v.y, len = u.x*u.x+u.y*u.y;
++                    if (t >= len) v = gsub(p,b);
++                    else if (t > 0) v = gsub(v,gmul(u,t/len));
++                    if (v.x*v.x+v.y*v.y <= tol*tol)
++                    {
++                        if (boundary) *boundary = TRUE;
++                        return TRUE;
++                    }
++                }
+                 a = b;
+             }
+         }
+@@ -422,10 +433,22 @@
+     HRESULT hr;
+     if (!hit) return E_POINTER;
+     if (!geom_valid(p) || !isfinite(tol)) return E_INVALIDARG;
+-    if (GEOM_IS(g,rectangle_geometry) || GEOM_IS(g,ellipse_geometry))
++    /* rect/3/fill3 在外边一单位处，flat/0/fill2 在零半轴上。 */
++    if (GEOM_IS(g,rectangle_geometry) && !m)
++    {
++        D2D1_RECT_F r = g->u.rectangle.rect;
++        double t = tol > 0 ? tol : .25;
++        if (!isfinite(r.left) || !isfinite(r.right) || !isfinite(r.top) || !isfinite(r.bottom))
++            return E_INVALIDARG;
++        *hit = p.x >= fmin(r.left,r.right)-t && p.x <= fmax(r.left,r.right)+t
++                && p.y >= fmin(r.top,r.bottom)-t && p.y <= fmax(r.top,r.bottom)+t;
++        return S_OK;
++    }
++    if (GEOM_IS(g,rectangle_geometry) || (GEOM_IS(g,ellipse_geometry)
++            && g->u.ellipse.ellipse.radiusX && g->u.ellipse.ellipse.radiusY))
+         return geom_primitive(g,m,NULL,gpt(p),hit);
+     hr = geom_flat(&f,g,m,tol);
+-    if (SUCCEEDED(hr)) *hit = geom_hit(&f,gpt(p));
++    if (SUCCEEDED(hr)) *hit = geom_hit(&f,gpt(p),f.tol,NULL);
+     free(f.v);
+     return hr;
+ }
+@@ -444,7 +467,7 @@
+         for (i = 1; i < a.n && !geom_order(a.v[0].p,a.v[i].p); ++i) ;
+         if (i == a.n)
+         {
+-            BOOL inside = geom_hit(&b,a.v[0].p);
++            BOOL inside = geom_hit(&b,a.v[0].p,0,NULL);
+             scan->point = !other || (op == D2D1_COMBINE_MODE_INTERSECT && inside)
+                     || (op == D2D1_COMBINE_MODE_EXCLUDE && !inside);
+             scan->single = a.v[0].p;
+@@ -474,6 +497,33 @@
+         }
+     }
+     if (SUCCEEDED(hr)) hr = geom_scan_paths(scan,&a,&b,op);
++    /* zero、zero-round、zero-trans 的 relation 在环内，zero-path、flat 在边上；
++     * hollow 与外边相接。无面积时也要查接触，空图仍分离。 */
++    if (SUCCEEDED(hr) && scan->compare && a.n && b.n && !(scan->regions & (2|8)))
++    {
++        size_t i, j;
++        BOOL in = FALSE, out = FALSE, touch = FALSE;
++        if (a.n > 32000000/b.n) hr = E_OUTOFMEMORY;
++        for (i = 0; i < a.n && !touch && SUCCEEDED(hr); ++i)
++        {
++            geom_pt p = a.v[i].p;
++            if (geom_hit(&b,p,0,&touch)) in = TRUE;
++            else out = TRUE;
++            if (!i || a.v[i].begin) continue;
++            for (j = 1; j < b.n && !touch; ++j)
++            {
++                geom_pt q = b.v[j].p, u = gsub(a.v[i-1].p,p), v = gsub(b.v[j-1].p,q);
++                geom_pt w = gsub(q,p);
++                double det = gcross(u,v), t, s;
++                if (b.v[j].begin || !det) continue;
++                t = gcross(w,v)/det;
++                s = gcross(w,u)/det;
++                touch = t >= 0 && t <= 1 && s >= 0 && s <= 1;
++            }
++        }
++        if (touch || (in && out)) scan->regions |= 2|4|8;
++        else if (in) scan->regions |= 8;
++    }
+     free(a.v);
+     free(b.v);
+     return hr;
+@@ -620,6 +670,7 @@
+     struct geom_scan s = {0};
+     HRESULT hr;
+     if (!other || !relation) return E_POINTER;
++    s.compare = TRUE;
+     hr = geom_boolean(g,other,m,tol,0,&s);
+     if (SUCCEEDED(hr))
+         *relation = !(s.regions & 8) ? D2D1_GEOMETRY_RELATION_DISJOINT :
+--- a/dlls/d2d1/geom_stroke.h
++++ b/dlls/d2d1/geom_stroke.h
+@@ -422,12 +422,13 @@
+         if (sink) ID2D1SimplifiedGeometrySink_SetFillMode(sink,D2D1_FILL_MODE_WINDING);
+         /* rect/0、2、3、4、5 的 stroke10-1/2/3：命中范围随容差变化。 */
+         if (hit && !style && tol && GEOM_IS(g,rectangle_geometry))
+-            return geom_solid(g,m,tol < 0 ? .25 : tol,NULL,hit,p);
++            return geom_solid(g,m,fabs(tol),NULL,hit,p);
+         return S_OK;
+     }
+     if (!style && !sink && (rect || (GEOM_IS(g,ellipse_geometry)
+             && g->u.ellipse.ellipse.radiusX && g->u.ellipse.ellipse.radiusY)))
+-        return geom_solid(g,m,width*.5,bounds,hit,p);
++        /* rect/3、5/stroke9-3：矩形实线的命中另加容差绝对值。 */
++        return geom_solid(g,m,width*.5 + (hit && rect ? fabs(tol) : 0),bounds,hit,p);
+     /* ellipse/1/widen0 的分点和同组 lines 一致。按世界坐标判误差，本地偏移。 */
+     path.metric = m;
+     pen.tolerance = tol > 0 ? tol : .25;
+@@ -459,7 +460,7 @@
+         }
+     }
+     if (bounds) geom_finish_bounds(bounds);
+-    if (hit) *hit = geom_hit(&pen.shape,p);
++    if (hit) *hit = geom_hit(&pen.shape,p,pen.tolerance,NULL);
+ done:
+     free(path.v);
+     free(pen.pieces);

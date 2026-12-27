@@ -179,6 +179,14 @@ impl Surface {
 
     /// 里面的画面，一行行从上往下，0xFFRRGGBB（窗口的图层不看透明度）。OpenGL 画进去的要先 `glFinish`。锁不上的答 None
     pub fn read(&self) -> Option<Vec<u32>> {
+        self.read_region(0, 0, self.width, self.height)
+    }
+
+    /// IOSurfaceRef.h：按实际行距，只取 GetPixel、BitBlt 要的那块。
+    pub(crate) fn read_region(&self, x: u32, y: u32, width: u32, height: u32) -> Option<Vec<u32>> {
+        if x.checked_add(width)? > self.width || y.checked_add(height)? > self.height {
+            return None;
+        }
         /// `kIOSurfaceLockReadOnly`
         const READ_ONLY: u32 = 1;
         let (surface, seed) = (self.surface as Id, std::ptr::null_mut());
@@ -188,9 +196,10 @@ impl Surface {
                 return None;
             }
             let (base, row) = (IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface));
-            let mut pixels = Vec::with_capacity(self.width as usize * self.height as usize);
-            for y in 0..self.height as usize {
-                let line = std::slice::from_raw_parts(base.add(y * row).cast::<u32>(), self.width as usize);
+            let mut pixels = Vec::with_capacity(width as usize * height as usize);
+            for line in y..y + height {
+                let start = base.add(line as usize * row).cast::<u32>().add(x as usize);
+                let line = std::slice::from_raw_parts(start, width as usize);
                 pixels.extend(line.iter().map(|p| p | 0xff00_0000));
             }
             IOSurfaceUnlock(surface, READ_ONLY, seed);

@@ -1,0 +1,254 @@
+From: Keainie contributors
+Subject: [PATCH] uianimation: 按整帧通知板、变量和管理器
+
+依据和行号见 docs/research/uianimation.md，真机答案在 tools/nt-answers/uianim/。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/dlls/uianimation/engine.h b/dlls/uianimation/engine.h
+--- a/dlls/uianimation/engine.h
++++ b/dlls/uianimation/engine.h
+@@ -356,6 +356,7 @@
+     Var iface;
+     LONG refs;
+     struct variable *next;
++    struct board *writer;
+     Var2 *vector;
+     BOOL estimate_value, estimate_integer;
+     Change2 *change2;
+@@ -388,7 +389,7 @@
+     BoardEvents2 *events2;
+     double skip;
+     LONG refs;
+-    struct board *next, *following;
++    struct board *next, *following, *in_frame;
+     struct manager *owner;
+     struct tag tag;
+     IUIAnimationStoryboardEventHandler *events;
+@@ -412,7 +413,7 @@
+     Priority *cancel, *trim, *compress, *conclude;
+     struct variable *vars;
+     struct board *boards, *active;
+-    BOOL shutdown, paused, editing, timed;
++    BOOL shutdown, paused, resuming, editing, timed;
+     Activity status;
+     UI_ANIMATION_MODE mode;
+     double now, delay;
+@@ -967,8 +968,7 @@
+     for (s = b->head; s; s = s->next)
+         if (s->tr) s->tr->active = active;
+ }
+-/* Learn UI_ANIMATION_STORYBOARD_STATUS：终态只在回调内可见。
+- * Abandon 不发故事板事件。 */
++/* 真机 280 到 283、1758 到 1761：播放中 Abandon 也发截断和就绪。 */
+ static void retire(struct board *b, Status status, BOOL notify)
+ {
+     unlink_item(b->owner->active,b,following);
+@@ -987,7 +987,8 @@
+     struct manager *m = b->owner;
+     writable(m);
+     mgr_add(&m->iface); m->editing = TRUE;
+-    if (scheduled(b)) retire(b,UI_ANIMATION_STORYBOARD_CANCELLED,FALSE);
++    if (scheduled(b)) retire(b,b->status == UI_ANIMATION_STORYBOARD_PLAYING ?
++            UI_ANIMATION_STORYBOARD_TRUNCATED : UI_ANIMATION_STORYBOARD_CANCELLED,TRUE);
+     activity(m);
+     m->editing = FALSE; mgr_release(&m->iface);
+     return S_OK;
+@@ -1224,7 +1225,7 @@
+ /* Learn Update、OnValueChanged、OnIntegerValueChanged。每个变量每次更新只取
+  * 最后一个已开始的段，跳帧也不逐个补发中间值。 */
+ static HRESULT notify_vectors(struct board *b);
+-static HRESULT advance(struct board *b, double now, Result *result)
++static HRESULT advance(struct board *b, double now)
+ {
+     struct segment *s, *next;
+     double time;
+@@ -1238,7 +1239,15 @@
+             check(prepare(b));
+             b->rate = rate; b->offset = offset;
+         }
+-        status_change(b,UI_ANIMATION_STORYBOARD_PLAYING);
++        /* 真机 31 到 36、90 到 91、1572 到 1574：等首段开始；
++         * 首次取样就结束的，直接从排程转到结束。 */
++        if (b->head)
++        {
++            double start = b->head->start;
++            for (s = b->head->next; s; s = s->next) start = fmin(start,s->start);
++            if (now < b->anchor+(start-b->offset)/b->rate) return S_OK;
++        }
++        if (now < ends(b)) status_change(b,UI_ANIMATION_STORYBOARD_PLAYING);
+     }
+     b->elapsed = fmin(b->duration,b->offset+(now-b->anchor)*b->rate);
+     time = timeline(b,b->elapsed);
+@@ -1246,8 +1255,7 @@
+     {
+         struct variable *v = s->var;
+         struct point p;
+-        double old = v->value;
+-        INT32 before = rounded(v,old), after;
++
+         if (s->done || s->start > time) continue;
+         for (next = s->next; next; next = next->next)
+             if (next->var == v && next->start <= time) break;
+@@ -1265,25 +1273,51 @@
+             s->done = TRUE;
+         v->velocity = time > s->end ? 0 : p.v;
+         v->value = bound(v,p.x);
++        v->writer = b;
++    }
++    return S_OK;
++}
++
++/* 真机 212 到 218、262 到 267、2090 到 2094：同一帧交接时只认最后
++ * 写入的板。先报告板更新和终态，再按整帧的前后值报告变量。 */
++static void board_updated(struct board *b, Result *result)
++{
++    struct segment *s;
++    for (s = b->head; s; s = s->next)
++        if (s->var->writer == b && s->var->value != s->var->previous)
++        {
++            if (result) *result = UI_ANIMATION_UPDATE_VARIABLES_CHANGED;
++            if (b->events2) INVOKE(b->events2,OnStoryboardUpdated,&b->iface2);
++            if (b->events) INVOKE(b->events,OnStoryboardUpdated,&b->iface);
++            break;
++        }
++}
++
++static HRESULT values_changed(struct board *b)
++{
++    struct segment *s;
++    if (b->iface2.lpVtbl) return notify_vectors(b);
++    for (s = b->head; s; s = s->next)
++    {
++        struct variable *v = s->var;
++        Board *current = NULL;
++        INT32 before, after;
++        if (s->prev || v->writer != b || v->value == v->previous) continue;
++        current_board(&v->iface,&current);
++        before = rounded(v,v->previous);
+         after = rounded(v,v->value);
+-        if (old != v->value)
+-        {
+-            if (result) *result = UI_ANIMATION_UPDATE_VARIABLES_CHANGED;
+-            if (v->change) INVOKE(v->change,OnValueChanged,&b->iface,&v->iface,v->value,old);
+-            if (before != after && v->integer)
+-                INVOKE(v->integer,OnIntegerValueChanged,&b->iface,&v->iface,after,before);
+-        }
+-    }
+-    if (b->iface2.lpVtbl) check(notify_vectors(b));
+-    if (b->events2) INVOKE(b->events2,OnStoryboardUpdated,&b->iface2);
+-    if (b->events) INVOKE(b->events,OnStoryboardUpdated,&b->iface);
+-    if (b->elapsed >= b->duration) retire(b,UI_ANIMATION_STORYBOARD_FINISHED,TRUE);
+-    return S_OK;
+-}
++        if (v->change) INVOKE(v->change,OnValueChanged,current,&v->iface,v->value,v->previous);
++        if (before != after && v->integer)
++            INVOKE(v->integer,OnIntegerValueChanged,current,&v->iface,after,before);
++        drop(current);
++    }
++    return S_OK;
++}
++
+ static HRESULT WINAPI update(Manager *iface, double now, Result *result)
+ {
+     struct manager *m = (struct manager *)iface;
+-    struct board *b, *next;
++    struct board *b, *next, *first;
+     struct variable *v;
+     HRESULT hr = S_OK;
+     writable(m);
+@@ -1291,7 +1325,13 @@
+     if (!isfinite(now)) return E_INVALIDARG;
+     if (m->timed && now < m->now) return UI_E_TIME_BEFORE_LAST_UPDATE;
+     mgr_add(iface); m->editing = TRUE;
+-    if (m->paused)
++    /* 真机 1805 到 1813：暂停仍刷新前值，恢复的首帧只校准时间。 */
++    for (v = m->vars; v; v = v->next)
++    {
++        v->previous = v->value;
++        v->writer = NULL;
++    }
++    if (m->paused || m->resuming)
+     {
+         for (b = m->active; b; b = b->following)
+         {
+@@ -1301,13 +1341,34 @@
+     }
+     else
+     {
+-        for (v = m->vars; v; v = v->next) v->previous = v->value;
+-        for (b = m->active; b; b = next)
+-        {
+-            next = b->following;
+-            if (FAILED(hr = advance(b,now,result))) break;
+-        }
+-    }
++        /* 活动队列持有板；退队的板另留到变量事件送完。 */
++        first = m->active;
++        for (b = first; b; b = b->following)
++        {
++            board_add(&b->iface);
++            b->in_frame = b->following;
++            if (SUCCEEDED(hr)) hr = advance(b,now);
++        }
++        if (SUCCEEDED(hr))
++        {
++            /* 真机 2270 到 2279：先结束到点的板，再通知还在播的板。 */
++            for (b = first; b; b = b->in_frame)
++                if (now >= ends(b))
++                {
++                    board_updated(b,result);
++                    retire(b,UI_ANIMATION_STORYBOARD_FINISHED,TRUE);
++                }
++            for (b = m->active; b; b = b->following) board_updated(b,result);
++        }
++        for (b = first; b; b = next)
++        {
++            next = b->in_frame;
++            b->in_frame = NULL;
++            if (SUCCEEDED(hr)) hr = values_changed(b);
++            board_release(&b->iface);
++        }
++    }
++    m->resuming = FALSE;
+     m->now = now; m->timed = TRUE;
+     activity(m);
+     m->editing = FALSE; mgr_release(iface);
+@@ -1332,6 +1393,7 @@
+     struct manager *m = (struct manager *)iface;
+     writable(m);
+     mgr_add(iface); m->editing = TRUE;
++    if (m->paused && !paused) m->resuming = TRUE;
+     m->paused = paused;
+     activity(m);
+     m->editing = FALSE; mgr_release(iface);
+diff --git a/dlls/uianimation/vector.h b/dlls/uianimation/vector.h
+--- a/dlls/uianimation/vector.h
++++ b/dlls/uianimation/vector.h
+@@ -164,7 +164,7 @@
+         struct variable *v = s->var;
+         BOOL changed = FALSE, integer = FALSE;
+         UINT i;
+-        if (!vec || (!v->change2 && !v->integer2) || last_for(b,v) != s) continue;
++        if (!vec || v->writer != b || (!v->change2 && !v->integer2) || last_for(b,v) != s) continue;
+         for (i = 0; i < vec->n; i++)
+         {
+             struct variable *p = (struct variable *)vec->items[i];
+@@ -177,7 +177,7 @@
+             if (!x) return E_OUTOFMEMORY;
+             vec_value_all(&vec->iface,x,vec->n);
+             vec_previous_all(&vec->iface,x+vec->n,vec->n);
+-            INVOKE(v->change2,OnValueChanged,&b->iface2,&vec->iface,x,x+vec->n,vec->n);
++            INVOKE(v->change2,OnValueChanged,scheduled(b) ? &b->iface2 : NULL,&vec->iface,x,x+vec->n,vec->n);
+             free(x);
+         }
+         if (integer && v->integer2)
+@@ -186,7 +186,7 @@
+             if (!x) return E_OUTOFMEMORY;
+             vec_int_all(&vec->iface,x,vec->n);
+             vec_int_previous_all(&vec->iface,x+vec->n,vec->n);
+-            INVOKE(v->integer2,OnIntegerValueChanged,&b->iface2,&vec->iface,x,x+vec->n,vec->n);
++            INVOKE(v->integer2,OnIntegerValueChanged,scheduled(b) ? &b->iface2 : NULL,&vec->iface,x,x+vec->n,vec->n);
+             free(x);
+         }
+     }

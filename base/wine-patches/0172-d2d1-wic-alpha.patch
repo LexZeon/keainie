@@ -1,0 +1,130 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：在不能直接画 A8 时单取透明通道
+
+依据：Learn DXGI_FORMAT_A8_UNORM 和 CheckFormatSupport。补无透明度的高精度 RGB。
+真机待问 tools/nt-answers/d2drest.c。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -715,6 +715,8 @@
+     {
+         /* Learn「Supported Pixel Formats and Alpha Modes」和 WIC 原生像素格式，按通道原样复制。 */
+         {&GUID_WICPixelFormat8bppAlpha, {DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppRGB, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_IGNORE}},
++        {&GUID_WICPixelFormat64bppRGBHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
+         {&GUID_WICPixelFormat64bppPRGBA, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat64bppPRGBAHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -247,6 +247,7 @@
+     IUnknown *dxgi_inner;
+     ID3D10Texture2D *readback_texture;
+     IWICBitmap *bitmap;
++    BOOL extract_alpha;
+ 
+     unsigned int width;
+     unsigned int height;
+--- a/dlls/d2d1/rest_print.h
++++ b/dlls/d2d1/rest_print.h
+@@ -28,7 +28,11 @@
+     ULONG refs = InterlockedDecrement(&v->refs);
+     if (!refs)
+     {
+-        while (v->count) ID2D1CommandList_Release(v->pages[--v->count].list);
++        while (v->count)
++        {
++            --v->count;
++            ID2D1CommandList_Release(v->pages[v->count].list);
++        }
+         free(v->pages);
+         free(v);
+     }
+--- a/dlls/d2d1/wic_render_target.c
++++ b/dlls/d2d1/wic_render_target.c
+@@ -84,7 +84,8 @@
+     }
+ 
+     /* IWICBitmapLock::GetDataPointer 允许末行不带对齐填充。 */
+-    if (render_target->width > min(dst_pitch, mapped_texture.RowPitch) / render_target->bpp ||
++    if (render_target->width > dst_pitch / render_target->bpp ||
++            render_target->width > mapped_texture.RowPitch / (render_target->extract_alpha ? 4 : render_target->bpp) ||
+             (UINT64)(render_target->height - 1) * dst_pitch + (UINT64)render_target->width * render_target->bpp > dst_size)
+     {
+         ID3D10Texture2D_Unmap(render_target->readback_texture, 0);
+@@ -93,11 +94,24 @@
+     }
+     src = mapped_texture.pData;
+ 
+-    for (i = 0; i < render_target->height; ++i)
+-    {
+-        memcpy(dst, src, render_target->bpp * render_target->width);
+-        src += mapped_texture.RowPitch;
+-        dst += dst_pitch;
++    if (render_target->extract_alpha)
++    {
++        unsigned int x;
++        for (i = 0; i < render_target->height; ++i)
++        {
++            for (x = 0; x < render_target->width; ++x) dst[x] = src[4*x+3];
++            src += mapped_texture.RowPitch;
++            dst += dst_pitch;
++        }
++    }
++    else
++    {
++        for (i = 0; i < render_target->height; ++i)
++        {
++            memcpy(dst, src, render_target->bpp * render_target->width);
++            src += mapped_texture.RowPitch;
++            dst += dst_pitch;
++        }
+     }
+ 
+     ID3D10Texture2D_Unmap(render_target->readback_texture, 0);
+@@ -169,6 +183,8 @@
+     {
+         /* Learn「Supported Pixel Formats and Alpha Modes」和 WIC 原生像素格式，按通道原样复制。 */
+         {&GUID_WICPixelFormat8bppAlpha, {DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
++        {&GUID_WICPixelFormat64bppRGB, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_IGNORE}},
++        {&GUID_WICPixelFormat64bppRGBHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_IGNORE}},
+         {&GUID_WICPixelFormat64bppPRGBA, {DXGI_FORMAT_R16G16B16A16_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat64bppPRGBAHalf, {DXGI_FORMAT_R16G16B16A16_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+         {&GUID_WICPixelFormat128bppPRGBAFloat, {DXGI_FORMAT_R32G32B32A32_FLOAT, D2D1_ALPHA_MODE_PREMULTIPLIED}},
+@@ -256,6 +272,18 @@
+             return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+     }
+ 
++    /* Learn DXGI_FORMAT_A8_UNORM 只有透明度。D3D10 不保证能把 A8 当颜色目标，
++     * 因此在不能直接画时使用同样 8 位的 BGRA 透明通道。 */
++    if (texture_desc.Format == DXGI_FORMAT_A8_UNORM)
++    {
++        UINT support;
++        if (FAILED(ID3D10Device1_CheckFormatSupport(d3d_device,texture_desc.Format,&support))
++                || !(support & D3D10_FORMAT_SUPPORT_RENDER_TARGET))
++        {
++            texture_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++            render_target->extract_alpha = TRUE;
++        }
++    }
+     texture_desc.SampleDesc.Count = 1;
+     texture_desc.SampleDesc.Quality = 0;
+     texture_desc.Usage = D3D10_USAGE_DEFAULT;
+@@ -293,6 +321,7 @@
+     if (FAILED(hr = ID3D10Device1_QueryInterface(d3d_device, &IID_IDXGIDevice, (void **)&dxgi_device)))
+     {
+         WARN("Failed to get DXGI device, hr %#lx.\n", hr);
++        ID3D10Texture2D_Release(render_target->readback_texture);
+         IDXGISurface_Release(render_target->dxgi_surface);
+         return hr;
+     }
+@@ -302,6 +331,7 @@
+     if (FAILED(hr))
+     {
+         WARN("Failed to create D2D device, hr %#lx.\n", hr);
++        ID3D10Texture2D_Release(render_target->readback_texture);
+         IDXGISurface_Release(render_target->dxgi_surface);
+         return hr;
+     }
