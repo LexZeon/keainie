@@ -16,6 +16,9 @@
 | 0004-dxgi-wait-for-the-next-refresh | `IDXGIOutput::WaitForVBlank` 真的等到下一次刷新才回来；原来一叫就答成功。Qt 6.10 靠一条线程等它来定什么时候重画，等不满 1 毫秒不算数，窗口画完第一张就再也不动（Audacity 4）。真 Windows Server 2025 在 64 Hz 上每次等 15.89 毫秒，60 次没有一次提前（`tools/nt-answers/vblank.sh`） |
 | 0005-d3d11-refuse-textures-over-the-limits | 贴图超过上限（一维、二维 16384，三维 2048，2048 张）、层数太多、立方贴图不方、没给说明，照真 Windows 答 `E_INVALIDARG`；没给地方放就只核对、答 `S_FALSE`。原来直接交给 Metal，整个程序中止（mpv 一放视频就没了：libplacebo 拿两倍大的贴图试上限）。题是 `tools/nt-answers/texlimit.c` |
 | 0006-dxgi-duplicate-the-desktop | DXGI「复制桌面」（`DuplicateOutput`、`DuplicateOutput1`）：把 `BitBlt` 抄到的屏幕交给程序，带哪一块变了、鼠标在哪长什么样。原来答「不支持」，OBS 的显示器采集、远程桌面、投屏都是黑的；改后 OBS 录 1280×720 每秒 30 帧，屏幕和鼠标都在。次序不对时答什么、各个数是多少照真 Windows Server 2025（`tools/nt-answers/duplicate.c`） |
+| 0007-dxgi-factory7 | `IDXGIFactory7`：登记、撤掉「显卡变了」的事件。显卡列表照旧固定，事件不会响。真 Windows 2025 的答案见 `tools/nt-answers/factory7.c`。 |
+| 0008-dxgi-warp | 软件显卡（WARP）单独算一块：名字、编号照真 Windows，画的时候仍走 Metal。题：`tools/nt-answers/warp.c`。 |
+| 0009-d3d11-skip-draws-without-a-pipeline | 着色器两头对不上（像素着色器要的输入，前一段没给）时，管线建不出来，这一笔不画，后面照画。以前没有管线也画，整个程序被 Metal 停掉。依据：D3D11 的画没有返回值，对不上时调试层报错、画面未定义，程序不会没。题：`tools/nt-answers/d2dcustom.c` 用 `D2D_COORDS=0` 编。 |
 
 ## 只给测试版的补丁
 
