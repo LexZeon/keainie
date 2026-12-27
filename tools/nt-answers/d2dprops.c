@@ -174,6 +174,42 @@ int main(int argc, char **argv) {
     UINT got = 0, total = 0;
     HRESULT hr = CALL(factory,GetRegisteredEffects,NULL,0,&got,&total);
     printf("registered\t%08lx %u %u\n",hr,got,total);
+    // Learn「GetRegisteredEffects」：总数多于头文件里列出的数时，补问差集。
+    if (total > ARRAYSIZE(effects) && total <= 1024) {
+        CLSID *ids = calloc(total,sizeof *ids);
+        if (ids && SUCCEEDED(CALL(factory,GetRegisteredEffects,ids,total,&got,NULL))) {
+            for (UINT j=0; j<got; j++) {
+                UINT i=0;
+                while (i<ARRAYSIZE(effects) && !IsEqualGUID(&ids[j],effects[i].id)) i++;
+                if (i<ARRAYSIZE(effects)) continue;
+                WCHAR guid[40];
+                char label[512];
+                if (!StringFromGUID2(&ids[j],guid,ARRAYSIZE(guid))) continue;
+                snprintf(label,sizeof label,"extra/%ls",guid);
+                ID2D1Effect *e=NULL;
+                ID2D1Properties *decl=NULL;
+                HRESULT result = dc ? CALL(dc,CreateEffect,&ids[j],&e) : E_FAIL;
+                printf("%s\t%08lx",label,result);
+                if (e) {
+                    printf(" %u",CALL(e,GetInputCount));
+                    describe(label,e,TRUE);
+                } else if (SUCCEEDED(CALL(factory,GetEffectProperties,&ids[j],&decl)))
+                    describe(label,(ID2D1Effect *)decl,FALSE);
+                else puts("");
+                DROP(decl);
+                DROP(e);
+            }
+        }
+        free(ids);
+    }
+    // 旧题只记作者的长度。这一行另问实际文字，原来的题名和格式不动。
+    ID2D1Properties *author=NULL;
+    if (SUCCEEDED(CALL(factory,GetEffectProperties,&CLSID_D2D1GaussianBlur,&author))) {
+        printf("author\t");
+        metadata((ID2D1Effect *)author,D2D1_PROPERTY_AUTHOR,TRUE);
+        puts("");
+        DROP(author);
+    }
     const GUID unknown = {0x18029b73,0xf136,0x449e,{0x81,0x32,0x61,0x71,0xab,0x15,0x29,0x74}};
     ID2D1Properties *props = NULL;
     printf("unknown/properties\t%08lx\n",CALL(factory,GetEffectProperties,&unknown,&props));

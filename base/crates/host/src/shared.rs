@@ -318,8 +318,19 @@ pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_shor
     first_held(fd, at, length, kind).map(|held| held.is_some())
 }
 
+/// 别的打开在 `at` 那一格上拿着什么，独占不到（F_RDLCK、F_WRLCK，没有是 F_UNLCK）
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))] // 只有开门那一半（[`crate::hive`]）用
+pub(crate) fn blocker(fd: RawFd, at: i64) -> io::Result<libc::c_short> {
+    conflict(fd, at, 1, libc::F_WRLCK).map(|found| found.l_type)
+}
+
 /// 冲突的那些里最靠前的一段：从哪里起、多长。`length` 是 0 的一直看到最后
 fn first_held(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<Option<(i64, i64)>> {
+    let found = conflict(fd, at, length, kind)?;
+    Ok((found.l_type != libc::F_UNLCK).then_some((found.l_start, found.l_len)))
+}
+
+fn conflict(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<libc::flock> {
     // 安全：flock 是自己的内存，全填 0 再设要的几项
     let mut range: libc::flock = unsafe { std::mem::zeroed() };
     range.l_type = kind;
@@ -330,7 +341,7 @@ fn first_held(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Resul
     if unsafe { libc::fcntl(fd, libc::F_OFD_GETLK, &mut range) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok((range.l_type != libc::F_UNLCK).then_some((range.l_start, range.l_len)))
+    Ok(range)
 }
 
 /// 文件身份散列成一个 64 位数：桶取高 12 位，记录从高 14 位开始找。几个进程用的是同一个算法

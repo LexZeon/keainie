@@ -38,6 +38,9 @@ def run(exe, mode, backend="auto"):
                KEAINIE_HOME=str(work / "home"), KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_RT=str(rt))
     env.pop("KEAINIE_BASE_HOME", None)
     env.pop("KEAINIE_BASE_GL", None)
+    env.pop("KEAINIE_BASE_GL_DIRECT", None)
+    if mode in ("probe", "errors"):
+        env["KEAINIE_BASE_GL_TIME"] = "1"
     if backend != "auto":
         env["KEAINIE_BASE_GL"] = backend
     cmd = ["nice", rt / "bin/keainie-base", "--ntdll-start", rt / "lib/wine/x86_64-windows/ntdll.dll", exe, mode]
@@ -69,7 +72,15 @@ def check(cpu, exe):
         passed &= bool(ok)
         print(f"{cpu} {name} {'过' if ok else '没过'} {extra}".rstrip(), flush=True)
 
+    ok, lines, shot = run(exe, "probe")
+    report("仅查 WGL", ok and "载库" not in (shot.parent / "log").read_text(errors="replace"), lines.splitlines()[0] if lines else "")
+    ok, lines, shot = run(exe, "errors")
+    report("探测时绑定错误码", ok and "载库" not in (shot.parent / "log").read_text(errors="replace"), lines.strip())
+    for mode in ("cold-lists", "cold-attr"):
+        ok, lines, shot = run(exe, mode)
+        report(mode + " 首次绘图前共享", ok)
     ok, lines, shot = run(exe, "hold")
+    report("普通创建给最高兼容版", ok and "initial=4.5 (Compatibility Profile)" in lines)
     for name in ("130", "330", "glBegin"):
         report(name, any(line.startswith(name + " center=") and line.endswith(" ok") for line in lines.splitlines()))
     report("3.3 兼容上屏和方向", ok and picture(shot, False))

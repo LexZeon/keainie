@@ -1,10 +1,12 @@
 # 底座按上下文选 Mac 版 Mesa（B149，2026-12-27）
 
-**切表和映射已经走通，显卡上的结果还空着。** 本轮只有给定的未打补丁的 EGL 和 Gallium。
+**以下是第一轮记录。** 维护者随后确认，改掉 COMPAT 后两种位数的 30 项在显卡上都通过。[第二轮的改动、命令和实测](#第二轮)在文末。
+
+第一轮只有给定的未打补丁的 EGL 和 Gallium。
 `cx-things/rt/lib` 里没有 KosmicKrisp。没有联网，没有在沙盒外重试。
 [ADR 0329](../adr/0329-mesa-gl.md) 记录选择，[上一轮](vulkan.md) 的真机数字只作历史参考。
 
-## 真机怎么跑
+## 第一轮真机怎么跑
 
 手动触发本次代码的 `kosmickrisp` 作业，取构建产物里的 `mesa.tar.gz`。作业没有发布步骤。
 在这份工作目录的根目录执行，假定已经把这个压缩包放在根目录。
@@ -31,7 +33,7 @@ python3 tools/nt-answers/glmesa.py cx-things/rt target-cx/gpu
   计时不含首次打开和台子截图，末尾没有等显示器刷新。苹果和 Mesa 要在同一台机器上比较。
   这和上一轮只画不交换的数不能直接比。脚本还核对实际版本，避免缺 Mesa 退回苹果也算过。
 
-## 选择和表
+## 第一轮选择和表
 
 依据 Khronos 的 [WGL_ARB_create_context](https://registry.khronos.org/OpenGL/extensions/ARB/WGL_ARB_create_context.txt)
 与 WGL_ARB_create_context_profile、微软的 wglMakeCurrent、wglGetProcAddress 以及苹果的 CGL。
@@ -203,3 +205,281 @@ i686 mesa 连换一千次 没过
 同一像素格式下，先建普通上下文，分别要 3.0、3.1 不带配置、3.1 显式核心、3.2 默认和 4.5 兼容，
 各自报的版本、配置和扩展是什么？两种位数里，跨不相容实现调用 wglShareLists 和创建时给共享句柄，
 各自失败后立刻读 GetLastError 得到什么？尤其是单独的 wglShareLists 错误码还缺真 Windows 对照。
+
+## 第二轮
+
+依据 [ADR 0329 续记](../adr/0329-mesa-gl.md)，优先给高版本兼容上下文。第一轮表格只记录当时的选择。
+这轮还没拿到显卡复测结果。维护者给的旧数字中，首次清屏加完成是苹果 33、Mesa 219 毫秒，
+换矩阵 20 万笔是 263、667 毫秒，换 uniform 30 万笔是 409、913 毫秒。纯 WGL 探测不画图，
+下面的时间不能抵扣第一次真的清屏，也不能证明后两项达标。
+
+### 在这个工作目录重测
+
+已经将本轮 x86_64 release 的 keainie-base、libbase_host.dylib 和带 0092 的 opengl32.so 放到
+`cx-things/rt`，原来的三件在 `target-cx/b149/original`。两份 opengl32.dll、两份 wined3d.dll、Mesa
+和 KosmicKrisp 用来料。头两行无窗口，最后一行只供维护者在沙盒外手动跑，会打开测试窗口。
+
+```sh
+python3 tools/nt-answers/glmesa.py cx-things/rt target-cx/g
+python3 tools/base-bench/glcompare.py cx-things/rt target-cx/gpu
+python3 tools/base-bench/glcompare.py cx-things/rt target-cx/gpu --window
+```
+
+1. `glmesa.py` 保留原来的 30 项，另查两种位数的纯 WGL、绑定错误、普通创建实际给的版本、
+   首次画以前两种共享。切表、线程和跨驱动拒绝改用显式 4.1 核心和 3.3 兼容，仍查两张表。
+2. `glcompare.py` 印工作目录，子目录的 stdout、log、pid 分别是原始输出、计时和进程号。
+   同一个 glnew old，direct 走原来那条路，另一份只交最新帧。看程序换一千帧多久、nextDrawable
+   的次数和累计时间。同步路径两种窗口的累计值才能区分无窗口特有的等待。异步累计时间与绘图重叠。
+   用 glmesa 的截图再查最后一帧。这里没有打开过 Mac 窗口。
+3. glspeed 保留每轮笔数和 glFinish，拆开创建绑定、首次清屏、等完成。生成顶点的乘法改成无符号，
+   避免有符号溢出，和采样题用同一组数据。比较时两边都重新跑。底座用
+   `KEAINIE_BASE_GL_TIME=1` 记 dlopen、取 display、eglInitialize 的累计时间，eglCreateContext
+   和建表另外从头计。没有读到 GL 版本或建不成着色器的结果无效。
+4. D3D9 在装入 DLL 前给 Wine 的 MaxVersionGL 设 3.2，两边各强制一种驱动，核对实际用了核心版。
+   每帧改两千次世界矩阵，画绿色三角形，用 GetRenderTargetData 读回，核对绿、蓝像素数。
+   头一轮暖机，后两轮各 20 万笔和 100 次读回，不能直接拿它和裸 GL 比。
+   这测的是两个驱动。正式默认选择还要用带 0093 的 wined3d.dll，去掉强制开关和题里的 MaxVersionGL 再验。
+5. glprofile 独立编成 x86_64，直接用随包 EGL，矩阵和 uniform 各暖一轮、采一轮，整题跑三次。
+   用 setitimer(ITIMER_PROF) 和 sigaction 在自己进程里记指令地址，停表后用 dladdr 查符号。
+   采样按当前指令归属统计，不能替代每层的调用耗时。线程调度、内联和缺符号会影响分组，
+   驱动内部与系统函数可能落在「其余或未知」。看各轮靠前的函数，不能把未知都算给 Metal。
+   显卡分账没回来，未改 Mesa 热路径。两个正式构建脚本都是 Meson release、b_ndebug=true
+   （通常是 -O3、NDEBUG），没有本机那份二进制的原始编译命令。
+
+### 这轮跑到哪
+
+先改版本测试，旧代码和新代码的输出节选如下。两种架构各跑了 OpenGL、surfaces、offscreen。
+没设备会提前返回的项目也算在通过数里。base 的 fmt、两种架构 base-host 全目标 clippy
+（-D warnings）、shellcheck scripts/build-wine.sh 和 git diff --check 通过。没有跑会读目录外运行时的
+完整检查脚本。
+
+```text
+test opengl::tests::versions_and_profiles ... FAILED
+  left: Ok(Request { apple: Ok(Legacy), core: false, prefer_mesa: false })
+ right: Ok(Request { apple: Ok(Legacy), core: false, prefer_mesa: true })
+test opengl::tests::versions_and_profiles ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 595 filtered out; finished in 0.06s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 525 filtered out; finished in 0.06s
+```
+
+在已有 0071 的给定 Wine 源码副本上打 0092，给生成的 unix_thunks.c 跑 base/gl-thunks.py。
+本地用 clang -arch x86_64 -O2 -fshort-wchar，空 config.h、给定的头文件、ntdll.so 和 win32u.so，
+编法在 `target-cx/b149/Makefile`。补丁 0093 打到给定源码副本。把改过的 context_create_wgl_attribs
+单独编入 `target-cx/b149/d3droute.c`，替身核对版本、核心掩码、共享句柄和调试标志，
+让第一次 3.2 和 4.4 请求失败，查第二次的向前兼容标志。材料里没有 vkd3d_shader.h 和完整的
+Wine 构建树，没重编 wined3d。D3D9 题和 glnew 都用两种 MinGW 编过。替身表测试和最终包输出如下。
+
+```text
+两张表、两个 TEB、两种绑定和缓存的扩展入口都对
+仅查 WGL 没建宿主，直调、封装、查 GL 地址、共享各建一次
+3.2 debug=0 calls=2 ok
+3.2 debug=1 calls=2 ok
+4.4 debug=0 calls=2 ok
+4.4 debug=1 calls=2 ok
+1.0 debug=0 calls=1 ok
+1.0 debug=1 calls=1 ok
+x86_64 probe 0
+probe ms=0.616
+done
+x86_64 errors 0
+busy=170 format=2000 handle=6
+done
+i686 probe 0
+probe ms=0.265
+done
+i686 errors 0
+busy=170 format=2000 handle=6
+done
+```
+
+probe 从创建开始，含绑定、查 WGL 入口和两种扩展串、解绑和删除。两边日志都没有「载库」。
+这些错误码测的是底座保留的行为。真 Windows 待核对的问题仍见上文。
+
+和第一轮一样，用同一编译参数的 Unix 库和替身 glIsTexture 交替量一千万次。
+第一版直接在空槽里更新函数表，旧、新各六次的中位数为 39.526、39.948 毫秒。最后把首次使用
+放在单独的冷函数里，库从 1,431,472 缩到 1,264,624 字节。两份库对跑，旧、新中位数 35.501、
+38.188 毫秒。三份库按 0、1、2、2、1、0 交替各十二次，原版、第一版、最终版中位数
+38.146、38.357、35.160 毫秒。不同进程排序会变，不能据此声称快了。原始记录在
+`target-cx/b149/bench-{same,cold}.log` 和 `three.log`，以下是三份对跑的开头。
+
+```text
+0 38.012 ms 5000000
+1 38.006 ms 5000000
+2 35.050 ms 5000000
+2 35.506 ms 5000000
+1 38.370 ms 5000000
+0 37.879 ms 5000000
+```
+
+### 没有过的
+
+nice 不能改优先级，命令本身继续执行。底座的进程间句柄服务遇到权限拒绝，另一次测试临时目录过长，
+比较脚本把临时目录少套了一层。未提权，没联网。target-cx 开始已有 5,217,028 KiB，检查时
+5,691,588 KiB，净增约 463 MiB。没有清理已有缓存。采样器自测能认出自己编的函数。
+无显卡时计时只到失败处，尤其不能把以下 214.320 毫秒当作真显卡的初始化时间。
+本机 Python 缺 Mako，没装依赖、没编 libgallium。正式编法仍见 scripts/build-mesa-gl.sh，
+它要核对官方压缩包，并使用工作夹下 x86_64/lib/libvulkan_kosmickrisp.dylib，不接受散开的源码替代校验。
+
+```text
+nice: setpriority: Operation not permitted
+底座：别的进程往这个进程放不了句柄：Operation not permitted (os error 1)
+底座：别的进程往这个进程放不了句柄：path must be shorter than SUN_LEN
+自测 42.309 毫秒，7 点
+自测 7 点 其余或未知 100.0%
+  6 glprofile warm
+  1 glprofile measure
+创建绑定 0.103，首次清屏 216.126，等完成 0.040
+底座的 OpenGL：载库 累计 3.968 毫秒
+底座的 OpenGL：取 display 累计 4.054 毫秒
+MESA: error: ZINK: failed to choose pdev
+底座的 OpenGL：eglInitialize 累计 214.320 毫秒
+底座的 OpenGL：建不了 Legacy 的上下文：CGL 错误 10017
+d3d9speed-apple 退出码 1
+Direct3DCreate9 失败
+d3d9speed-mesa 退出码 1
+Direct3DCreate9 失败
+profile-0 退出码 3
+ModuleNotFoundError: No module named 'mako'
+```
+
+## 第三轮（B149，2026-12-27）
+
+维护者确认第二轮两种位数的 40 项都过。不等刷新换一千次，苹果从 8332 降到 85 毫秒，Mesa 为
+703 毫秒。老 Direct3D 是 297 对 418 毫秒，仍走苹果。给定的 `cx-things/prof/p5.txt` 用工作线程的
+RIP 采样。矩阵和 uniform 各有约七成多的工作线程样本落在上传根表和推送集。没有把主线程的等待再加一次。
+**第三轮还没有真显卡成绩。** 以下 CPU 数字只量上传，不能拿来宣称整笔画得和苹果一样快。
+
+### 真机一条命令
+
+手动运行本版的 `kosmickrisp` 作业，解开 Actions 产物，把里面的 `mesa.tar.gz` 放到本工作目录根部。
+
+```sh
+bash scripts/test-mesa-gl.sh mesa.tar.gz
+```
+
+需要本工作目录的 `cx-things/rt`、`cx-things/mesa/include`、两种位数的 MinGW 和 Xcode 命令行工具。
+脚本在 `target-cx/m.*` 里复制运行时、换库、建家目录，无窗口。各题单独留日志，一题失败还会跑后面的题，
+最后用退出码报总结果。比较时看这几处。
+
+- `compare.log` 的 glspeed 两轮换矩阵 20 万次、改 uniform 30 万次，分别对照同轮苹果。先查实际驱动，
+  再看三轮 glprofile 的工作线程采样。另有老 Direct3D 和两种交帧办法。`glmesa.log` 要两种位数 40 项都过。
+- `draw.log` 是 [kkdraw.c](../../tools/base-bench/kkdraw.c)，直接用驱动的 ICD 接口，离屏画 64×64。
+  按 SPIR-V 1.0 Instructions 和 Vulkan 的 Vertex Input、Descriptor Sets、Synchronization and Cache Control，
+  位置 5 从绑定 7 取三角形，每笔只留一点。RGBA 分别来自第零集两项推送 UBO、第一集第二个动态 UBO、
+  偏移 112 的推送常量。各自按不同周期变，混用模板、部分更新、重复推、不推、直接画和间接画。
+  同一条命令缓冲提交三遍，每遍都等完成、逐字节核对，再次提交前抹掉读回区。普通池重置、释放资源加 trim
+  后分别换一组颜色重录。应有九行「4096 点全对」。首遍和重放用到的池不同。这题不单独测计算着色器。
+- `pages.log` 对照匿名页和两种 Metal 堆，`lazy*.log`、`eager*.log` 分开量初始化，`frame.log` 看交帧前的等待。
+
+### 每笔写到哪里
+
+照 Mesa 26.3.3 的 `kk_bo.c`、`kk_private.h` 和 `bridge/mtl_heap.m`，上传用共享堆，
+选的是 [Metal 的默认 CPU 缓存模式](https://developer.apple.com/documentation/metal/mtlcpucachemode)，
+没有选合并写。先用 [kkpages.m](../../tools/base-bench/kkpages.m) 在 x86_64 下测 512 块 128 KiB
+匿名映射，最初一轮 2048+2240 首写 995.0 ns/笔、重复写 150.4 ns/笔，轻缺页 16385 和 0。
+同样的源和目的再写一次快了很多。这个对照支持先减触页量，不能证明 Metal 上的占比。最终版另用
+MTLHeapTypePlacement、两个 CPU 缓存模式分别测同样大小，建堆不计入。这里的设备为空，只跑到匿名页。
+
+[0002](../../patches/mesa/0002-kk-upload.patch) 依据 Vulkan 的
+[Descriptor Sets](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#descriptorsets)、
+[Vertex Input](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#fxvertex) 和
+[Command Buffers](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#commandbuffers)。
+
+1. 推送集按布局的 `max_buffer_size`，包含间隙和多平面步长。写前查上限，长度单独存，冲出不用再读布局。
+   普通写和模板共用一处。比较整个有效范围，长度相同且逐字节一样才复用上次地址，局部更新保留其他项。
+   单独留 CPU 副本，每个用过的推送集多约 2 KiB。内部绘图借第零集时连内容、长度和上次上传记录一起保存。
+2. 根表前 16 字节是自身和状态块的地址。后面每槽 24 字节，集号索引集地址，压紧的属性号索引顶点地址、
+   步长和越界上限。两个索引互不要求相等，复制到两者中较远的一项。集数取录制以来绑定过的上界，
+   防止部分重绑或切换兼容管线时漏掉旧集。顶点数按当前管线，和生成 NIR 时用同一张输入位置表。
+   步长仍取实际绑定号。换顶点着色器原来就置 `KK_DIRTY_VB`。取数的偏移跟着改，保留原来的顶点越界处理。
+3. 另一块含绘图状态或计算起始组、全部推送常量、各集动态起点和动态缓冲。按绑定点分开，变了另分配。
+   动态偏移照旧加到基址，保留范围和零字段，数组按录制以来用过的上界，至少留一项。
+   `kk_nir_add_device_barrier_workaround` 即使没有动态绑定也读第零项的 zero。普通动态访问与 SSBO
+   重索引都跟到新地址，保留 16 字节对齐。间接画仍走同一处刷新，间接派发把起始组还原为零，
+   计算第一次即使起始组全零也要建表。代价是读状态块要多取一个指针，GPU 影响待量。
+   Mesa 在 Mac 用驱动自身的 Mach-O UUID 生成管线缓存标识，见 `util/build_id.c`、
+   `kk_instance.c` 和 `kk_physical_device.c`。不能跨版本直接复用含旧偏移的着色器。
+4. 原来就有空闲链表，但创建用 `vk_alloc`，没初始化计数，trim 清表后也没清计数。现在两处清零，
+   空闲上限严格为 32 块即每池 4 MiB。Zink 的 `zink_batch.c` 用普通重置，这时页归池。带释放位的池重置、
+   trim 和销毁都还掉空闲块。单条命令缓冲重置归还给池。没有改提交、完成、重放时机，
+   没有在结束录制或提交时提前回收。重放用的副本由 `rerecord_commit_callback` 在完成后重置。
+
+### 本机核对
+
+`target-cx/b149c/test.py` 从给定源码和打完补丁的源码取结构体、`kk_pool_upload`、根表和推送集上传函数，
+把分配器换成按 128 KiB 分块的匿名页，保留对齐和换块。用 nice make -j 4、clang -arch x86_64 -O3。
+每遍重置录制状态，15000 笔都改第一个 UBO。按 `zink_descriptors.c::create_gfx_layout` 无帧缓冲读取时
+五个 UBO 算 80 字节，设一个顶点槽、一个集，不变的状态块只传一次。首遍原来写 64320000 字节，
+现在写 1800464 字节，含对齐的池占用见 pool。这里没有 Zink、Metal 和 GPU。原始输出节选自
+`target-cx/b149c/measurement.log`。
+
+```text
+old pass=1 bytes=64320000 pool=64461504 ns/draw=1073.5 minflt=15738
+old pass=2 bytes=64320000 pool=64461504 ns/draw=313.0 minflt=0
+old pass=3 bytes=64320000 pool=64461504 ns/draw=127.1 minflt=0
+new pass=1 bytes=1800464 pool=1920504 ns/draw=46.5 minflt=469
+new pass=2 bytes=1800464 pool=1920504 ns/draw=19.5 minflt=0
+new pass=3 bytes=1800464 pool=1920504 ns/draw=19.6 minflt=0
+相同集复用、局部写、旧快照、末槽、计算分离、空间不足通过
+无 Metal 设备，只测匿名页
+匿名 2048+2240 第1遍 15360笔 1189.1 ns/笔 minflt=16385 sum=80128
+匿名 2048+2240 第3遍 15360笔 122.6 ns/笔 minflt=0 sum=80128
+匿名 80+40 第1遍 524288笔 36.1 ns/笔 minflt=16384 sum=195840
+匿名 80+40 第3遍 524288笔 9.6 ns/笔 minflt=0 sum=195840
+```
+
+### 初始化和换帧
+
+[0003](../../patches/mesa/0003-kk-lazy-lib.patch) 依据
+[MTL4Compiler](https://developer.apple.com/documentation/metal/mtl4compiler)。
+`kk_device_init_lib` 原先对每个内部程序都从内置 MSL 建库、建计算管线。现在创建设备只填工作组大小，
+首次使用时编译。原子发布到本设备，竞争者释放多编的副本，失败记到命令缓冲。源码、入口、选项不变，
+没有根据客户程序改名，没有清系统缓存。没有证据表明共用 keainie-base 就一定命中或一定错过 Metal 缓存。
+`KEAINIE_KK_EAGER=1` 恢复预编做对照。看首次取设备、编译器到采样器、内部库和整个 eglInitialize，
+再看首次绘图多了哪些内部管线。若 205 和 18.6 毫秒的差主要落在取设备，延迟编译解决不了这一段。
+还没确定两次的差额归属。
+
+依据 GL_AMD_pinned_memory、GL_MESA_pack_invert 和 ARB_sync，`Frame::pack` 每帧先等上一位 Metal 读者，
+再向钉住的缓冲读回 BGRA、插栅栏、冲出和等 GL 完成。苹果路径不走这段。上屏线程能挪开 nextDrawable，
+这几步仍在提交前。`glprofile --frame` 在 128×128 帧缓冲分别做只等栅栏、加钉页读回两组，
+暖十帧后各量一千帧，检查角上蓝色交替。它不含 IOSurface 的读者等待、后续上屏和缺少倒行扩展时的翻转。
+读回可能在调用时就等，也可能把代价留给栅栏，要合看两项和 `glcompare.py` 的 nextDrawable。
+没用提前归还页面的办法省等待。这里无法量出 703 毫秒的分项。
+
+### 构建范围
+
+两条构建线仍先核对官方包。驱动两种架构打 0002、0003，GL 那份另加 0001，打包前核对驱动补丁摘要。
+用给定源码中涉及的文件在工作夹做小压缩包，直接跑 `patch-mesa.sh` 的两个分支各两次，逐文件 cmp 一样。
+ShellCheck 通过。另抽出动态绑定函数、内部编译函数，分别用内存里的描述符和替身编译器测。
+这里没有编完整 Mesa。以下是这次本机输出节选。
+
+```text
+kk       16
+gl       18
+kk       16
+gl       18
+动态偏移 62/63、低集重绑、同集换偏移、容量不足和参数不足通过
+并发 12，创建 12，保留 1
+首次失败、并发复用、预编失败和销毁通过
+target-cx/b149c/tmp/glprofile: Mach-O 64-bit executable x86_64
+target-cx/b149c/tmp/kkdraw:    Mach-O 64-bit executable x86_64
+target-cx/b149c/tmp/kkpages:   Mach-O 64-bit executable x86_64
+```
+
+工作目录没有钉死的原包和原生构建工具，PATH 查不到下列工具。未联网、未安装、未提权。
+nice 调优先级被拒，命令本身继续执行。没改来料驱动。用来料试题时无设备，没跑新库的 glmesa 和快慢对照。
+没有改 Rust，也没有跑会访问工作目录外资料的整套检查。
+
+```text
+mesa_clc not found
+kk_clc not found
+llvm-config not found
+ModuleNotFoundError: No module named 'mako'
+nice: setpriority: Operation not permitted
+devices=0
+kkdraw=1
+载库 8.091 毫秒
+MESA: error: ZINK: failed to choose pdev
+MESA-EGL: warning: egl: failed to create dri2 screen
+glprofile=3
+```

@@ -563,6 +563,17 @@ static BOOL wanted(int number)
     return FALSE;
 }
 
+/// 装完、重启以后各看一眼：盘上的、登记项、说好重启再换的还有几个字节（文档「MoveFileExW」写在哪把键的哪个值）
+static int after(void)
+{
+    DWORD size = 0;
+    state(L"现在");
+    LSTATUS code = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager", L"PendingFileRenameOperations", RRF_RT_ANY, NULL, NULL, &size);
+    line(L"  重启再换的单子：%ls", code ? L"没有" : L"有");
+    line(L"  收着旧文件的夹 %d", there(L"C:\\Config.Msi"));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "hold")) return holding();
@@ -570,6 +581,7 @@ int main(int argc, char **argv)
         if (!strncmp(argv[1], "volume=", 7)) volume_given = argv[1] + 7;
         if (!strncmp(argv[1], "links=", 6)) links_given = argv[1] + 6;
     }
+    if (argc > 1 && !strcmp(argv[1], "after")) return after();
     count = argc;
     words = argv;
     CreateDirectoryW(ROOT, NULL);
@@ -577,6 +589,14 @@ int main(int argc, char **argv)
     package(2);
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     MsiSetExternalUIW(handler, INSTALLLOGMODE_ACTIONSTART | INSTALLLOGMODE_ACTIONDATA | INSTALLLOGMODE_PROGRESS, NULL);
+
+    // 只在底座上比（出题的机器重启不了）：装完就走，占着文件的那个还开着；等环境里一个程序都没有了，再拿 after 开一回
+    if (argc > 1 && !strcmp(argv[1], "before")) {
+        begin(L"重启以前，别的程序正开着用户的 a.txt", TRUE);
+        hold();
+        install(L"装", 1, L"MSIRESTARTMANAGERCONTROL=Disable REBOOT=ReallySuppress", NEVER);
+        return after();
+    }
 
     if (wanted(1)) {
         begin(L"一、夹里有用户自己的，新装到一半取消", TRUE);

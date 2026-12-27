@@ -40,6 +40,9 @@ trap 'of "$one" --stop 0; of "$two" --stop 0; of "$work/new" --stop 0; [ ${#halt
 
 check "没人用过的环境，一个也没有" "0:" "$(of "$work/none" --list; printf '%s:' $?)"
 check "只是问问，不建文件夹" "" "$(ls "$work/none" 2>/dev/null)"
+# 跨进程通道开不了就没有人收后面的常驻帮手。先用不带参数、自己会退的那一份试。
+(cd "$one/drive_c/leave" && KEAINIE_BASE_HOME=$one "$base" --ntdll-start "$ntdll" leave.exe </dev/null 2>"$work/probe.err")
+if grep -m1 '别的进程往这个进程放不了句柄' "$work/probe.err" >&2; then exit 2; fi
 open "$one" save 'C:\leave\saved.txt'; open "$one" quiet; quiet=$pid
 # 套接字放在 p-<第几版> 里，版数会变。找不到的（工作文件夹太深，放到了系统的临时文件夹里）下面两样考不了，不当成考过
 places=("$one"/p-*) sockets=${places[0]}
@@ -185,6 +188,16 @@ for _ in $(seq 30); do [ -e "$work/stopped" ] && break; sleep 0.1; done
 check "用键盘答的，两个都只问一遍" "0||1 1" "$(cat "$work/stopped" 2>/dev/null)|$(cat "$work/left")|$(grep -c asked "$one/first.out") $(grep -c asked "$one/ask.out")"
 # 又弹出来的替它答了，后面的题才接得上
 [ -e "$work/stopped" ] || echo 6 > "$one/drive_c/leave/words.txt.answer"; wait $waiter
+
+# 点了「不存」，等别的程序的时候又写了字的：再问一遍，这回点取消，就都不走
+rm -f "$one"/{ask,think}.out "$one"/drive_c/leave/{words,thought}.txt* "$stage/in"
+KEAINIE_BASE_STAGE=$stage open "$one" ask 'C:\leave\words.txt'; asker=$pid; open "$one" think 'C:\leave\thought.txt'
+echo 7 > "$one/drive_c/leave/words.txt.answer"
+patient & waiter=$!
+for _ in $(seq 100); do grep -q asked "$one/ask.out" && [ ! -e "$one/drive_c/leave/words.txt.answer" ] && break; sleep 0.05; done
+sleep 0.5; echo 'key 41' >> "$stage/in"; sleep 0.3; echo 2 > "$one/drive_c/leave/words.txt.answer"; wait $waiter; sleep 0.5
+check "点了「不存」又写了字、再问时点了取消：谁都没走" "2|refused $asker leave.exe|2| 2 $exe|" "$(cat "$work/stopped")|$(tr '\t' ' ' < "$work/left")|$(grep -c asked "$one/ask.out")|$(here_now "$one")|$(cat "$one/drive_c/leave/thought.txt" 2>/dev/null)"
+of "$one" --stop 0
 
 # ADR 0324：专考 Cmd-Q 里结束会话的几处用工具窗口（tool），这样一定会问。普通窗口见 macinput.sh。
 # 用户自己按 Cmd-Q 的、Mac 注销的，存盘存得久也等

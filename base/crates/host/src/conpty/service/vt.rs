@@ -85,16 +85,7 @@ impl Grid {
     }
     /// 从 `from` 行到底边界，整段往下（或往上）挪 `n` 行，空出来的填现在的颜色。
     fn shift(&mut self, from: u16, n: u16, down: bool) {
-        let n = usize::from(n.min(self.bottom + 1 - from)) * usize::from(self.w);
-        let (a, b) = (self.at(0, from), self.at(0, self.bottom) + usize::from(self.w));
-        let blank = self.blank();
-        if down {
-            self.cells.copy_within(a..b - n, a + n);
-            self.cells[a..a + n].fill(blank);
-        } else {
-            self.cells.copy_within(a + n..b, a);
-            self.cells[b - n..b].fill(blank);
-        }
+        self.cells.shift(from, self.bottom, n, down, self.blank());
     }
     fn down(&mut self) {
         if self.y == self.bottom {
@@ -111,6 +102,7 @@ impl Grid {
                 if self.mode & 8 == 0 {
                     self.x = 0;
                 }
+                self.cells.wrap(self.y, None);
                 self.down()
             }
             '\x08' => self.x = self.x.min(self.w - 1).saturating_sub(1),
@@ -120,21 +112,28 @@ impl Grid {
                 let n = columns(c).min(self.w);
                 if self.x + n > self.w {
                     if self.mode & 2 != 0 && self.wrap {
+                        self.cells.wrap(self.y, Some(self.x));
                         self.x = 0;
                         self.down()
                     } else {
                         self.x = self.w - n
                     }
                 }
-                let i = self.at(self.x, self.y);
-                for at in i..i + n as usize {
-                    self.clear_pair(at);
+                let x = usize::from(self.x);
+                let blank = self.blank();
+                let row = self.cells.writable(self.y.into(), x + usize::from(n));
+                if row[x].attr & 512 != 0 && x > 0 {
+                    row[x - 1] = blank;
+                }
+                let end = x + usize::from(n);
+                if row[end - 1].attr & 256 != 0 && end < row.len() {
+                    row[end] = blank;
                 }
                 let cell = Cell { scalar: c.into(), attr: self.attr, extra: self.extra };
-                self.cells[i] = cell;
+                row[x] = cell;
                 if n == 2 {
-                    self.cells[i].attr |= 256;
-                    self.cells[i + 1] = Cell { attr: self.attr | 512, ..cell };
+                    row[x].attr |= 256;
+                    row[x + 1] = Cell { attr: self.attr | 512, ..cell };
                 }
                 self.x += n;
                 self.last = c;
@@ -298,7 +297,10 @@ impl Screen {
                 }
             }
         }
-        self.emit(&plain)
+        self.emit(&plain);
+        if self.hwnd.is_some() {
+            self.follow();
+        }
     }
 
     fn order(&mut self, seq: &str) -> bool {
@@ -347,9 +349,13 @@ impl Screen {
                 "25" => g.cursor = g.cursor & 65535 | u32::from(on) << 16,
                 "1049" => {
                     if on && self.alt.is_none() {
-                        let mut new = Grid::new(g.w, g.h);
+                        let [l, t, r, d] = g.win;
+                        let mut new =
+                            if self.hwnd.is_some() { Grid::new(r - l + 1, d - t + 1) } else { Grid::new(g.w, g.h) };
                         (new.x, new.y, new.attr, new.mode, new.cursor) =
                             (g.x.min(g.w - 1), g.y, g.attr, g.mode, g.cursor);
+                        new.x = new.x.min(new.w - 1);
+                        new.y = new.y.min(new.h - 1);
                         new.extra = g.extra;
                         new.cells.fill(g.blank());
                         self.alt = Some(std::mem::replace(g, new));
@@ -444,25 +450,27 @@ impl Screen {
                 g.x = args.next().unwrap_or(0).saturating_sub(1).min(g.w - 1)
             }
             'K' => match n {
-                0 => g.cells[at..last].fill(blank),
-                1 => g.cells[first..=at].fill(blank),
-                2 => g.cells[first..last].fill(blank),
+                0 => g.cells.erase(at..last, blank),
+                1 => g.cells.erase(first..at + 1, blank),
+                2 => g.cells.erase(first..last, blank),
                 _ => return false,
             },
             'J' => match n {
-                0 => g.cells[at..].fill(blank),
-                1 => g.cells[..=at].fill(blank),
+                0 => g.cells.erase(at..g.cells.len(), blank),
+                1 => g.cells.erase(0..at + 1, blank),
                 2 => g.cells.fill(blank),
                 _ => return false,
             },
-            'X' => g.cells[at..at + wide].fill(blank),
+            'X' => g.cells.erase(at..at + wide, blank),
             '@' => {
-                g.cells.copy_within(at..last - wide, at + wide);
-                g.cells[at..at + wide].fill(blank)
+                g.cells
+                    .writable(g.y.into(), g.w.into())
+                    .copy_within(at - first..last - first - wide, at - first + wide);
+                g.cells.erase(at..at + wide, blank)
             }
             'P' => {
-                g.cells.copy_within(at + wide..last, at);
-                g.cells[last - wide..last].fill(blank)
+                g.cells.writable(g.y.into(), g.w.into()).copy_within(at - first + wide..last - first, at - first);
+                g.cells.erase(last - wide..last, blank)
             }
             'L' | 'M' => {
                 if within {

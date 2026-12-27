@@ -261,6 +261,11 @@ impl Registry {
         self.ledger.get().is_some_and(|ledger| ledger.flush())
     }
 
+    /// 改的记在账本上，留得到下一次
+    pub fn is_kept(&self) -> bool {
+        self.ledger.get().is_some()
+    }
+
     /// 改一处：先追上别人的，再叫 `change`，它答改成了什么样、要记的一笔（没变的不记）。`parts` 是这一笔里长短不定的几样
     /// 一共多少字节，路径不算
     fn change<T>(

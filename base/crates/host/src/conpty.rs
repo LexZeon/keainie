@@ -5,6 +5,7 @@
 //! 传给接进来的进程，和标准句柄的继承分开。同一会话的子孙都问同一份屏幕和输入队列。
 
 mod service;
+mod window;
 use crate::{
     child,
     files::{self, MacFile},
@@ -26,6 +27,8 @@ use std::{
     },
     sync::{Arc, OnceLock},
 };
+use window::JOIN;
+pub(crate) use window::{allocator, bind, handler, is_window, view, window_line, VIEW};
 
 #[derive(Debug)]
 pub(crate) enum Port {
@@ -34,6 +37,9 @@ pub(crate) enum Port {
     Terminal(End),
     Buffer(u32, UnixStream),
     Connection,
+    Binding(OnceLock<Arc<window::Session>>),
+    Owner(Arc<window::Session>),
+    Window(std::sync::Weak<window::Session>, End, u32, Option<UnixStream>),
 }
 
 fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Status> {
@@ -41,8 +47,15 @@ fn device(how: file::Open, port: Port) -> Result<File<MacFile>, Status> {
     let stream = match &port {
         Port::Terminal(end) => Stream::Console(*end),
         Port::Buffer(..) => Stream::Console(End::Output),
-        Port::Connection => Stream::Console(End::Input),
+        Port::Window(_, end, ..) => Stream::Console(*end),
+        Port::Binding(_) | Port::Owner(_) | Port::Connection => Stream::Console(End::Input),
         _ => Stream::Network,
+    };
+    let weak = window::current();
+    let port = match port {
+        Port::Terminal(end) if weak.strong_count() != 0 => Port::Window(weak, end, 0, None),
+        Port::Buffer(id, lease) if weak.strong_count() != 0 => Port::Window(weak, End::Output, id, Some(lease)),
+        other => other,
     };
     mac.device = Some(Box::new(files::Device::Console(port)));
     let file = File::new(mac, Kind::Stream(stream)).with_mode(how.mode);
@@ -75,6 +88,11 @@ pub fn server(how: file::Open) -> Result<File<MacFile>, Status> {
 }
 
 pub fn below(mac: &MacFile, name: Option<&[u16]>) -> Result<Arc<UnixStream>, Status> {
+    if let Some(Port::Binding(slot)) = mac.pty() {
+        if name.is_some_and(|n| n.iter().copied().eq("Reference".encode_utf16())) {
+            return slot.get().map(|s| s.line.clone()).ok_or(Status::INVALID_HANDLE);
+        }
+    }
     if let Some(Port::Server(_, client)) = mac.pty() {
         // 文档「Creating a Pseudoconsole session」的同一个 HPCON。接头的名字有两种写法：
         // Wine 的 Reference，还有本机看到的带路径分隔符的 \Reference。
@@ -101,7 +119,7 @@ pub fn open(how: file::Open, end: End) -> Result<File<MacFile>, Status> {
 
 pub fn connection() -> Result<(File<MacFile>, u32), Status> {
     let how = file::open_options(0xc0100000, 3, file::FILE_SYNCHRONOUS_IO_NONALERT)?;
-    Ok((device(how, Port::Connection)?, how.access))
+    Ok((device(how, window::owner().map_or(Port::Connection, Port::Owner))?, how.access))
 }
 
 pub fn standard(end: End) -> Result<(File<MacFile>, u32), Status> {
@@ -111,7 +129,7 @@ pub fn standard(end: End) -> Result<(File<MacFile>, u32), Status> {
 
 static CLIENT: OnceLock<UnixStream> = OnceLock::new();
 pub fn attached() -> bool {
-    CLIENT.get().is_some()
+    CLIENT.get().is_some() || window_line().is_some()
 }
 
 /// Wine 的 create_pseudo_console 在命令行上给列、行和两个句柄号。必须有确实交过来的
@@ -128,6 +146,7 @@ pub fn prepare(
     };
     if let Ok(f) = file(launch.console as Handle) {
         let client = match f.storage().pty() {
+            Some(Port::Owner(session)) => Some(session.line.as_ref()),
             Some(Port::Reference(line)) => Some(line.as_ref()),
             Some(Port::Connection) => CLIENT.get(),
             _ => None,
@@ -138,7 +157,7 @@ pub fn prepare(
                     *number = console::ITS_CONSOLE;
                 }
             }
-            launch.pseudo = 1;
+            launch.pseudo = if window_line().is_some_and(|s| std::ptr::eq(s.as_ref(), client)) { JOIN } else { 1 };
             return Ok(vec![copy(client.as_fd())?]);
         }
     }
@@ -161,8 +180,14 @@ pub fn prepare(
     if handle("--server") != Ok(number) {
         return Ok(Vec::new());
     }
-    // Wine kernelbase/console.c 的 alloc_console 也会交来 Server，却没交伪控制台的两条管道。
-    // 这种服务端还没有，维持原来的路径找不到（console.c --alloc），别真开一个等不到应答的窗口进程。
+    // Wine kernelbase/console.c 的 alloc_console 只交 Server。窗口和服务端同进程。
+    if !launch.startup.told_standard_handles() && !args.contains(&"--headless") {
+        let fd = copy(server.as_fd())?;
+        launch.pseudo = VIEW;
+        launch.standard = [0; 3];
+        inherited.clear();
+        return Ok(vec![fd]);
+    }
     if !launch.startup.told_standard_handles() || !args.contains(&"--headless") {
         return Err(Status::OBJECT_PATH_NOT_FOUND);
     }
@@ -197,7 +222,8 @@ pub fn prepare(
 
 pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>, ntdll: &std::path::Path, oem: u32) -> io::Result<()> {
     match pseudo {
-        0 => Ok(()),
+        0 | VIEW => Ok(()),
+        JOIN => window::arrive_window(fds.pop().ok_or(io::ErrorKind::InvalidData)?.into()),
         1 => {
             CLIENT.set(fds.pop().ok_or(io::ErrorKind::InvalidData)?.into()).map_err(|_| io::ErrorKind::InvalidData)?;
             Ok(())
@@ -221,6 +247,9 @@ pub fn arrive(pseudo: u32, fds: &mut Vec<OwnedFd>, ntdll: &std::path::Path, oem:
 
 /// 共用通道只递一只 fd（peer 的空消息）。每次用自己的连接收回答，等输入时别的线程照样能写。
 fn connect(first: &[u8]) -> io::Result<UnixStream> {
+    if let Some(line) = window_line() {
+        return handoff(&line, first);
+    }
     handoff(CLIENT.get().ok_or(io::ErrorKind::NotConnected)?, first)
 }
 
@@ -270,6 +299,24 @@ pub fn listen(notify: impl Fn(u64) + Send + 'static) -> io::Result<()> {
 
 impl Port {
     pub fn ask(&self, end: End, code: u32, room: usize, input: &[u8]) -> Result<Vec<u8>, Status> {
+        if let Port::Binding(slot) = self {
+            if code == console::BIND_PID {
+                return window::attach(slot, input);
+            }
+        }
+        if let Port::Reference(line) = self {
+            if !is_window(line) {
+                return Err(Status::INVALID_HANDLE);
+            }
+        }
+        // 文档「FreeConsole」。在送出这一次请求前固定它的通道，不能改问刚接上的控制台。
+        let line = match self {
+            Port::Window(session, ..) => Some(session.upgrade().ok_or(Status::INVALID_HANDLE)?.line.clone()),
+            Port::Reference(line) => Some(line.clone()),
+            Port::Binding(slot) => Some(slot.get().ok_or(Status::INVALID_HANDLE)?.line.clone()),
+            Port::Owner(session) => Some(session.line.clone()),
+            _ => None,
+        };
         if input.len() > (1 << 20) - 13 {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -279,21 +326,33 @@ impl Port {
         data.push(u8::from(end == End::Output));
         let id = match self {
             Port::Buffer(id, _lease) => *id,
+            Port::Window(_, _, id, _lease) => *id,
             _ => 0,
         };
         data.extend(id.to_le_bytes());
         data.extend(input);
-        let stream = connect(&data).map_err(broken)?;
+        let stream = match &line {
+            Some(channel) => handoff(channel, &data),
+            None => connect(&data),
+        }
+        .map_err(broken)?;
         let (answer, _) = peer::receive(&stream).map_err(broken)?.ok_or(Status::PIPE_BROKEN)?;
         let (status, bytes) = answer.split_first_chunk().ok_or(Status::PIPE_BROKEN)?;
         match Status(u32::from_le_bytes(*status)) {
-            Status::SUCCESS => Ok(bytes.to_vec()),
+            Status::SUCCESS => {
+                if code == console::GET_WINDOW {
+                    if let (Some(line), Some(session)) = (&line, window::current().upgrade()) {
+                        session.remember(line, bytes);
+                    }
+                }
+                Ok(bytes.to_vec())
+            }
             status => Err(status),
         }
     }
 
     pub fn read(&self, into: u64, len: u32) -> Result<u32, Status> {
-        if !matches!(self, Self::Terminal(End::Input)) {
+        if !matches!(self, Self::Terminal(End::Input) | Self::Window(_, End::Input, ..)) {
             return Err(Status::INVALID_HANDLE);
         }
         let bytes = self.ask(End::Input, console::READ_FILE, len as usize, &[])?;
@@ -303,7 +362,7 @@ impl Port {
         Ok(bytes.len() as u32)
     }
     pub fn write(&self, mut data: u64, mut len: u32) -> Result<(), Status> {
-        if !matches!(self, Self::Terminal(End::Output) | Self::Buffer(..)) {
+        if !matches!(self, Self::Terminal(End::Output) | Self::Buffer(..) | Self::Window(_, End::Output, ..)) {
             return Err(Status::INVALID_HANDLE);
         }
         while len > 0 {

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # B149：scripts/build-mesa-gl.sh <工作目录>。先按 build-kosmickrisp.sh 编过 x86_64 的驱动。
-# 另解一份源码，补丁只给底座自己的 EGL 和 Gallium，产物在 <工作目录>/mesa。
+# 另解一份源码编 EGL 和 Gallium，带上同一组补丁编的驱动，产物在 <工作目录>/mesa。
 set -eu
 [ "$#" -eq 1 ] || { echo "用法：$0 <工作目录>" >&2; exit 2; }
 mkdir -p "$1"
@@ -13,11 +13,11 @@ tarball="$work/mesa-$version.tar.xz"
 [ -f "$tarball" ] || curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -o "$tarball" "https://archive.mesa3d.org/mesa-$version.tar.xz"
 echo "$sum  $tarball" | shasum -a 256 -c - >/dev/null || { echo "源码和钉死的 sha256 对不上" >&2; exit 1; }
 src="$work/mesa-gl-$version"
-mkdir -p "$src"
-tar -xJf "$tarball" -C "$src" --strip-components=1
-for patch_file in "$here"/../patches/mesa/*.patch; do
-    patch -d "$src" -p1 < "$patch_file"
-done
+if ! cat "$here"/../patches/mesa/*-kk-*.patch | shasum -a 256 | cmp -s - "$work/x86_64/kk-patches.sha256"; then
+    echo "请先用本版 build-kosmickrisp.sh 重编 x86_64 驱动" >&2
+    exit 1
+fi
+sh "$here/patch-mesa.sh" "$tarball" "$src" gl
 venv="$work/venv"
 if [ ! -x "$venv/bin/meson" ]; then
     python3 -m venv "$venv"

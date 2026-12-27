@@ -1,0 +1,184 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按样点修正加法与位移并接硬边方向模糊
+
+依据 d2ddraw 的 Composite/9 和 mode/9，只有前者钳位。位移使用预乘通道。亮度暂未对上浮点答案，明确返回没实现。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1365,15 +1365,16 @@
+ 
+         *d = *s;
+         d->subproperties = NULL;
++        d->name = NULL;
+         ++dst->count;
+         if (s->type == D2D1_PROPERTY_TYPE_BLOB && s->size)
+         {
+             if (!(d->data.ptr = malloc(s->size))) return E_OUTOFMEMORY;
+             memcpy(d->data.ptr, s->data.ptr, s->size);
+         }
+-        d->name = wcsdup(s->name);
+-        if (d->type == D2D1_PROPERTY_TYPE_STRING)
+-            d->data.ptr = wcsdup((WCHAR *)s->data.ptr);
++        if (d->type == D2D1_PROPERTY_TYPE_STRING && !(d->data.ptr = wcsdup((WCHAR *)s->data.ptr)))
++            return E_OUTOFMEMORY;
++        if (!(d->name = wcsdup(s->name))) return E_OUTOFMEMORY;
+ 
+         if (s->subproperties)
+         {
+@@ -2135,17 +2136,17 @@
+     if (index >= effect->input_count)
+         return;
+ 
++    if (effect->inputs[index] != input) effect->change = D2D1_CHANGE_TYPE_GRAPH;
+     if (input) ID2D1Image_AddRef(input);
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
+-    if (effect->inputs[index] != input) effect->change = D2D1_CHANGE_TYPE_GRAPH;
+     effect->inputs[index] = input;
+     effect->revision = d2d_next_revision();
+ }
+ 
+ static HRESULT d2d_effect_set_input_count(struct d2d_effect *effect, UINT32 count)
+ {
+-    bool initialized = effect->inputs != NULL;
++    bool initialized = effect->graph != NULL;
+     HRESULT hr = S_OK;
+     unsigned int i;
+ 
+@@ -2177,6 +2178,7 @@
+ 
+     if (initialized)
+     {
++        effect->invalid = FALSE;
+         ID2D1TransformGraph_Release(&effect->graph->ID2D1TransformGraph_iface);
+         effect->graph = NULL;
+ 
+@@ -2772,12 +2774,12 @@
+     d2d_effect_properties_add(&object->properties, L"Precision", D2D1_PROPERTY_PRECISION, D2D1_PROPERTY_TYPE_ENUM, L"0");
+ 
+     /* Sync instance input count with default input count from the description. */
+-    d2d_effect_get_value(object, D2D1_PROPERTY_INPUTS, D2D1_PROPERTY_TYPE_ARRAY, (BYTE *)&input_count, sizeof(input_count));
+-    d2d_effect_set_input_count(object, input_count);
+-
+-    if (FAILED(hr = d2d_transform_graph_create(input_count, &object->graph)))
+-    {
+-        ID2D1EffectContext_Release(&effect_context->ID2D1EffectContext_iface);
++    if (FAILED(hr = d2d_effect_get_value(object, D2D1_PROPERTY_INPUTS, D2D1_PROPERTY_TYPE_ARRAY,
++            (BYTE *)&input_count, sizeof(input_count))) ||
++            FAILED(hr = d2d_effect_set_input_count(object, input_count)) ||
++            FAILED(hr = d2d_transform_graph_create(input_count, &object->graph)))
++    {
++        ID2D1Effect_Release(&object->ID2D1Effect_iface);
+         return hr;
+     }
+ 
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -328,6 +328,11 @@
+         case FX_ConvolveMatrix:
+             *r = fx_pad(out,fx_uint(e,2)/2,fx_uint(e,3)/2);
+             break;
++        case FX_DisplacementMap:
++            radius = input ? 0 : ceilf(.5f*fabsf(fx_float(e,0)))+1;
++            *r = fx_pad(out,radius,radius);
++            break;
++        case FX_DirectionalBlur:
+         case FX_GaussianBlur:
+             radius = ceilf(3*fx_float(e,0));
+             *r = fx_pad(out,radius,radius);
+@@ -364,6 +369,7 @@
+     if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
+     out->rect = fx_intersect(out->rect,fx_cover(need));
+     revision = fx_revision(image,depth);
++    if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+     if (e->cached && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
+             && e->cached->format.format == ctx->target.bitmap->format.format)
+     {
+@@ -391,6 +397,8 @@
+         node = child;
+     }
+     chain[count++] = node;
++    if (node == e && node->kind == FX_Composite && node->input_count == 1)
++        return fx_eval(ctx,node->inputs[0],need,out,depth+1);
+     if (node->input_count > 2 || (node->kind == FX_Composite && node->input_count != 2)) return E_NOTIMPL;
+     if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
+     fx_init(s);
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -50,7 +50,7 @@
+ {
+     if (strlen(s->source) + strlen(code) >= sizeof(s->source)) return E_NOTIMPL;
+     /* 常数数组的长度只取本趟实际用到的寄存器，避免编译器展开大量无用索引。 */
+-    if (strstr(code,"return a;}"))
++    if (strstr(code,"return a;}") && strstr(s->source,"c[256]"))
+     {
+         char digits[4];
+         sprintf(digits,"%3u",s->next);
+@@ -66,7 +66,7 @@
+ {
+     "a=b+a*(1-b.a);", "a=a+b*(1-a.a);", "a=b*a.a;", "a=a*b.a;",
+     "a=b*(1-a.a);", "a=a*(1-b.a);", "a=b*a.a+a*(1-b.a);", "a=a*b.a+b*(1-a.a);",
+-    "a=b*(1-a.a)+a*(1-b.a);", "a=a+b;", "a=b;", "a=b;",
++    "a=b*(1-a.a)+a*(1-b.a);", "a=saturate(a+b);", "a=b;", "a=b;",
+     "a.rgb=b.rgb*(1-a.rgb)+a.rgb*(1-b.a);",
+ };
+ 
+@@ -237,12 +237,40 @@
+             v[0][0] = fx_float(e,0);
+             code = "a.rgb=lerp(dot(a.rgb,float3(0.213,0.715,0.072)),a.rgb,u.x);";
+             break;
+-        case FX_Brightness:
+-            for (i=0; i<2; ++i)
+-                d2d_effect_get_value(e,i,D2D1_PROPERTY_TYPE_VECTOR2,(BYTE *)v[i],8);
+-            if (v[0][0] == v[1][0]) return E_NOTIMPL;
+-            code = "a.rgb=saturate((straight(a).rgb-v.x)*(u.y-v.y)/(u.x-v.x)+v.y)*a.a;";
+-            break;
++        /* d2ddraw/Brightness 的浮点结果和简单直线不同，先不画。 */
++        case FX_Brightness: return E_NOTIMPL;
++        case FX_DisplacementMap:
++        {
++            /* d2ddraw/DisplacementMap：直接读第二张图的通道，去预乘会偏移数个像素。 */
++            static const char channel[] = "rgba";
++            i = fx_uint(e,1); j = fx_uint(e,2);
++            if (i>3 || j>3) return E_INVALIDARG;
++            v[0][0] = fx_float(e,0);
++            sprintf(buf,"a=readA(p+u.x*(b.%c%c-.5));",channel[i],channel[j]);
++            code = buf;
++            break;
++        }
++        case FX_DirectionalBlur:
++        {
++            /* d2ddraw/DirectionalBlur/1：图像 y 向下，角度的正方向指向负 y。 */
++            float angle = fx_float(e,1)*.01745329252f, sigma = fx_float(e,0), sum = 0;
++            unsigned int radius;
++            if (!fx_uint(e,3) || fx_uint(e,2)!=1 || !(sigma>0 && sigma<=30)) return E_NOTIMPL;
++            radius = ceilf(3*sigma);
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            v[0][0] = cosf(angle); v[0][1] = -sinf(angle); v[0][2] = radius;
++            for (i=0; i<=radius; ++i)
++            {
++                float weight = expf(-.5f*i*i/(sigma*sigma));
++                sum += i ? 2*weight : weight;
++                s->c[s->next++][0] = weight;
++            }
++            for (i=0; i<=radius; ++i) s->c[n+6+i][0] /= sum;
++            sprintf(buf,"a=0;for(int i=-(int)u.z;i<=(int)u.z;++i)"
++                    "a+=readA(p+i*u.xy)*c[%u+abs(i)].x;",n+6);
++            code = buf;
++            break;
++        }
+         case FX_ColorMatrix:
+             d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_MATRIX_5X4,(BYTE *)v,80);
+             if (fx_uint(e,1) == 1 && FAILED(hr = fx_append(s,"a=straight(a);"))) return hr;
+--- a/dlls/d2d1/effect_transform.h
++++ b/dlls/d2d1/effect_transform.h
+@@ -260,7 +260,7 @@
+     if (!e->mapped)
+     {
+         if (FAILED(hr = d2d_graph_bounds(&e->ID2D1Image_iface,&bounds,0))) return hr;
+-        if (!e->graph->output || e->graph->output->inputs[0]) return E_NOTIMPL;
++        if (!e->graph->output || e->graph->output->input_count != 1 || e->graph->output->inputs[0]) return E_NOTIMPL;
+         if (FAILED(hr = ID2D1TransformNode_QueryInterface(e->graph->output->object,&IID_ID2D1Transform,(void **)&t))) return hr;
+         hr = ID2D1Transform_MapInvalidRect(t,0,fx_rect_l(e->dirty),&result);
+         ID2D1Transform_Release(t);

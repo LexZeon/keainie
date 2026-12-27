@@ -1,0 +1,134 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 核对图像来源、采样边缘和缓存格式
+
+依据 ID2D1Image 及 d2dcustom/resource 和 pixel/cached。资源题用边缘像素可重现全部样点。缓存指定 UNORM 时，目标的通道顺序不同也不重画。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -805,3 +805,11 @@
+     assert(iface->lpVtbl == (ID2D1BitmapVtbl *)&d2d_bitmap_vtbl);
+     return CONTAINING_RECORD(iface, struct d2d_bitmap, ID2D1Bitmap1_iface);
+ }
++
++
++/* Learn「ID2D1Image」：应用传进来的图像未必由本模块创建，不能直接按内部布局读。 */
++struct d2d_bitmap *d2d_graph_bitmap(ID2D1Bitmap *iface)
++{
++    if (!iface || iface->lpVtbl != (ID2D1BitmapVtbl *)&d2d_bitmap_vtbl) return NULL;
++    return CONTAINING_RECORD(iface, struct d2d_bitmap, ID2D1Bitmap1_iface);
++}
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -462,6 +462,7 @@
+ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,
+         const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
+ unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface);
++struct d2d_bitmap *d2d_graph_bitmap(ID2D1Bitmap *iface);
+ struct d2d_bitmap *unsafe_impl_from_ID2D1Bitmap(ID2D1Bitmap *iface);
+ 
+ struct d2d_state_block
+--- a/dlls/d2d1/effect_dispatch.h
++++ b/dlls/d2d1/effect_dispatch.h
+@@ -157,7 +157,12 @@
+     s->c[4][1] = s->c[3][2] = out->rect.top;
+     s->c[4][2] = out->bitmap->pixel_size.width;
+     s->c[4][3] = out->bitmap->pixel_size.height;
+-    if (info) ps = (ID3D11PixelShader *)shader;
++    if (info)
++    {
++        /* d2dcustom/resource 超出纹理时取边缘像素，复算整图为 6645a047。 */
++        s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++        ps = (ID3D11PixelShader *)shader;
++    }
+     else if (SUCCEEDED(hr = fx_concrete(node,s)) && SUCCEEDED(hr = fx_append(s,"return a;}")))
+         hr = fx_shaders(ctx,e,s->source,&ps);
+     if (SUCCEEDED(hr)) hr = fx_pass(ctx,s,in,out->bitmap,ps,0,info);
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -34,8 +34,8 @@
+     if (!e)
+     {
+         if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return d2d_next_revision();
+-        b = unsafe_impl_from_ID2D1Bitmap(bitmap);
+-        revision = (!b->owned || (b->options & D2D1_BITMAP_OPTIONS_TARGET)) ? d2d_next_revision() : b->revision;
++        b = d2d_graph_bitmap(bitmap);
++        revision = (!b || !b->owned || (b->options & D2D1_BITMAP_OPTIONS_TARGET)) ? d2d_next_revision() : b->revision;
+         ID2D1Bitmap_Release(bitmap);
+         return revision;
+     }
+@@ -367,15 +367,22 @@
+     if (!e)
+     {
+         if (FAILED(ID2D1Image_QueryInterface(image,&IID_ID2D1Bitmap,(void **)&bitmap))) return E_NOTIMPL;
+-        out->bitmap = unsafe_impl_from_ID2D1Bitmap(bitmap);
++        if (!(out->bitmap = d2d_graph_bitmap(bitmap)))
++        {
++            ID2D1Bitmap_Release(bitmap);
++            return E_NOTIMPL;
++        }
+         return S_OK;
+     }
+     if (ctx->device != e->effect_context->device_context->device) return D2DERR_WRONG_RESOURCE_DOMAIN;
+     out->rect = fx_intersect(out->rect,fx_cover(need));
+     revision = fx_revision(image,depth);
+     if (fx_uint(e,D2D1_PROPERTY_PRECISION)) return E_NOTIMPL;
+-    if (e->cached && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
+-            && e->cached->format.format == ctx->target.bitmap->format.format)
++    if (!e->builtin && !e->graph) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (e->cached && !e->invalid && e->cached_revision == revision && !memcmp(&e->cached_rect,&out->rect,sizeof(out->rect))
++            && (e->cached->format.format == ctx->target.bitmap->format.format ||
++                (!e->builtin && e->graph->output && e->graph->output->render_info &&
++                 e->graph->output->render_info->precision == D2D1_BUFFER_PRECISION_8BPC_UNORM)))
+     {
+         out->bitmap = e->cached;
+         ID2D1Bitmap1_AddRef(&out->bitmap->ID2D1Bitmap1_iface);
+@@ -395,7 +402,7 @@
+     while (count+1 < ARRAY_SIZE(chain) && fx_point(node->kind))
+     {
+         struct d2d_effect *child = d2d_image_effect(node->inputs[0]);
+-        if (!child || !fx_point(child->kind) || fx_uint(child,D2D1_PROPERTY_CACHED)
++        if (!child || child->effect_context->device_context->device != ctx->device || !fx_point(child->kind) || fx_uint(child,D2D1_PROPERTY_CACHED)
+                 || fx_uint(child,D2D1_PROPERTY_PRECISION)) break;
+         chain[count++] = node;
+         node = child;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -42,6 +42,7 @@
+     memset(s, 0, sizeof(*s));
+     strcpy(s->source, fx_ps);
+     s->next = 5;
++    s->c[0][2] = s->c[0][3] = s->c[1][2] = s->c[1][3] = 1;
+     s->x = s->y = D3D11_TEXTURE_ADDRESS_BORDER;
+     s->c[2][0] = s->c[3][1] = 1;
+ }
+--- a/dlls/d2d1/effect_transform.h
++++ b/dlls/d2d1/effect_transform.h
+@@ -235,7 +235,9 @@
+ /* d2dcustom/pixel：登记失效区以后，查询时才正向映射。 */
+ HRESULT d2d_invalidate(ID2D1Effect *effect, UINT32 index, const D2D1_RECT_F *r)
+ {
+-    struct d2d_effect *e = impl_from_ID2D1Effect(effect);
++    struct d2d_effect *e;
++    if (!effect || effect->lpVtbl != &d2d_effect_vtbl) return E_INVALIDARG;
++    e = impl_from_ID2D1Effect(effect);
+     if (!r || index >= e->input_count) return E_INVALIDARG;
+     if (e->input_count != 1 || !e->graph || !e->graph->output || !e->graph->output->render_info) return E_NOTIMPL;
+     if (e->invalid) return E_NOTIMPL;
+@@ -248,13 +250,14 @@
+ 
+ HRESULT d2d_invalid_count(ID2D1Effect *effect, UINT32 *count, D2D1_RECT_F *rect)
+ {
+-    struct d2d_effect *e = impl_from_ID2D1Effect(effect);
++    struct d2d_effect *e;
+     D2D1_RECT_F bounds;
+     D2D1_RECT_L result;
+     ID2D1Transform *t;
+     HRESULT hr;
+ 
+-    if (!count) return E_INVALIDARG;
++    if (!effect || effect->lpVtbl != &d2d_effect_vtbl || !count) return E_INVALIDARG;
++    e = impl_from_ID2D1Effect(effect);
+     *count = e->invalid;
+     if (!e->invalid) return S_OK;
+     if (!e->mapped)

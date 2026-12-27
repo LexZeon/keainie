@@ -1,0 +1,229 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 补齐已核对的滤波、阴影和小数偏移采样
+
+依据 d2ddraw 的 GaussianBlur、DirectionalBlur、Shadow、Scale、2DAffineTransform 和 region。优化核只在已核对的条件下开放。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -75,6 +75,28 @@
+     else
+         d2d_effect_get_value(e, 2, D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, sizeof(m));
+     return m;
++}
++
++/* Learn「Gaussian blur effect」「Shadow effect」和 d2ddraw 的两种格式。
++ * 质量模式按三倍标准差。优化模式的软边不能由三倍标准差推出，只开放有实测
++ * 的参数。graph 的两个默认节点共扩 22、23 像素，不能拆作两个 11、12。 */
++static HRESULT fx_blur_bounds(struct d2d_effect *e, D2D1_RECT_F *r)
++{
++    BOOL shadow = e->kind == FX_Shadow;
++    UINT mode = fx_uint(e,shadow ? 2 : 1);
++    float sigma = fx_float(e,0), lo, hi;
++    if (!(sigma >= 0 && sigma <= 250) || mode > 2) return E_INVALIDARG;
++    if (!sigma || (!shadow && fx_uint(e,2))) return S_OK;
++    if (mode == 2)
++    {
++        lo = floorf(3*sigma);
++        hi = ceilf(3*sigma);
++    }
++    else if (mode == 1 && shadow && sigma == 2) { lo = 5; hi = 6; }
++    else if (!shadow && sigma == 2.5f) { lo = mode ? 8 : 6; hi = lo+1; }
++    else return E_NOTIMPL;
++    *r = (D2D1_RECT_F){r->left-lo,r->top-lo,r->right+hi,r->bottom+hi};
++    return S_OK;
+ }
+ 
+ /* d2ddraw 的 Crop、Morphology、DisplacementMap、ConvolveMatrix 和 2DAffineTransform。
+@@ -116,20 +138,26 @@
+         case FX_2DAffineTransform: case FX_Scale:
+             i = fx_uint(e, e->kind == FX_Scale ? 2 : 0);
+             m = fx_matrix(e);
+-            if (i > 1) return E_NOTIMPL;
+-            x = i ? .5f : 0;
+-            y = x;
++            /* d2ddraw/2DAffineTransform/2～4、Scale/1：三次插值在像素中心外
++             * 还读一圈。高质量缩小时先按轴合并相邻两点。 */
++            if (i > 5 || (i == 5 && (e->kind != FX_Scale || m._11 < .5f || m._22 < .5f)))
++                return E_NOTIMPL;
++            x = y = i >= 2 ? 1.5f : i ? .5f : 0;
++            if (i == 5 && m._11 < 1) x = 3.5f;
++            if (i == 5 && m._22 < 1) y = 3.5f;
+             if (fx_uint(e, e->kind == FX_Scale ? 3 : 1)) x = y = 0;
+             a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
+             break;
+-        case FX_GaussianBlur:
+-            if (fx_uint(e,2)) break;
+-            if (fx_uint(e,1) != 2) return E_NOTIMPL;
+-            x = 3*fx_float(e,0);
+-            a = (D2D1_RECT_F){a.left-floorf(x),a.top-floorf(x),a.right+ceilf(x),a.bottom+ceilf(x)};
+-            break;
++        case FX_Shadow: case FX_GaussianBlur:
++            *out = a;
++            return fx_blur_bounds(e,out);
+         case FX_DirectionalBlur:
+-            if (!fx_uint(e,3)) return E_NOTIMPL;
++            /* d2ddraw/DirectionalBlur/0：软边还包含旋转前后的滤波区。
++             * 其余角度等 extent 题，不能按长度直接投影。 */
++            if (fx_uint(e,3)) break;
++            if (fx_float(e,0) != 3 || fx_float(e,1) != 35 || fx_uint(e,2) != 1)
++                return E_NOTIMPL;
++            a = (D2D1_RECT_F){a.left-25,a.top-23,a.right+25,a.bottom+23};
+             break;
+         case FX_AlphaMask:
+             a = fx_intersect(a, in[1]);
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -322,7 +322,10 @@
+         case FX_2DAffineTransform: case FX_Scale:
+             m = fx_matrix(e);
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+-            *r = fx_pad(d2d_graph_transform(out,&inv),1,1);
++            /* d2ddraw/Scale/1：高质量缩小要保留两倍采样区。 */
++            radius = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
++            radius = radius == 5 ? 4 : radius >= 2 ? 2 : 1;
++            *r = fx_pad(d2d_graph_transform(out,&inv),radius,radius);
+             break;
+         case FX_Tile:
+             *r = fx_pad(fx_vector(e,0),1,1);
+@@ -344,8 +347,9 @@
+             *r = fx_pad(out,radius,radius);
+             break;
+         case FX_DirectionalBlur:
+-        case FX_GaussianBlur:
++        case FX_Shadow: case FX_GaussianBlur:
+             radius = ceilf(3*fx_float(e,0));
++            if (e->kind == FX_GaussianBlur && fx_uint(e,1)!=2) radius += 2;
+             *r = fx_pad(out,radius,radius);
+             break;
+         default: break;
+@@ -552,7 +556,16 @@
+     memcpy(s.c[4],&bounds,sizeof(bounds));
+     /* d2ddraw/mode 的 10 和 11 没给源矩形时校验和相同。 */
+     s.c[2][3] = rect && mode == D2D1_COMPOSITE_MODE_BOUNDED_SOURCE_COPY;
+-    fx_append(&s,"if(any(p<c[4].xy)||any(p>=c[4].zw)){if(c[2].w>0)discard;return 0;}return a;}");
++    /* d2ddraw/region：整数源矩形外补透明，再在小数偏移处线性取样。
++     * 只裁最终像素中心会把首行上方的颜色也混进来。 */
++    if (rect && !s.point && bounds.right-bounds.left >= 1 && bounds.bottom-bounds.top >= 1 &&
++            floorf(bounds.left)==bounds.left && floorf(bounds.top)==bounds.top &&
++            floorf(bounds.right)==bounds.right && floorf(bounds.bottom)==bounds.bottom)
++        s.c[3][3] = 1;
++    fx_append(&s,"if(c[3].w>0){float2 f=saturate(min(p-c[4].xy,c[4].zw-p)+.5);"
++            "a=readA(clamp(p,c[4].xy+.5,c[4].zw-.5))*f.x*f.y;"
++            "if(c[2].w>0&&(any(p<c[4].xy)||any(p>=c[4].zw)))discard;}"
++            "else if(any(p<c[4].xy)||any(p>=c[4].zw)){if(c[2].w>0)discard;return 0;}return a;}");
+     if (FAILED(hr = fx_shaders(ctx,NULL,s.source,&ps))) return hr;
+     if (FAILED(hr = fx_eval(ctx,image,need,&in[0],0))) return hr;
+     bounds = fx_intersect(bounds,in[0].rect);
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -169,12 +169,35 @@
+             D2D1_MATRIX_3X2_F m = fx_matrix(e), inv;
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             mode = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
+-            if (mode > 1) return E_NOTIMPL;
++            if (mode > 5 || mode == 4 || (mode == 5 && (e->kind != FX_Scale ||
++                    m._11 < .5f || m._22 < .5f))) return E_NOTIMPL;
+             s->point = !mode;
+             if (fx_uint(e,e->kind == FX_Scale ? 3 : 1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = inv._11; v[0][1] = inv._21; v[0][2] = inv._31;
+             v[1][0] = inv._12; v[1][1] = inv._22; v[1][2] = inv._32;
+-            code = "a=readA(float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z));";
++            if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z);"))) return hr;
++            if (mode == 3)
++            {
++                /* Learn「D3D11_STANDARD_MULTISAMPLE_PATTERN」的四个位置。
++                 * d2ddraw/2DAffineTransform/3 证实要在输出空间取偏移再逆变换。 */
++                code = "float2 h=float2(u.x,v.x)/8,k=float2(u.y,v.y)/8;"
++                       "a=(readA(q-h-3*k)+readA(q+3*h-k)+readA(q-3*h+k)+readA(q+h+3*k))*.25;";
++            }
++            else if (mode == 2 || mode == 5)
++            {
++                /* Learn「2D affine transform effect」「Scale effect」，d2ddraw 的
++                 * 2DAffineTransform/2 和 Scale/1 符合 Catmull-Rom 核。步长为 2 时
++                 * 在一对像素之间采样，先做面积平均再做三次插值。 */
++                v[2][0] = mode == 5 && m._11 < 1 ? 2 : 1;
++                v[2][1] = mode == 5 && m._22 < 1 ? 2 : 1;
++                code = "float2 grid=q/w.xy-.5,f=frac(grid),g=1-f;"
++                       "float2 l=-.5*f*g*g,r=-.5*g*f*f;"
++                       "float2 m=1+f*f*(1.5*f-2.5),n=1+g*g*(1.5*g-2.5);"
++                       "float4 X=float4(l.x,m.x,n.x,r.x),Y=float4(l.y,m.y,n.y,r.y);"
++                       "a=0;for(int j=0;j<4;++j)for(int i=0;i<4;++i)"
++                       "a+=readA((floor(grid)+float2(i,j)-.5)*w.xy)*X[i]*Y[j];";
++            }
++            else code = "a=readA(q);";
+             break;
+         }
+         case FX_Morphology:
+@@ -205,25 +228,43 @@
+             clamp = fx_uint(e,10);
+             break;
+         }
+-        case FX_GaussianBlur:
+-        {
+-            /* Learn「Gaussian blur effect」：半径三倍标准差。d2ddraw/2、5 是质量模式。
+-             * 速度、平衡的样点超出同一核的容差，暂不代用。 */
+-            float sigma = fx_float(e,0), sum = 0;
+-            unsigned int radius;
+-            if (fx_uint(e,1)!=2 || !(sigma>0 && sigma<=10)) return E_NOTIMPL;
++        case FX_GaussianBlur: case FX_Shadow:
++        {
++            /* Learn「Gaussian blur effect」「Shadow effect」。d2ddraw/Shadow/0
++             * 只用模糊后的 alpha，颜色先预乘。优化模式用离散三角核近似重采样，
++             * 只接两种目标的样点都在容差内的组合，不能拿质量模式替代。 */
++            BOOL shadow = e->kind == FX_Shadow, hard = !shadow && fx_uint(e,2);
++            float sigma = fx_float(e,0), weights[33] = {1}, sum = 0;
++            unsigned int radius, passes = 0;
++            mode = fx_uint(e,shadow ? 2 : 1);
++            if (!(sigma >= 0 && sigma <= 10) || mode > 2) return E_NOTIMPL;
+             radius = floorf(sigma*3);
+-            if (fx_uint(e,2)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            if (sigma && mode != 2)
++            {
++                if (shadow && mode == 1 && sigma == 2) radius--;
++                else if (!shadow && sigma == 2.5f) passes = hard && !mode ? 2 : 1;
++                else return E_NOTIMPL;
++            }
++            if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            for (i=1; i<=radius; ++i) weights[i] = expf(-.5f*i*i/(sigma*sigma));
++            for (j=0; j<passes; ++j)
++            {
++                float left = weights[1];
++                ++radius;
++                for (i=0; i<=radius; ++i)
++                {
++                    float center = weights[i];
++                    weights[i] = (left+4*center+weights[i+1])/6;
++                    left = center;
++                }
++            }
++            for (i=0; i<=radius; ++i) sum += i ? 2*weights[i] : weights[i];
++            for (i=0; i<=radius; ++i) s->c[s->next++][0] = weights[i]/sum;
+             v[0][0] = radius;
+-            for (i=0; i<=radius; ++i)
+-            {
+-                float weight = expf(-.5f*i*i/(sigma*sigma));
+-                sum += i ? 2*weight : weight;
+-                s->c[s->next++][0] = weight;
+-            }
+-            for (i=0; i<=radius; ++i) s->c[n+6+i][0] /= sum;
++            if (shadow) d2d_effect_get_value(e,1,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v[1],16);
+             sprintf(buf,"a=0;for(int j=-(int)u.x;j<=(int)u.x;++j)for(int i=-(int)u.x;i<=(int)u.x;++i)"
+-                    "a+=readA(p+float2(i,j))*c[%u+abs(i)].x*c[%u+abs(j)].x;",n+6,n+6);
++                    "a+=readA(p+float2(i,j))*c[%u+abs(i)].x*c[%u+abs(j)].x;%s",n+6,n+6,
++                    shadow ? "a=premul(v)*a.a;" : "");
+             code = buf;
+             break;
+         }
+@@ -294,9 +335,9 @@
+             /* d2ddraw/DirectionalBlur/1：图像 y 向下，角度的正方向指向负 y。 */
+             float angle = fx_float(e,1)*.01745329252f, sigma = fx_float(e,0), sum = 0;
+             unsigned int radius;
+-            if (!fx_uint(e,3) || fx_uint(e,2)!=1 || !(sigma>0 && sigma<=30)) return E_NOTIMPL;
++            if (fx_uint(e,2)!=1 || !(sigma>0 && sigma<=30)) return E_NOTIMPL;
+             radius = ceilf(3*sigma);
+-            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            if (fx_uint(e,3)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = cosf(angle); v[0][1] = -sinf(angle); v[0][2] = radius;
+             for (i=0; i<=radius; ++i)
+             {

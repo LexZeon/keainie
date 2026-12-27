@@ -1,0 +1,51 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 自定义节点写入八位纹理前按最近偶数舍入
+
+依据 d2dcustom 的五个校验和和 Learn 的 HLSL round。单精度中间结果显式量化，不改程序着色器。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_dispatch.h
++++ b/dlls/d2d1/effect_dispatch.h
+@@ -110,6 +110,33 @@
+     return S_OK;
+ }
+ 
++/* Learn「Data type conversion」「round (DirectX HLSL)」及 d2dcustom 的
++ * pixel/changed、pair、source、blend、vertex。先用单精度算完，再按最近
++ * 偶数写回 UNORM。设备第一次写入 8 位时如果已向下舍入，后面无法恢复半格。 */
++static const char fx_unorm_copy[] = "a=round(saturate(a)*255.0)/255.0;return a;}";
++
++static HRESULT fx_draw_node(struct d2d_device_context *ctx, struct d2d_effect *e,
++        struct fx_program *s, struct fx_surface *in, struct d2d_bitmap *out,
++        ID3D11PixelShader *ps, struct d2d_render_info *info)
++{
++    D2D1_BITMAP_PROPERTIES1 props = {{DXGI_FORMAT_R32G32B32A32_FLOAT,D2D1_ALPHA_MODE_PREMULTIPLIED},
++            96,96,D2D1_BITMAP_OPTIONS_TARGET,NULL};
++    struct fx_surface temp[2] = {0};
++    HRESULT hr;
++    if (out->format.format != DXGI_FORMAT_R8G8B8A8_UNORM && out->format.format != DXGI_FORMAT_B8G8R8A8_UNORM)
++        return fx_pass(ctx,s,in,out,ps,0,info);
++    if (FAILED(hr = d2d_bitmap_create(ctx,out->pixel_size,NULL,0,&props,&temp[0].bitmap))) return hr;
++    if (SUCCEEDED(hr = fx_pass(ctx,s,in,temp[0].bitmap,ps,0,info)))
++    {
++        fx_init(s);
++        s->point = TRUE;
++        if (SUCCEEDED(hr = fx_append(s,fx_unorm_copy)) && SUCCEEDED(hr = fx_shaders(ctx,e,s->source,&ps)))
++            hr = fx_pass(ctx,s,temp,out,ps,0,NULL);
++    }
++    fx_release(temp);
++    return hr;
++}
++
+ static HRESULT fx_render_node(struct d2d_device_context *ctx, struct d2d_effect *e, struct d2d_transform_node *node,
+         struct fx_surface *out, unsigned int depth)
+ {
+@@ -176,7 +203,7 @@
+     }
+     else if (SUCCEEDED(hr = fx_concrete(node,s)) && SUCCEEDED(hr = fx_append(s,"return a;}")))
+         hr = fx_shaders(ctx,e,s->source,&ps);
+-    if (SUCCEEDED(hr)) hr = fx_pass(ctx,s,in,out->bitmap,ps,0,info);
++    if (SUCCEEDED(hr)) hr = fx_draw_node(ctx,e,s,in,out->bitmap,ps,info);
+     free(s);
+ done:
+     if (shader) IUnknown_Release(shader);

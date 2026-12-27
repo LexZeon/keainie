@@ -66,6 +66,10 @@ for p in "${patches[@]}"; do
     fi
 done
 
+if [ -n "${KEAINIE_BASE:-}" ]; then
+    python3 "$(dirname "$0")/../base/gl-thunks.py" "$src/wine/dlls/opengl32/unix_thunks.c"
+fi
+
 # 2. 依赖：x86_64 动态库来自 Gcenx 构建，头文件来自源码或 Homebrew
 deps="$work/deps"
 rm -rf "$deps" && mkdir -p "$deps/lib" "$deps/include"

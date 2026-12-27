@@ -20,7 +20,9 @@ run() {
     (cd "$1/drive_c" && KEAINIE_BASE_HOME=$1 exec ${low[@]+"${low[@]}"} "$base" --ntdll-start "$ntdll" state.exe 'C:\saved.txt' "${@:2}" < /dev/null)
 }
 # 头一回开要从头登记：开好一个，别的都从它拷
-run "$work/warm" nap > /dev/null 2>&1
+run "$work/warm" nap > /dev/null 2>"$work/probe.err"
+# 跨进程通道开不了，后面的 --stop 收不了常驻的进程。到这里就报错。
+if grep -m1 '别的进程往这个进程放不了句柄' "$work/probe.err" >&2; then exit 2; fi
 
 heard() { if [ -e "$1/drive_c/saved.txt.told" ]; then echo 说过; elif [ -e "$1/drive_c/saved.txt.kept" ]; then echo 作罢; else echo 没说; fi; }
 

@@ -22,6 +22,7 @@
 
 | 试了什么 | 结果 | 记录 |
 |---|---|---|
+| 环境重启时换文件、接着安装 | 两种位数的登记、断点续做、改盘符和取消。安装验收 92 项全过 | [reboot.md](reboot.md) |
 | D3D10/11 走 DXMT 直接到 Metal | 现在的默认图形后端 | [graphics-m2.md](graphics-m2.md)、[bgfx-d3d11.md](bgfx-d3d11.md) |
 | 窗口出图只有 120 fps | 起先误以为是 macOS 对所有窗口的限制；其实只限不在前台的窗口，玩的时候不受影响，不用改 | [graphics-m2.md](graphics-m2.md)、[ADR 0118](../adr/0118-present-cap-only-in-background.md) |
 | 窗口里帧率减半 | 查到是 DXMT 把「帧延迟 0」原样当 0 用，补丁已修（55.6 → 99 fps） | [bgfx-d3d11.md](bgfx-d3d11.md)、[ADR 0018](../adr/0018-build-dxmt-in-ci.md) |
@@ -37,13 +38,15 @@
 
 | 在查什么 | 到哪一步 | 记录 |
 |---|---|---|
-| Direct2D 内建和自定义特效（B151） | 三份题两种位数编过，底座能查登记、编着色器。没建成设备，像素和回调待问真 Windows | [d2deffects.md](d2deffects.md) |
+| Direct2D 内建和自定义特效（B151） | 登记 66 种，自定义特效 339 行一字不差，真显卡上画图 228 组对 218 组；31 种还没做 | [d2deffects.md](d2deffects.md) |
 | 从访达拖进文件 | 两种位数在台子上收到 OLE 和文件消息，拆文件清单的 33 行和真 Windows 一字不差；待看真窗口 | [drop.md](drop.md) |
 | 常驻软件：全局热键、气泡、听别的程序的窗口事件 | 热键 6 行和真 Windows 一字不差，气泡 6／7，窗口事件 3／4；待看真窗口 | [resident.md](resident.md) |
 | 自己的底座跑 32 位 Windows 程序 | 探路走通：Notepad++ 32 位版能打字存盘，NSIS 安装包走到许可页，真 Windows 的 32 位整卷 2422 / 2542。挡着「装得上」的是登记项不留、32 位那份不分开 | [wow64.md](wow64.md) |
 | 底座上的终端（伪控制台） | 两种位数的 ptyscreen、ptyvt、ptyvt2 已有答案共 177 行相符，系统消息补了 822 条，AF_UNIX 先关后接待实测 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md)、[conpty4.md](conpty4.md) |
 | 底座的 Vulkan 和新 OpenGL | Mesa 的 KosmicKrisp 直接接上，两种位数画对；叠 Zink 有 OpenGL 3.3，ImHex、WezTerm、PPSSPP 开得了，还没打进运行时 | [vulkan.md](vulkan.md)、[ADR 0326](../adr/0326-vulkan-through-kosmickrisp.md) |
-| 底座按上下文选 Mac 版 Mesa | 两张表和高地址映射用测试替身核过，Mesa 构建、读回、上屏和换帧计时等真机 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
+| 底座按上下文选 Mac 版 Mesa | 真显卡上两种位数 40 项全过，没指定核心版的都给 4.5 兼容；每画一笔比苹果慢一倍多，在改 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
+| 没有终端时的控制台窗口（B153），头一轮 | 和控制台服务放在同一个进程，真 Windows 49 行，台子全过 | [conwin.md](conwin.md)、[ADR 0330](../adr/0330-console-window.md) |
+| 控制台窗口第二轮 | 归属、9001 行、改大小折行、关窗口的退出码照真 Windows；滚一万行 4.5 秒变 0.02 秒 | [conwin2.md](conwin2.md) |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |
 | powershell.exe 是空壳怎么办 | 自己写一个，把命令原样转给装着的 PowerShell 7；没装时说清楚 | [powershell.md](powershell.md) |
 | 再扫一批没试过的软件，按根归类 | 二十四款头一遍 16 款开得了，挡着的多半是几类共同的缺口 | [sweep2.md](sweep2.md)、[sweep4.md](sweep4.md) |

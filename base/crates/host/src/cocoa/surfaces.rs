@@ -7,7 +7,7 @@
 
 use super::*;
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 const IO_SURFACE: &CStr = c"/System/Library/Frameworks/IOSurface.framework/IOSurface";
 crate::late::late! { IO_SURFACE;
@@ -211,12 +211,87 @@ impl Drop for Surface {
     }
 }
 
-/// 一扇窗口客户区上的 Metal 图层
+/// CAMetalLayer.nextDrawable 可能等到有空位。交换间隔为零时只留最新一张，
+/// 消费者等到 drawable 才取走它。等的过程中换了尺寸，就重新向图层要。
+type Pending<T> = Option<((u32, u32), T)>;
+
+struct Latest<T> {
+    slot: Mutex<(Pending<T>, bool)>,
+    ready: Condvar,
+}
+
+impl<T> Default for Latest<T> {
+    fn default() -> Self {
+        Self { slot: Mutex::new((None, false)), ready: Condvar::new() }
+    }
+}
+
+impl<T> Latest<T> {
+    fn put(&self, size: (u32, u32), value: T) {
+        let old = self.slot.lock().unwrap_or_else(PoisonError::into_inner).0.replace((size, value));
+        self.ready.notify_one();
+        drop(old);
+    }
+
+    fn close(&self) {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+        self.ready.notify_one();
+    }
+
+    fn wait(&self) -> Option<(u32, u32)> {
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        while slot.0.is_none() && !slot.1 {
+            slot = self.ready.wait(slot).unwrap_or_else(PoisonError::into_inner);
+        }
+        if slot.1 {
+            None
+        } else {
+            slot.0.as_ref().map(|(size, _)| *size)
+        }
+    }
+
+    fn take_size(&self, size: (u32, u32)) -> Option<T> {
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.1 {
+            return None;
+        }
+        slot.0.take_if(|(s, _)| *s == size).map(|(_, value)| value)
+    }
+}
+
+struct Worker {
+    latest: Arc<Latest<Arc<Surface>>>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Worker {
+    fn start(layer: usize) -> Option<Self> {
+        let latest = Arc::<Latest<Arc<Surface>>>::default();
+        let frames = latest.clone();
+        let thread = std::thread::Builder::new()
+            .name("OpenGL 上屏".into())
+            .spawn(move || {
+                let mut output = Output::new(layer);
+                while let Some(size) = frames.wait() {
+                    output.show(size, false, || frames.take_size(size));
+                }
+            })
+            .ok()?;
+        Some(Self { latest, thread })
+    }
+
+    fn stop(self) {
+        self.latest.close();
+        let _ = self.thread.join();
+    }
+}
+
+/// 一扇窗口客户区上的 Metal 图层。只有一条线程调用 nextDrawable。
 pub struct Screen {
     view: usize,
-    layer: usize,
-    size: (u32, u32),
-    sync: Option<bool>,
+    output: Output,
+    worker: Option<Worker>,
+    direct: bool,
     /// 最后放上来的那一张
     last: Option<Arc<Surface>>,
 }
@@ -232,12 +307,65 @@ impl Screen {
             with_integer(runtime, layer, c"setPixelFormat:", BGRA8);
             with_bool(runtime, layer, c"setFramebufferOnly:", false);
         }
-        Some(Self { view: view as usize, layer: layer as usize, size: (0, 0), sync: None, last: None })
+        Some(Self {
+            view: view as usize,
+            output: Output::new(layer as usize),
+            last: None,
+            worker: None,
+            direct: std::env::var_os("KEAINIE_BASE_GL_DIRECT").is_some(),
+        })
     }
 
     /// 把一帧拷上去。`sync`：等屏幕刷新（交换间隔不是 0）。要不到画面（窗口全挡着）的这一帧不画
     pub fn present(&mut self, frame: &Arc<Surface>, sync: bool) {
         self.last = Some(frame.clone());
+        if !sync && !self.direct {
+            if self.worker.is_none() {
+                self.worker = Worker::start(self.output.layer);
+            }
+            if let Some(worker) = &self.worker {
+                worker.latest.put((frame.width, frame.height), frame.clone());
+                return;
+            }
+            self.direct = true;
+        }
+        if let Some(worker) = self.worker.take() {
+            worker.stop();
+            // 工作线程可能改过图层的大小和同步开关。
+            self.output.size = (0, 0);
+            self.output.sync = None;
+        }
+        self.output.show((frame.width, frame.height), sync, || Some(frame.clone()));
+    }
+
+    /// 屏幕上现在是哪一张；还没放过的答 None
+    pub fn last(&self) -> Option<Arc<Surface>> {
+        self.last.clone()
+    }
+}
+
+struct Output {
+    layer: usize,
+    size: (u32, u32),
+    sync: Option<bool>,
+    timing: bool,
+    drawables: usize,
+    wait: std::time::Duration,
+}
+
+impl Output {
+    fn new(layer: usize) -> Self {
+        Self {
+            layer,
+            size: (0, 0),
+            sync: None,
+            timing: std::env::var_os("KEAINIE_BASE_GL_TIME").is_some(),
+            drawables: 0,
+            wait: std::time::Duration::ZERO,
+        }
+    }
+
+    fn show(&mut self, size: (u32, u32), sync: bool, latest: impl FnOnce() -> Option<Arc<Surface>>) {
         #[repr(C)]
         #[derive(Clone, Copy)]
         struct Size(f64, f64);
@@ -246,17 +374,29 @@ impl Screen {
         offscreen::pooled(runtime, || {
             // 安全：图层、贴图、队列都是我们持有的；两张贴图一样大、一样的格式
             unsafe {
-                if self.size != (frame.width, frame.height) {
-                    self.size = (frame.width, frame.height);
-                    let size = Size(frame.width.into(), frame.height.into());
+                let changed = self.size != size || self.sync != Some(sync);
+                if self.size != size {
+                    self.size = size;
+                    let size = Size(size.0.into(), size.1.into());
                     send::<extern "C" fn(Id, Id, Size)>(runtime)(layer, sel(runtime, c"setDrawableSize:"), size);
                 }
                 if self.sync != Some(sync) {
                     self.sync = Some(sync);
                     with_bool(runtime, layer, c"setDisplaySyncEnabled:", sync);
                 }
+                if changed {
+                    // CATransaction.flush：工作线程没有 run loop。图层改了属性，在这里提交。
+                    object(runtime, class(runtime, c"CATransaction"), c"flush");
+                }
+                let start = self.timing.then(std::time::Instant::now);
                 let drawable = object(runtime, layer, c"nextDrawable");
-                if drawable.is_null() {
+                if let Some(t) = start {
+                    self.drawables += 1;
+                    self.wait += t.elapsed();
+                }
+                // 可能超时。也取走待交的这一张，避免窗口被遮住时空转。
+                let Some(frame) = latest() else { return };
+                if drawable.is_null() || size != (frame.width, frame.height) {
                     return;
                 }
                 let commands = object(runtime, queue, c"commandBuffer");
@@ -278,15 +418,27 @@ impl Screen {
             }
         });
     }
+}
 
-    /// 屏幕上现在是哪一张；还没放过的答 None
-    pub fn last(&self) -> Option<Arc<Surface>> {
-        self.last.clone()
+impl Drop for Output {
+    fn drop(&mut self) {
+        if self.drawables > 0 {
+            eprintln!(
+                "底座的 OpenGL：无窗口={} nextDrawable {} 次共 {:.3} 毫秒",
+                headless(),
+                self.drawables,
+                self.wait.as_secs_f64() * 1000.
+            );
+        }
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        // 线程只借用图层，退出以后才能拆视图。
+        if let Some(worker) = self.worker.take() {
+            worker.stop();
+        }
         crate::macdrv::remove_layer(self.view as Id);
     }
 }
@@ -294,6 +446,22 @@ impl Drop for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsynced_frames_replace_the_pending_one() {
+        let latest = Latest::default();
+        latest.put((80, 60), 1);
+        assert_eq!(latest.wait(), Some((80, 60)));
+        for n in 2..=1000 {
+            latest.put((197, 151), n);
+        }
+        assert_eq!(latest.take_size((80, 60)), None);
+        assert_eq!(latest.wait(), Some((197, 151)));
+        assert_eq!(latest.take_size((197, 151)), Some(1000));
+        assert_eq!(latest.take_size((197, 151)), None);
+        latest.close();
+        assert_eq!(latest.wait(), None);
+    }
 
     /// 太大、是 0 的不去问 Metal：它拿断言把整个进程结束掉，不是答一个空的
     #[test]

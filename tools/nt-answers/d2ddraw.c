@@ -196,7 +196,41 @@ static void graphs(void) {
     DROP(e);
 }
 
+#ifdef D2D_MORE_BOUNDS
+// d2ddraw 的软边有左右差一的情形。固定输入，逐个变标准差、优化和角度，
+// 分别问单节点范围，避免把串联后的总扩边错算到某一个节点上。
+static void more_bounds(void) {
+    static const float sigma[]={0,0.5f,1,1.5f,2,2.5f,3,3.5f,4,5,6,8,10};
+    static const float angle[]={0,30,35,45,60,90,135};
+    const CLSID *ids[]={&CLSID_D2D1GaussianBlur,&CLSID_D2D1Shadow,&CLSID_D2D1DirectionalBlur};
+    const char *names[]={"GaussianBlur","Shadow","DirectionalBlur"};
+    CALL(dc,SetTarget,(ID2D1Image *)target);
+    for (UINT m=0; m<3; ++m) for (UINT opt=0; opt<3; ++opt)
+        for (UINT i=0; i<ARRAYSIZE(sigma); ++i)
+            for (UINT j=0; j<(m==2 ? ARRAYSIZE(angle) : 1); ++j) {
+                snprintf(key,sizeof key,"extent/%s/%u/%u/%u",names[m],opt,(UINT)(2*sigma[i]),(UINT)angle[j]);
+                ID2D1Effect *e=create(names[m],ids[m],1);
+                if (!e) continue;
+                F(0,sigma[i]);
+                if (m==2) F(1,angle[j]);
+                U(m==0 ? 1 : 2,opt);
+                ID2D1Image *image=NULL;
+                CALL(e,GetOutput,&image);
+                if (image) bounds(image);
+                DROP(image);
+                DROP(e);
+            }
+}
+#endif
+
 int main(void) {
+#ifdef D2D_MORE_BOUNDS
+    if (start()) {
+        if (surfaces("extent",DXGI_FORMAT_B8G8R8A8_UNORM)) more_bounds();
+        cleanup();
+    }
+    return finish();
+#endif
     if (start()) for (UINT k=0; k<2; k++) {
         format = k ? "rgba16f" : "bgra8";
         if (surfaces(format,k ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) {

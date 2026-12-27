@@ -9,6 +9,7 @@
  * - hidden：只有一扇没显示的窗口，问它时不答应；经过写进 hidden.txt；
  * - ask <文件>：有窗口，问它时弹框问用户（<文件>.answer 里写 6、7、2 就是点了是、否、取消）：是的把字写进 <文件>，取消的不答应。
  *   问一回打一行 asked；
+ * - think <文件>：有窗口，问它时想 3 秒才答应；
  * - hang：有窗口，再也不取消息；
  * - quiet：没有窗口，一直睡；
  * - runas <文件>：用管理员开一个 save <文件>，自己走；
@@ -25,7 +26,7 @@ static const char *file;
 static HANDLE helper;
 /* slow：花几秒写文件；when：在哪条消息里写，0 是离开消息循环以后；hides：写以前先把窗口藏起来；
    pumps：写着的时候还取消息 */
-static int slow, hides, pumps, gives;
+static int slow, hides, pumps, gives, thinks;
 static UINT when = WM_ENDSESSION;
 static char seen[200], answer[MAX_PATH];
 /* 替用户点：框开着、有人写了答案，才点 */
@@ -76,6 +77,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (id == IDYES && (f = fopen(file, "w"))) { fprintf(f, "words\n"); fclose(f); }
         return id != IDCANCEL;
     }
+    if (m == WM_QUERYENDSESSION && thinks) Sleep(3000);
     if (m == WM_QUERYENDSESSION) return file != NULL;
     if (slow && m == when && (w || m == WM_CLOSE)) write_slowly(h);
     if (m == WM_ENDSESSION && (answer[0] || slow)) return 0;
@@ -120,6 +122,7 @@ int main(int argc, char **argv)
     else if (argc > 4 && !strcmp(argv[1], "hide")) {
         file = argv[2]; hides = 1; slow = atoi(argv[4]); when = !strcmp(argv[3], "end") ? WM_ENDSESSION : !strcmp(argv[3], "close") ? WM_CLOSE : 0;
     }
+    else if (argc > 2 && !strcmp(argv[1], "think")) { file = argv[2]; thinks = 1; }
     else if (argc > 2 && strcmp(argv[1], "save")) return raise_it(argv[1], argv[2]);
     if (!strcmp(argv[1], "save") && argc > 2) {
         file = argv[2]; memset(&si, 0, sizeof si); si.cb = sizeof si;

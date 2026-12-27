@@ -1,0 +1,227 @@
+SPDX-License-Identifier: MIT
+Mesa 26.3.3，B149。按 Metal MTL4Compiler 的接口把内部管线推迟到首次使用，提供对照计时。
+
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -856,6 +856,12 @@
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    struct kk_precompiled_shader *prog = &dev->precompiled_cache.shaders[idx];
+
++   mtl_compute_pipeline_state *pipeline = kk_get_lib_pipeline(dev, idx);
++   if (unlikely(!pipeline)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_INVALID_SHADER_NV);
++      return;
++   }
++
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+    mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
+                                     MTL_STAGE_DISPATCH);
+@@ -865,7 +871,7 @@
+       return;
+
+    mtl_set_address(cmd->argument_table, data_gpu.gpu, 0u);
+-   mtl_compute_set_pipeline_state(encoder, prog->pipeline);
++   mtl_compute_set_pipeline_state(encoder, pipeline);
+
+    struct mtl_size local_size = {
+       .x = prog->info.workgroup_size[0],
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -30,6 +30,9 @@
+ #include "vk_pipeline_cache.h"
+
+ #include <time.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "util/os_time.h"
+
+ struct kk_mtl_compiler {
+    mtl_compiler *handle;
+@@ -295,6 +298,8 @@
+    dev->vk.command_dispatch_table = &dev->vk.dispatch_table;
+    dev->vk.get_timestamp = kk_get_timestamp;
+
++   bool timing = getenv("KEAINIE_KK_TIME") != NULL;
++   int64_t start = timing ? os_time_get_nano() : 0;
+    /* Create a new Metal pipeline compiler for the device */
+    dev->mtl_compiler_handle = kk_acquire_compiler(dev);
+    if (dev->mtl_compiler_handle == NULL)
+@@ -327,7 +332,11 @@
+    if (result != VK_SUCCESS)
+       goto fail_query_table;
+
++   int64_t lib_start = timing ? os_time_get_nano() : 0;
+    result = kk_device_init_lib(dev);
++   if (timing)
++      fprintf(stderr, "KK 编译器到采样器 %.3f ms 内部库 %.3f ms\n",
++              (lib_start - start) / 1e6, (os_time_get_nano() - lib_start) / 1e6);
+    if (result != VK_SUCCESS)
+       goto fail_sampler_heap;
+
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -73,6 +73,7 @@
+ };
+
+ struct kk_precompiled_cache {
++   bool timing;
+    struct kk_precompiled_shader shaders[LIBKK_NUM_PROGRAMS];
+ };
+
+@@ -116,6 +117,8 @@
+ VkResult kk_device_init_meta(struct kk_device *dev);
+ void kk_device_finish_meta(struct kk_device *dev);
+ VkResult kk_device_init_lib(struct kk_device *dev);
++mtl_compute_pipeline_state *kk_get_lib_pipeline(struct kk_device *dev,
++                                                uint32_t idx);
+ void kk_device_finish_lib(struct kk_device *dev);
+ void kk_device_add_heap_to_residency_set(struct kk_device *dev, mtl_heap *heap);
+ void kk_device_remove_heap_from_residency_set(struct kk_device *dev,
+--- a/src/kosmickrisp/vulkan/kk_device_lib.c
++++ b/src/kosmickrisp/vulkan/kk_device_lib.c
+@@ -14,62 +14,79 @@
+
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+
+-#include "nir/nir.h"
+-#include "nir/nir_builder.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include "util/os_time.h"
+
+-static VkResult
+-build_precompiled_shaders(struct kk_device *dev)
++/* Metal MTL4Compiler：同一设备、源码、选项和入口，首次派发前才编。
++ * C 原子操作只公布成功的管线。竞争者释放自己多建的一份，不在锁里调用 Metal。 */
++mtl_compute_pipeline_state *
++kk_get_lib_pipeline(struct kk_device *dev, uint32_t idx)
+ {
+-   struct kk_physical_device *pdev = kk_device_physical(dev);
++   struct kk_precompiled_shader *shader = &dev->precompiled_cache.shaders[idx];
++   mtl_compute_pipeline_state *pipeline =
++      __atomic_load_n(&shader->pipeline, __ATOMIC_ACQUIRE);
++   if (pipeline)
++      return pipeline;
+
+-   uint32_t i = 0u;
+-   for (; i < LIBKK_NUM_PROGRAMS; ++i) {
+-      const uint32_t *bin = libkk_AppleSilicon[i];
+-      const struct kk_precompiled_info *info = (void *)bin;
+-      const char *msl = (const char *)bin + sizeof(*info);
++   bool timing = dev->precompiled_cache.timing;
++   int64_t start = timing ? os_time_get_nano() : 0;
++   const char *msl = (const char *)libkk_AppleSilicon[idx] + sizeof(shader->info);
++   mtl_library *library = mtl_new_library(
++      dev->mtl_compiler_handle, msl, kk_device_physical(dev)->info.msl_version,
++      MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
++   if (!library)
++      return NULL;
+
+-      mtl_library *library = mtl_new_library(
+-         dev->mtl_compiler_handle, msl, pdev->info.msl_version,
+-         MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+-      if (library == NULL)
+-         goto fail;
++   mtl_function_descriptor *fn =
++      mtl_new_library_function_descriptor(library, "main_entrypoint");
++   if (fn) {
++      const uint16_t *size = shader->info.workgroup_size;
++      pipeline = mtl_new_compute_pipeline_state(dev->mtl_compiler_handle, fn,
++                                                size[0] * size[1] * size[2]);
++      mtl_release(fn);
++   }
++   mtl_release(library);
++   if (!pipeline)
++      return NULL;
+
+-      struct kk_precompiled_shader *shader = &dev->precompiled_cache.shaders[i];
++   if (timing)
++      fprintf(stderr, "KK 内部管线 %u %.3f ms\n", idx,
++              (os_time_get_nano() - start) / 1e6);
+
+-      /* TODO_KOSMICKRISP Do not hardcode the entrypoint */
+-      mtl_function_descriptor *function =
+-         mtl_new_library_function_descriptor(library, "main_entrypoint");
+-      uint32_t local_size_threads = info->workgroup_size[0] *
+-                                    info->workgroup_size[1] *
+-                                    info->workgroup_size[2];
+-      shader->pipeline = mtl_new_compute_pipeline_state(
+-         dev->mtl_compiler_handle, function, local_size_threads);
+-      mtl_release(function);
+-      mtl_release(library);
+-
+-      if (!shader->pipeline)
+-         goto fail;
+-
+-      memcpy(&shader->info, info, sizeof(*info));
++   mtl_compute_pipeline_state *expected = NULL;
++   if (!__atomic_compare_exchange_n(&shader->pipeline, &expected, pipeline,
++                                    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++      mtl_release(pipeline);
++      return expected;
+    }
+-
+-   return VK_SUCCESS;
+-
+-fail:
+-   for (uint32_t j = 0u; j < i; ++j)
+-      mtl_release(dev->precompiled_cache.shaders[j].pipeline);
+-   return vk_error(dev, VK_ERROR_INVALID_SHADER_NV);
++   return pipeline;
+ }
+
+ VkResult
+ kk_device_init_lib(struct kk_device *dev)
+ {
+-   return build_precompiled_shaders(dev);
++   /* vkCreateDevice 还没返回，工作组大小在发布前一次填好。 */
++   dev->precompiled_cache.timing = getenv("KEAINIE_KK_TIME") != NULL;
++   bool eager = getenv("KEAINIE_KK_EAGER") != NULL;
++   for (uint32_t i = 0; i < LIBKK_NUM_PROGRAMS; ++i) {
++      struct kk_precompiled_shader *shader = &dev->precompiled_cache.shaders[i];
++      memcpy(&shader->info, libkk_AppleSilicon[i], sizeof(shader->info));
++      if (eager && !kk_get_lib_pipeline(dev, i)) {
++         kk_device_finish_lib(dev);
++         return vk_error(dev, VK_ERROR_INVALID_SHADER_NV);
++      }
++   }
++   return VK_SUCCESS;
+ }
+
+ void
+ kk_device_finish_lib(struct kk_device *dev)
+ {
+-   for (uint32_t i = 0; i < LIBKK_NUM_PROGRAMS; ++i)
+-      mtl_release(dev->precompiled_cache.shaders[i].pipeline);
++   for (uint32_t i = 0; i < LIBKK_NUM_PROGRAMS; ++i) {
++      mtl_compute_pipeline_state *pipeline =
++         dev->precompiled_cache.shaders[i].pipeline;
++      if (pipeline)
++         mtl_release(pipeline);
++   }
+ }
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -6,6 +6,9 @@
+  */
+
+ #include "kk_physical_device.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include "util/os_time.h"
+
+ #include "kk_debug.h"
+ #include "kk_entrypoints.h"
+@@ -1142,7 +1145,12 @@
+       return vk_error(instance, VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+
++   /* Metal MTLCreateSystemDefaultDevice：首次取设备也计时，和编管线分开。 */
++   bool timing = getenv("KEAINIE_KK_TIME") != NULL;
++   int64_t start = timing ? os_time_get_nano() : 0;
+    pdev->mtl_dev_handle = mtl_device_create();
++   if (timing)
++      fprintf(stderr, "KK 取设备 %.3f ms\n", (os_time_get_nano() - start) / 1e6);
+    if (!pdev->mtl_dev_handle) {
+       result = VK_SUCCESS;
+       goto fail_alloc;

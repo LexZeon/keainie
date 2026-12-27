@@ -1,0 +1,95 @@
+删：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+删，记号「1」，88 字节
+改名：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+改名，记号「11」，174 字节
+改名，准盖掉：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|!\??\C:\Users\Public\nienie-reboot\new.txt||」
+改名，准盖掉，记号「11」，176 字节
+改名，目标已经有了，没说准盖掉：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\b.txt||」
+改名，目标已经有了，没说准盖掉，记号「11」，170 字节
+改名，目标已经有了，准盖掉：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|!\??\C:\Users\Public\nienie-reboot\b.txt||」
+改名，目标已经有了，准盖掉，记号「11」，172 字节
+只写名字：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|!\??\C:\Users\Public\nienie-reboot\b.txt||」
+只写名字，记号「11」，172 字节
+斜杠、点点：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+斜杠、点点，记号「1」，88 字节
+大小写照写的：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+大小写照写的，记号「1」，88 字节
+没有的：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\没有.txt|||」
+没有的，记号「2」，90 字节
+没有的改名：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\没有.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+没有的改名，记号「21」，176 字节
+没有的文件夹：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\没有\a.txt|||」
+没有的文件夹，记号「2」，94 字节
+目标的文件夹没有：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\没有\a.txt||」
+目标的文件夹没有，记号「12」，176 字节
+只读的：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\只读 é.txt|||」
+只读的，记号「1」，94 字节
+空文件夹：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\空的|||」
+空文件夹，记号「1」，82 字节
+满文件夹：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\满的|||」
+满文件夹，记号「1」，82 字节
+文件夹，带反斜杠结尾：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\空的|||」
+文件夹，带反斜杠结尾，记号「1」，82 字节
+文件夹改名：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\满的|\??\C:\Users\Public\nienie-reboot\搬了||」
+文件夹改名，记号「11」，158 字节
+文件夹改名，准盖掉：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\满的|!\??\C:\Users\Public\nienie-reboot\搬了||」
+文件夹改名，准盖掉，记号「11」，160 字节
+文件，带反斜杠结尾：0 267， 没有单子
+通配符：0 123， 没有单子
+长名字的写法：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+长名字的写法，记号「11」，174 字节
+设备的写法：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+设备的写法，记号「1」，88 字节
+别的盘：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\Q:\a.txt||」
+别的盘，记号「12」，116 字节
+别的盘上的：1 0， 第 7 类「\??\Q:\a.txt|\??\C:\Users\Public\nienie-reboot\a.txt||」
+别的盘上的，记号「21」，116 字节
+网络上的目标：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\UNC\nienie\share\a.txt||」
+网络上的目标，记号「12」，144 字节
+目标名字里有不许用的字：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\a?.txt||」
+目标名字里有不许用的字，记号「11」，172 字节
+目标是空串：0 3， 没有单子
+来源是空串：0 3， 没有单子
+名字最后有空格和点：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+名字最后有空格和点，记号「1」，88 字节
+带数据流的：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt:s|||」
+带数据流的，记号「2」，92 字节
+和自己一样：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\a.txt||」
+和自己一样，记号「11」，170 字节
+加 COPY_ALLOWED：0 87， 没有单子
+删，加 COPY_ALLOWED：0 87， 没有单子
+删，加 REPLACE_EXISTING：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+删，加 REPLACE_EXISTING，记号「1」，88 字节
+加 WRITE_THROUGH：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+加 WRITE_THROUGH，记号「11」，174 字节
+加 CREATE_HARDLINK：0 87， 没有单子
+加 FAIL_IF_NOT_TRACKABLE：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+加 FAIL_IF_NOT_TRACKABLE，记号「11」，174 字节
+加没有的位 0x40：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|\??\C:\Users\Public\nienie-reboot\new.txt||」
+加没有的位 0x40，记号「11」，174 字节
+有人独占着：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+有人独占着，记号「1」，88 字节
+目标有人独占着：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|!\??\C:\Users\Public\nienie-reboot\b.txt||」
+目标有人独占着，记号「11」，172 字节
+登记完文件都没动：1 1 0
+接着登记四回， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt||\??\C:\Users\Public\nienie-reboot\a.txt|!\??\C:\Users\Public\nienie-reboot\b.txt|\??\C:\Users\Public\nienie-reboot\a.txt||\??\C:\Users\Public\nienie-reboot\a.txt|||」
+MoveFileExA：1， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来是空的：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来只有一个空字符：1 0， 第 7 类「\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来两个空字符：1 0， 第 7 类「|\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来少最后一个空字符：1 0， 第 7 类「\??\C:\x|\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来只有一截，没有空字符：1 0， 第 7 类「\??\C:\x\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来是一个字符串：1 0， 第 7 类「\??\C:\x\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来是二进制：1 0， 第 7 类「扡\??\C:\Users\Public\nienie-reboot\a.txt|||」
+原来就有 68 KB：1 0， 第 7 类 68048 字节
+第二张， 没有单子
+System32 里的：1 0， 第 7 类「\??\C:\Windows\SysWOW64\kernel32.dll|||」
+System32 里的，记号「1」，82 字节
+没特权 ExitWindowsEx 重启：0 1314
+没特权 ExitWindowsEx 关机：0 1314
+没特权 ExitWindowsEx 断电：0 1314
+没特权 ExitWindowsEx 重启，强来：0 1314
+没特权 ExitWindowsEx 重启并开回来：0 1314
+没特权 InitiateSystemShutdownExW：0 5
+没特权 InitiateShutdownW：5 0
+没特权 AbortSystemShutdownW：0 5

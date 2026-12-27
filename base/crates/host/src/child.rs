@@ -61,9 +61,9 @@ pub struct Launch {
     pub standard: [u64; 3],
     /// 启动参数里控制台那一格（[`base_nt::console::at_start`]）
     pub console: u64,
-    /// 伪控制台的私有通道，见 conpty 模块。0 没有，1 接入，其他是服务端的列数和行数
+    /// 控制台通道，见 conpty 模块。0 没有，1 接入伪控制台，2 开窗口，3 接入窗口，其余是伪控制台的列数和行数
     pub pseudo: u32,
-    /// 只有伪控制台服务端要父进程的 OEM 代码页（conpty.c）。
+    /// 控制台服务端要父进程的 OEM 代码页（conpty.c）。
     pub oem: u32,
     /// 它的令牌（[`base_nt::token::Token::encode`]）
     pub token: Vec<u8>,
@@ -293,7 +293,7 @@ impl State {
 
 /// 从来没有过窗口的程序给停掉时的退出码（STATUS_CONTROL_C_EXIT）：真 Windows 2025 上关掉控制台、CTRL_BREAK、重启管理器停掉的都是它
 /// （tools/nt-answers/endcode.c）。没有控制台的也用它：重启管理器强制的给 0，可是开它的程序见 0 就当做成了，去删原件
-const STOPPED_EXIT: u32 = 0xC000_013A;
+pub(crate) const STOPPED_EXIT: u32 = 0xC000_013A;
 
 /// 给信号 `signal` 停掉的退出码：停环境时收的（[`crate::leaving`]）、关了终端、按了 Ctrl-C、用户在 Mac 上强制退出的，和真 Windows 上
 /// 关掉控制台的一样。崩了的不是
@@ -392,6 +392,20 @@ fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static 
     [("KEAINIE_BASE_FAKE_INPUT", child_script), ("KEAINIE_BASE_FAKE_INPUT_CHILD", None)]
 }
 
+/// 开另一个底座进程时，它的 Mac 环境变量里哪些和自己的不一样
+pub(crate) fn settle_environment(command: &mut std::process::Command) {
+    for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    // 剪贴板用自己起名的那块的，子进程也用它：上面去掉了的变量不会让子进程去碰用户的剪贴板
+    if let Some((name, value)) = crate::cocoa::pasteboard::for_child(crate::cocoa::pasteboard::board()) {
+        command.env(name, value);
+    }
+}
+
 /// 跑起来、装好了的子进程，和它交过来的
 struct Started {
     process: std::process::Child,
@@ -418,16 +432,7 @@ fn begin(
     let (mut parent, child_end) = UnixStream::pair().map_err(|_| failed(Status::INSUFFICIENT_RESOURCES))?;
     let mut command = std::process::Command::new(executable);
     command.arg("--child").args(programs);
-    for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    // 剪贴板用自己起名的那块的，子进程也用它：上面去掉了的变量不会让子进程去碰用户的剪贴板
-    if let Some((name, value)) = crate::cocoa::pasteboard::for_child(crate::cocoa::pasteboard::board()) {
-        command.env(name, value);
-    }
+    settle_environment(&mut command);
     // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
     let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
     moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));
@@ -616,7 +621,7 @@ static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 fn with_fds(launch: &Launch) -> usize {
     let extra = match launch.pseudo {
         0 => 0,
-        1 => 1,
+        1..=3 => 1,
         _ => 4,
     };
     launch.handles.iter().filter(|inherited| inherited.what.has_fd()).count() + extra

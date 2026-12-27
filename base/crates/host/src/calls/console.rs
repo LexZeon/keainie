@@ -79,14 +79,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 启动参数摆好以后：这个程序有没有控制台，写进那一格
     #[cfg(target_arch = "x86_64")]
-    pub(crate) fn start_console(&self, start: console::Start) -> Result<(), Status> {
+    pub(crate) fn start_console(&self, start: console::Start, allocate: bool) -> Result<(), Status> {
         HIDDEN.store(start == console::Start::Hidden, Ordering::Relaxed);
         if start == console::Start::None {
             return Ok(());
         }
         let (at, wide) = self.console_parameter().ok_or(Status::ACCESS_VIOLATION)?;
         // Wine 的标题、代码页操作发到 ConsoleHandle，不能用「不用再连」的占位值。
-        let mut handle = console::ATTACHED;
+        // 文档「Creation of a Console」：让 kernelbase 走与显式 AllocConsole 一样的手续。
+        let mut handle = if allocate { u64::MAX } else { console::ATTACHED };
         if crate::conpty::attached() {
             let (file, access) = crate::conpty::connection()?;
             handle = self.handles.insert(Object::File(Arc::new(file)), access) as u64;
@@ -101,6 +102,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         how: file::Open,
     ) -> Result<base_nt::file::File<H::File>, Status> {
         let attached = self.console_parameter().and_then(|(at, wide)| self.read_word(at, wide));
+        #[cfg(target_arch = "x86_64")]
+        if crate::conpty::window_line().is_some() {
+            return crate::conpty::open(how, named.end(how.access)?);
+        }
         if attached.unwrap_or(0) == 0 {
             return Err(Status::INVALID_HANDLE);
         }
@@ -136,6 +141,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let end = match file.kind() {
             Kind::Stream(Stream::Console(end)) => end,
+            // Wine 的 ConsoleHandle 在 AllocConsole 和 AttachConsole 后是 Reference。
+            // HPCON 的 Reference 仍是原来的设备，不是一个标准输入句柄。
+            #[cfg(target_arch = "x86_64")]
+            _ if matches!(file.storage().pty(), Some(crate::conpty::Port::Reference(line)) if crate::conpty::is_window(line)) => {
+                End::Input
+            }
             _ if console::is_console_code(code) => return Status::INVALID_HANDLE,
             _ => {
                 if crate::verbose() {
@@ -176,6 +187,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status::INVALID_PARAMETER;
             }
             let answer = read_input(input_length).and_then(|bytes| port.ask(end, code, output_length, &bytes));
+            if code == console::PROCESS_LIST && output_length >= 4 {
+                if let Ok(bytes) = &answer {
+                    if bytes.len() > output_length {
+                        self.memory.write(output, &((bytes.len() / 4) as u32).to_le_bytes());
+                    }
+                }
+            }
             return self.console_answer(io_status_block, output, output_length, answer);
         }
         // Console/mode_*：普通控制台只答一个 DWORD，不另分配堆内存。

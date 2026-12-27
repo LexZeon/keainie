@@ -24,6 +24,7 @@ use base_nt::handles::{Handle, HandleFlags, Handles, Lent, NameHold, Opened, CUR
 use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
+use base_nt::session::Reason;
 use base_nt::session::Standing;
 use base_nt::shared::{Shared, SharedKind, Shelf};
 use base_nt::tuning::Look;
@@ -85,6 +86,8 @@ const WATCH_THREAD: u8 = 17;
 const READ_LAYER: u8 = 18;
 /// afunix.c：客户即将从 connect 返回，请监听者记住刚排队的连接。只传占位文件的设备号、inode。
 const LOCAL_CONNECTED: u8 = 19;
+#[cfg(target_arch = "x86_64")]
+const CONSOLE_LINE: u8 = 36;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -104,13 +107,16 @@ const PIPE_CUT: u8 = 35;
 /// 进程单子里你那一条（[`Owner::listed`]）
 const LISTED: u8 = 20;
 
-/// 环境要停了（ADR 0320）：是不是硬停。有看得见的窗口的 → 1，再去问程序；没有的什么也不做 → 0，等有窗口的都走了再收。
+/// 环境要停了（ADR 0320）：是不是硬停、为什么（[`Reason`]）。有看得见的窗口的 → 1，再去问程序；没有的什么也不做 → 0，等有窗口的都走了再收；
+/// 刚开、窗口可能还没摆出来的 → 2，过一会儿再来问（[`Asks`]）。
 /// 这条连接留着：都答应了等 [`GO`]，断开就是作罢。硬停的不等
 const LEAVE: u8 = 21;
 /// 问得怎么样了、在做什么 → [`Standing`]
 const HOW_LEAVING: u8 = 22;
 /// 接在 [`LEAVE`] 后面：大家都答应了，走吧。不答
 const GO: u8 = 23;
+/// 接在 [`LEAVE`] 后面：大家都答完了，答应以后又动过的再问一遍。不答
+const ASK_AGAIN: u8 = 25;
 /// 停环境的最后一步，收没有看得见的窗口的：是不是硬停 → 1，两条结束会话的消息照发，做完就走；
 /// 有看得见的窗口、又不是硬停的 → 0，它得先问（[`LEAVE`]）。这条连接也留着，断开就是作罢
 const FAREWELL: u8 = 24;
@@ -123,7 +129,7 @@ const WITHIN_TIME: Duration = Duration::from_secs(20);
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-10";
+const FOLDER: &str = "p-11";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -757,10 +763,13 @@ pub trait Owner: Send + Sync {
     fn image(&self) -> String;
     /// 有看得见的顶层窗口，环境要停时得先问
     fn asks_before_leaving(&self) -> bool;
+    /// 没有窗口，可是刚开、窗口可能还没摆出来
+    fn is_opening(&self) -> bool;
+    fn ask_again(&self);
     /// 环境要停了：开一条线程去问程序，答这个叫停的是几号。都答应了等 [`Owner::go_ahead`]，叫停的都走了（[`Owner::call_off`]）就当没停过。
     /// `hard`：没响应的、不答应的都不管，问完就结束。`last`：收没有看得见的窗口的，两条消息照发，做完就走；一个窗口也没有的、
     /// `hard` 又问过的马上走。还没走的，[`Owner::standing`] 答它怎么样
-    fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64;
+    fn leave(self: Arc<Self>, hard: bool, last: bool, reason: Reason) -> u64;
     fn go_ahead(&self, caller: u64);
     fn call_off(&self, caller: u64);
     /// 问得怎么样了、在做什么
@@ -890,16 +899,30 @@ pub(crate) fn images(all: &[&Running]) -> Vec<Option<String>> {
     ask_together(all, &[ABOUT]).into_iter().map(|body| body.and_then(image)).collect()
 }
 
-/// 说环境要停了（[`LEAVE`]）。答它是不是去问程序了；没答上来的 None
-pub(crate) fn ask_to_leave(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
-    let asking = |body: Vec<u8>| body.first().map(|&asking| asking != 0);
-    ask_together(all, &[LEAVE, hard.into()]).into_iter().map(|body| body.and_then(asking)).collect()
+/// 请它走，它答的头一句（[`LEAVE`]）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Asks {
+    /// 没有窗口，没有什么要问的
+    No,
+    /// 去问程序了
+    Yes,
+    /// 刚开，窗口可能还没摆出来
+    NotYet,
 }
 
-/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是照做了，false 是它得先问；没答上来的 None。连接断开就是作罢（[`Running::line`]）
-pub(crate) fn say_farewell(all: &[&Running], hard: bool) -> Vec<Option<bool>> {
+/// 说环境要停了（[`LEAVE`]）。没答上来的 None
+pub(crate) fn ask_to_leave(all: &[&Running], hard: bool, reason: Reason) -> Vec<Option<Asks>> {
+    let asking = |body: Vec<u8>| {
+        [Asks::No, Asks::Yes, Asks::NotYet].into_iter().find(|&asks| Some(&(asks as u8)) == body.first())
+    };
+    ask_together(all, &[LEAVE, hard.into(), reason as u8]).into_iter().map(|body| body.and_then(asking)).collect()
+}
+
+/// 收没有看得见的窗口的（[`FAREWELL`]）。答它是不是照做了，false 是它得先问；没答上来的 None
+pub(crate) fn say_farewell(all: &[&Running], hard: bool, reason: Reason) -> Vec<Option<bool>> {
     let going = |body: Vec<u8>| body.first().map(|&going| going != 0);
-    ask_together(all, &[FAREWELL, hard.into()]).into_iter().map(|body| body.and_then(going)).collect()
+    ask_together(all, &[FAREWELL, hard.into(), reason as u8]).into_iter().map(|body| body.and_then(going)).collect()
 }
 
 /// 同一个环境里的进程 `mac` 现在怎么样了，见 [`how_they_leave`]。不是底座的进程 None
@@ -950,6 +973,13 @@ impl Running {
         let length = unsafe { libc::proc_pidpath(self.mac as i32, path.as_mut_ptr().cast(), path.len() as u32) };
         let path = Path::new(std::ffi::OsStr::from_bytes(path.get(..usize::try_from(length).ok()?)?));
         crate::shells::shell_name(path)
+    }
+
+    /// 在请它走的那条连接上说：答应以后又动过的话，再问一遍
+    pub fn ask_again(&self) {
+        if let Some(line) = &self.line {
+            let _ = send(line, &[ASK_AGAIN], None);
+        }
     }
 
     /// 在请它走的那条连接上说：走吧
@@ -1037,6 +1067,13 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
                 return;
             }
+            #[cfg(target_arch = "x86_64")]
+            Some(CONSOLE_LINE) => {
+                // 文档「AttachConsole」。只在同一环境的进程之间交会话端，不交任意编号的句柄。
+                let client = crate::conpty::window_line();
+                let _ = send(&line, &[], client.as_ref().map(|s| std::os::fd::AsFd::as_fd(s.as_ref())));
+                return;
+            }
             Some(LOCAL_CONNECTED) => {
                 if let (Some(dev), Some(ino)) = (from.wide(), from.wide()) {
                     crate::net::remember_clients((dev, ino));
@@ -1073,13 +1110,18 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
             }
             Some(END) => crate::run::exit_now(from.number().unwrap_or(1)),
             Some(LEAVE) => {
-                let (hard, asks) = (from.byte() == Some(1), owner.asks_before_leaving());
+                let (hard, reason) = (from.byte() == Some(1), from.byte().and_then(Reason::from_byte));
+                let asks = match owner.asks_before_leaving() {
+                    true => Asks::Yes,
+                    false if owner.is_opening() => Asks::NotYet,
+                    false => Asks::No,
+                };
                 // 先答再问：停住了很久才醒过来的，叫停的那边早不等了，不能这时候再去问用户、自己走掉
-                if send(&line, &[asks.into()], None).is_err() {
+                if send(&line, &[asks as u8], None).is_err() {
                     return;
                 }
-                if asks {
-                    let caller = Arc::clone(&owner).leave(hard, false);
+                if asks == Asks::Yes {
+                    let caller = Arc::clone(&owner).leave(hard, false, reason.unwrap_or(Reason::LogOut));
                     asker = Some(Asker(owner, caller));
                 }
             }
@@ -1088,15 +1130,16 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                     owner.go_ahead(caller);
                 }
             }
+            Some(ASK_AGAIN) if asker.is_some() => owner.ask_again(),
             Some(FAREWELL) => {
-                let hard = from.byte() == Some(1);
+                let (hard, reason) = (from.byte() == Some(1), from.byte().and_then(Reason::from_byte));
                 let going = hard || !owner.asks_before_leaving();
                 // 先答再走，同 [`LEAVE`]：那边已经不等的，不能这时候才走
                 if send(&line, &[going.into()], None).is_err() {
                     return;
                 }
                 if going {
-                    let caller = Arc::clone(&owner).leave(hard, true);
+                    let caller = Arc::clone(&owner).leave(hard, true, reason.unwrap_or(Reason::LogOut));
                     asker = Some(Asker(owner, caller));
                 }
             }
@@ -1445,6 +1488,21 @@ pub(crate) fn local_connected(mac: u32, id: (u64, u64)) -> io::Result<()> {
     line.set_write_timeout(limit)?;
     send(&line, &Body::default().byte(LOCAL_CONNECTED).wide(id.0).wide(id.1).0, None)?;
     receive(&line).map(|_| ())
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn console_line(id: u32) -> io::Result<UnixStream> {
+    use base_nt::process::{mac_from_id, parent_id};
+    let id = if id == u32::MAX { parent_id() } else { id };
+    if id == 0 || id % 4 != 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let line = connect(mac_from_id(id))?;
+    send(&line, &[CONSOLE_LINE], None)?;
+    let (_, Some(fd)) = receive(&line)?.ok_or(io::ErrorKind::NotConnected)? else {
+        return Err(io::ErrorKind::NotConnected.into());
+    };
+    Ok(fd.into())
 }
 
 fn connect(mac: u32) -> io::Result<UnixStream> {
@@ -1841,6 +1899,22 @@ mod tests {
     use super::*;
     use base_nt::session::Leaving;
 
+    /// 问话的编号不许撞：撞了的，后面那一种再也问不到（2026-12-27「问控制台」和「列进程」都用了 20，小题 two/fore.c 掉了 6 行）。
+    /// `OVER` 是答的那边的数
+    #[test]
+    fn every_question_has_its_own_number() {
+        let mut seen = std::collections::BTreeMap::new();
+        for line in include_str!("peer.rs").lines() {
+            let Some((name, number)) = line.strip_prefix("const ").and_then(|rest| rest.split_once(": u8 = ")) else {
+                continue;
+            };
+            if name != "OVER" {
+                assert_eq!(seen.insert(number, name), None, "{name} 和别的问话撞了号 {number}");
+            }
+        }
+        assert!(seen.len() > 20);
+    }
+
     /// 有自己的底座文件夹、自己一个 Mac 进程的题：再跑一遍这个测试程序，只跑 `name` 这一道，那边照 `KEAINIE_PEER_TEST` 知道该做事。
     /// 答的是不是那边（那边做完就回，过没过看它的退出码）
     fn on_its_own(name: &str) -> bool {
@@ -1896,12 +1970,19 @@ mod tests {
         std::sync::atomic::AtomicU32,
     );
     impl Owner for Nobody {
-        // 要问的、问几回变一回样子：后面的先出来，最后一个留着
+        // 要问的、问几回变一回样子：后面的先出来，最后一个留着；NotAsked 是窗口还没摆出来
         fn asks_before_leaving(&self) -> bool {
-            !self.2.lock().unwrap().is_empty()
+            self.2.lock().unwrap().last().is_some_and(|how| *how != Leaving::NotAsked)
+        }
+        fn is_opening(&self) -> bool {
+            self.2.lock().unwrap().pop_if(|how| *how == Leaving::NotAsked).is_some()
+        }
+
+        fn ask_again(&self) {
+            *self.2.lock().unwrap() = vec![Leaving::Agreed, Leaving::Asking];
         }
         // 最后收的时候还有要问用户的，就给收掉了：整个测试答没过
-        fn leave(self: Arc<Self>, _: bool, last: bool) -> u64 {
+        fn leave(self: Arc<Self>, _: bool, last: bool, _: Reason) -> u64 {
             if last {
                 crate::run::exit_now(self.asks_before_leaving().into());
             }
@@ -1974,7 +2055,7 @@ mod tests {
         assert!(left.exists() && all.iter().all(|one| one.mac != 1), "1 号进程不是底座");
         let mine = all.iter().find(|one| one.mac == me).expect("看不到自己");
         assert_eq!((mine.peer(), &images(&[mine])[..]), (Some(me), &[Some("Z:\\雪.exe".to_string())][..]));
-        assert_eq!(ask_to_leave(&[mine], false), [Some(false)]);
+        assert_eq!(ask_to_leave(&[mine], false, Reason::LogOut), [Some(Asks::No)]);
         assert!(!mine.wait(Some(Instant::now() + Duration::from_millis(20))));
         std::fs::remove_file(&left).unwrap();
     }
@@ -1996,7 +2077,7 @@ mod tests {
         let all = running(&folder);
         assert_eq!(all.iter().map(|one| one.mac).collect::<Vec<_>>(), [other.id()]);
         let one = &all[0];
-        assert_eq!((images(&[one]), ask_to_leave(&[one], false)), (vec![None], vec![None]));
+        assert_eq!((images(&[one]), ask_to_leave(&[one], false, Reason::LogOut)), (vec![None], vec![None]));
         assert!(!one.wait(Some(Instant::now() + Duration::from_millis(20))));
         // 它走了，进程号给了别人：强行结束也碰不到。刚放开的锁，别的测试正在开的子进程还捎带着一会儿
         drop(table);
@@ -2046,7 +2127,7 @@ mod tests {
         let mut tables = tables.into_iter();
         drop(tables.next());
         let since = Instant::now();
-        assert!(Asking::new(&folder, None, None).ask().is_empty(), "没有要问用户的");
+        assert!(Asking::new(&folder, None, None).ask().unwrap().is_empty(), "没有要问用户的");
         assert!(since.elapsed() >= Duration::from_secs(4), "它可能马上露面");
         assert!(others.iter_mut().all(|one| one.try_wait().unwrap().is_none()));
         let reaped = std::thread::spawn(move || others.iter_mut().for_each(|one| drop(one.wait())));
@@ -2091,7 +2172,7 @@ mod tests {
         let folder = crate::base_folder_from(|name| std::env::var_os(name)).unwrap();
         let me = std::process::id();
         let mut helper = another("nobody_is_ended_while_someone_stays");
-        let ask = |folder: &Path, except, until| Asking::new(folder, except, until).ask();
+        let ask = |folder: &Path, except, until| Asking::new(folder, except, until).ask().unwrap();
         let said = |left: Vec<(Running, Leaving)>| left.iter().map(|(one, how)| (one.mac, *how)).collect::<Vec<_>>();
         for why in [Leaving::Refused, Leaving::Silent] {
             *owner.2.lock().unwrap() = vec![why, Leaving::Asking, Leaving::Asking, Leaving::Asking];
@@ -2103,11 +2184,33 @@ mod tests {
         assert!(soon(|| owner.3.load(Ordering::SeqCst) == 2), "前两回的都放手了");
         *owner.2.lock().unwrap() = vec![Leaving::Agreed, Leaving::Asking];
         let mut asking = Asking::new(&folder, None, None);
-        assert_eq!(said(asking.ask()), []);
+        assert_eq!(said(asking.ask().unwrap()), []);
         assert_eq!(owner.3.load(Ordering::SeqCst), 2, "还等着");
-        assert_eq!(said(asking.go()), [(me, Leaving::Refused)], "说到了；这一个说了走又不走");
+        assert_eq!(said(asking.go().unwrap()), [(me, Leaving::Refused)], "说到了；这一个说了走又不走");
         drop(asking);
         assert!(soon(|| owner.3.load(Ordering::SeqCst) == 3));
+        // 答应以后又动过的：别的程序还没答完时不催它，大家都答完了才请它再问一遍，等到它又答应
+        *owner.2.lock().unwrap() = vec![Leaving::Moved];
+        let mut asking = Asking::new(&folder, None, None);
+        assert_eq!(said(asking.ask().unwrap()), []);
+        assert_eq!(*owner.2.lock().unwrap(), [Leaving::Moved], "还没轮到再问");
+        assert_eq!(said(asking.ask_again().unwrap()), []);
+        assert_eq!(*owner.2.lock().unwrap(), [Leaving::Agreed], "再问过了");
+        drop(asking);
+        // 刚开、窗口还没摆出来的：等它摆出来再问，不当成没有窗口的帮手收掉
+        *owner.2.lock().unwrap() = vec![Leaving::Refused, Leaving::NotAsked, Leaving::NotAsked];
+        assert_eq!(said(Asking::new(&folder, None, None).ask().unwrap()), [(me, Leaving::Refused)]);
+        // 剩下的都不理人：问叫停的人要不要接着等；有人又理人了也说一声，好把框收起来
+        *owner.2.lock().unwrap() =
+            vec![Leaving::Refused, Leaving::Asking, Leaving::Silent, Leaving::Silent, Leaving::Asking];
+        let mut seen = Vec::new();
+        let mut asking = Asking::new(&folder, None, None).when_stuck(|left, _| {
+            seen.push(left.len());
+            true
+        });
+        assert_eq!(said(asking.ask().unwrap()), [(me, Leaving::Refused)]);
+        drop(asking);
+        assert_eq!(seen, [0, 1, 1, 0]);
         // 硬停的到点为止
         *owner.2.lock().unwrap() = vec![Leaving::Asking];
         let since = Instant::now();
@@ -2145,7 +2248,10 @@ mod tests {
         // 最后一个答了：前面的等到了点，它的答案也收得到
         send(&pairs[4].1, &[1], None).unwrap();
         let since = Instant::now();
-        assert_eq!(ask_to_leave(&all.iter().collect::<Vec<_>>(), false), [None, None, None, None, Some(true)]);
+        assert_eq!(
+            ask_to_leave(&all.iter().collect::<Vec<_>>(), false, Reason::LogOut),
+            [None, None, None, None, Some(Asks::Yes)]
+        );
         assert!(since.elapsed() < ABOUT_WITHIN * 2, "{:?}", since.elapsed());
     }
 

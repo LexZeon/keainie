@@ -39,9 +39,8 @@ if [ ! -f "$tarball" ]; then
 fi
 echo "$MESA_SHA256  $tarball" | shasum -a 256 -c - >/dev/null || die "$tarball 和钉死的 sha256 对不上"
 src="$work/mesa-$MESA_VERSION"
-if [ ! -d "$src" ]; then
-    tar -xJf "$tarball" -C "$work"
-fi
+here=$(cd "$(dirname "$0")" && pwd)
+sh "$here/patch-mesa.sh" "$tarball" "$src" kk
 
 # 2. Python 工具（版本钉死，装在工作目录里的虚拟环境，不动系统的 Python）
 venv="$work/venv"
@@ -73,7 +72,7 @@ if [ "$mode" = native ]; then
     echo "LLVM $(llvm-config --version)"
     # shellcheck disable=SC2086 # common 是多个选项，要拆开
     setup "$work/build-native" $common --prefix "$work/native" -Dinstall-mesa-clc=true -Dinstall-precomp-compiler=true
-    ninja -C "$work/build-native" install
+    nice ninja -j 4 -C "$work/build-native" install
 else
     tools="$work/native/bin"
     [ -x "$tools/mesa_clc" ] || die "没有 $tools/mesa_clc：先运行 $0 native $work"
@@ -104,12 +103,15 @@ EOF
     # shellcheck disable=SC2086 # 同上
     setup "$work/build-x86_64" $common --prefix "$work/x86_64" --cross-file "$cross" \
         -Dmesa-clc=system -Dprecomp-compiler=system -Dllvm=disabled -Dspirv-tools=disabled
-    ninja -C "$work/build-x86_64" install
+    nice ninja -j 4 -C "$work/build-x86_64" install
 fi
 
 # Mesa 是 MIT 许可：产物（包括 Actions 的构建产物）带上许可证原文
 mkdir -p "$out_dir"
 cp "$src/docs/license.rst" "$out_dir/MESA-LICENSE.rst"
+
+# 只有完整编过同一组驱动补丁，才让 OpenGL 脚本把这份库放进包。
+cat "$here"/../patches/mesa/*-kk-*.patch | shasum -a 256 > "$out_dir/kk-patches.sha256"
 
 # 3. 报告：架构、依赖的库（不能依赖 Homebrew 里的东西，换台 Mac 就没有）、ICD 清单
 out=$out_dir

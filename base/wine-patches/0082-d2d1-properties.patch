@@ -1,0 +1,2050 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按真机声明登记内建特效
+
+依据 d2dprops 的 65 个已知 CLSID 和 MinGW 的公开接口。枚举字段、工厂默认值和实例值来自同一张表。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -824,6 +824,8 @@
+     ID2D1Image ID2D1Image_iface;
+     LONG refcount;
+ 
++    BOOL builtin;
++    CLSID id;
+     ID2D1EffectImpl *impl;
+     struct d2d_effect_properties properties;
+     struct d2d_effect_context *effect_context;
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1026,830 +1026,102 @@
+     return S_OK;
+ }
+ 
+-static UINT32 effect_property_type_size(D2D1_PROPERTY_TYPE prop_type)
+-{
+-    static const UINT32 sizes[D2D1_PROPERTY_TYPE_MATRIX_5X4 + 1] =
+-    {
+-        [D2D1_PROPERTY_TYPE_BOOL]       = sizeof(BOOL),
+-        [D2D1_PROPERTY_TYPE_UINT32]     = sizeof(UINT32),
+-        [D2D1_PROPERTY_TYPE_INT32]      = sizeof(INT32),
+-        [D2D1_PROPERTY_TYPE_FLOAT]      = sizeof(float),
+-        [D2D1_PROPERTY_TYPE_VECTOR2]    = sizeof(D2D_VECTOR_2F),
+-        [D2D1_PROPERTY_TYPE_VECTOR3]    = sizeof(D2D_VECTOR_3F),
+-        [D2D1_PROPERTY_TYPE_VECTOR4]    = sizeof(D2D_VECTOR_4F),
+-        [D2D1_PROPERTY_TYPE_ENUM]       = sizeof(UINT32),
+-        [D2D1_PROPERTY_TYPE_MATRIX_3X2] = sizeof(D2D_MATRIX_3X2_F),
+-        [D2D1_PROPERTY_TYPE_MATRIX_4X3] = sizeof(D2D_MATRIX_4X3_F),
+-        [D2D1_PROPERTY_TYPE_MATRIX_4X4] = sizeof(D2D_MATRIX_4X4_F),
+-        [D2D1_PROPERTY_TYPE_MATRIX_5X4] = sizeof(D2D_MATRIX_5X4_F),
+-    };
+-
+-    if (prop_type >= ARRAY_SIZE(sizes))
+-        return 0;
+-
+-    return sizes[prop_type];
+-}
+-
+-static HRESULT effect_impl_prop_get_helper(const void *prop_data, D2D1_PROPERTY_TYPE prop_type,
+-        BYTE *data, UINT32 data_size, UINT32 *actual_size)
+-{
+-    UINT32 size = effect_property_type_size(prop_type);
+-
+-    if (actual_size)
+-        *actual_size = size;
+-
+-    if (data && data_size)
+-    {
+-        if (data_size < size)
+-            return E_NOT_SUFFICIENT_BUFFER;
+-        memcpy(data, prop_data, size);
+-    }
+-
+-    return S_OK;
+-}
+-
+-static HRESULT effect_impl_prop_set_helper(void *prop_data, D2D1_PROPERTY_TYPE prop_type,
+-        const BYTE *data, UINT32 data_size)
+-{
+-    if (data_size != effect_property_type_size(prop_type))
+-        return E_INVALIDARG;
+-
+-    memcpy(prop_data, data, data_size);
+-    return S_OK;
+-}
+-
+-#define EFFECT_PROPERTY_SET(name, prop, type) \
+-    static HRESULT __stdcall name##_##prop##_set(IUnknown *iface, const BYTE *data, UINT32 data_size) \
+-    { \
+-        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
+-        struct name##_properties *props = (struct name##_properties *)(effect + 1); \
+-        return effect_impl_prop_set_helper(&props->prop, D2D1_PROPERTY_TYPE_##type, data, data_size); \
+-    } \
+-
+-#define EFFECT_PROPERTY_GET(name, prop, type) \
+-    static HRESULT __stdcall name##_##prop##_get(const IUnknown *iface, BYTE *data, \
+-            UINT32 data_size, UINT32 *actual_size) \
+-    { \
+-        struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface); \
+-        struct name##_properties *props = (struct name##_properties *)(effect + 1); \
+-        return effect_impl_prop_get_helper(&props->prop, D2D1_PROPERTY_TYPE_##type, data, data_size, actual_size); \
+-    } \
+-
+-#define EFFECT_PROPERTY_RW(name, prop, type) \
+-    EFFECT_PROPERTY_SET(name, prop, type) \
+-    EFFECT_PROPERTY_GET(name, prop, type)
+-
+-#define BINDING_RW(name, prop) name##_##prop##_set, name##_##prop##_get
+-
+-static const WCHAR _2d_affine_transform_description[] =
+-L"<?xml version='1.0'?>                                                      \
+-  <Effect>                                                                   \
+-    <Property name='DisplayName' type='string' value='2D Affine Transform'/> \
+-    <Property name='Author'      type='string' value='The Wine Project'/>    \
+-    <Property name='Category'    type='string' value='Stub'/>                \
+-    <Property name='Description' type='string' value='2D Affine Transform'/> \
+-    <Inputs>                                                                 \
+-      <Input name='Source'/>                                                 \
+-    </Inputs>                                                                \
+-    <Property name='InterpolationMode' type='enum' />                        \
+-    <Property name='BorderMode' type='enum' />                               \
+-    <Property name='TransformMatrix' type='matrix3x2' />                     \
+-    <Property name='Sharpness' type='float' />                               \
+-  </Effect>";
+-
+-struct _2d_affine_transform_properties
+-{
+-    D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE interpolation_mode;
+-    D2D1_BORDER_MODE border_mode;
+-    D2D1_MATRIX_3X2_F transform_matrix;
+-    float sharpness;
+-};
+-
+-EFFECT_PROPERTY_RW(_2d_affine_transform, interpolation_mode, ENUM)
+-EFFECT_PROPERTY_RW(_2d_affine_transform, border_mode, ENUM)
+-EFFECT_PROPERTY_RW(_2d_affine_transform, transform_matrix, MATRIX_3X2)
+-EFFECT_PROPERTY_RW(_2d_affine_transform, sharpness, FLOAT)
+-
+-static const D2D1_PROPERTY_BINDING _2d_affine_transform_bindings[] =
+-{
+-    { L"InterpolationMode", BINDING_RW(_2d_affine_transform, interpolation_mode) },
+-    { L"BorderMode", BINDING_RW(_2d_affine_transform, border_mode) },
+-    { L"TransformMatrix", BINDING_RW(_2d_affine_transform, transform_matrix) },
+-    { L"Sharpness", BINDING_RW(_2d_affine_transform, sharpness) },
+-};
+-
+-static HRESULT __stdcall _2d_affine_transform_factory(IUnknown **effect)
+-{
+-    static const struct _2d_affine_transform_properties properties =
+-    {
+-        .interpolation_mode = D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR,
+-        .border_mode = D2D1_BORDER_MODE_SOFT,
+-        .transform_matrix = { ._11 = 1.0f, ._22 = 1.0f },
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR _3d_perspective_transform_description[] =
+-L"<?xml version='1.0'?>                                                           \
+-  <Effect>                                                                        \
+-    <Property name='DisplayName' type='string' value='3D Perspective Transform'/> \
+-    <Property name='Author'      type='string' value='The Wine Project'/>         \
+-    <Property name='Category'    type='string' value='Stub'/>                     \
+-    <Property name='Description' type='string' value='3D Perspective Transform'/> \
+-    <Inputs>                                                                      \
+-      <Input name='Source'/>                                                      \
+-    </Inputs>                                                                     \
+-    <Property name='InterpolationMode' type='enum' />                             \
+-    <Property name='BorderMode' type='enum' />                                    \
+-    <Property name='Depth' type='float' />                                        \
+-    <Property name='PerspectiveOrigin' type='vector2' />                          \
+-    <Property name='LocalOffset' type='vector3' />                                \
+-    <Property name='GlobalOffset' type='vector3' />                               \
+-    <Property name='RotationOrigin' type='vector3' />                             \
+-    <Property name='Rotation' type='vector3' />                                   \
+-  </Effect>";
+-
+-struct _3d_perspective_transform_properties
+-{
+-    D2D1_3DPERSPECTIVETRANSFORM_INTERPOLATION_MODE interpolation_mode;
+-    D2D1_BORDER_MODE border_mode;
+-    float depth;
+-    D2D1_VECTOR_2F perspective_origin;
+-    D2D1_VECTOR_3F local_offset;
+-    D2D1_VECTOR_3F global_offset;
+-    D2D1_VECTOR_3F rotation_origin;
+-    D2D1_VECTOR_3F rotation;
+-};
+-
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, interpolation_mode, ENUM)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, border_mode, ENUM)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, depth, FLOAT)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, perspective_origin, VECTOR2)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, local_offset, VECTOR3)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, global_offset, VECTOR3)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, rotation_origin, VECTOR3)
+-EFFECT_PROPERTY_RW(_3d_perspective_transform, rotation, VECTOR3)
+-
+-static const D2D1_PROPERTY_BINDING _3d_perspective_transform_bindings[] =
+-{
+-    { L"InterpolationMode", BINDING_RW(_3d_perspective_transform, interpolation_mode) },
+-    { L"BorderMode", BINDING_RW(_3d_perspective_transform, border_mode) },
+-    { L"Depth", BINDING_RW(_3d_perspective_transform, depth) },
+-    { L"PerspectiveOrigin", BINDING_RW(_3d_perspective_transform, perspective_origin) },
+-    { L"LocalOffset", BINDING_RW(_3d_perspective_transform, local_offset) },
+-    { L"GlobalOffset", BINDING_RW(_3d_perspective_transform, global_offset) },
+-    { L"RotationOrigin", BINDING_RW(_3d_perspective_transform, rotation_origin) },
+-    { L"Rotation", BINDING_RW(_3d_perspective_transform, rotation) },
+-};
+-
+-static HRESULT __stdcall _3d_perspective_transform_factory(IUnknown **effect)
+-{
+-    static const struct _3d_perspective_transform_properties properties =
+-    {
+-        .interpolation_mode = D2D1_3DPERSPECTIVETRANSFORM_INTERPOLATION_MODE_LINEAR,
+-        .border_mode = D2D1_BORDER_MODE_SOFT,
+-        .depth = 1000.0f,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR composite_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Composite'/>        \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Composite'/>        \
+-    <Inputs minimum='1' maximum='0xffffffff' >                            \
+-      <Input name='Source1'/>                                             \
+-      <Input name='Source2'/>                                             \
+-    </Inputs>                                                             \
+-    <Property name='Mode' type='enum' />                                  \
+-  </Effect>";
+-
+-struct composite_properties
+-{
+-    D2D1_COMPOSITE_MODE mode;
+-};
+-
+-EFFECT_PROPERTY_RW(composite, mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING composite_bindings[] =
+-{
+-    { L"Mode", BINDING_RW(composite, mode) },
+-};
+-
+-static HRESULT __stdcall composite_factory(IUnknown **effect)
+-{
+-    static const struct composite_properties properties =
+-    {
+-        .mode = D2D1_COMPOSITE_MODE_SOURCE_OVER,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR crop_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Crop'/>             \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Crop'/>             \
+-    <Inputs >                                                             \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='Rect' type='vector4' />                               \
+-    <Property name='BorderMode' type='enum' />                            \
+-  </Effect>";
+-
+-struct crop_properties
+-{
+-    D2D1_VECTOR_4F rect;
+-    D2D1_BORDER_MODE border_mode;
+-};
+-
+-EFFECT_PROPERTY_RW(crop, rect, VECTOR4)
+-EFFECT_PROPERTY_RW(crop, border_mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING crop_bindings[] =
+-{
+-    { L"Rect", BINDING_RW(crop, rect) },
+-    { L"BorderMode", BINDING_RW(crop, border_mode) },
+-};
+-
+-static HRESULT __stdcall crop_factory(IUnknown **effect)
+-{
+-    static const struct crop_properties properties =
+-    {
+-        .rect = { -INFINITY, -INFINITY, INFINITY, INFINITY },
+-        .border_mode = D2D1_BORDER_MODE_SOFT,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR shadow_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Shadow'/>           \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Shadow'/>           \
+-    <Inputs >                                                             \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='BlurStandardDeviation' type='float' />                \
+-    <Property name='Color' type='vector4' />                              \
+-    <Property name='Optimization' type='enum' />                          \
+-  </Effect>";
+-
+-struct shadow_properties
+-{
+-    float blur_standard_deviation;
+-    D2D_VECTOR_4F color;
+-    D2D1_SHADOW_OPTIMIZATION optimization;
+-};
+-
+-EFFECT_PROPERTY_RW(shadow, blur_standard_deviation, FLOAT)
+-EFFECT_PROPERTY_RW(shadow, color, VECTOR4)
+-EFFECT_PROPERTY_RW(shadow, optimization, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING shadow_bindings[] =
+-{
+-    { L"BlurStandardDeviation", BINDING_RW(shadow, blur_standard_deviation) },
+-    { L"Color", BINDING_RW(shadow, color) },
+-    { L"Optimization", BINDING_RW(shadow, optimization) },
+-};
+-
+-static HRESULT __stdcall shadow_factory(IUnknown **effect)
+-{
+-    static const struct shadow_properties properties =
+-    {
+-        .blur_standard_deviation = 3.0f,
+-        .color = { 0.0f, 0.0f, 0.0f, 1.0f },
+-        .optimization = D2D1_SHADOW_OPTIMIZATION_BALANCED,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR grayscale_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Grayscale'/>        \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Grayscale'/>        \
+-    <Inputs >                                                             \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-  </Effect>";
+-
+-static HRESULT __stdcall grayscale_factory(IUnknown **effect)
+-{
+-    return d2d_effect_create_impl(effect, NULL, 0);
+-}
+-
+-static const WCHAR color_matrix_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Color Matrix'/>     \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Color Matrix'/>     \
+-    <Inputs >                                                             \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='ColorMatrix' type='matrix5x4' />                      \
+-    <Property name='AlphaMode' type='enum' />                             \
+-    <Property name='ClampOutput' type='bool' />                           \
+-  </Effect>";
+-
+-struct color_matrix_properties
+-{
+-    D2D1_MATRIX_5X4_F color_matrix;
+-    D2D1_COLORMATRIX_ALPHA_MODE alpha_mode;
+-    BOOL clamp_output;
+-};
+-
+-EFFECT_PROPERTY_RW(color_matrix, color_matrix, MATRIX_5X4)
+-EFFECT_PROPERTY_RW(color_matrix, alpha_mode, ENUM)
+-EFFECT_PROPERTY_RW(color_matrix, clamp_output, BOOL)
+-
+-static const D2D1_PROPERTY_BINDING color_matrix_bindings[] =
+-{
+-    { L"ColorMatrix", BINDING_RW(color_matrix, color_matrix) },
+-    { L"AlphaMode", BINDING_RW(color_matrix, alpha_mode) },
+-    { L"ClampOutput", BINDING_RW(color_matrix, clamp_output) },
+-};
+-
+-static HRESULT __stdcall color_matrix_factory(IUnknown **effect)
+-{
+-    static const struct color_matrix_properties properties =
+-    {
+-        .color_matrix = { ._11 = 1.0f, ._22 = 1.0f, ._33 = 1.0f, ._44 = 1.0f },
+-        .alpha_mode = D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR flood_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Flood'/>            \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Flood'/>            \
+-    <Inputs minimum='0' maximum='0' >                                     \
+-    </Inputs>                                                             \
+-    <Property name='Color' type='vector4' />                              \
+-  </Effect>";
+-
+-struct flood_properties
+-{
+-    D2D_VECTOR_4F color;
+-};
+-
+-EFFECT_PROPERTY_RW(flood, color, VECTOR4)
+-
+-static const D2D1_PROPERTY_BINDING flood_bindings[] =
+-{
+-    { L"Color", BINDING_RW(flood, color) },
+-};
+-
+-static HRESULT __stdcall flood_factory(IUnknown **effect)
+-{
+-    static const struct flood_properties properties =
+-    {
+-        .color = {0.0f, 0.0f, 0.0f, 1.0f},
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR gaussian_blur_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Gaussian Blur'/>    \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Gaussian Blur'/>    \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='StandardDeviation' type='float' />                    \
+-    <Property name='Optimization' type='enum' />                          \
+-    <Property name='BorderMode' type='enum' />                            \
+-  </Effect>";
+-
+-struct gaussian_blur_properties
+-{
+-    float standard_deviation;
+-    D2D1_GAUSSIANBLUR_OPTIMIZATION optimization;
+-    D2D1_BORDER_MODE border_mode;
+-};
+-
+-EFFECT_PROPERTY_RW(gaussian_blur, standard_deviation, FLOAT)
+-EFFECT_PROPERTY_RW(gaussian_blur, optimization, ENUM)
+-EFFECT_PROPERTY_RW(gaussian_blur, border_mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING gaussian_blur_bindings[] =
+-{
+-    { L"StandardDeviation", BINDING_RW(gaussian_blur, standard_deviation) },
+-    { L"Optimization", BINDING_RW(gaussian_blur, optimization) },
+-    { L"BorderMode", BINDING_RW(gaussian_blur, border_mode) },
+-};
+-
+-static HRESULT __stdcall gaussian_blur_factory(IUnknown **effect)
+-{
+-    static const struct gaussian_blur_properties properties =
+-    {
+-        .standard_deviation = 3.0f,
+-        .optimization = D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED,
+-        .border_mode = D2D1_BORDER_MODE_SOFT,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR point_specular_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Point Specular'/>   \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Point Specular'/>   \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='LightPosition' type='vector3' />                      \
+-    <Property name='SpecularExponent' type='float' />                     \
+-    <Property name='SpecularConstant' type='float' />                     \
+-    <Property name='SurfaceScale' type='float' />                         \
+-    <Property name='Color' type='vector3' />                              \
+-    <Property name='KernelUnitLength' type='vector2' />                   \
+-    <Property name='ScaleMode' type='enum' />                             \
+-  </Effect>";
+-
+-struct point_specular_properties
+-{
+-    D2D_VECTOR_3F light_position;
+-    float specular_exponent;
+-    float specular_constant;
+-    float surface_scale;
+-    D2D_VECTOR_3F color;
+-    D2D_VECTOR_2F kernel_unit_length;
+-    D2D1_POINTSPECULAR_SCALE_MODE scale_mode;
+-};
+-
+-EFFECT_PROPERTY_RW(point_specular, light_position, VECTOR3)
+-EFFECT_PROPERTY_RW(point_specular, specular_exponent, FLOAT)
+-EFFECT_PROPERTY_RW(point_specular, specular_constant, FLOAT)
+-EFFECT_PROPERTY_RW(point_specular, surface_scale, FLOAT)
+-EFFECT_PROPERTY_RW(point_specular, color, VECTOR3)
+-EFFECT_PROPERTY_RW(point_specular, kernel_unit_length, VECTOR2)
+-EFFECT_PROPERTY_RW(point_specular, scale_mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING point_specular_bindings[] =
+-{
+-    { L"LightPosition", BINDING_RW(point_specular, light_position) },
+-    { L"SpecularExponent", BINDING_RW(point_specular, specular_exponent) },
+-    { L"SpecularConstant", BINDING_RW(point_specular, specular_constant) },
+-    { L"SurfaceScale", BINDING_RW(point_specular, surface_scale) },
+-    { L"Color", BINDING_RW(point_specular, color) },
+-    { L"KernelUnitLength", BINDING_RW(point_specular, kernel_unit_length) },
+-    { L"ScaleMode", BINDING_RW(point_specular, scale_mode) },
+-};
+-
+-static HRESULT __stdcall point_specular_factory(IUnknown **effect)
+-{
+-    static const struct point_specular_properties properties =
+-    {
+-        .specular_exponent = 1.0f,
+-        .specular_constant = 1.0f,
+-        .surface_scale = 1.0f,
+-        .color = { 1.0f, 1.0f, 1.0f },
+-        .kernel_unit_length = { 1.0f, 1.0f },
+-        .scale_mode = D2D1_POINTSPECULAR_SCALE_MODE_LINEAR,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR arithmetic_composite_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Arithmetic Composite'/> \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Arithmetic Composite'/> \
+-    <Inputs minimum='2' maximum='2' >                                     \
+-      <Input name='Source1'/>                                             \
+-      <Input name='Source2'/>                                             \
+-    </Inputs>                                                             \
+-    <Property name='Coefficients' type='vector4' />                       \
+-    <Property name='ClampOutput' type='bool' />                           \
+-  </Effect>";
+-
+-struct arithmetic_composite_properties
+-{
+-    D2D_VECTOR_4F coefficients;
+-    BOOL clamp_output;
+-};
+-
+-EFFECT_PROPERTY_RW(arithmetic_composite, coefficients, VECTOR4)
+-EFFECT_PROPERTY_RW(arithmetic_composite, clamp_output, BOOL)
+-
+-static const D2D1_PROPERTY_BINDING arithmetic_composite_bindings[] =
+-{
+-    { L"Coefficients", BINDING_RW(arithmetic_composite, coefficients) },
+-    { L"ClampOutput", BINDING_RW(arithmetic_composite, clamp_output) },
+-};
+-
+-static HRESULT __stdcall arithmetic_composite_factory(IUnknown **effect)
+-{
+-    static const struct arithmetic_composite_properties properties =
+-    {
+-        .coefficients = { 1.0f, 0.0f, 0.0f, 0.0f },
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR blend_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Blend'/>            \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Blend'/>            \
+-    <Inputs minimum='2' maximum='2' >                                     \
+-      <Input name='Source1'/>                                             \
+-      <Input name='Source2'/>                                             \
+-    </Inputs>                                                             \
+-    <Property name='Mode' type='enum' />                                  \
+-  </Effect>";
+-
+-struct blend_properties
+-{
+-    D2D1_BLEND_MODE mode;
+-};
+-
+-EFFECT_PROPERTY_RW(blend, mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING blend_bindings[] =
+-{
+-    { L"Mode", BINDING_RW(blend, mode) },
+-};
+-
+-static HRESULT __stdcall blend_factory(IUnknown **effect)
+-{
+-    static const struct blend_properties properties = {};
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR brightness_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Brightness'/>       \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Brightness'/>       \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='WhitePoint' type='vector2' />                         \
+-    <Property name='BlackPoint' type='vector2' />                         \
+-  </Effect>";
+-
+-struct brightness_properties
+-{
+-    D2D_VECTOR_2F white_point;
+-    D2D_VECTOR_2F black_point;
+-};
+-
+-EFFECT_PROPERTY_RW(brightness, white_point, VECTOR2)
+-EFFECT_PROPERTY_RW(brightness, black_point, VECTOR2)
+-
+-static const D2D1_PROPERTY_BINDING brightness_bindings[] =
+-{
+-    { L"WhitePoint", BINDING_RW(brightness, white_point) },
+-    { L"BlackPoint", BINDING_RW(brightness, black_point) },
+-};
+-
+-static HRESULT __stdcall brightness_factory(IUnknown **effect)
+-{
+-    static const struct brightness_properties properties =
+-    {
+-        .white_point = { 1.0f, 1.0f },
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR directional_blur_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Directional Blur'/> \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Directional Blur'/> \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='StandardDeviation' type='float' />                    \
+-    <Property name='Angle' type='float' />                                \
+-    <Property name='Optimization' type='enum' />                          \
+-    <Property name='BorderMode' type='enum' />                            \
+-  </Effect>";
+-
+-struct directional_blur_properties
+-{
+-    float standard_deviation;
+-    float angle;
+-    D2D1_DIRECTIONALBLUR_OPTIMIZATION optimization;
+-    D2D1_BORDER_MODE border_mode;
+-};
+-
+-EFFECT_PROPERTY_RW(directional_blur, standard_deviation, FLOAT)
+-EFFECT_PROPERTY_RW(directional_blur, angle, FLOAT)
+-EFFECT_PROPERTY_RW(directional_blur, optimization, ENUM)
+-EFFECT_PROPERTY_RW(directional_blur, border_mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING directional_blur_bindings[] =
+-{
+-    { L"StandardDeviation", BINDING_RW(directional_blur, standard_deviation) },
+-    { L"Angle", BINDING_RW(directional_blur, angle) },
+-    { L"Optimization", BINDING_RW(directional_blur, optimization) },
+-    { L"BorderMode", BINDING_RW(directional_blur, border_mode) },
+-};
+-
+-static HRESULT __stdcall directional_blur_factory(IUnknown **effect)
+-{
+-    static const struct directional_blur_properties properties =
+-    {
+-        .standard_deviation = 3.0f,
+-        .optimization = D2D1_DIRECTIONALBLUR_OPTIMIZATION_BALANCED,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR hue_rotation_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Hue Rotation'/>     \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Hue Rotation'/>     \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='Angle' type='float' />                                \
+-  </Effect>";
+-
+-struct hue_rotation_properties
+-{
+-    float angle;
+-};
+-
+-EFFECT_PROPERTY_RW(hue_rotation, angle, FLOAT)
+-
+-static const D2D1_PROPERTY_BINDING hue_rotation_bindings[] =
+-{
+-    { L"Angle", BINDING_RW(hue_rotation, angle) },
+-};
+-
+-static HRESULT __stdcall hue_rotation_factory(IUnknown **effect)
+-{
+-    static const struct hue_rotation_properties properties = {};
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR saturation_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Saturation'/>       \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Saturation'/>       \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='Saturation' type='float' />                           \
+-  </Effect>";
+-
+-struct saturation_properties
+-{
+-    float saturation;
+-};
+-
+-EFFECT_PROPERTY_RW(saturation, saturation, FLOAT)
+-
+-static const D2D1_PROPERTY_BINDING saturation_bindings[] =
+-{
+-    { L"Saturation", BINDING_RW(saturation, saturation) },
+-};
+-
+-static HRESULT __stdcall saturation_factory(IUnknown **effect)
+-{
+-    static const struct saturation_properties properties =
+-    {
+-        .saturation = 0.5f,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+-}
+-
+-static const WCHAR scale_description[] =
+-L"<?xml version='1.0'?>                                                   \
+-  <Effect>                                                                \
+-    <Property name='DisplayName' type='string' value='Scale'/>            \
+-    <Property name='Author'      type='string' value='The Wine Project'/> \
+-    <Property name='Category'    type='string' value='Stub'/>             \
+-    <Property name='Description' type='string' value='Scale'/>            \
+-    <Inputs>                                                              \
+-      <Input name='Source'/>                                              \
+-    </Inputs>                                                             \
+-    <Property name='Scale' type='vector2' />                              \
+-    <Property name='CenterPoint' type='vector2' />                        \
+-    <Property name='InterpolationMode' type='enum' />                     \
+-    <Property name='BorderMode' type='enum' />                            \
+-    <Property name='Sharpness' type='float' />                            \
+-  </Effect>";
+-
+-struct scale_properties
+-{
+-    D2D_VECTOR_2F scale;
+-    D2D_VECTOR_2F center_point;
+-    D2D1_BORDER_MODE border_mode;
+-    float sharpness;
+-    D2D1_SCALE_INTERPOLATION_MODE interpolation_mode;
+-};
+-
+-EFFECT_PROPERTY_RW(scale, scale, VECTOR2)
+-EFFECT_PROPERTY_RW(scale, center_point, VECTOR2)
+-EFFECT_PROPERTY_RW(scale, border_mode, ENUM)
+-EFFECT_PROPERTY_RW(scale, sharpness, FLOAT)
+-EFFECT_PROPERTY_RW(scale, interpolation_mode, ENUM)
+-
+-static const D2D1_PROPERTY_BINDING scale_bindings[] =
+-{
+-    { L"Scale", BINDING_RW(scale, scale) },
+-    { L"CenterPoint", BINDING_RW(scale, center_point) },
+-    { L"BorderMode", BINDING_RW(scale, border_mode) },
+-    { L"Sharpness", BINDING_RW(scale, sharpness) },
+-    { L"InterpolationMode", BINDING_RW(scale, interpolation_mode) },
+-};
+-
+-static HRESULT __stdcall scale_factory(IUnknown **effect)
+-{
+-    static const struct scale_properties properties =
+-    {
+-        .scale = { 1.0f, 1.0f },
+-        .border_mode = D2D1_BORDER_MODE_SOFT,
+-        .interpolation_mode = D2D1_SCALE_INTERPOLATION_MODE_LINEAR,
+-    };
+-    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
++#include "effect_table.h"
++
++static HRESULT CALLBACK builtin_create(IUnknown **impl)
++{
++    return d2d_effect_create_impl(impl, NULL, 0);
++}
++
++static struct d2d_effect_properties *builtin_children(struct d2d_effect_properties *parent)
++{
++    struct d2d_effect_property *p = &parent->properties[parent->count - 1];
++    if ((p->subproperties = calloc(1, sizeof(*p->subproperties))))
++        d2d_effect_init_properties(NULL, p->subproperties);
++    return p->subproperties;
++}
++
++static HRESULT builtin_value(struct d2d_effect_properties *properties, const WCHAR *name,
++        UINT32 index, D2D1_PROPERTY_TYPE type, const void *bits, UINT32 blob_size)
++{
++    struct d2d_effect_property *p;
++    HRESULT hr;
++
++    if (FAILED(hr = d2d_effect_properties_add(properties, name, index, type, NULL))) return hr;
++    p = &properties->properties[properties->count - 1];
++    if (type == D2D1_PROPERTY_TYPE_BLOB)
++    {
++        if (blob_size && !(p->data.ptr = malloc(blob_size))) return E_OUTOFMEMORY;
++        if (blob_size) memcpy(p->data.ptr, bits, blob_size);
++        p->size = blob_size;
++        p->readonly = !blob_size || index == D2D1_SUBPROPERTY_DEFAULT;
++    }
++    else
++        memcpy(properties->data.ptr + p->data.offset, bits, p->size);
++    return S_OK;
++}
++
++/* d2dprops 的 /fields 各行：字段本身是字符串，向它的子属性问 Index 会失败。 */
++static HRESULT builtin_properties(struct d2d_effect_properties *p, const struct builtin_effect *desc)
++{
++    struct d2d_effect_properties *sub, *fields;
++    unsigned int i, j;
++    HRESULT hr;
++
++#define ADD(expr) do { if (FAILED(hr = (expr))) return hr; } while (0)
++    ADD(d2d_effect_properties_add(p, L"DisplayName", D2D1_PROPERTY_DISPLAYNAME, D2D1_PROPERTY_TYPE_STRING, desc->name));
++    ADD(d2d_effect_properties_add(p, L"Author", D2D1_PROPERTY_AUTHOR, D2D1_PROPERTY_TYPE_STRING, L"Microsoft Corporation"));
++    ADD(d2d_effect_properties_add(p, L"Category", D2D1_PROPERTY_CATEGORY, D2D1_PROPERTY_TYPE_STRING, desc->category));
++    ADD(d2d_effect_properties_add(p, L"Description", D2D1_PROPERTY_DESCRIPTION, D2D1_PROPERTY_TYPE_STRING, desc->description));
++    ADD(builtin_value(p, L"Inputs", D2D1_PROPERTY_INPUTS, D2D1_PROPERTY_TYPE_ARRAY, &desc->inputs, 0));
++    ADD(builtin_value(p, L"MinInputs", D2D1_PROPERTY_MIN_INPUTS, D2D1_PROPERTY_TYPE_UINT32, &desc->minimum, 0));
++    ADD(builtin_value(p, L"MaxInputs", D2D1_PROPERTY_MAX_INPUTS, D2D1_PROPERTY_TYPE_UINT32, &desc->maximum, 0));
++    for (i = 0; i < desc->count; ++i)
++    {
++        const struct builtin_property *v = &desc->properties[i];
++        ADD(builtin_value(p, v->name, i, v->type, v->bits, v->blob_size));
++        if (!(sub = builtin_children(p))) return E_OUTOFMEMORY;
++        ADD(builtin_value(sub, L"Default", D2D1_SUBPROPERTY_DEFAULT, v->type, v->bits, v->blob_size));
++        if (!v->fields) continue;
++        for (j = 0; v->fields[j].name; ++j) {}
++        ADD(builtin_value(sub, L"Fields", D2D1_SUBPROPERTY_FIELDS, D2D1_PROPERTY_TYPE_ARRAY, &j, 0));
++        if (!(fields = builtin_children(sub))) return E_OUTOFMEMORY;
++        for (j = 0; v->fields[j].name; ++j)
++        {
++            ADD(d2d_effect_properties_add(fields, v->fields[j].name, j, D2D1_PROPERTY_TYPE_STRING, v->fields[j].label));
++            fields->properties[j].readonly = TRUE;
++            if (!builtin_children(fields)) return E_OUTOFMEMORY;
++        }
++    }
++#undef ADD
++    return S_OK;
+ }
+ 
+ void d2d_effects_init_builtins(struct d2d_factory *factory)
+ {
+-    static const struct builtin_description
+-    {
+-        const CLSID *clsid;
+-        const WCHAR *description;
+-        PD2D1_EFFECT_FACTORY factory;
+-        const D2D1_PROPERTY_BINDING *bindings;
+-        UINT32 binding_count;
+-    }
+-    builtin_effects[] =
+-    {
+-#define X(name) name##_description, name##_factory
+-#define X2(name) name##_description, name##_factory, name##_bindings, ARRAY_SIZE(name##_bindings)
+-        { &CLSID_D2D12DAffineTransform, X2(_2d_affine_transform) },
+-        { &CLSID_D2D13DPerspectiveTransform, X2(_3d_perspective_transform) },
+-        { &CLSID_D2D1Composite, X2(composite) },
+-        { &CLSID_D2D1Crop, X2(crop) },
+-        { &CLSID_D2D1Shadow, X2(shadow) },
+-        { &CLSID_D2D1Grayscale, X(grayscale) },
+-        { &CLSID_D2D1ColorMatrix, X2(color_matrix) },
+-        { &CLSID_D2D1Flood, X2(flood) },
+-        { &CLSID_D2D1GaussianBlur, X2(gaussian_blur) },
+-        { &CLSID_D2D1PointSpecular, X2(point_specular) },
+-        { &CLSID_D2D1ArithmeticComposite, X2(arithmetic_composite) },
+-        { &CLSID_D2D1Blend, X2(blend) },
+-        { &CLSID_D2D1Brightness, X2(brightness) },
+-        { &CLSID_D2D1DirectionalBlur, X2(directional_blur) },
+-        { &CLSID_D2D1HueRotation, X2(hue_rotation) },
+-        { &CLSID_D2D1Saturation, X2(saturation) },
+-        { &CLSID_D2D1Scale, X2(scale) },
+-#undef X2
+-#undef X
+-    };
++    struct d2d_effect_registration *reg;
+     unsigned int i;
+-    HRESULT hr;
+ 
+     for (i = 0; i < ARRAY_SIZE(builtin_effects); ++i)
+     {
+-        const struct builtin_description *desc = &builtin_effects[i];
+-
+-        if (FAILED(hr = d2d_factory_register_builtin_effect(factory, desc->clsid, desc->description,
+-                desc->bindings, desc->binding_count, desc->factory)))
++        if (!(reg = calloc(1, sizeof(*reg)))) return;
++        if (!(reg->properties = calloc(1, sizeof(*reg->properties))))
+         {
+-            WARN("Failed to register the effect %s, hr %#lx.\n", wine_dbgstr_guid(desc->clsid), hr);
++            free(reg);
++            return;
+         }
++        reg->id = builtin_effects[i].id;
++        reg->builtin = TRUE;
++        reg->registration_count = 1;
++        reg->factory = builtin_create;
++        d2d_effect_init_properties(NULL, reg->properties);
++        if (FAILED(builtin_properties(reg->properties, &builtin_effects[i])))
++        {
++            ID2D1Properties_Release(&reg->properties->ID2D1Properties_iface);
++            free(reg);
++            return;
++        }
++        d2d_factory_register_effect(factory, reg);
+     }
+ }
+ 
+@@ -2055,21 +1327,31 @@
+     size_t i;
+ 
+     *dst = *src;
++    dst->properties = NULL;
++    dst->count = 0;
+     dst->effect = effect;
+ 
+-    if (!(dst->data.ptr = malloc(dst->data.size)))
++    if (!(dst->data.ptr = malloc(max(1, dst->data.size))))
+         return E_OUTOFMEMORY;
+-    memcpy(dst->data.ptr, src->data.ptr, dst->data.size);
++    if (src->data.count) memcpy(dst->data.ptr, src->data.ptr, src->data.count);
++    if (!src->count) return S_OK;
+ 
+     if (!(dst->properties = calloc(dst->size, sizeof(*dst->properties))))
+         return E_OUTOFMEMORY;
+ 
+-    for (i = 0; i < dst->count; ++i)
++    for (i = 0; i < src->count; ++i)
+     {
+         struct d2d_effect_property *d = &dst->properties[i];
+         const struct d2d_effect_property *s = &src->properties[i];
+ 
+         *d = *s;
++        d->subproperties = NULL;
++        ++dst->count;
++        if (s->type == D2D1_PROPERTY_TYPE_BLOB && s->size)
++        {
++            if (!(d->data.ptr = malloc(s->size))) return E_OUTOFMEMORY;
++            memcpy(d->data.ptr, s->data.ptr, s->size);
++        }
+         d->name = wcsdup(s->name);
+         if (d->type == D2D1_PROPERTY_TYPE_STRING)
+             d->data.ptr = wcsdup((WCHAR *)s->data.ptr);
+@@ -2124,7 +1406,7 @@
+     if (!(prop = d2d_effect_properties_get_property_by_index(properties, index)))
+         return 0;
+ 
+-    if (prop->get_function)
++    if (effect && prop->get_function)
+     {
+         if (FAILED(prop->get_function((IUnknown *)effect->impl, NULL, 0, &size))) return 0;
+         return size;
+@@ -2166,8 +1448,18 @@
+     switch (prop->type)
+     {
+         case D2D1_PROPERTY_TYPE_BLOB:
+-            memset(value, 0, size);
++            if (!size || size != prop->size) return E_INVALIDARG;
++            memcpy(value, prop->data.ptr, size);
+             break;
++        case D2D1_PROPERTY_TYPE_IUNKNOWN:
++        case D2D1_PROPERTY_TYPE_COLOR_CONTEXT:
++        {
++            IUnknown *object;
++            memcpy(&object, properties->data.ptr + prop->data.offset, sizeof(object));
++            if (object) IUnknown_AddRef(object);
++            memcpy(value, &object, sizeof(object));
++            break;
++        }
+         case D2D1_PROPERTY_TYPE_STRING:
+             return d2d_effect_return_string(prop->data.ptr, (WCHAR *)value, size / sizeof(WCHAR));
+         default:
+@@ -2192,24 +1484,35 @@
+     if (prop->readonly || !effect) return E_INVALIDARG;
+     if (type != D2D1_PROPERTY_TYPE_UNKNOWN && prop->type != type) return E_INVALIDARG;
+     if (prop->get_function && !prop->set_function) return E_INVALIDARG;
+-    if (prop->index < 0x80000000 && !prop->set_function) return E_INVALIDARG;
++    if (prop->index < 0x80000000 && !prop->set_function && !effect->builtin) return E_INVALIDARG;
+ 
+     if (prop->set_function)
+         return prop->set_function((IUnknown *)effect->impl, value, size);
+ 
+-    if (prop->size != size) return E_INVALIDARG;
+-
+-    switch (prop->type)
+-    {
+-        case D2D1_PROPERTY_TYPE_BOOL:
+-        case D2D1_PROPERTY_TYPE_UINT32:
+-        case D2D1_PROPERTY_TYPE_ENUM:
+-            memcpy(properties->data.ptr + prop->data.offset, value, size);
+-            break;
+-        default:
+-            FIXME("Unhandled type %u.\n", prop->type);
+-    }
+-
++    /* d2dprops/invalid：定长值按字节数严格检查。d2ddraw 的表可以改变长度。 */
++    if (prop->type == D2D1_PROPERTY_TYPE_BLOB)
++    {
++        void *copy;
++        if (!size || size % sizeof(float)) return E_INVALIDARG;
++        if (!(copy = malloc(size))) return E_OUTOFMEMORY;
++        memcpy(copy, value, size);
++        free(prop->data.ptr);
++        prop->data.ptr = copy;
++        prop->size = size;
++        return S_OK;
++    }
++    if (prop->size != size || prop->type == D2D1_PROPERTY_TYPE_STRING) return E_INVALIDARG;
++    if (prop->type == D2D1_PROPERTY_TYPE_IUNKNOWN || prop->type == D2D1_PROPERTY_TYPE_COLOR_CONTEXT)
++    {
++        IUnknown *old, *next;
++        memcpy(&old, properties->data.ptr + prop->data.offset, sizeof(old));
++        memcpy(&next, value, sizeof(next));
++        if (next) IUnknown_AddRef(next);
++        memcpy(properties->data.ptr + prop->data.offset, &next, sizeof(next));
++        if (old) IUnknown_Release(old);
++    }
++    else
++        memcpy(properties->data.ptr + prop->data.offset, value, size);
+     return S_OK;
+ }
+ 
+@@ -2222,8 +1525,15 @@
+     {
+         p = &props->properties[i];
+         free(p->name);
+-        if (p->type == D2D1_PROPERTY_TYPE_STRING)
++        if (p->type == D2D1_PROPERTY_TYPE_STRING || p->type == D2D1_PROPERTY_TYPE_BLOB)
+             free(p->data.ptr);
++        if (props->effect && props->effect->builtin &&
++                (p->type == D2D1_PROPERTY_TYPE_IUNKNOWN || p->type == D2D1_PROPERTY_TYPE_COLOR_CONTEXT))
++        {
++            IUnknown *object;
++            memcpy(&object, props->data.ptr + p->data.offset, sizeof(object));
++            if (object) IUnknown_Release(object);
++        }
+         if (p->subproperties)
+         {
+             d2d_effect_properties_cleanup(p->subproperties);
+@@ -2807,7 +2117,7 @@
+     if (index >= effect->input_count)
+         return;
+ 
+-    ID2D1Image_AddRef(input);
++    if (input) ID2D1Image_AddRef(input);
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
+     effect->inputs[index] = input;
+@@ -3144,6 +2454,8 @@
+ 
+     TRACE("iface %p, index %#x, type %u, value %p, value_size %u.\n", iface, index, type, value, value_size);
+ 
++    /* d2dprops 的字段没有 DisplayName，拿零字节缓冲读字符串报参数错。 */
++    if (!value_size && type == D2D1_PROPERTY_TYPE_STRING && !properties->count) return E_INVALIDARG;
+     if (!(prop = d2d_effect_properties_get_property_by_index(properties, index)))
+         return D2DERR_INVALID_PROPERTY;
+ 
+@@ -3429,7 +2741,7 @@
+     if (!(reg = d2d_factory_get_registered_effect(context->factory, effect_id)))
+     {
+         WARN("Effect id %s not found.\n", wine_dbgstr_guid(effect_id));
+-        return D2DERR_EFFECT_IS_NOT_REGISTERED;
++        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+     }
+ 
+     if (!(effect_context = calloc(1, sizeof(*effect_context))))
+@@ -3448,7 +2760,13 @@
+     object->effect_context = effect_context;
+ 
+     /* Create properties */
+-    d2d_effect_duplicate_properties(object, &object->properties, reg->properties);
++    object->builtin = reg->builtin;
++    object->id = reg->id;
++    if (FAILED(hr = d2d_effect_duplicate_properties(object, &object->properties, reg->properties)))
++    {
++        ID2D1Effect_Release(&object->ID2D1Effect_iface);
++        return hr;
++    }
+ 
+     StringFromGUID2(effect_id, clsidW, ARRAY_SIZE(clsidW));
+     d2d_effect_properties_add(&object->properties, L"CLSID", D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID, clsidW);
+--- /dev/null
++++ b/dlls/d2d1/effect_table.h
+@@ -0,0 +1,938 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2dprops/windows-2025.tsv 的声明和初值，接口号来自 MinGW 的公开定义。
++ * 浮点数按位保存，避免无穷值、本地小数点和单精度往返问题。说明另写。 */
++struct builtin_field { const WCHAR *name, *label; };
++struct builtin_property
++{
++    const WCHAR *name;
++    D2D1_PROPERTY_TYPE type;
++    UINT32 bits[20];
++    unsigned int blob_size;
++    const struct builtin_field *fields;
++};
++struct builtin_effect
++{
++    CLSID id;
++    const WCHAR *name, *category, *description;
++    UINT32 inputs, minimum, maximum;
++    const struct builtin_property *properties;
++    unsigned int count;
++};
++
++static const struct builtin_field fields_2DAffineTransform_InterpolationMode[] =
++{
++    {L"NearestNeighbor", L"Nearest Neighbor"},
++    {L"Linear", L"Linear"},
++    {L"Cubic", L"Cubic"},
++    {L"MultiSampleLinear", L"Multi-Sample Linear"},
++    {L"Anisotropic", L"Anisotropic"},
++    {L"HighQualityCubic", L"High Quality Cubic"},
++    {NULL, NULL},
++};
++static const struct builtin_field fields_2DAffineTransform_BorderMode[] =
++{
++    {L"Soft", L"Soft"},
++    {L"Hard", L"Hard"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_2DAffineTransform[] =
++{
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"TransformMatrix", D2D1_PROPERTY_TYPE_MATRIX_3X2, {0x3f800000, 0, 0, 0x3f800000, 0, 0}},
++    {L"Sharpness", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_field fields_3DPerspectiveTransform_InterpolationMode[] =
++{
++    {L"NearestNeighbor", L"Nearest Neighbor"},
++    {L"Linear", L"Linear"},
++    {L"Cubic", L"Cubic"},
++    {L"MultiSampleLinear", L"Multi-Sample Linear"},
++    {L"Anisotropic", L"Anisotropic"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_3DPerspectiveTransform[] =
++{
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_3DPerspectiveTransform_InterpolationMode},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"Depth", D2D1_PROPERTY_TYPE_FLOAT, {0x447a0000}},
++    {L"PerspectiveOrigin", D2D1_PROPERTY_TYPE_VECTOR2, {0, 0}},
++    {L"LocalOffset", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"GlobalOffset", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"RotationOrigin", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"Rotation", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++};
++
++static const struct builtin_property props_3DTransform[] =
++{
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_3DPerspectiveTransform_InterpolationMode},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"TransformMatrix", D2D1_PROPERTY_TYPE_MATRIX_4X4, {0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000}},
++};
++
++static const struct builtin_property props_ArithmeticComposite[] =
++{
++    {L"Coefficients", D2D1_PROPERTY_TYPE_VECTOR4, {0x3f800000, 0, 0, 0}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_Atlas[] =
++{
++    {L"InputRect", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0x7f800000, 0x7f800000}},
++    {L"InputPaddingRect", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0x7f800000, 0x7f800000}},
++};
++
++static const struct builtin_field fields_BitmapSource_InterpolationMode[] =
++{
++    {L"NearestNeighbor", L"Nearest Neighbor"},
++    {L"Linear", L"Linear"},
++    {L"Cubic", L"Cubic"},
++    {L"Fant", L"Fant"},
++    {L"MipmapLinear", L"Mipmap Linear"},
++    {NULL, NULL},
++};
++static const struct builtin_field fields_BitmapSource_AlphaMode[] =
++{
++    {L"Premultiplied", L"Premultiplied"},
++    {L"Straight", L"Straight"},
++    {NULL, NULL},
++};
++static const struct builtin_field fields_BitmapSource_Orientation[] =
++{
++    {L"Default", L"Default"},
++    {L"FlipHorizontal", L"Flip horizontal"},
++    {L"Rotate180", L"Rotate clockwise 180 degrees"},
++    {L"Rotate180FlipHorizontal", L"Rotate clockwise 180 degrees and flip horizontal"},
++    {L"Rotate270FlipHorizontal", L"Rotate clockwise 270 degrees and flip horizontal"},
++    {L"Rotate90", L"Rotate clockwise 90 degrees"},
++    {L"Rotate90FlipHorizontal", L"Rotate clockwise 90 degrees and flip horizontal"},
++    {L"Rotate270", L"Rotate clockwise 270 degrees"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_BitmapSource[] =
++{
++    {L"WicBitmapSource", D2D1_PROPERTY_TYPE_IUNKNOWN, {0}},
++    {L"Scale", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_InterpolationMode},
++    {L"EnableDPICorrection", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++    {L"Orientation", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_Orientation},
++};
++
++static const struct builtin_field fields_Blend_Mode[] =
++{
++    {L"Multiply", L"Multiply"},
++    {L"Screen", L"Screen"},
++    {L"Darken", L"Darken"},
++    {L"Lighten", L"Lighten"},
++    {L"Dissolve", L"Dissolve"},
++    {L"ColorBurn", L"Color Burn"},
++    {L"LinearBurn", L"Linear Burn"},
++    {L"DarkerColor", L"Darker Color"},
++    {L"LighterColor", L"Lighter Color"},
++    {L"ColorDodge", L"Color Dodge"},
++    {L"LinearDodge", L"Linear Dodge"},
++    {L"Overlay", L"Overlay"},
++    {L"SoftLight", L"Soft Light"},
++    {L"HardLight", L"Hard Light"},
++    {L"VividLight", L"Vivid Light"},
++    {L"LinearLight", L"Linear Light"},
++    {L"PinLight", L"Pin Light"},
++    {L"HardMix", L"Hard Mix"},
++    {L"Difference", L"Difference"},
++    {L"Exclusion", L"Exclusion"},
++    {L"Hue", L"Hue"},
++    {L"Saturation", L"Saturation"},
++    {L"Color", L"Color"},
++    {L"Luminosity", L"Luminosity"},
++    {L"Subtract", L"Subtract"},
++    {L"Division", L"Division"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_Blend[] =
++{
++    {L"Mode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Blend_Mode},
++};
++
++static const struct builtin_field fields_Border_EdgeModeX[] =
++{
++    {L"Clamp", L"Clamp"},
++    {L"Wrap", L"Wrap"},
++    {L"Mirror", L"Mirror"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_Border[] =
++{
++    {L"EdgeModeX", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Border_EdgeModeX},
++    {L"EdgeModeY", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Border_EdgeModeX},
++};
++
++static const struct builtin_property props_Brightness[] =
++{
++    {L"WhitePoint", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"BlackPoint", D2D1_PROPERTY_TYPE_VECTOR2, {0, 0}},
++};
++
++static const struct builtin_field fields_ColorManagement_SourceRenderingIntent[] =
++{
++    {L"Perceptual", L"Perceptual"},
++    {L"RelativeColorimetric", L"Relative Colorimetric"},
++    {L"Saturation", L"Saturation"},
++    {L"AbsoluteColorimetric", L"Absolute Colorimetric"},
++    {NULL, NULL},
++};
++static const struct builtin_field fields_ColorManagement_Quality[] =
++{
++    {L"Proof", L"Proof"},
++    {L"Normal", L"Normal"},
++    {L"Best", L"Best"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_ColorManagement[] =
++{
++    {L"SourceColorContext", D2D1_PROPERTY_TYPE_COLOR_CONTEXT, {0}},
++    {L"SourceRenderingIntent", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_ColorManagement_SourceRenderingIntent},
++    {L"DestinationColorContext", D2D1_PROPERTY_TYPE_COLOR_CONTEXT, {0}},
++    {L"DestinationRenderingIntent", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_ColorManagement_SourceRenderingIntent},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++    {L"Quality", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_ColorManagement_Quality},
++};
++
++static const struct builtin_property props_ColorMatrix[] =
++{
++    {L"ColorMatrix", D2D1_PROPERTY_TYPE_MATRIX_5X4, {0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0}},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_field fields_Composite_Mode[] =
++{
++    {L"SourceOver", L"Source Over"},
++    {L"DestinationOver", L"Destination Over"},
++    {L"SourceIn", L"Source In"},
++    {L"DestinationIn", L"Destination In"},
++    {L"SourceOut", L"Source Out"},
++    {L"DestinationOut", L"Destination Out"},
++    {L"SourceAtop", L"Source Atop"},
++    {L"DestinationAtop", L"Destination Atop"},
++    {L"Xor", L"Xor"},
++    {L"Plus", L"Plus"},
++    {L"SourceCopy", L"Source Copy"},
++    {L"BoundedSourceCopy", L"Bounded Source Copy"},
++    {L"MaskInvert", L"Mask Invert"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_Composite[] =
++{
++    {L"Mode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Composite_Mode},
++};
++
++static const struct builtin_property props_ConvolveMatrix[] =
++{
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++    {L"KernelSizeX", D2D1_PROPERTY_TYPE_UINT32, {3}},
++    {L"KernelSizeY", D2D1_PROPERTY_TYPE_UINT32, {3}},
++    {L"KernelMatrix", D2D1_PROPERTY_TYPE_BLOB, {0, 0, 0, 0, 0x3f800000, 0, 0, 0, 0}, 36},
++    {L"Divisor", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Bias", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"KernelOffset", D2D1_PROPERTY_TYPE_VECTOR2, {0, 0}},
++    {L"PreserveAlpha", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_Crop[] =
++{
++    {L"Rect", D2D1_PROPERTY_TYPE_VECTOR4, {0xff800000, 0xff800000, 0x7f800000, 0x7f800000}},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++};
++
++static const struct builtin_field fields_DirectionalBlur_Optimization[] =
++{
++    {L"Speed", L"Speed"},
++    {L"Balanced", L"Balanced"},
++    {L"Quality", L"Quality"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_DirectionalBlur[] =
++{
++    {L"StandardDeviation", D2D1_PROPERTY_TYPE_FLOAT, {0x40400000}},
++    {L"Angle", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Optimization", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_DirectionalBlur_Optimization},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++};
++
++static const struct builtin_property props_DiscreteTransfer[] =
++{
++    {L"RedTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"RedDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"GreenTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"GreenDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"BlueTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"BlueDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"AlphaDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_field fields_DisplacementMap_XChannelSelect[] =
++{
++    {L"RedChannel", L"Red Channel"},
++    {L"GreenChannel", L"Green Channel"},
++    {L"BlueChannel", L"Blue Channel"},
++    {L"AlphaChannel", L"Alpha Channel"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_DisplacementMap[] =
++{
++    {L"Scale", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"XChannelSelect", D2D1_PROPERTY_TYPE_ENUM, {3}, 0, fields_DisplacementMap_XChannelSelect},
++    {L"YChannelSelect", D2D1_PROPERTY_TYPE_ENUM, {3}, 0, fields_DisplacementMap_XChannelSelect},
++};
++
++static const struct builtin_property props_DistantDiffuse[] =
++{
++    {L"Azimuth", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Elevation", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"DiffuseConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_DistantSpecular[] =
++{
++    {L"Azimuth", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Elevation", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"SpecularExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SpecularConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_DpiCompensation[] =
++{
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"InputDpi", D2D1_PROPERTY_TYPE_VECTOR2, {0x42c00000, 0x42c00000}},
++};
++
++static const struct builtin_property props_Flood[] =
++{
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0, 0x3f800000}},
++};
++
++static const struct builtin_property props_GammaTransfer[] =
++{
++    {L"RedAmplitude", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"RedExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"RedOffset", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"RedDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"GreenAmplitude", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"GreenExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"GreenOffset", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"GreenDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"BlueAmplitude", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"BlueExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"BlueOffset", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"BlueDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaAmplitude", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"AlphaExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"AlphaOffset", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"AlphaDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_GaussianBlur[] =
++{
++    {L"StandardDeviation", D2D1_PROPERTY_TYPE_FLOAT, {0x40400000}},
++    {L"Optimization", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_DirectionalBlur_Optimization},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++};
++
++static const struct builtin_property props_Scale[] =
++{
++    {L"Scale", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"CenterPoint", D2D1_PROPERTY_TYPE_VECTOR2, {0, 0}},
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++    {L"BorderMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_2DAffineTransform_BorderMode},
++    {L"Sharpness", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_Histogram[] =
++{
++    {L"NumBins", D2D1_PROPERTY_TYPE_UINT32, {0x00000100}},
++    {L"ChannelSelect", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_DisplacementMap_XChannelSelect},
++    {L"HistogramOutput", D2D1_PROPERTY_TYPE_BLOB, {0}, 0},
++};
++
++static const struct builtin_property props_HueRotation[] =
++{
++    {L"Angle", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_LinearTransfer[] =
++{
++    {L"RedYIntercept", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"RedSlope", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"RedDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"GreenYIntercept", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"GreenSlope", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"GreenDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"BlueYIntercept", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"BlueSlope", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"BlueDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaYIntercept", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"AlphaSlope", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"AlphaDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_field fields_Morphology_Mode[] =
++{
++    {L"Erode", L"Erode"},
++    {L"Dilate", L"Dilate"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_Morphology[] =
++{
++    {L"Mode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Morphology_Mode},
++    {L"Width", D2D1_PROPERTY_TYPE_UINT32, {1}},
++    {L"Height", D2D1_PROPERTY_TYPE_UINT32, {1}},
++};
++
++static const struct builtin_property props_OpacityMetadata[] =
++{
++    {L"InputOpaqueRect", D2D1_PROPERTY_TYPE_VECTOR4, {0xff800000, 0xff800000, 0x7f800000, 0x7f800000}},
++};
++
++static const struct builtin_property props_PointDiffuse[] =
++{
++    {L"LightPosition", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"DiffuseConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_PointSpecular[] =
++{
++    {L"LightPosition", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"SpecularExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SpecularConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_Saturation[] =
++{
++    {L"Saturation", D2D1_PROPERTY_TYPE_FLOAT, {0x3f000000}},
++};
++
++static const struct builtin_property props_Shadow[] =
++{
++    {L"BlurStandardDeviation", D2D1_PROPERTY_TYPE_FLOAT, {0x40400000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0, 0x3f800000}},
++    {L"Optimization", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_DirectionalBlur_Optimization},
++};
++
++static const struct builtin_property props_SpotDiffuse[] =
++{
++    {L"LightPosition", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"PointsAt", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"Focus", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"LimitingConeAngle", D2D1_PROPERTY_TYPE_FLOAT, {0x42b40000}},
++    {L"DiffuseConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_SpotSpecular[] =
++{
++    {L"LightPosition", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"PointsAt", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"Focus", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"LimitingConeAngle", D2D1_PROPERTY_TYPE_FLOAT, {0x42b40000}},
++    {L"SpecularExponent", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SpecularConstant", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"SurfaceScale", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"KernelUnitLength", D2D1_PROPERTY_TYPE_VECTOR2, {0x3f800000, 0x3f800000}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_TableTransfer[] =
++{
++    {L"RedTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"RedDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"GreenTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"GreenDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"BlueTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"BlueDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaTable", D2D1_PROPERTY_TYPE_BLOB, {0, 0x3f800000}, 8},
++    {L"AlphaDisable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_Tile[] =
++{
++    {L"Rect", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0x42c80000, 0x42c80000}},
++};
++
++static const struct builtin_field fields_Turbulence_Noise[] =
++{
++    {L"FractalSum", L"Fractal Sum"},
++    {L"Turbulence", L"Turbulence"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_Turbulence[] =
++{
++    {L"Offset", D2D1_PROPERTY_TYPE_VECTOR2, {0, 0}},
++    {L"Size", D2D1_PROPERTY_TYPE_VECTOR2, {0x44000000, 0x44000000}},
++    {L"BaseFrequency", D2D1_PROPERTY_TYPE_VECTOR2, {0x3c23d70a, 0x3c23d70a}},
++    {L"NumOctaves", D2D1_PROPERTY_TYPE_UINT32, {1}},
++    {L"Seed", D2D1_PROPERTY_TYPE_INT32, {0}},
++    {L"Noise", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_Turbulence_Noise},
++    {L"Stitchable", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_field fields_YCbCr_ChromaSubsampling[] =
++{
++    {L"Auto", L"Auto"},
++    {L"420", L"420"},
++    {L"422", L"422"},
++    {L"444", L"444"},
++    {L"440", L"440"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_YCbCr[] =
++{
++    {L"ChromaSubsampling", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_YCbCr_ChromaSubsampling},
++    {L"TransformMatrix", D2D1_PROPERTY_TYPE_MATRIX_3X2, {0x3f800000, 0, 0, 0x3f800000, 0, 0}},
++    {L"InterpolationMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_2DAffineTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_Contrast[] =
++{
++    {L"Contrast", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"ClampInput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_field fields_RgbToHue_OutputColorSpace[] =
++{
++    {L"HSV", L"Hue Saturation Value"},
++    {L"HSL", L"Hue Saturation Lightness"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_RgbToHue[] =
++{
++    {L"OutputColorSpace", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_RgbToHue_OutputColorSpace},
++};
++
++static const struct builtin_property props_HueToRgb[] =
++{
++    {L"InputColorSpace", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_RgbToHue_OutputColorSpace},
++};
++
++static const struct builtin_property props_ChromaKey[] =
++{
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR3, {0, 0, 0}},
++    {L"Tolerance", D2D1_PROPERTY_TYPE_FLOAT, {0x3dcccccd}},
++    {L"InvertAlpha", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"Feather", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_Emboss[] =
++{
++    {L"Height", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++    {L"Direction", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_Exposure[] =
++{
++    {L"ExposureValue", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_Posterize[] =
++{
++    {L"RedValueCount", D2D1_PROPERTY_TYPE_UINT32, {4}},
++    {L"GreenValueCount", D2D1_PROPERTY_TYPE_UINT32, {4}},
++    {L"BlueValueCount", D2D1_PROPERTY_TYPE_UINT32, {4}},
++};
++
++static const struct builtin_property props_Sepia[] =
++{
++    {L"Intensity", D2D1_PROPERTY_TYPE_FLOAT, {0x3f000000}},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++};
++
++static const struct builtin_property props_Sharpen[] =
++{
++    {L"Sharpness", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Threshold", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_Straighten[] =
++{
++    {L"Angle", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"MaintainSize", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"ScaleMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_3DPerspectiveTransform_InterpolationMode},
++};
++
++static const struct builtin_property props_TemperatureTint[] =
++{
++    {L"Temperature", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Tint", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++};
++
++static const struct builtin_property props_Vignette[] =
++{
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR4, {0, 0, 0, 0x3f800000}},
++    {L"TransitionSize", D2D1_PROPERTY_TYPE_FLOAT, {0x3dcccccd}},
++    {L"Strength", D2D1_PROPERTY_TYPE_FLOAT, {0x3f000000}},
++};
++
++static const struct builtin_field fields_EdgeDetection_Mode[] =
++{
++    {L"Sobel", L"Sobel"},
++    {L"Prewitt", L"Prewitt"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_EdgeDetection[] =
++{
++    {L"Strength", D2D1_PROPERTY_TYPE_FLOAT, {0x3f000000}},
++    {L"BlurRadius", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Mode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_EdgeDetection_Mode},
++    {L"OverlayEdges", D2D1_PROPERTY_TYPE_BOOL, {0}},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++};
++
++static const struct builtin_field fields_HighlightsShadows_InputGamma[] =
++{
++    {L"Linear", L"Linear"},
++    {L"sRGB", L"sRGB"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_HighlightsShadows[] =
++{
++    {L"Highlights", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Shadows", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"Clarity", D2D1_PROPERTY_TYPE_FLOAT, {0}},
++    {L"InputGamma", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_HighlightsShadows_InputGamma},
++    {L"MaskBlurRadius", D2D1_PROPERTY_TYPE_FLOAT, {0x3fa00000}},
++};
++
++static const struct builtin_property props_LookupTable3D[] =
++{
++    {L"Lut", D2D1_PROPERTY_TYPE_IUNKNOWN, {0}},
++    {L"AlphaMode", D2D1_PROPERTY_TYPE_ENUM, {1}, 0, fields_BitmapSource_AlphaMode},
++};
++
++static const struct builtin_property props_Opacity[] =
++{
++    {L"Opacity", D2D1_PROPERTY_TYPE_FLOAT, {0x3f800000}},
++};
++
++static const struct builtin_property props_CrossFade[] =
++{
++    {L"Weight", D2D1_PROPERTY_TYPE_FLOAT, {0x3f000000}},
++};
++
++static const struct builtin_property props_Tint[] =
++{
++    {L"Color", D2D1_PROPERTY_TYPE_VECTOR4, {0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000}},
++    {L"ClampOutput", D2D1_PROPERTY_TYPE_BOOL, {0}},
++};
++
++static const struct builtin_property props_WhiteLevelAdjustment[] =
++{
++    {L"InputWhiteLevel", D2D1_PROPERTY_TYPE_FLOAT, {0x42a00000}},
++    {L"OutputWhiteLevel", D2D1_PROPERTY_TYPE_FLOAT, {0x42a00000}},
++};
++
++static const struct builtin_field fields_HdrToneMap_DisplayMode[] =
++{
++    {L"SDR", L"SDR"},
++    {L"HDR", L"HDR"},
++    {NULL, NULL},
++};
++static const struct builtin_property props_HdrToneMap[] =
++{
++    {L"InputMaxLuminance", D2D1_PROPERTY_TYPE_FLOAT, {0x457a0000}},
++    {L"OutputMaxLuminance", D2D1_PROPERTY_TYPE_FLOAT, {0x43960000}},
++    {L"DisplayMode", D2D1_PROPERTY_TYPE_ENUM, {0}, 0, fields_HdrToneMap_DisplayMode},
++};
++
++static const struct builtin_effect builtin_effects[] =
++{
++    /* 2DAffineTransform */
++    {{0x6aa97485,0x6354,0x4cfc,{0x90,0x8c,0xe4,0xa7,0x4f,0x62,0xc9,0x6c}},
++        L"2D Affine Transform", L"Transform", L"Apply a planar affine map.",
++        1, 1, 1u, props_2DAffineTransform, ARRAY_SIZE(props_2DAffineTransform)},
++    /* 3DPerspectiveTransform */
++    {{0xc2844d0b,0x3d86,0x46e7,{0x85,0xba,0x52,0x6c,0x92,0x40,0xf3,0xfb}},
++        L"3D Perspective Transform", L"Transform", L"Project a rotated image onto a plane.",
++        1, 1, 1u, props_3DPerspectiveTransform, ARRAY_SIZE(props_3DPerspectiveTransform)},
++    /* 3DTransform */
++    {{0xe8467b04,0xec61,0x4b8a,{0xb5,0xde,0xd4,0xd7,0x3d,0xeb,0xea,0x5a}},
++        L"3D Transform", L"Transform", L"Transform an image in homogeneous coordinates.",
++        1, 1, 1u, props_3DTransform, ARRAY_SIZE(props_3DTransform)},
++    /* ArithmeticComposite */
++    {{0xfc151437,0x049a,0x4784,{0xa2,0x4a,0xf1,0xc4,0xda,0xf2,0x09,0x87}},
++        L"Arithmetic Composite", L"Composite", L"Combine two inputs with a bilinear polynomial.",
++        2, 2, 2u, props_ArithmeticComposite, ARRAY_SIZE(props_ArithmeticComposite)},
++    /* Atlas */
++    {{0x913e2be4,0xfdcf,0x4fe2,{0xa5,0xf0,0x24,0x54,0xf1,0x4f,0xf4,0x08}},
++        L"Atlas", L"Transform", L"Extract one region of an atlas.",
++        1, 1, 1u, props_Atlas, ARRAY_SIZE(props_Atlas)},
++    /* BitmapSource */
++    {{0x5fb6c24d,0xc6dd,0x4231,{0x94,0x04,0x50,0xf4,0xd5,0xc3,0x25,0x2d}},
++        L"Bitmap Source", L"Source", L"Read pixels from a WIC source.",
++        0, 0, 0u, props_BitmapSource, ARRAY_SIZE(props_BitmapSource)},
++    /* Blend */
++    {{0x81c5b77b,0x13f8,0x4cdd,{0xad,0x20,0xc8,0x90,0x54,0x7a,0xc6,0x5d}},
++        L"Blend", L"Composite", L"Blend two layers.",
++        2, 2, 2u, props_Blend, ARRAY_SIZE(props_Blend)},
++    /* Border */
++    {{0x2a2d49c0,0x4acf,0x43c7,{0x8c,0x6a,0x7c,0x4a,0x27,0x87,0x4d,0x27}},
++        L"Border", L"Transform", L"Extend the edges of an image.",
++        1, 1, 1u, props_Border, ARRAY_SIZE(props_Border)},
++    /* Brightness */
++    {{0x8cea8d1e,0x77b0,0x4986,{0xb3,0xb9,0x2f,0x0c,0x0e,0xae,0x78,0x87}},
++        L"Brightness", L"Photo", L"Remap the black and white points.",
++        1, 1, 1u, props_Brightness, ARRAY_SIZE(props_Brightness)},
++    /* ColorManagement */
++    {{0x1a28524c,0xfdd6,0x4aa4,{0xae,0x8f,0x83,0x7e,0xb8,0x26,0x7b,0x37}},
++        L"Color Management", L"Color", L"Convert between color profiles.",
++        1, 1, 1u, props_ColorManagement, ARRAY_SIZE(props_ColorManagement)},
++    /* ColorMatrix */
++    {{0x921f03d6,0x641c,0x47df,{0x85,0x2d,0xb4,0xbb,0x61,0x53,0xae,0x11}},
++        L"Color Matrix", L"Color", L"Apply a matrix and a bias to RGBA.",
++        1, 1, 1u, props_ColorMatrix, ARRAY_SIZE(props_ColorMatrix)},
++    /* Composite */
++    {{0x48fc9f51,0xf6ac,0x48f1,{0x8b,0x58,0x3b,0x28,0xac,0x46,0xf7,0x6d}},
++        L"Composite", L"Composite", L"Combine layers using coverage.",
++        2, 1, 4294967295u, props_Composite, ARRAY_SIZE(props_Composite)},
++    /* ConvolveMatrix */
++    {{0x407f8c08,0x5533,0x4331,{0xa3,0x41,0x23,0xcc,0x38,0x77,0x84,0x3e}},
++        L"Convolve Matrix", L"Filter", L"Apply a convolution kernel.",
++        1, 1, 1u, props_ConvolveMatrix, ARRAY_SIZE(props_ConvolveMatrix)},
++    /* Crop */
++    {{0xe23f7110,0x0e9a,0x4324,{0xaf,0x47,0x6a,0x2c,0x0c,0x46,0xf3,0x5b}},
++        L"Crop", L"Transform", L"Keep a rectangular region.",
++        1, 1, 1u, props_Crop, ARRAY_SIZE(props_Crop)},
++    /* DirectionalBlur */
++    {{0x174319a6,0x58e9,0x49b2,{0xbb,0x63,0xca,0xf2,0xc8,0x11,0xa3,0xdb}},
++        L"Directional Blur", L"Filter", L"Blur along a line.",
++        1, 1, 1u, props_DirectionalBlur, ARRAY_SIZE(props_DirectionalBlur)},
++    /* DiscreteTransfer */
++    {{0x90866fcd,0x488e,0x454b,{0xaf,0x06,0xe5,0x04,0x1b,0x66,0xc3,0x6c}},
++        L"Discrete Transfer", L"Color", L"Map channels to discrete levels.",
++        1, 1, 1u, props_DiscreteTransfer, ARRAY_SIZE(props_DiscreteTransfer)},
++    /* DisplacementMap */
++    {{0xedc48364,0x0417,0x4111,{0x94,0x50,0x43,0x84,0x5f,0xa9,0xf8,0x90}},
++        L"Displacement Map", L"Stylize", L"Warp an image using another image.",
++        2, 2, 2u, props_DisplacementMap, ARRAY_SIZE(props_DisplacementMap)},
++    /* DistantDiffuse */
++    {{0x3e7efd62,0xa32d,0x46d4,{0xa8,0x3c,0x52,0x78,0x88,0x9a,0xc9,0x54}},
++        L"Distant-Diffuse", L"Stylize", L"Shade a height field with distant light.",
++        1, 1, 1u, props_DistantDiffuse, ARRAY_SIZE(props_DistantDiffuse)},
++    /* DistantSpecular */
++    {{0x428c1ee5,0x77b8,0x4450,{0x8a,0xb5,0x72,0x21,0x9c,0x21,0xab,0xda}},
++        L"Distant-Specular", L"Stylize", L"Add highlights from a distant light.",
++        1, 1, 1u, props_DistantSpecular, ARRAY_SIZE(props_DistantSpecular)},
++    /* DpiCompensation */
++    {{0x6c26c5c7,0x34e0,0x46fc,{0x9c,0xfd,0xe5,0x82,0x37,0x06,0xe2,0x28}},
++        L"DPI Compensation", L"Transform", L"Rescale to compensate for input resolution.",
++        1, 1, 1u, props_DpiCompensation, ARRAY_SIZE(props_DpiCompensation)},
++    /* Flood */
++    {{0x61c23c20,0xae69,0x4d8e,{0x94,0xcf,0x50,0x07,0x8d,0xf6,0x38,0xf2}},
++        L"Flood", L"Source", L"Fill the plane with a color.",
++        0, 0, 0u, props_Flood, ARRAY_SIZE(props_Flood)},
++    /* GammaTransfer */
++    {{0x409444c4,0xc419,0x41a0,{0xb0,0xc1,0x8c,0xd0,0xc0,0xa1,0x8e,0x42}},
++        L"Gamma Transfer", L"Color", L"Apply power curves to channels.",
++        1, 1, 1u, props_GammaTransfer, ARRAY_SIZE(props_GammaTransfer)},
++    /* GaussianBlur */
++    {{0x1feb6d69,0x2fe6,0x4ac9,{0x8c,0x58,0x1d,0x7f,0x93,0xe7,0xa6,0xa5}},
++        L"Gaussian Blur", L"Filter", L"Smooth pixels with a Gaussian kernel.",
++        1, 1, 1u, props_GaussianBlur, ARRAY_SIZE(props_GaussianBlur)},
++    /* Scale */
++    {{0x9daf9369,0x3846,0x4d0e,{0xa4,0x4e,0x0c,0x60,0x79,0x34,0xa5,0xd7}},
++        L"Scale", L"Transform", L"Resize around a center.",
++        1, 1, 1u, props_Scale, ARRAY_SIZE(props_Scale)},
++    /* Histogram */
++    {{0x881db7d0,0xf7ee,0x4d4d,{0xa6,0xd2,0x46,0x97,0xac,0xc6,0x6e,0xe8}},
++        L"Histogram", L"Analysis", L"Count values in a channel.",
++        1, 1, 1u, props_Histogram, ARRAY_SIZE(props_Histogram)},
++    /* HueRotation */
++    {{0x0f4458ec,0x4b32,0x491b,{0x9e,0x85,0xbd,0x73,0xf4,0x4d,0x3e,0xb6}},
++        L"Hue Rotation", L"Color", L"Rotate hue by an angle.",
++        1, 1, 1u, props_HueRotation, ARRAY_SIZE(props_HueRotation)},
++    /* LinearTransfer */
++    {{0xad47c8fd,0x63ef,0x4acc,{0x9b,0x51,0x67,0x97,0x9c,0x03,0x6c,0x06}},
++        L"Linear Transfer", L"Color", L"Apply linear channel curves.",
++        1, 1, 1u, props_LinearTransfer, ARRAY_SIZE(props_LinearTransfer)},
++    /* LuminanceToAlpha */
++    {{0x41251ab7,0x0beb,0x46f8,{0x9d,0xa7,0x59,0xe9,0x3f,0xcc,0xe5,0xde}},
++        L"Luminance to Alpha", L"Transparency", L"Use luminance as coverage.",
++        1, 1, 1u, NULL, 0},
++    /* Morphology */
++    {{0xeae6c40d,0x626a,0x4c2d,{0xbf,0xcb,0x39,0x10,0x01,0xab,0xe2,0x02}},
++        L"Morphology", L"Filter", L"Take local channel minima or maxima.",
++        1, 1, 1u, props_Morphology, ARRAY_SIZE(props_Morphology)},
++    /* OpacityMetadata */
++    {{0x6c53006a,0x4450,0x4199,{0xaa,0x5b,0xad,0x16,0x56,0xfe,0xce,0x5e}},
++        L"Opacity Metadata", L"Color", L"Describe an opaque region.",
++        1, 1, 1u, props_OpacityMetadata, ARRAY_SIZE(props_OpacityMetadata)},
++    /* PointDiffuse */
++    {{0xb9e303c3,0xc08c,0x4f91,{0x8b,0x7b,0x38,0x65,0x6b,0xc4,0x8c,0x20}},
++        L"Point-Diffuse", L"Stylize", L"Shade a height field with a point light.",
++        1, 1, 1u, props_PointDiffuse, ARRAY_SIZE(props_PointDiffuse)},
++    /* PointSpecular */
++    {{0x09c3ca26,0x3ae2,0x4f09,{0x9e,0xbc,0xed,0x38,0x65,0xd5,0x3f,0x22}},
++        L"Point-Specular", L"Stylize", L"Add highlights from a point light.",
++        1, 1, 1u, props_PointSpecular, ARRAY_SIZE(props_PointSpecular)},
++    /* Premultiply */
++    {{0x06eab419,0xdeed,0x4018,{0x80,0xd2,0x3e,0x1d,0x47,0x1a,0xde,0xb2}},
++        L"Premultiply", L"Color", L"Multiply color by coverage.",
++        1, 1, 1u, NULL, 0},
++    /* Saturation */
++    {{0x5cb2d9cf,0x327d,0x459f,{0xa0,0xce,0x40,0xc0,0xb2,0x08,0x6b,0xf7}},
++        L"Saturation", L"Color", L"Adjust color saturation.",
++        1, 1, 1u, props_Saturation, ARRAY_SIZE(props_Saturation)},
++    /* Shadow */
++    {{0xc67ea361,0x1863,0x4e69,{0x89,0xdb,0x69,0x5d,0x3e,0x9a,0x5b,0x6b}},
++        L"Shadow", L"Stylize", L"Blur and tint coverage.",
++        1, 1, 1u, props_Shadow, ARRAY_SIZE(props_Shadow)},
++    /* SpotDiffuse */
++    {{0x818a1105,0x7932,0x44f4,{0xaa,0x86,0x08,0xae,0x7b,0x2f,0x2c,0x93}},
++        L"Spot-Diffuse", L"Stylize", L"Shade a height field with a spotlight.",
++        1, 1, 1u, props_SpotDiffuse, ARRAY_SIZE(props_SpotDiffuse)},
++    /* SpotSpecular */
++    {{0xedae421e,0x7654,0x4a37,{0x9d,0xb8,0x71,0xac,0xc1,0xbe,0xb3,0xc1}},
++        L"Spot-Specular", L"Stylize", L"Add highlights from a spotlight.",
++        1, 1, 1u, props_SpotSpecular, ARRAY_SIZE(props_SpotSpecular)},
++    /* TableTransfer */
++    {{0x5bf818c3,0x5e43,0x48cb,{0xb6,0x31,0x86,0x83,0x96,0xd6,0xa1,0xd4}},
++        L"Table Transfer", L"Color", L"Interpolate channel lookup tables.",
++        1, 1, 1u, props_TableTransfer, ARRAY_SIZE(props_TableTransfer)},
++    /* Tile */
++    {{0xb0784138,0x3b76,0x4bc5,{0xb1,0x3b,0x0f,0xa2,0xad,0x02,0x65,0x9f}},
++        L"Tile", L"Transform", L"Repeat a rectangular region.",
++        1, 1, 1u, props_Tile, ARRAY_SIZE(props_Tile)},
++    /* Turbulence */
++    {{0xcf2bb6ae,0x889a,0x4ad7,{0xba,0x29,0xa2,0xfd,0x73,0x2c,0x9f,0xc9}},
++        L"Turbulence", L"Source", L"Generate layered noise.",
++        0, 0, 0u, props_Turbulence, ARRAY_SIZE(props_Turbulence)},
++    /* UnPremultiply */
++    {{0xfb9ac489,0xad8d,0x41ed,{0x99,0x99,0xbb,0x63,0x47,0xd1,0x10,0xf7}},
++        L"UnPremultiply", L"Color", L"Divide color by coverage.",
++        1, 1, 1u, NULL, 0},
++    /* YCbCr */
++    {{0x99503cc1,0x66c7,0x45c9,{0xa8,0x75,0x8a,0xd8,0xa7,0x91,0x44,0x01}},
++        L"YCbCr", L"Color", L"Convert luma and chroma planes.",
++        2, 2, 2u, props_YCbCr, ARRAY_SIZE(props_YCbCr)},
++    /* Contrast */
++    {{0xb648a78a,0x0ed5,0x4f80,{0xa9,0x4a,0x8e,0x82,0x5a,0xca,0x6b,0x77}},
++        L"Contrast", L"Photo", L"Adjust tonal contrast.",
++        1, 1, 1u, props_Contrast, ARRAY_SIZE(props_Contrast)},
++    /* RgbToHue */
++    {{0x23f3e5ec,0x91e8,0x4d3d,{0xad,0x0a,0xaf,0xad,0xc1,0x00,0x4a,0xa1}},
++        L"RgbToHue", L"Color", L"Convert RGB to hue coordinates.",
++        1, 1, 1u, props_RgbToHue, ARRAY_SIZE(props_RgbToHue)},
++    /* HueToRgb */
++    {{0x7b78a6bd,0x0141,0x4def,{0x8a,0x52,0x63,0x56,0xee,0x0c,0xbd,0xd5}},
++        L"HueToRgb", L"Color", L"Convert hue coordinates to RGB.",
++        1, 1, 1u, props_HueToRgb, ARRAY_SIZE(props_HueToRgb)},
++    /* ChromaKey */
++    {{0x74c01f5b,0x2a0d,0x408c,{0x88,0xe2,0xc7,0xa3,0xc7,0x19,0x77,0x42}},
++        L"Chroma Key", L"Transparency", L"Remove pixels near a key color.",
++        1, 1, 1u, props_ChromaKey, ARRAY_SIZE(props_ChromaKey)},
++    /* Emboss */
++    {{0xb1c5eb2b,0x0348,0x43f0,{0x81,0x07,0x49,0x57,0xca,0xcb,0xa2,0xae}},
++        L"Emboss", L"Stylize", L"Simulate raised edges.",
++        1, 1, 1u, props_Emboss, ARRAY_SIZE(props_Emboss)},
++    /* Exposure */
++    {{0xb56c8cfa,0xf634,0x41ee,{0xbe,0xe0,0xff,0xa6,0x17,0x10,0x60,0x04}},
++        L"Exposure", L"Photo", L"Adjust exposure in stops.",
++        1, 1, 1u, props_Exposure, ARRAY_SIZE(props_Exposure)},
++    /* Grayscale */
++    {{0x36dde0eb,0x3725,0x42e0,{0x83,0x6d,0x52,0xfb,0x20,0xae,0xe6,0x44}},
++        L"Grayscale", L"Photo", L"Remove chroma.",
++        1, 1, 1u, NULL, 0},
++    /* Invert */
++    {{0xe0c3784d,0xcb39,0x4e84,{0xb6,0xfd,0x6b,0x72,0xf0,0x81,0x02,0x63}},
++        L"Invert", L"Photo", L"Invert color channels.",
++        1, 1, 1u, NULL, 0},
++    /* Posterize */
++    {{0x2188945e,0x33a3,0x4366,{0xb7,0xbc,0x08,0x6b,0xd0,0x2d,0x08,0x84}},
++        L"Posterize", L"Stylize", L"Quantize color channels.",
++        1, 1, 1u, props_Posterize, ARRAY_SIZE(props_Posterize)},
++    /* Sepia */
++    {{0x3a1af410,0x5f1d,0x4dbe,{0x84,0xdf,0x91,0x5d,0xa7,0x9b,0x71,0x53}},
++        L"Sepia", L"Photo", L"Tint the image brown.",
++        1, 1, 1u, props_Sepia, ARRAY_SIZE(props_Sepia)},
++    /* Sharpen */
++    {{0xc9b887cb,0xc5ff,0x4dc5,{0x97,0x79,0x27,0x3d,0xcf,0x41,0x7c,0x7d}},
++        L"Sharpen", L"Photo", L"Enhance local detail.",
++        1, 1, 1u, props_Sharpen, ARRAY_SIZE(props_Sharpen)},
++    /* Straighten */
++    {{0x4da47b12,0x79a3,0x4fb0,{0x82,0x37,0xbb,0xc3,0xb2,0xa4,0xde,0x08}},
++        L"Straighten", L"Photo", L"Level a tilted image.",
++        1, 1, 1u, props_Straighten, ARRAY_SIZE(props_Straighten)},
++    /* TemperatureTint */
++    {{0x89176087,0x8af9,0x4a08,{0xae,0xb1,0x89,0x5f,0x38,0xdb,0x17,0x66}},
++        L"Temperature And Tint", L"Photo", L"Adjust white balance.",
++        1, 1, 1u, props_TemperatureTint, ARRAY_SIZE(props_TemperatureTint)},
++    /* Vignette */
++    {{0xc00c40be,0x5e67,0x4ca3,{0x95,0xb4,0xf4,0xb0,0x2c,0x11,0x51,0x35}},
++        L"Vignette", L"Photo", L"Darken or tint image edges.",
++        1, 1, 1u, props_Vignette, ARRAY_SIZE(props_Vignette)},
++    /* EdgeDetection */
++    {{0xeff583ca,0xcb07,0x4aa9,{0xac,0x5d,0x2c,0xc4,0x4c,0x76,0x46,0x0f}},
++        L"Edge Detection", L"Filter", L"Find image edges.",
++        1, 1, 1u, props_EdgeDetection, ARRAY_SIZE(props_EdgeDetection)},
++    /* HighlightsShadows */
++    {{0xcadc8384,0x323f,0x4c7e,{0xa3,0x61,0x2e,0x2b,0x24,0xdf,0x6e,0xe4}},
++        L"Highlights and Shadows", L"Photo", L"Adjust dark and bright regions.",
++        1, 1, 1u, props_HighlightsShadows, ARRAY_SIZE(props_HighlightsShadows)},
++    /* LookupTable3D */
++    {{0x349e0eda,0x0088,0x4a79,{0x9c,0xa3,0xc7,0xe3,0x00,0x20,0x20,0x20}},
++        L"Lookup Table 3D", L"Color", L"Map colors through a volume.",
++        1, 1, 1u, props_LookupTable3D, ARRAY_SIZE(props_LookupTable3D)},
++    /* Opacity */
++    {{0x811d79a4,0xde28,0x4454,{0x80,0x94,0xc6,0x46,0x85,0xf8,0xbd,0x4c}},
++        L"Opacity", L"Transparency", L"Scale coverage.",
++        1, 1, 1u, props_Opacity, ARRAY_SIZE(props_Opacity)},
++    /* AlphaMask */
++    {{0xc80ecff0,0x3fd5,0x4f05,{0x83,0x28,0xc5,0xd1,0x72,0x4b,0x4f,0x0a}},
++        L"Alpha Mask", L"Composite", L"Apply a second image as a mask.",
++        2, 2, 2u, NULL, 0},
++    /* CrossFade */
++    {{0x12f575e8,0x4db1,0x485f,{0x9a,0x84,0x03,0xa0,0x7d,0xd3,0x82,0x9f}},
++        L"Cross Fade", L"Composite", L"Interpolate between images.",
++        2, 2, 2u, props_CrossFade, ARRAY_SIZE(props_CrossFade)},
++    /* Tint */
++    {{0x36312b17,0xf7dd,0x4014,{0x91,0x5d,0xff,0xca,0x76,0x8c,0xf2,0x11}},
++        L"Tint", L"Color", L"Modulate an image with a color.",
++        1, 1, 1u, props_Tint, ARRAY_SIZE(props_Tint)},
++    /* WhiteLevelAdjustment */
++    {{0x44a1cadb,0x6cdd,0x4818,{0x8f,0xf4,0x26,0xc1,0xcf,0xe9,0x5b,0xdb}},
++        L"White Level Adjustment", L"Color", L"Rescale reference white.",
++        1, 1, 1u, props_WhiteLevelAdjustment, ARRAY_SIZE(props_WhiteLevelAdjustment)},
++    /* HdrToneMap */
++    {{0x7b0b748d,0x4610,0x4486,{0xa9,0x0c,0x99,0x9d,0x9a,0x2e,0x2b,0x11}},
++        L"HDR Tone Map", L"Color", L"Compress the luminance range.",
++        1, 1, 1u, props_HdrToneMap, ARRAY_SIZE(props_HdrToneMap)},
++};

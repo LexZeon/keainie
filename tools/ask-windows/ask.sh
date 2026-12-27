@@ -5,6 +5,7 @@
 #   tools/ask-windows/ask.sh <程序.c> "<链接的库，-l…>" "<参数串 1>" "<参数串 2>" …
 # 程序带一份兼容声明（Windows 10），没有它，分层的子窗口这类 Windows 8 以后的东西会建不出来。CI 上没有显卡（WARP）、没接显示器。
 # ASK_BITS=32 时问的是 32 位程序：CI 上的 gcc 编不出 32 位的，在这台机器上编好（i686-w64-mingw32-gcc）一起推过去。
+# ASK_ON=windows-2022 问的是 Windows Server 2022，平常是 windows-2025。
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 file=${1:?哪个 .c} libs=${2?链接哪些库，没有就写空的 \"\"}
@@ -47,7 +48,7 @@ permissions:
   contents: read
 jobs:
   ask:
-    runs-on: windows-2025
+    runs-on: ${ASK_ON:-windows-2025}
     timeout-minutes: 10
     defaults:
       run:

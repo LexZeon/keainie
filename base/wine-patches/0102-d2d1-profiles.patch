@@ -1,0 +1,289 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 按 ICC 规格生成内建颜色配置并接文件和 WIC 上下文
+
+依据 d2dget 的 sRGB、scRGB、文件、字节和 Exif 输出。
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/include/keainie_icc.h
+@@ -0,0 +1,101 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * ICC.1:2022 第 7、9、10 章：RGB 矩阵显示配置、标签表和各类型的大端布局。
++ * 按 IEC 61966-2-1 的原色与传递曲线生成，不附带任何厂商的配置文件。
++ * d2dget 的 scRGB 用线性曲线，Exif 2 用 Adobe RGB (1998) 的原色和指数。 */
++#ifndef KEAINIE_ICC_H
++#define KEAINIE_ICC_H
++
++enum keainie_space { KEAINIE_SRGB, KEAINIE_LINEAR, KEAINIE_WIDE };
++#define KEAINIE_ICC_CAPACITY 640
++
++static void icc_u32(BYTE *p, UINT n)
++{
++    p[0] = n >> 24;
++    p[1] = n >> 16;
++    p[2] = n >> 8;
++    p[3] = n;
++}
++
++static void icc_fixed(BYTE *p, double value)
++{
++    icc_u32(p,(INT)(value*65536+(value < 0 ? -.5 : .5)));
++}
++
++static void icc_tag(BYTE *p, UINT index, const char *name, UINT pos, UINT size)
++{
++    BYTE *tag = p+132+12*index;
++    memcpy(tag,name,4);
++    icc_u32(tag+4,pos);
++    icc_u32(tag+8,size);
++}
++
++static UINT icc_text(BYTE *p, UINT index, const char *name, UINT pos, const char *text)
++{
++    UINT i, length = strlen(text);
++    icc_tag(p,index,name,pos,28+length*2);
++    memcpy(p+pos,"mluc",4);
++    icc_u32(p+pos+8,1);
++    icc_u32(p+pos+12,12);
++    memcpy(p+pos+16,"enUS",4);
++    icc_u32(p+pos+20,length*2);
++    icc_u32(p+pos+24,28);
++    for (i=0; i<length; ++i) p[pos+29+2*i] = text[i];
++    return (pos+28+length*2+3)&~3u;
++}
++
++static UINT keainie_icc(BYTE *p, enum keainie_space space)
++{
++    /* D65 原色经 Bradford 适应到 D50，按 R、G、B 三列保存。 */
++    static const double srgb[] = {.436075,.222505,.013932, .385065,.716879,.097105, .143080,.060617,.714173};
++    static const double wide[] = {.609756,.311124,.019481, .205240,.625656,.060890, .149224,.063220,.744839};
++    static const double adapt[] = {1.047811,.022887,-.050127, .029542,.990484,-.017049, -.009235,.015044,.752132};
++    static const double curve[] = {2.4,1/1.055,.055/1.055,1/12.92,.04045,0,0};
++    static const char *const xyz[] = {"rXYZ","gXYZ","bXYZ"};
++    static const char *const trc[] = {"rTRC","gTRC","bTRC"};
++    const double *matrix = space == KEAINIE_WIDE ? wide : srgb;
++    UINT i, j, pos, length;
++
++    memset(p,0,KEAINIE_ICC_CAPACITY);
++    icc_u32(p+8,0x04300000);
++    memcpy(p+12,"mntrRGB XYZ ",12);
++    p[24] = 7; p[25] = 234; p[27] = p[29] = 1;
++    memcpy(p+36,"acsp",4);
++    icc_u32(p+68,0xf6d6);
++    icc_u32(p+72,0x10000);
++    icc_u32(p+76,0xd32d);
++    icc_u32(p+128,10);
++    pos = icc_text(p,0,"desc",252,space == KEAINIE_SRGB ? "Keainie sRGB" :
++            space == KEAINIE_LINEAR ? "Keainie linear RGB" : "Keainie wide RGB");
++    pos = icc_text(p,1,"cprt",pos,"Keainie contributors");
++    icc_tag(p,2,"wtpt",pos,20);
++    memcpy(p+pos,"XYZ ",4);
++    memcpy(p+pos+8,p+68,12);
++    pos += 20;
++    icc_tag(p,3,"chad",pos,44);
++    memcpy(p+pos,"sf32",4);
++    for (i=0; i<9; ++i) icc_fixed(p+pos+8+i*4,adapt[i]);
++    pos += 44;
++    for (i=0; i<3; ++i)
++    {
++        icc_tag(p,4+i,xyz[i],pos,20);
++        memcpy(p+pos,"XYZ ",4);
++        for (j=0; j<3; ++j) icc_fixed(p+pos+8+j*4,matrix[i*3+j]);
++        pos += 20;
++    }
++    memcpy(p+pos,"para",4);
++    if (space == KEAINIE_SRGB)
++    {
++        p[pos+9] = 4;
++        for (i=0; i<7; ++i) icc_fixed(p+pos+12+i*4,curve[i]);
++        length = 40;
++    }
++    else
++    {
++        icc_fixed(p+pos+12,space == KEAINIE_LINEAR ? 1 : 563.0/256);
++        length = 16;
++    }
++    for (i=0; i<3; ++i) icc_tag(p,7+i,trc[i],pos,length);
++    icc_u32(p,pos+length);
++    return pos+length;
++}
++#endif
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -18,6 +18,8 @@
+ 
+ #include "d2d1_private.h"
+ #include <d3dcompiler.h>
++#include "wincodec.h"
++#include "keainie_icc.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
+ 
+@@ -2134,13 +2136,15 @@
+ }
+ 
+ /* Learn「ID2D1ColorContext」「CreateColorContext」：内建 sRGB、scRGB
+- * 由枚举指定。自定义 ICC 文件的读取和转换还没有接。 */
++ * 由枚举指定。d2dget 的 sRGB 带数据也忽略数据，自定义配置保留原字节。 */
+ struct d2d_standard_color
+ {
+     ID2D1ColorContext iface;
+     LONG refs;
+     ID2D1Factory *factory;
+     D2D1_COLOR_SPACE space;
++    UINT32 size;
++    BYTE profile[];
+ };
+ 
+ static HRESULT WINAPI standard_color_query(ID2D1ColorContext *iface, REFIID iid, void **out)
+@@ -2184,12 +2188,16 @@
+ 
+ static UINT32 WINAPI standard_color_size(ID2D1ColorContext *iface)
+ {
+-    return 0;
++    return ((struct d2d_standard_color *)iface)->size;
+ }
+ 
+ static HRESULT WINAPI standard_color_profile(ID2D1ColorContext *iface, BYTE *profile, UINT32 size)
+ {
+-    return E_NOTIMPL;
++    struct d2d_standard_color *color = (struct d2d_standard_color *)iface;
++    if (size < color->size) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    if (!profile) return E_INVALIDARG;
++    memcpy(profile,color->profile,color->size);
++    return S_OK;
+ }
+ 
+ static const ID2D1ColorContextVtbl standard_color_vtbl =
+@@ -2198,15 +2206,48 @@
+     standard_color_space, standard_color_size, standard_color_profile
+ };
+ 
++/* ICC.1 的头和目录。这里只保存有效范围内的数据，不执行外部配置中的转换。 */
++static UINT32 icc_read(const BYTE *p)
++{
++    return ((UINT32)p[0]<<24) | (p[1]<<16) | (p[2]<<8) | p[3];
++}
++
++static BOOL icc_valid(const BYTE *p, UINT32 size)
++{
++    UINT32 length, count, i;
++    if (!p || size < 132 || memcmp(p+36,"acsp",4)) return FALSE;
++    length = icc_read(p);
++    count = icc_read(p+128);
++    if (length < 132 || length > size || !count || count > (length-132)/12) return FALSE;
++    for (i=0; i<count; ++i)
++    {
++        UINT32 offset = icc_read(p+136+i*12), bytes = icc_read(p+140+i*12);
++        if (offset < 132+12*count || offset > length || bytes < 8 || bytes > length-offset) return FALSE;
++    }
++    return TRUE;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContext(ID2D1DeviceContext6 *iface,
+         D2D1_COLOR_SPACE space, const BYTE *profile, UINT32 profile_size, ID2D1ColorContext **color_context)
+ {
+     struct d2d_standard_color *color;
+     if (!color_context) return E_POINTER;
+     *color_context = NULL;
+-    if (profile || profile_size || (space != D2D1_COLOR_SPACE_SRGB && space != D2D1_COLOR_SPACE_SCRGB))
+-        return E_NOTIMPL;
+-    if (!(color = calloc(1,sizeof(*color)))) return E_OUTOFMEMORY;
++    if (space == D2D1_COLOR_SPACE_CUSTOM)
++    {
++        if (!icc_valid(profile,profile_size)) return HRESULT_FROM_WIN32(ERROR_INVALID_PROFILE);
++    }
++    else if (space == D2D1_COLOR_SPACE_SRGB || space == D2D1_COLOR_SPACE_SCRGB)
++        profile_size = KEAINIE_ICC_CAPACITY;
++    else return E_INVALIDARG;
++    if (profile_size > SIZE_MAX-sizeof(*color) || !(color = calloc(1,sizeof(*color)+profile_size)))
++        return E_OUTOFMEMORY;
++    if (space == D2D1_COLOR_SPACE_CUSTOM)
++    {
++        memcpy(color->profile,profile,profile_size);
++        color->size = profile_size;
++    }
++    else color->size = keainie_icc(color->profile,space == D2D1_COLOR_SPACE_SRGB ? KEAINIE_SRGB : KEAINIE_LINEAR);
+     color->iface.lpVtbl = &standard_color_vtbl;
+     color->refs = 1;
+     color->factory = impl_from_ID2D1DeviceContext(iface)->factory;
+@@ -2219,17 +2260,73 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromFilename(ID2D1DeviceContext6 *iface,
+         const WCHAR *filename, ID2D1ColorContext **color_context)
+ {
+-    FIXME("iface %p, filename %s, color_context %p stub!\n", iface, debugstr_w(filename), color_context);
+-
+-    return E_NOTIMPL;
++    /* d2dget 的标准系统配置名对应内建 sRGB。其他路径只读用户给的配置。 */
++    static const WCHAR suffix[] = L"\\spool\\drivers\\color\\sRGB Color Space Profile.icm";
++    WCHAR path[MAX_PATH+ARRAY_SIZE(suffix)];
++    UINT n;
++    LARGE_INTEGER size;
++    DWORD read;
++    HANDLE file;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (!color_context) return E_POINTER;
++    *color_context = NULL;
++    if (!filename) return E_INVALIDARG;
++    n = GetSystemDirectoryW(path,MAX_PATH);
++    if (n && n < MAX_PATH)
++    {
++        memcpy(path+n,suffix,sizeof(suffix));
++        if (!lstrcmpiW(filename,path))
++            return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_SRGB,NULL,0,color_context);
++    }
++    file = CreateFileW(filename,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
++    if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
++    if (!GetFileSizeEx(file,&size)) hr = HRESULT_FROM_WIN32(GetLastError());
++    else if (size.QuadPart < 132) hr = HRESULT_FROM_WIN32(ERROR_INVALID_PROFILE);
++    else if (size.QuadPart > UINT_MAX || !(bytes = malloc(size.LowPart))) hr = E_OUTOFMEMORY;
++    else
++    {
++        if (!ReadFile(file,bytes,size.LowPart,&read,NULL)) hr = HRESULT_FROM_WIN32(GetLastError());
++        else hr = d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_CUSTOM,bytes,read,color_context);
++        free(bytes);
++    }
++    CloseHandle(file);
++    return hr;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateColorContextFromWicColorContext(ID2D1DeviceContext6 *iface,
+         IWICColorContext *wic_color_context, ID2D1ColorContext **color_context)
+ {
+-    FIXME("iface %p, wic_color_context %p, color_context %p stub!\n", iface, wic_color_context, color_context);
+-
+-    return E_NOTIMPL;
++    /* d2dget 的 WIC 空、Exif 1、Exif 2 和 IWICColorContext::GetProfileBytes。 */
++    WICColorContextType type;
++    BYTE generated[KEAINIE_ICC_CAPACITY], *bytes;
++    UINT n, actual;
++    HRESULT hr;
++    if (!color_context) return E_POINTER;
++    *color_context = NULL;
++    if (!wic_color_context) return E_INVALIDARG;
++    if (FAILED(hr = IWICColorContext_GetType(wic_color_context,&type))) return hr;
++    if (type == WICColorContextUninitialized) return E_INVALIDARG;
++    if (type == WICColorContextExifColorSpace)
++    {
++        if (FAILED(hr = IWICColorContext_GetExifColorSpace(wic_color_context,&n))) return hr;
++        if (n == 1) return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_SRGB,NULL,0,color_context);
++        if (n != 2) return E_NOTIMPL;
++        n = keainie_icc(generated,KEAINIE_WIDE);
++        return d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_CUSTOM,generated,n,color_context);
++    }
++    if (type != WICColorContextProfile) return E_NOTIMPL;
++    if (FAILED(hr = IWICColorContext_GetProfileBytes(wic_color_context,0,NULL,&n))) return hr;
++    if (!n) return E_INVALIDARG;
++    if (!(bytes = malloc(n))) return E_OUTOFMEMORY;
++    if (SUCCEEDED(hr = IWICColorContext_GetProfileBytes(wic_color_context,n,bytes,&actual)))
++    {
++        if (actual > n) hr = E_INVALIDARG;
++        else hr = d2d_device_context_CreateColorContext(iface,D2D1_COLOR_SPACE_CUSTOM,bytes,actual,color_context);
++    }
++    free(bytes);
++    return hr;
+ }
+ 
+ static BOOL d2d_bitmap_check_options_with_surface(unsigned int options, unsigned int surface_options)

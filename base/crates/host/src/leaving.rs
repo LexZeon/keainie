@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 停一个环境（ADR 0320 第 4 条）：照真 Windows 结束会话分两步。先请每个有看得见的窗口的程序走（[`Asking::ask`]），问到没有新的、
-//! 没问过的；都答应了才让它们一起走（[`Asking::go`]），这以前谁都没走，有一个说不走的、叫停的人放手了，就整个作罢。
-//! 它们走了再收没有看得见的窗口的（[`Asking::end`]）。
-//! 程序在问用户「存不存」的时候一直等；用户说不走的、不理人的不动手，告诉叫停的人是谁，由他定。
+//! 结束一个环境里的程序，只有这一套（ADR 0320 第 4 条、0321 第 5 条）：停环境、卸载（`keainie-base --stop`），程序叫 `ExitWindowsEx`
+//! 注销、关机、重启（[`crate::reboot::end_session`]）。照真 Windows 结束会话分两步，先问、都答应了再一起走（[`stop`]）：
+//! 1. 先请每个有看得见的窗口的程序走（[`Asking::ask`]），问到没有新的、没问过的；
+//! 2. 不再让谁进来（[`Gate::begin_ending`]），再看一遍（[`Asking::ask_again`]）：最后那一下进来的也要问；答应以后用户又在里面按过键、点过，
+//!    或者又开了窗口的，重新问。没动过的不问第二遍，用户点过「不存」的框不再弹；
+//! 3. 都答应了才让它们一起走（[`Asking::go`]），这以前谁都没走，有一个说不走的、叫停的人放手了，就整个作罢；
+//! 4. 它们走了再收没有看得见的窗口的（[`Asking::end`]）。
+//!
+//! 程序在问用户「存不存」的时候一直等；用户说不走的、不理人的不动手，由叫停的那一个定（[`Asking::when_stuck`]）。
 
-use crate::peer::Running;
+use crate::gate::Gate;
+use crate::peer::{Asks, Running};
 use crate::times::Watch;
-use base_nt::session::{Leaving, Standing};
+use base_nt::session::{Leaving, Reason, Standing};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -16,6 +22,8 @@ const SILENT_AFTER: Duration = Duration::from_nanos(base_nt::session::HUNG_AFTER
 /// 隔多久看一眼：程序多半几毫秒就答了，头几回看得勤，越等越稀
 const FIRST_GLANCE: Duration = Duration::from_millis(5);
 const GLANCE: Duration = Duration::from_millis(250);
+/// 请过的走掉了这么多个、还有新的来：是走一个再开一个的（看门狗），不跟着它没完没了
+const REPLACED: usize = 8;
 
 /// 还留着的程序，和为什么：[`Leaving::Refused`]、[`Leaving::Silent`]，硬停的还可能是 [`Leaving::Asking`]（到点了还没答完）
 pub(crate) type Left = Vec<(Running, Leaving)>;
@@ -27,32 +35,52 @@ fn others(folder: &Path, except: Option<u32>) -> Vec<Running> {
     all
 }
 
-/// 停一个环境，从头做到尾。答留着的（空的是都停了）；`Err` 是说了结束还结束不掉的有几个。
+/// 停一个环境，从头做到尾。答留着的（空的是都停了）；`Err` 是说了结束还结束不掉的有几个，0 是收框时用户说取消。
 /// 没有 `until` 时有一个不走就停在那儿；有的是硬停：没响应的、不答应的都不管，到点还在的强行结束。
-/// 等着的时候隔一会儿跟 `waiting` 说一声在等谁：没有 `until` 的，用户对着「存不存」的框想多久就等多久
-pub(crate) fn stop(
-    folder: &Path,
-    except: Option<u32>,
-    until: Option<Instant>,
-    waiting: &dyn Fn(&Running),
-) -> Result<Left, usize> {
+/// `gate` 是这个环境的门，没有的（还没有人用过）拦不住新来的
+pub(crate) fn stop(mut asking: Asking, gate: Option<&Gate>) -> Result<Left, usize> {
+    let hard = asking.until.is_some();
     loop {
-        let mut asking = Asking { waiting, ..Asking::new(folder, except, until) };
-        let mut left = asking.ask();
-        if left.is_empty() {
-            left = asking.go();
+        let mut left = asking.ask()?;
+        if hard || left.is_empty() {
+            // 先立记号再看：进来的先露面再看记号（[`crate::reboot::may_stay`]），不是看到它，就是它看到记号
+            // leave-states 的 endfeed 在 WM_ENDSESSION 里才开存盘的帮手。平常 --stop 仍放它进来，
+            // 只在程序要结束会话、或确实碰上走一个开一个时提前关门。
+            if asking.ending || asking.gone >= REPLACED {
+                gate.map(Gate::begin_ending);
+            }
+            // 硬停的不管答不答应，问完自己就走，不多问这一遍：停住了的问一遍要等两秒
+            if !hard {
+                left = asking.ask_again()?;
+            }
         }
-        if until.is_none() && !left.is_empty() {
+        if left.is_empty() {
+            left = asking.go()?;
+        }
+        if !hard && !left.is_empty() {
+            gate.inspect(|gate| gate.done_ending());
             return Ok(left);
         }
         // 收的时候刚好又开了一个有窗口的：从头再问
         match asking.end() {
             Ending::Over => return Ok(Vec::new()),
             Ending::Left(left) => return Ok(left),
-            Ending::AskAgain => {}
+            Ending::AskAgain => asking.held.clear(),
             Ending::Stuck(left) => return Err(left),
         }
     }
+}
+
+/// 剩下的都不理人时怎么办：给它哪几个、把谁除外（问用户的框也是环境里的程序，不能请它走）。答 true 是接着看，它可能已经替用户
+/// 结束了哪个；false 是算了。还有人在答话、等着的时候也叫，给它空的：刚才不理人的又理人了，框该收起来
+type WhenStuck<'a> = Box<dyn FnMut(&Left, &mut Option<u32>) -> bool + 'a>;
+
+/// 走到哪一步了
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Ask,
+    AskAgain,
+    Go,
 }
 
 /// 正在请一个环境的程序走。放手（drop）就是作罢：答应了的收到 WM_ENDSESSION(FALSE)，接着用
@@ -60,49 +88,91 @@ pub(crate) struct Asking<'a> {
     folder: &'a Path,
     except: Option<u32>,
     until: Option<Instant>,
+    reason: Reason,
+    ending: bool,
+    waiting: &'a dyn Fn(&Running),
+    when_stuck: WhenStuck<'a>,
     /// 请过的，请它的那条连接留着：断了它就知道作罢了
     held: HashMap<u32, Running>,
+    /// 请过以后自己走掉了几个
+    gone: usize,
     /// 问它答不上来的，从什么时候起
     quiet_since: HashMap<u32, Instant>,
-    /// 在等谁，见 [`stop`]
-    waiting: &'a dyn Fn(&Running),
 }
 
 impl<'a> Asking<'a> {
     pub fn new(folder: &'a Path, except: Option<u32>, until: Option<Instant>) -> Self {
-        Asking { folder, except, until, held: HashMap::new(), quiet_since: HashMap::new(), waiting: &|_| () }
+        let (reason, when_stuck): (_, WhenStuck) = (Reason::LogOut, Box::new(|left, _| left.is_empty()));
+        Asking {
+            folder,
+            except,
+            until,
+            reason,
+            ending: false,
+            waiting: &|_| (),
+            when_stuck,
+            held: HashMap::new(),
+            gone: 0,
+            quiet_since: HashMap::new(),
+        }
+    }
+
+    /// ADR 0320：给 App 报还在等谁
+    pub fn waiting(self, waiting: &'a dyn Fn(&Running)) -> Self {
+        Asking { waiting, ..self }
+    }
+
+    /// 告诉程序是关机、重启，还是注销（文档「WM_QUERYENDSESSION」的 lParam）；没说的是注销
+    pub fn because(self, reason: Reason) -> Self {
+        Asking { reason, ending: true, ..self }
+    }
+
+    /// 不理人的怎么办；没说的有不理人的就算了
+    pub fn when_stuck(self, when_stuck: impl FnMut(&Left, &mut Option<u32>) -> bool + 'a) -> Self {
+        Asking { when_stuck: Box::new(when_stuck), ..self }
     }
 
     /// 都问一遍，问的时候新开的也问，直到没有新的、都答完。空的是都答应了：没有 `until` 的谁都还没走，等 [`Asking::go`]；
     /// 有的问完就走了。没有看得见的窗口的不问，还在，见 [`Asking::end`]。
     ///
     /// 没有 `until` 时在问用户的一直等，不设时限；有不走的，等别的都答完再说。有的等到点为止，留着的由 [`Asking::end`] 收
-    pub fn ask(&mut self) -> Left {
-        self.settle(false)
+    pub fn ask(&mut self) -> Result<Left, usize> {
+        self.settle(Step::Ask)
     }
 
-    /// 都答应了，走吧。等到都走了；这时候新开的照样先问。留着的除了不答应的，还有收尾时不理人的
-    pub fn go(&mut self) -> Left {
-        self.settle(true)
+    /// 都答应了（或者总有新的来，先立了记号让它们开不出来），谁都还没走：答应以后又动过的再问一遍，直到都没动过。留着的同 [`Asking::ask`]
+    pub fn ask_again(&mut self) -> Result<Left, usize> {
+        self.settle(Step::AskAgain)
     }
 
-    fn settle(&mut self, going: bool) -> Left {
+    /// 都答应了，走吧。等到都走了；这时候新开的照样先问。留着的除了不答应的，还有收尾时不理人的：它接着收，收完自己走
+    pub fn go(&mut self) -> Result<Left, usize> {
+        self.settle(Step::Go)
+    }
+
+    fn settle(&mut self, step: Step) -> Result<Left, usize> {
         let mut glance = FIRST_GLANCE;
         loop {
             // 停住了的，问它一回要等上两秒：没答的从开始问算起
             let began = Instant::now();
             let mut all = others(self.folder, self.except);
+            let before = self.held.len();
             self.held.retain(|mac, _| all.iter().any(|one| one.mac == *mac));
+            self.gone += before - self.held.len();
             // 请过的（可能在等用户答「存不存」）不再请；没有窗口的每回都再问一声，它可能刚开了一扇
             let new: Vec<_> = all.iter().filter(|one| !self.held.contains_key(&one.mac)).collect();
-            let answers = crate::peer::ask_to_leave(&new, self.until.is_some());
-            let of = |wanted: Option<bool>| -> HashSet<u32> {
+            let answers = crate::peer::ask_to_leave(&new, self.until.is_some(), self.reason);
+            let of = |wanted: Option<Asks>| -> HashSet<u32> {
                 new.iter().zip(&answers).filter(|(_, answer)| **answer == wanted).map(|(one, _)| one.mac).collect()
             };
-            let (asked, silent) = (of(Some(true)), of(None));
+            let (asked, opening, silent) = (of(Some(Asks::Yes)), of(Some(Asks::NotYet)), of(None));
             if !asked.is_empty() {
                 self.held.extend(all.extract_if(.., |one| asked.contains(&one.mac)).map(|one| (one.mac, one)));
                 glance = FIRST_GLANCE;
+                // 立了记号就没有新的了，开着的 [`Asking::ask_again`] 接着问
+                if step == Step::Ask && self.gone >= REPLACED {
+                    return Ok(Vec::new());
+                }
                 continue;
             }
             let asking: Vec<_> = all.iter().filter(|one| self.held.contains_key(&one.mac)).collect();
@@ -118,6 +188,8 @@ impl<'a> Asking<'a> {
                 Some(None | Some(Leaving::NotAsked)) if unanswered(one.mac) => Leaving::Silent,
                 Some(None | Some(Leaving::NotAsked)) => Leaving::Asking,
                 Some(Some(state)) => state,
+                // 刚开的等它摆出窗口来，不然用户刚点开的一句不问就没了。等多久由它自己说（[`Asks::NotYet`]）
+                None if opening.contains(&one.mac) => Leaving::Asking,
                 None if !silent.contains(&one.mac) => Leaving::NotAsked,
                 // 正在开门的马上就露面。久了还不露面，它也没有要问用户的
                 None if one.starting && unanswered(one.mac) => Leaving::NotAsked,
@@ -127,9 +199,15 @@ impl<'a> Asking<'a> {
             let how: HashMap<u32, Leaving> = all.iter().map(|one| (one.mac, state(one))).collect();
             self.quiet_since
                 .retain(|mac, _| silent.contains(mac) || matches!(said(mac), Some(None | Some(Leaving::NotAsked))));
-            if going {
-                let agreed = how.iter().filter(|(_, how)| **how == Leaving::Agreed);
-                agreed.filter_map(|(mac, _)| self.held.get(mac)).for_each(Running::go);
+
+            for (mac, how) in &how {
+                let Some(one) = self.held.get(mac) else { continue };
+                match (step, how) {
+                    (Step::AskAgain, Leaving::Moved) => one.ask_again(),
+                    // 刚好这一下又动过的，它自己先再问一遍
+                    (Step::Go, Leaving::Agreed | Leaving::Moved) => one.go(),
+                    _ => {}
+                }
             }
             // 停在一个没有窗口可问的孩子上的，要那个先走
             let behind_a_kid = |one: &Running| {
@@ -137,22 +215,41 @@ impl<'a> Asking<'a> {
                 standing.is_some_and(|s| s.awaits.iter().any(|kid| how.get(kid) == Some(&Leaving::NotAsked)))
             };
             let waiting = |one: &&Running| match (self.until, how[&one.mac]) {
-                (None, how) => how == Leaving::Asking || going && how == Leaving::Agreed,
+                (None, Leaving::Asking) => true,
+                (None, Leaving::Agreed) => step == Step::Go,
+                (None, Leaving::Moved) => step != Step::Ask,
+                (None, _) => false,
                 // 硬停：问过的等到点；问都问不到的不等，马上去收
                 (Some(_), how) => how != Leaving::NotAsked && self.held.contains_key(&one.mac) && !behind_a_kid(one),
             };
             let next = all.iter().find(waiting).filter(|_| self.until.is_none_or(|until| now < until));
             let Some(one) = next else {
                 let left = all.into_iter().map(|one| (how[&one.mac], one)).map(|(how, one)| (one, how));
-                return left.filter(|(_, how)| !matches!(how, Leaving::NotAsked | Leaving::Agreed)).collect();
+                let goes = |how: &Leaving| matches!(how, Leaving::NotAsked | Leaving::Agreed | Leaving::Moved);
+                let left: Left = left.filter(|(_, how)| !goes(how)).collect();
+                let stuck = !left.is_empty() && left.iter().all(|(_, how)| *how == Leaving::Silent);
+                if self.until.is_none() && stuck && (self.when_stuck)(&left, &mut self.except) {
+                    continue;
+                }
+                // ADR 0321：刚好这时存完的，也先听完用户的答复。没有挡着的程序了，取消仍然算数。
+                if left.is_empty()
+                    && self.ending
+                    && self.except.is_some()
+                    && !(self.when_stuck)(&left, &mut self.except)
+                {
+                    return Err(0);
+                }
+                return Ok(left);
             };
             (self.waiting)(one);
+            if !(self.when_stuck)(&Vec::new(), &mut self.except) {
+                return Err(0);
+            }
             let until = now + glance;
             one.wait(Some(self.until.map_or(until, |over| over.min(until))));
             glance = GLANCE.min(glance * 2);
         }
     }
-
     /// 剩下的都收掉：没有看得见的窗口的，说一声，它做完就走。问不到的（停住了的）等一小会儿，强行结束；正在开门的露了面再说一声。
     /// 从来没有过窗口的不用说，连着它开的一起停住、一起结束（[`Stopped`]）；替有窗口的程序做事的先等一等，见 [`Families`]。
     ///
@@ -218,7 +315,7 @@ impl<'a> Asking<'a> {
                     }
                     match standings.get(&one.mac).map(|standing| standing.how) {
                         Some(how @ (Leaving::Refused | Leaving::Silent)) => _ = staying.insert(one.mac, how),
-                        Some(Leaving::Asking | Leaving::Agreed) => {
+                        Some(Leaving::Asking | Leaving::Agreed | Leaving::Moved) => {
                             told.insert(one.mac, (Told::Yes, now + SILENT_AFTER + AT_ONCE));
                         }
                         // 刚走了的、半路停住了的都答不上来，停住了的久了才算
@@ -233,8 +330,17 @@ impl<'a> Asking<'a> {
                 let settled = |one: &Running| staying.contains_key(&one.mac) || behind.contains(&one.mac);
                 if !staying.is_empty() && all.iter().all(settled) {
                     let left = all.into_iter().filter_map(|one| staying.get(&one.mac).map(|&how| (one, how)));
-                    return Ending::Left(left.collect());
+                    let left: Left = left.collect();
+                    // ADR 0321：保留叫停的连接和一家子的状态，框还在时接着看。答了取消的绝不当成不理人。
+                    if left.iter().all(|(_, how)| *how == Leaving::Silent) && (self.when_stuck)(&left, &mut self.except)
+                    {
+                        continue;
+                    }
+                    return Ending::Left(left);
                 }
+            }
+            if !(self.when_stuck)(&Vec::new(), &mut self.except) {
+                return Ending::Stuck(0);
             }
             // 谁停在还在的哪几个上
             let here = |mac: &u32| all.iter().any(|one| one.mac == *mac);
@@ -268,7 +374,7 @@ impl<'a> Asking<'a> {
                     told.extend(helpers.iter().map(|one| (one.mac, (Told::Killed, Instant::now() + AT_ONCE))));
                 }
             }
-            let answers = crate::peer::say_farewell(&new, until.is_some());
+            let answers = crate::peer::say_farewell(&new, until.is_some(), self.reason);
             let now = Instant::now();
             for (one, answer) in new.iter().zip(answers) {
                 let state = match answer {
@@ -544,6 +650,25 @@ impl Drop for Stopped {
             libc::pthread_sigmask(libc::SIG_SETMASK, &self.mask, std::ptr::null_mut());
         }
     }
+}
+
+/// 文档「ExitWindowsEx」的 EWX_FORCE 不问程序。和硬停到点一样，整家一起收，免得帮手只写了半份就接着跑下一步。
+pub(crate) fn force(folder: &Path) -> Result<Left, usize> {
+    let all = others(folder, None);
+    end_only(&all.iter().collect::<Vec<_>>());
+    let until = Instant::now() + Duration::from_secs(2);
+    for one in all {
+        one.wait(Some(until));
+    }
+    match others(folder, None).len() {
+        0 => Ok(Vec::new()),
+        n => Err(n),
+    }
+}
+
+/// ADR 0321：只收认过的进程。跟着 Mac 这边的亲子关系找下去，会把在环境外问大家的自己也停住。
+pub(crate) fn end_only(these: &[&Running]) {
+    Stopped::new(these, |_| true).kill();
 }
 
 /// 强行结束这几个和它们开的

@@ -24,8 +24,8 @@ impl Screen {
             record[0] = 4;
             record[4..6].copy_from_slice(&self.grid.w.to_le_bytes());
             record[6..8].copy_from_slice(&self.grid.h.to_le_bytes());
-            // ptyscreen.c：接连两次改大小只留后一条。
-            if self.events.back().is_some_and(|e| e[0] == 4) {
+            // ptyscreen.c：伪控制台只留后一条。conwin 的窗口两条都留。
+            if self.hwnd.is_none() && self.events.back().is_some_and(|e| e[0] == 4) {
                 self.events.pop_back();
             }
             self.events.push_back(record);
@@ -60,7 +60,7 @@ impl Screen {
             self.key(vk.into(), base_nt::input::scan_code(vk).0, 0, now, false, 1);
         }
     }
-    fn character(&mut self, c: char, alt: bool) {
+    pub(super) fn character(&mut self, c: char, alt: bool) {
         if c == '\x03' && self.console.mode(End::Input) & 1 != 0 {
             self.line.clear();
             self.notify(0);

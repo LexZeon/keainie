@@ -1,0 +1,178 @@
+Subject: [PATCH] opengl32：只查 WGL 的临时上下文不用装入 EGL
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+依据 wglMakeCurrent、wglGetProcAddress 和 WGL_ARB_create_context。
+配合底座的 context_reset 和 base/gl-thunks.py，见 ADR 0329。
+
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -141,6 +141,7 @@
+     HGLRC share;                   /* context to be shared with */
+     int *attribs;                  /* creation attributes */
+     DWORD tid;                     /* thread that the context is current in */
++    BOOL preparing;                /* 0092：当前线程在锁外首次建宿主上下文 */
+     int major_version;             /* major GL version */
+     int minor_version;             /* minor GL version */
+     UINT64 debug_callback;         /* client pointer */
+@@ -431,6 +432,73 @@
+     free( buffers );
+ }
+ 
++/* 0092：WGL 先用自己的表，GL 槽全空。只在 wgl_lock 下发布和兑现句柄。
++ * 要共享、拷状态时也必须先知道真实的表。另一条线程正绑着它时，
++ * 只建宿主上下文，绑定和扩展枚举仍由它自己的第一次 GL 调用完成。 */
++struct opengl_funcs keainie_probe;
++static const struct opengl_funcs *dc_table;
++static const struct opengl_funcs *context_table( const struct opengl_funcs *dc, struct context *ctx );
++static void make_context_current( TEB *, const struct opengl_funcs *, HDC, HDC, HGLRC, struct context * );
++
++static pthread_cond_t prepared = PTHREAD_COND_INITIALIZER;
++
++static BOOL realize( TEB *teb, HGLRC handle, struct wgl_handle *ptr, BOOL first_gl )
++{
++    struct context *ctx = context_from_wgl_context( ptr->u.context );
++
++    while (ctx->preparing) pthread_cond_wait( &prepared, &wgl_lock );
++    if (ptr->funcs == &keainie_probe)
++    {
++        BOOL ok;
++        ctx->base.internal_context = (void *)dc_table;
++        /* 当前线程拥有这个句柄，别的线程不能删或绑定它。共享要等建完。 */
++        if (first_gl)
++        {
++            ctx->preparing = TRUE;
++            pthread_mutex_unlock( &wgl_lock );
++        }
++        ok = dc_table->p_wgl_context_reset( &ctx->base, ctx->hdc, NULL, ctx->attribs );
++        if (first_gl)
++        {
++            pthread_mutex_lock( &wgl_lock );
++            ctx->preparing = FALSE;
++            pthread_cond_broadcast( &prepared );
++        }
++        if (!ok)
++        {
++            ctx->base.internal_context = &keainie_probe;
++            return FALSE;
++        }
++        ptr->funcs = context_table( dc_table, ctx );
++    }
++    if (!first_gl && teb->glCurrentRC == handle && teb->glTable == &keainie_probe)
++    {
++        HDC draw = teb->glReserved1[0], read = teb->glReserved1[1];
++        if (!ptr->funcs->p_wglMakeContextCurrentARB( draw, read, &ctx->base )) return FALSE;
++        make_context_current( teb, ptr->funcs, draw, read, handle, ctx );
++    }
++    return TRUE;
++}
++
++BOOL keainie_begin_gl( TEB *teb )
++{
++    struct wgl_handle *ptr;
++    HDC draw = teb->glReserved1[0], read = teb->glReserved1[1];
++    const struct opengl_funcs *funcs = NULL;
++    struct context *ctx = NULL;
++    if (teb->glTable != &keainie_probe) return FALSE;
++    pthread_mutex_lock( &wgl_lock );
++    if ((ptr = get_handle_ptr( teb->glCurrentRC )) && realize( teb, teb->glCurrentRC, ptr, TRUE ))
++    {
++        funcs = ptr->funcs;
++        ctx = context_from_wgl_context( ptr->u.context );
++    }
++    pthread_mutex_unlock( &wgl_lock );
++    if (!ctx || !funcs->p_wglMakeContextCurrentARB( draw, read, &ctx->base )) return FALSE;
++    make_context_current( teb, funcs, draw, read, teb->glCurrentRC, ctx );
++    return TRUE;
++}
++
+ static struct context *opengl_context_from_handle( TEB *teb, HGLRC handle, const struct opengl_funcs **funcs );
+ 
+ /* update handle context if it has been re-shared with another one */
+@@ -461,7 +529,7 @@
+ static struct context *opengl_context_from_handle( TEB *teb, HGLRC handle, const struct opengl_funcs **funcs )
+ {
+     struct wgl_handle *entry;
+-    if (!(entry = get_handle_ptr( handle ))) return NULL;
++    if (!(entry = get_handle_ptr( handle )) || !realize( teb, handle, entry, FALSE )) return NULL;
+     update_handle_context( teb, handle, entry );
+     *funcs = entry->funcs;
+     return context_from_wgl_context( entry->u.context );
+@@ -977,6 +1045,7 @@
+     const struct opengl_funcs *table = ctx->base.internal_context;
+     int i;
+ 
++    if (table == &keainie_probe) return table;
+     if (table != dc && !__atomic_load_n( &secondary, __ATOMIC_ACQUIRE ))
+     {
+         primary = dc;
+@@ -1014,6 +1083,14 @@
+         return (void *)-1;
+     }
+ 
++    /* WGL 入口与扩展串来自驱动的固定表。GL 入口要核对真实扩展。 */
++    if (funcs == &keainie_probe)
++    {
++        if (!strncmp( name, "wgl", 3 ))
++            return *(void **)((char *)funcs + found->offset) ? (void *)(UINT_PTR)(found - extension_registry) : (void *)-1;
++        if (!keainie_begin_gl( teb )) return (void *)-1;
++        funcs = teb->glTable;
++    }
+     func_ptr = (const void **)((char *)funcs + found->offset);
+     if (!__atomic_load_n( func_ptr, __ATOMIC_ACQUIRE ) ||
+         (!strncmp( name, "gl", 2 ) && __atomic_load_n( &secondary, __ATOMIC_ACQUIRE )))
+@@ -1277,6 +1354,7 @@
+     teb->glReserved1[1] = read_hdc;
+     teb->glCurrentRC = hglrc;
+     teb->glTable = (void *)funcs;
++    if (funcs == &keainie_probe) return;
+     pop_default_fbo( teb );
+ 
+     if (ctx->major_version) return; /* already synced */
+@@ -1382,7 +1460,11 @@
+ 
+     if (hglrc)
+     {
+-        if (!(ctx = opengl_context_from_handle( teb, hglrc, &funcs ))) return FALSE;
++        struct wgl_handle *ptr = get_handle_ptr( hglrc );
++        if (!ptr) return FALSE;
++        update_handle_context( teb, hglrc, ptr );
++        ctx = context_from_wgl_context( ptr->u.context );
++        funcs = ptr->funcs;
+         if (ctx->tid && ctx->tid != tid)
+         {
+             RtlSetLastWin32Error( ERROR_BUSY );
+@@ -1565,6 +1647,7 @@
+     const struct opengl_funcs *funcs = get_dc_funcs( hdc );
+     BOOL ret;
+ 
++    if (teb->glTable == &keainie_probe && !keainie_begin_gl( teb )) return FALSE;
+     resolve_default_fbo( teb, FALSE );
+ 
+     if (!(ret = funcs->p_wglSwapBuffers( hdc )))
+@@ -1641,7 +1724,12 @@
+             }
+         }
+         /* 底座用原本留给 win32u 的格子回传表。旧底座不写，沿用 DC 的。 */
+-        context->base.internal_context = (void *)funcs;
++        if (!dc_table)
++        {
++            dc_table = funcs;
++            memcpy( &keainie_probe, funcs, offsetof(struct opengl_funcs, p_glAccum) );
++        }
++        context->base.internal_context = !share && (!attribs || !*attribs) ? &keainie_probe : (void *)funcs;
+         if (!(funcs->p_wgl_context_reset( &context->base, hdc, share_ctx ? &share_ctx->base : NULL, attribs ))) free_context( context );
+         else if (!(ret = alloc_handle( HANDLE_CONTEXT, context_table( funcs, context ), context )))
+         {
+@@ -1698,7 +1786,11 @@
+ 
+     if (hglrc)
+     {
+-        if (!(ctx = opengl_context_from_handle( teb, hglrc, &funcs ))) return FALSE;
++        struct wgl_handle *ptr = get_handle_ptr( hglrc );
++        if (!ptr) return FALSE;
++        update_handle_context( teb, hglrc, ptr );
++        ctx = context_from_wgl_context( ptr->u.context );
++        funcs = ptr->funcs;
+         if (ctx->tid && ctx->tid != tid)
+         {
+             RtlSetLastWin32Error( ERROR_BUSY );

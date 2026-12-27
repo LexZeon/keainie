@@ -1,0 +1,855 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1: 接自定义变换的信息对象和矩形回调
+
+依据 d2dcustom 的 chain、pixel、resource、vertex、compute。节点接入图时绑定信息对象。先按拓扑求输出区，再反向算输入区。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -198,7 +198,7 @@
+         HDC hdc;
+     } target;
+     struct d2d_shape_resources shape_resources[D2D_SHAPE_TYPE_COUNT];
+-    ID3D11VertexShader *effect_vs;
++    ID3D11VertexShader *effect_vs, *transform_vs;
+     ID3D11PixelShader *effect_copy;
+     ID3D11Buffer *vs_cb;
+     ID3D11PixelShader *ps;
+@@ -787,7 +787,16 @@
+     LONG refcount;
+ 
+     unsigned int mask;
+-    GUID pixel_shader;
++    GUID pixel_shader, vertex_shader;
++    ID2D1ComputeInfo ID2D1ComputeInfo_iface;
++    BOOL cached, compute;
++    D2D1_BUFFER_PRECISION precision;
++    BYTE *constants;
++    UINT32 constant_size;
++    ID2D1ResourceTexture *texture;
++    UINT32 texture_index;
++    ID2D1VertexBuffer *vertices;
++    D2D1_VERTEX_RANGE range;
+ };
+ 
+ struct d2d_transform_node
+@@ -798,6 +807,8 @@
+     struct d2d_transform_node **inputs;
+     unsigned int input_count;
+     struct d2d_transform_node *output;
++    D2D1_RECT_L bounds, opaque, requested, required[2];
++    UINT32 groups[3];
+ };
+ 
+ struct d2d_transform_node_connection
+@@ -903,6 +914,9 @@
+     D2D1_RECT_F cached_rect;
+     ID3D11PixelShader *shader;
+     char *shader_source;
++    D2D1_CHANGE_TYPE change;
++    BOOL invalid, mapped;
++    D2D1_RECT_F dirty;
+     enum effect_kind kind;
+     BOOL builtin;
+     ID2D1EffectImpl *impl;
+@@ -916,6 +930,8 @@
+ 
+ D2D1_RECT_F d2d_graph_transform(D2D1_RECT_F rect, const D2D1_MATRIX_3X2_F *m);
+ struct d2d_effect *d2d_image_effect(ID2D1Image *image);
++HRESULT d2d_invalidate(ID2D1Effect *effect, UINT32 index, const D2D1_RECT_F *r);
++HRESULT d2d_invalid_count(ID2D1Effect *effect, UINT32 *count, D2D1_RECT_F *rect);
+ LONG64 d2d_next_revision(void);
+ HRESULT d2d_draw_graph(struct d2d_device_context *ctx, ID2D1Image *image, const D2D1_POINT_2F *offset,
+         const D2D1_RECT_F *rect, D2D1_INTERPOLATION_MODE filter, D2D1_COMPOSITE_MODE mode);
+@@ -939,6 +955,9 @@
+ struct d2d_vertex_buffer
+ {
+     ID2D1VertexBuffer ID2D1VertexBuffer_iface;
++    ID3D11Buffer *buffer;
++    ID3D11InputLayout *layout;
++    UINT32 stride, count;
+     LONG refcount;
+ };
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -279,6 +279,7 @@
+         ID3D11Buffer_Release(context->vb);
+         ID3D11Buffer_Release(context->ib);
+         ID3D11Buffer_Release(context->ps_cb);
++        if (context->transform_vs) ID3D11VertexShader_Release(context->transform_vs);
+         if (context->effect_vs) ID3D11VertexShader_Release(context->effect_vs);
+         if (context->effect_copy) ID3D11PixelShader_Release(context->effect_copy);
+         ID3D11PixelShader_Release(context->ps);
+@@ -2703,26 +2704,20 @@
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_InvalidateEffectInputRectangle(ID2D1DeviceContext6 *iface,
+         ID2D1Effect *effect, UINT32 input, const D2D1_RECT_F *input_rect)
+ {
+-    FIXME("iface %p, effect %p, input %u, input_rect %s stub!\n",
+-            iface, effect, input, debug_d2d_rect_f(input_rect));
+-
+-    return E_NOTIMPL;
++    return d2d_invalidate(effect,input,input_rect);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetEffectInvalidRectangleCount(ID2D1DeviceContext6 *iface,
+         ID2D1Effect *effect, UINT32 *rect_count)
+ {
+-    FIXME("iface %p, effect %p, rect_count %p stub!\n", iface, effect, rect_count);
+-
+-    return E_NOTIMPL;
++    return d2d_invalid_count(effect,rect_count,NULL);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetEffectInvalidRectangles(ID2D1DeviceContext6 *iface,
+         ID2D1Effect *effect, D2D1_RECT_F *rectangles, UINT32 rect_count)
+ {
+-    FIXME("iface %p, effect %p, rectangles %p, rect_count %u stub!\n", iface, effect, rectangles, rect_count);
+-
+-    return E_NOTIMPL;
++    if (!rect_count || !rectangles) return E_INVALIDARG;
++    return d2d_invalid_count(effect,&rect_count,rectangles);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetEffectRequiredInputRectangles(ID2D1DeviceContext6 *iface,
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -82,7 +82,11 @@
+     TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+ 
+     if (!refcount)
++    {
++        if (buffer->buffer) ID3D11Buffer_Release(buffer->buffer);
++        if (buffer->layout) ID3D11InputLayout_Release(buffer->layout);
+         free(buffer);
++    }
+ 
+     return refcount;
+ }
+@@ -613,15 +617,19 @@
+     return NULL;
+ }
+ 
++static HRESULT fx_attach(struct d2d_transform_node *node);
++
+ static HRESULT d2d_transform_graph_add_node(struct d2d_transform_graph *graph,
+         ID2D1TransformNode *object)
+ {
+     struct d2d_transform_node *node;
++
++    HRESULT hr;
+ 
+     if (!(node = calloc(1, sizeof(*node))))
+         return E_OUTOFMEMORY;
+     node->input_count = ID2D1TransformNode_GetInputCount(object);
+-    if (!(node->inputs = calloc(node->input_count, sizeof(*node->inputs))))
++    if (node->input_count && !(node->inputs = calloc(node->input_count, sizeof(*node->inputs))))
+     {
+         free(node);
+         return E_OUTOFMEMORY;
+@@ -629,6 +637,15 @@
+ 
+     node->object = object;
+     ID2D1TransformNode_AddRef(node->object);
++    /* d2dcustom/chain：在 AddNode 返回前交给变换自己的信息对象。 */
++    if (FAILED(hr = fx_attach(node)))
++    {
++        if (node->render_info) ID2D1DrawInfo_Release(&node->render_info->ID2D1DrawInfo_iface);
++        ID2D1TransformNode_Release(object);
++        free(node->inputs);
++        free(node);
++        return hr;
++    }
+     list_add_tail(&graph->nodes, &node->entry);
+ 
+     return S_OK;
+@@ -673,6 +690,8 @@
+         ID2D1DrawInfo_Release(&node->render_info->ID2D1DrawInfo_iface);
+ 
+     d2d_transform_node_disconnect(node);
++    for (i = 0; i < node->input_count; ++i)
++        if (node->inputs[i]) node->inputs[i]->output = NULL;
+ 
+     free(node->inputs);
+     free(node);
+@@ -924,7 +943,7 @@
+     object->refcount = 1;
+     list_init(&object->nodes);
+ 
+-    if (!(object->inputs = calloc(input_count, sizeof(*object->inputs))))
++    if (input_count && !(object->inputs = calloc(input_count, sizeof(*object->inputs))))
+     {
+         free(object);
+         return E_OUTOFMEMORY;
+@@ -1488,7 +1507,11 @@
+ 
+     effect->revision = d2d_next_revision();
+     if (prop->set_function)
+-        return prop->set_function((IUnknown *)effect->impl, value, size);
++    {
++        HRESULT hr = prop->set_function((IUnknown *)effect->impl,value,size);
++        if (SUCCEEDED(hr) && !effect->change) effect->change = D2D1_CHANGE_TYPE_PROPERTIES;
++        return hr;
++    }
+ 
+     /* d2dprops/invalid：定长值按字节数严格检查。d2ddraw 的表可以改变长度。 */
+     if (prop->type == D2D1_PROPERTY_TYPE_BLOB)
+@@ -1753,14 +1776,15 @@
+     return d2d_device_get_indexed_object(&device->shaders, shader_id, NULL);
+ }
+ 
++#include "effect_resources.h"
++
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateResourceTexture(ID2D1EffectContext *iface,
+         const GUID *id,  const D2D1_RESOURCE_TEXTURE_PROPERTIES *texture_properties,
+         const BYTE *data, const UINT32 *strides, UINT32 data_size, ID2D1ResourceTexture **texture)
+ {
+-    FIXME("iface %p, id %s, texture_properties %p, data %p, strides %p, data_size %u, texture %p stub!\n",
+-            iface, debugstr_guid(id), texture_properties, data, strides, data_size, texture);
+-
+-    return E_NOTIMPL;
++    if (id) return E_NOTIMPL;
++    return fx_texture_create(impl_from_ID2D1EffectContext(iface)->device_context,texture_properties,
++            data,strides,data_size,texture);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_effect_context_FindResourceTexture(ID2D1EffectContext *iface,
+@@ -1776,25 +1800,15 @@
+         const D2D1_CUSTOM_VERTEX_BUFFER_PROPERTIES *custom_buffer_properties,
+         ID2D1VertexBuffer **buffer)
+ {
+-    struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
+-    struct d2d_device_context *context = effect_context->device_context;
++    struct d2d_device_context *ctx = impl_from_ID2D1EffectContext(iface)->device_context;
+     HRESULT hr;
+-
+-    FIXME("iface %p, buffer_properties %p, id %s, custom_buffer_properties %p, buffer %p stub!\n",
+-            iface, buffer_properties, debugstr_guid(id), custom_buffer_properties, buffer);
+-
+-    if (id && d2d_device_get_indexed_object(&context->vertex_buffers, id, (IUnknown **)buffer))
+-        return S_OK;
+-
+-    if (SUCCEEDED(hr = d2d_vertex_buffer_create(buffer)))
+-    {
+-        if (id)
+-            hr = d2d_device_add_indexed_object(&context->vertex_buffers, id, (IUnknown *)*buffer);
+-    }
+-
+-    if (FAILED(hr))
++    if (id && d2d_device_get_indexed_object(&ctx->vertex_buffers,id,(IUnknown **)buffer)) return S_OK;
++    if (FAILED(hr = fx_vertices(ctx,buffer_properties,custom_buffer_properties,buffer))) return hr;
++    if (id && FAILED(hr = d2d_device_add_indexed_object(&ctx->vertex_buffers,id,(IUnknown *)*buffer)))
++    {
++        ID2D1VertexBuffer_Release(*buffer);
+         *buffer = NULL;
+-
++    }
+     return hr;
+ }
+ 
+@@ -2124,6 +2138,7 @@
+     if (input) ID2D1Image_AddRef(input);
+     if (effect->inputs[index])
+         ID2D1Image_Release(effect->inputs[index]);
++    if (effect->inputs[index] != input) effect->change = D2D1_CHANGE_TYPE_GRAPH;
+     effect->inputs[index] = input;
+     effect->revision = d2d_next_revision();
+ }
+@@ -2157,6 +2172,7 @@
+         memset(&effect->inputs[effect->input_count], 0, sizeof(*effect->inputs) * (count - effect->input_count));
+     }
+     effect->input_count = count;
++    effect->change = D2D1_CHANGE_TYPE_GRAPH;
+     effect->revision = d2d_next_revision();
+ 
+     if (initialized)
+@@ -2566,7 +2582,12 @@
+     TRACE("iface %p refcount %lu.\n", iface, refcount);
+ 
+     if (!refcount)
++    {
++        free(render_info->constants);
++        if (render_info->texture) ID2D1ResourceTexture_Release(render_info->texture);
++        if (render_info->vertices) ID2D1VertexBuffer_Release(render_info->vertices);
+         free(render_info);
++    }
+ 
+     return refcount;
+ }
+@@ -2582,14 +2603,16 @@
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetOutputBuffer(ID2D1DrawInfo *iface,
+         D2D1_BUFFER_PRECISION precision, D2D1_CHANNEL_DEPTH depth)
+ {
+-    FIXME("iface %p, precision %u, depth %u stub.\n", iface, precision, depth);
+-
+-    return E_NOTIMPL;
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    if (depth && depth != D2D1_CHANNEL_DEPTH_4) return E_NOTIMPL;
++    if (precision && precision != D2D1_BUFFER_PRECISION_8BPC_UNORM) return E_NOTIMPL;
++    info->precision = precision;
++    return S_OK;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_draw_info_SetCached(ID2D1DrawInfo *iface, BOOL is_cached)
+ {
+-    FIXME("iface %p, is_cached %d stub.\n", iface, is_cached);
++    impl_from_ID2D1DrawInfo(iface)->cached = is_cached;
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_draw_info_SetInstructionCountHint(ID2D1DrawInfo *iface,
+@@ -2601,17 +2624,27 @@
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetPixelShaderConstantBuffer(ID2D1DrawInfo *iface,
+         const BYTE *buffer, UINT32 size)
+ {
+-    FIXME("iface %p, buffer %p, size %u stub.\n", iface, buffer, size);
+-
+-    return E_NOTIMPL;
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    BYTE *copy = NULL;
++    if (size && (!buffer || size > 65536)) return E_INVALIDARG;
++    if (size && !(copy = calloc(1,(size+15)&~15u))) return E_OUTOFMEMORY;
++    if (size) memcpy(copy,buffer,size);
++    free(info->constants);
++    info->constants = copy;
++    info->constant_size = (size+15)&~15u;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetResourceTexture(ID2D1DrawInfo *iface,
+         UINT32 index, ID2D1ResourceTexture *texture)
+ {
+-    FIXME("iface %p, index %u, texture %p stub.\n", iface, index, texture);
+-
+-    return E_NOTIMPL;
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    if (index >= 2 || (texture && texture->lpVtbl != &fx_texture_vtbl)) return E_NOTIMPL;
++    if (texture) ID2D1ResourceTexture_AddRef(texture);
++    if (info->texture) ID2D1ResourceTexture_Release(info->texture);
++    info->texture = texture;
++    info->texture_index = index;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_draw_info_SetVertexShaderConstantBuffer(ID2D1DrawInfo *iface,
+@@ -2639,10 +2672,19 @@
+         const D2D1_BLEND_DESCRIPTION *description, const D2D1_VERTEX_RANGE *range,
+         const GUID *shader)
+ {
+-    FIXME("iface %p, buffer %p, options %#x, description %p, range %p, shader %s stub.\n",
+-            iface, buffer, options, description, range, debugstr_guid(shader));
+-
+-    return E_NOTIMPL;
++    struct d2d_render_info *info = impl_from_ID2D1DrawInfo(iface);
++    struct d2d_vertex_buffer *vb;
++    if (!buffer || !range || !shader || options || description || buffer->lpVtbl != &d2d_vertex_buffer_vtbl)
++        return E_NOTIMPL;
++    vb = impl_from_ID2D1VertexBuffer(buffer);
++    if (!vb->buffer || range->startVertex > vb->count || range->vertexCount > vb->count-range->startVertex)
++        return E_INVALIDARG;
++    ID2D1VertexBuffer_AddRef(buffer);
++    if (info->vertices) ID2D1VertexBuffer_Release(info->vertices);
++    info->vertices = buffer;
++    info->range = *range;
++    info->vertex_shader = *shader;
++    return S_OK;
+ }
+ 
+ static const ID2D1DrawInfoVtbl d2d_draw_info_vtbl =
+@@ -2676,63 +2718,7 @@
+     return S_OK;
+ }
+ 
+-static bool d2d_transform_node_needs_render_info(const struct d2d_transform_node *node)
+-{
+-    static const GUID *iids[] =
+-    {
+-        &IID_ID2D1SourceTransform,
+-        &IID_ID2D1ComputeTransform,
+-        &IID_ID2D1DrawTransform,
+-    };
+-    unsigned int i;
+-    IUnknown *obj;
+-
+-    for (i = 0; i < ARRAY_SIZE(iids); ++i)
+-    {
+-        if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object, iids[i], (void **)&obj)))
+-        {
+-            IUnknown_Release(obj);
+-            return true;
+-        }
+-    }
+-
+-    return false;
+-}
+-
+-static HRESULT d2d_effect_transform_graph_initialize_nodes(struct d2d_transform_graph *graph)
+-{
+-    ID2D1DrawTransform *draw_transform;
+-    struct d2d_transform_node *node;
+-    HRESULT hr;
+-
+-    LIST_FOR_EACH_ENTRY(node, &graph->nodes, struct d2d_transform_node, entry)
+-    {
+-        if (d2d_transform_node_needs_render_info(node))
+-        {
+-            if (FAILED(hr = d2d_effect_render_info_create(&node->render_info)))
+-                return hr;
+-        }
+-
+-        if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1DrawTransform,
+-                (void **)&draw_transform)))
+-        {
+-            hr = ID2D1DrawTransform_SetDrawInfo(draw_transform, &node->render_info->ID2D1DrawInfo_iface);
+-            ID2D1DrawTransform_Release(draw_transform);
+-            if (FAILED(hr))
+-            {
+-                WARN("Failed to set draw info, hr %#lx.\n", hr);
+-                return hr;
+-            }
+-        }
+-        else
+-        {
+-            FIXME("Unsupported node %p.\n", node);
+-            return E_NOTIMPL;
+-        }
+-    }
+-
+-    return S_OK;
+-}
++#include "effect_transform.h"
+ 
+ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effect_id,
+         ID2D1Effect **effect)
+@@ -2766,6 +2752,7 @@
+     object->effect_context = effect_context;
+ 
+     /* Create properties */
++    object->change = D2D1_CHANGE_TYPE_GRAPH;
+     object->builtin = reg->builtin;
+     if (reg->builtin)
+     {
+@@ -2809,13 +2796,6 @@
+         return hr;
+     }
+ 
+-    if (FAILED(hr = d2d_effect_transform_graph_initialize_nodes(object->graph)))
+-    {
+-        WARN("Failed to initialize graph nodes, hr %#lx.\n", hr);
+-        ID2D1Effect_Release(&object->ID2D1Effect_iface);
+-        return hr;
+-    }
+-
+     *effect = &object->ID2D1Effect_iface;
+ 
+     TRACE("Created effect %p.\n", *effect);
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -179,7 +179,7 @@
+     if (!(in = calloc(max(1, e->input_count), sizeof(*in)))) return E_OUTOFMEMORY;
+     for (i = 0; i < e->input_count; ++i)
+         if (FAILED(hr = d2d_graph_bounds(e->inputs[i], &in[i], depth + 1))) break;
+-    if (SUCCEEDED(hr)) hr = fx_output_bounds(e, in, r);
++    if (SUCCEEDED(hr)) hr = e->builtin ? fx_output_bounds(e, in, r) : fx_custom_bounds(e, in, r);
+     free(in);
+     return hr;
+ }
+--- /dev/null
++++ b/dlls/d2d1/effect_resources.h
+@@ -0,0 +1,121 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn「CreateResourceTexture」「CreateVertexBuffer」，d2dcustom/resource、vertex。
++ * 只接二维四通道 UNORM 资源和带自定义布局的静态顶点。 */
++struct fx_texture
++{
++    ID2D1ResourceTexture iface;
++    LONG refs;
++    ID3D11ShaderResourceView *srv;
++};
++
++static HRESULT WINAPI fx_texture_query(ID2D1ResourceTexture *iface, REFIID iid, void **out)
++{
++    *out = NULL;
++    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID2D1ResourceTexture)) return E_NOINTERFACE;
++    ID2D1ResourceTexture_AddRef(iface);
++    *out = iface;
++    return S_OK;
++}
++
++static ULONG WINAPI fx_texture_add(ID2D1ResourceTexture *iface)
++{
++    return InterlockedIncrement(&((struct fx_texture *)iface)->refs);
++}
++
++static ULONG WINAPI fx_texture_drop(ID2D1ResourceTexture *iface)
++{
++    struct fx_texture *t = (struct fx_texture *)iface;
++    ULONG refs = InterlockedDecrement(&t->refs);
++    if (!refs)
++    {
++        ID3D11ShaderResourceView_Release(t->srv);
++        free(t);
++    }
++    return refs;
++}
++
++static HRESULT WINAPI fx_texture_update(ID2D1ResourceTexture *iface, const UINT32 *min_extents,
++        const UINT32 *max_extents, const UINT32 *strides, UINT32 dimensions, const BYTE *data, UINT32 size)
++{
++    return E_NOTIMPL;
++}
++
++static const ID2D1ResourceTextureVtbl fx_texture_vtbl =
++{
++    fx_texture_query, fx_texture_add, fx_texture_drop, fx_texture_update
++};
++
++static HRESULT fx_texture_create(struct d2d_device_context *ctx, const D2D1_RESOURCE_TEXTURE_PROPERTIES *p,
++        const BYTE *data, const UINT32 *strides, UINT32 size, ID2D1ResourceTexture **out)
++{
++    D3D11_TEXTURE2D_DESC desc = {0};
++    D3D11_SUBRESOURCE_DATA init = {data};
++    struct fx_texture *t;
++    ID3D11Texture2D *texture;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!p || !p->extents || !strides || !data || p->dimensions != 2 ||
++            p->bufferPrecision != D2D1_BUFFER_PRECISION_8BPC_UNORM || p->channelDepth != D2D1_CHANNEL_DEPTH_4)
++        return E_NOTIMPL;
++    desc.Width = p->extents[0]; desc.Height = p->extents[1];
++    if (!desc.Width || !desc.Height || desc.Width > 16384 || desc.Height > 16384 ||
++            strides[0] < desc.Width*4 || (UINT64)(desc.Height-1)*strides[0]+desc.Width*4 > size) return E_INVALIDARG;
++    init.SysMemPitch = strides[0];
++    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
++    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    desc.Usage = D3D11_USAGE_IMMUTABLE;
++    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
++    if (FAILED(hr = ID3D11Device1_CreateTexture2D(ctx->d3d_device,&desc,&init,&texture))) return hr;
++    if (!(t = calloc(1,sizeof(*t)))) hr = E_OUTOFMEMORY;
++    else if (FAILED(hr = ID3D11Device1_CreateShaderResourceView(ctx->d3d_device,(ID3D11Resource *)texture,NULL,&t->srv)))
++        free(t);
++    else
++    {
++        t->iface.lpVtbl = &fx_texture_vtbl;
++        t->refs = 1;
++        *out = &t->iface;
++    }
++    ID3D11Texture2D_Release(texture);
++    return hr;
++}
++
++static HRESULT fx_vertices(struct d2d_device_context *ctx, const D2D1_VERTEX_BUFFER_PROPERTIES *p,
++        const D2D1_CUSTOM_VERTEX_BUFFER_PROPERTIES *custom, ID2D1VertexBuffer **out)
++{
++    D3D11_INPUT_ELEMENT_DESC desc[32] = {0};
++    D3D11_BUFFER_DESC b = {0};
++    D3D11_SUBRESOURCE_DATA init = {0};
++    struct d2d_vertex_buffer *vb;
++    unsigned int i;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!p || !custom || p->usage != D2D1_VERTEX_USAGE_STATIC || !p->data || !custom->stride ||
++            !custom->inputElements || custom->elementCount > ARRAY_SIZE(desc)) return E_NOTIMPL;
++    for (i=0; i<custom->elementCount; ++i)
++    {
++        const D2D1_INPUT_ELEMENT_DESC *el = &custom->inputElements[i];
++        if (el->inputSlot) return E_NOTIMPL;
++        desc[i].SemanticName = el->semanticName;
++        desc[i].SemanticIndex = el->semanticIndex;
++        desc[i].Format = el->format;
++        desc[i].AlignedByteOffset = el->alignedByteOffset;
++    }
++    if (FAILED(hr = d2d_vertex_buffer_create(out))) return hr;
++    vb = impl_from_ID2D1VertexBuffer(*out);
++    vb->stride = custom->stride;
++    vb->count = p->byteWidth/vb->stride;
++    b.ByteWidth = p->byteWidth;
++    b.Usage = D3D11_USAGE_IMMUTABLE;
++    b.BindFlags = D3D11_BIND_VERTEX_BUFFER;
++    init.pSysMem = p->data;
++    if (FAILED(hr = ID3D11Device1_CreateInputLayout(ctx->d3d_device,desc,custom->elementCount,
++            custom->shaderBufferWithInputSignature,custom->shaderBufferSize,&vb->layout)) ||
++            FAILED(hr = ID3D11Device1_CreateBuffer(ctx->d3d_device,&b,&init,&vb->buffer)))
++    {
++        ID2D1VertexBuffer_Release(*out);
++        *out = NULL;
++    }
++    return hr;
++}
+--- /dev/null
++++ b/dlls/d2d1/effect_transform.h
+@@ -0,0 +1,273 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * d2dcustom/compute、chain、pixel：先给节点信息，再正向求范围，最后从输出反推输入。 */
++static struct d2d_render_info *fx_info(ID2D1ComputeInfo *iface)
++{
++    return CONTAINING_RECORD(iface,struct d2d_render_info,ID2D1ComputeInfo_iface);
++}
++
++static HRESULT WINAPI fx_compute_query(ID2D1ComputeInfo *iface, REFIID id, void **out)
++{
++    *out = NULL;
++    if (!IsEqualGUID(id,&IID_IUnknown) && !IsEqualGUID(id,&IID_ID2D1ComputeInfo)
++            && !IsEqualGUID(id,&IID_ID2D1RenderInfo)) return E_NOINTERFACE;
++    *out = iface;
++    ID2D1ComputeInfo_AddRef(iface);
++    return S_OK;
++}
++
++static ULONG WINAPI fx_compute_add(ID2D1ComputeInfo *iface)
++{
++    return ID2D1DrawInfo_AddRef(&fx_info(iface)->ID2D1DrawInfo_iface);
++}
++
++static ULONG WINAPI fx_compute_drop(ID2D1ComputeInfo *iface)
++{
++    return ID2D1DrawInfo_Release(&fx_info(iface)->ID2D1DrawInfo_iface);
++}
++
++static HRESULT WINAPI fx_compute_input(ID2D1ComputeInfo *iface, UINT32 i, D2D1_INPUT_DESCRIPTION desc)
++{
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI fx_compute_output(ID2D1ComputeInfo *iface, D2D1_BUFFER_PRECISION p, D2D1_CHANNEL_DEPTH d)
++{
++    return E_NOTIMPL;
++}
++
++static void WINAPI fx_compute_cache(ID2D1ComputeInfo *iface, BOOL cached)
++{
++    fx_info(iface)->cached = cached;
++}
++
++static void WINAPI fx_compute_hint(ID2D1ComputeInfo *iface, UINT32 count)
++{
++}
++
++static HRESULT WINAPI fx_compute_constants(ID2D1ComputeInfo *iface, const BYTE *data, UINT32 size)
++{
++    return d2d_draw_info_SetPixelShaderConstantBuffer(&fx_info(iface)->ID2D1DrawInfo_iface,data,size);
++}
++
++static HRESULT WINAPI fx_compute_shader(ID2D1ComputeInfo *iface, REFGUID shader)
++{
++    fx_info(iface)->pixel_shader = *shader;
++    return S_OK;
++}
++
++static HRESULT WINAPI fx_compute_texture(ID2D1ComputeInfo *iface, UINT32 i, ID2D1ResourceTexture *t)
++{
++    return E_NOTIMPL;
++}
++
++static const ID2D1ComputeInfoVtbl fx_compute_vtbl =
++{
++    fx_compute_query, fx_compute_add, fx_compute_drop, fx_compute_input, fx_compute_output,
++    fx_compute_cache, fx_compute_hint, fx_compute_constants, fx_compute_shader, fx_compute_texture
++};
++
++static HRESULT fx_attach(struct d2d_transform_node *node)
++{
++    ID2D1DrawTransform *draw;
++    ID2D1ComputeTransform *compute;
++    HRESULT hr;
++
++    if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1DrawTransform,(void **)&draw)))
++    {
++        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
++            hr = ID2D1DrawTransform_SetDrawInfo(draw,&node->render_info->ID2D1DrawInfo_iface);
++        ID2D1DrawTransform_Release(draw);
++        return hr;
++    }
++    if (SUCCEEDED(ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1ComputeTransform,(void **)&compute)))
++    {
++        if (SUCCEEDED(hr = d2d_effect_render_info_create(&node->render_info)))
++        {
++            node->render_info->compute = TRUE;
++            node->render_info->ID2D1ComputeInfo_iface.lpVtbl = &fx_compute_vtbl;
++            hr = ID2D1ComputeTransform_SetComputeInfo(compute,&node->render_info->ID2D1ComputeInfo_iface);
++        }
++        ID2D1ComputeTransform_Release(compute);
++        return hr;
++    }
++    if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl ||
++            node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl ||
++            node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_blend_transform_vtbl) return S_OK;
++    return E_NOTIMPL;
++}
++
++static D2D1_RECT_F fx_rect_f(D2D1_RECT_L r)
++{
++    return (D2D1_RECT_F){r.left,r.top,r.right,r.bottom};
++}
++
++static LONG fx_edge(float v)
++{
++    if (v >= 2147483648.0f) return INT_MAX;
++    if (!(v > INT_MIN)) return INT_MIN;
++    return v;
++}
++
++static D2D1_RECT_L fx_rect_l(D2D1_RECT_F r)
++{
++    return (D2D1_RECT_L){fx_edge(floorf(r.left)),fx_edge(floorf(r.top)),fx_edge(ceilf(r.right)),fx_edge(ceilf(r.bottom))};
++}
++
++static unsigned int fx_port(struct d2d_transform_graph *g, struct d2d_transform_node *node, unsigned int slot)
++{
++    unsigned int i;
++    for (i=0; i<g->input_count; ++i)
++        if (g->inputs[i].node == node && g->inputs[i].index == slot) break;
++    return i;
++}
++
++static HRESULT fx_forward(struct d2d_transform_graph *g, struct d2d_transform_node *node,
++        const D2D1_RECT_F *inputs, unsigned int depth)
++{
++    D2D1_RECT_L in[2] = {0}, opaque[2] = {0};
++    ID2D1Transform *transform;
++    unsigned int i, j;
++    HRESULT hr;
++
++    if (!node || depth >= 64) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (node->input_count > 2) return E_NOTIMPL;
++    for (i=0; i<node->input_count; ++i)
++    {
++        if (node->inputs[i])
++        {
++            if (FAILED(hr = fx_forward(g,node->inputs[i],inputs,depth+1))) return hr;
++            in[i] = node->inputs[i]->bounds;
++            opaque[i] = node->inputs[i]->opaque;
++        }
++        else
++        {
++            if ((j = fx_port(g,node,i)) >= g->input_count) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++            in[i] = fx_rect_l(inputs[j]);
++        }
++    }
++    if (!node->render_info)
++    {
++        struct d2d_transform *t = CONTAINING_RECORD(node->object,struct d2d_transform,ID2D1TransformNode_iface);
++        if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_offset_transform_vtbl)
++        {
++            D2D1_RECT_F r = fx_rect_f(in[0]);
++            r.left += t->offset.x; r.right += t->offset.x;
++            r.top += t->offset.y; r.bottom += t->offset.y;
++            node->bounds = fx_rect_l(r);
++        }
++        else if (node->object->lpVtbl == (ID2D1TransformNodeVtbl *)&d2d_border_transform_vtbl)
++            node->bounds = (D2D1_RECT_L){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
++        else
++        {
++            if (node->input_count != 2) return E_NOTIMPL;
++            node->bounds = (D2D1_RECT_L){min(in[0].left,in[1].left),min(in[0].top,in[1].top),
++                    max(in[0].right,in[1].right),max(in[0].bottom,in[1].bottom)};
++        }
++        return S_OK;
++    }
++    if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1Transform,(void **)&transform))) return hr;
++    hr = ID2D1Transform_MapInputRectsToOutputRect(transform,in,opaque,node->input_count,&node->bounds,&node->opaque);
++    ID2D1Transform_Release(transform);
++    return hr;
++}
++
++static HRESULT fx_backward(struct d2d_transform_node *node, D2D1_RECT_L out, unsigned int depth)
++{
++    ID2D1Transform *transform;
++    unsigned int i;
++    HRESULT hr;
++
++    if (!node || depth >= 64 || node->input_count > 2) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    node->requested = out;
++    if (node->render_info && node->render_info->compute)
++    {
++        ID2D1ComputeTransform *compute;
++        if (node->input_count) return E_NOTIMPL;
++        if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1ComputeTransform,(void **)&compute))) return hr;
++        hr = ID2D1ComputeTransform_CalculateThreadgroups(compute,&out,node->groups,node->groups+1,node->groups+2);
++        ID2D1ComputeTransform_Release(compute);
++        return hr;
++    }
++    if (!node->input_count) return S_OK;
++    if (node->render_info)
++    {
++        if (FAILED(hr = ID2D1TransformNode_QueryInterface(node->object,&IID_ID2D1Transform,(void **)&transform))) return hr;
++        hr = ID2D1Transform_MapOutputRectToInputRects(transform,&out,node->required,node->input_count);
++        ID2D1Transform_Release(transform);
++        if (FAILED(hr)) return hr;
++    }
++    else
++    {
++        if (depth || node->inputs[0] || (node->input_count == 2 && node->inputs[1])) return E_NOTIMPL;
++        for (i=0; i<node->input_count; ++i)
++            node->required[i] = (D2D1_RECT_L){INT_MIN,INT_MIN,INT_MAX,INT_MAX};
++    }
++    for (i=0; i<node->input_count; ++i)
++        if (node->inputs[i] && FAILED(hr = fx_backward(node->inputs[i],node->required[i],depth+1))) return hr;
++    return S_OK;
++}
++
++static HRESULT fx_custom_bounds(struct d2d_effect *e, const D2D1_RECT_F *in, D2D1_RECT_F *out)
++{
++    struct d2d_transform_graph *g = e->graph;
++    HRESULT hr;
++    if (!g) return D2DERR_INVALID_GRAPH_CONFIGURATION;
++    if (e->change)
++    {
++        D2D1_CHANGE_TYPE change = e->change;
++        e->change = D2D1_CHANGE_TYPE_NONE;
++        if (FAILED(hr = ID2D1EffectImpl_PrepareForRender(e->impl,change)))
++        {
++            e->change = change;
++            return hr;
++        }
++    }
++    if (g->passthrough)
++    {
++        *out = in[g->passthrough_input];
++        return S_OK;
++    }
++    if (FAILED(hr = fx_forward(g,g->output,in,0))) return hr;
++    *out = fx_rect_f(g->output->bounds);
++    return S_OK;
++}
++
++/* d2dcustom/pixel：登记失效区以后，查询时才正向映射。 */
++HRESULT d2d_invalidate(ID2D1Effect *effect, UINT32 index, const D2D1_RECT_F *r)
++{
++    struct d2d_effect *e = impl_from_ID2D1Effect(effect);
++    if (!r || index >= e->input_count) return E_INVALIDARG;
++    if (e->input_count != 1 || !e->graph || !e->graph->output || !e->graph->output->render_info) return E_NOTIMPL;
++    if (e->invalid) return E_NOTIMPL;
++    e->dirty = *r;
++    e->invalid = TRUE;
++    e->mapped = FALSE;
++    e->revision = d2d_next_revision();
++    return S_OK;
++}
++
++HRESULT d2d_invalid_count(ID2D1Effect *effect, UINT32 *count, D2D1_RECT_F *rect)
++{
++    struct d2d_effect *e = impl_from_ID2D1Effect(effect);
++    D2D1_RECT_F bounds;
++    D2D1_RECT_L result;
++    ID2D1Transform *t;
++    HRESULT hr;
++
++    if (!count) return E_INVALIDARG;
++    *count = e->invalid;
++    if (!e->invalid) return S_OK;
++    if (!e->mapped)
++    {
++        if (FAILED(hr = d2d_graph_bounds(&e->ID2D1Image_iface,&bounds,0))) return hr;
++        if (!e->graph->output || e->graph->output->inputs[0]) return E_NOTIMPL;
++        if (FAILED(hr = ID2D1TransformNode_QueryInterface(e->graph->output->object,&IID_ID2D1Transform,(void **)&t))) return hr;
++        hr = ID2D1Transform_MapInvalidRect(t,0,fx_rect_l(e->dirty),&result);
++        ID2D1Transform_Release(t);
++        if (FAILED(hr)) return hr;
++        e->dirty = fx_rect_f(result);
++        e->mapped = TRUE;
++    }
++    if (rect) *rect = e->dirty;
++    return S_OK;
++}

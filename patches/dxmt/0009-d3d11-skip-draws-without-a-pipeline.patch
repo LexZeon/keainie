@@ -1,0 +1,147 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11、winemetal：管线建不出来，那几次就不画
+
+着色器两头对不上（像素着色器读的寄存器，顶点着色器没写）时 Metal 不肯建管线。原来不换管线、
+照样画：前面没有管线的，显卡驱动里读空指针，整个程序没了；有的，拿上一份管线画错东西。
+现在把「没有管线」也当一次换管线交过去，重放时跳过它后面的画和计算，直到换上能用的。
+真 Windows 按寄存器号接，画得出来，那是编译器的事，没有做。题：tools/nt-answers/d2dcustom.c
+用 D2D_COORDS=0 编。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -4731,8 +4731,6 @@
+       pso->GetPipeline(&GraphicsPipeline); // may block
+       enc.tess_num_output_control_point_element = GraphicsPipeline.NumControlPointOutputElement;
+       enc.tess_threads_per_patch = GraphicsPipeline.ThreadsPerPatch;
+-      if (!GraphicsPipeline.PipelineState)
+-        return;
+       auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setpso>();
+       cmd.type = WMTRenderCommandSetPSO;
+       cmd.pso = GraphicsPipeline.PipelineState;
+@@ -4777,8 +4775,6 @@
+       render_encoder->use_geometry = 1;
+       MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
+       pso->GetPipeline(&GraphicsPipeline); // may block
+-      if (!GraphicsPipeline.PipelineState)
+-        return;
+       auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setpso>();
+       cmd.type = WMTRenderCommandSetPSO;
+       cmd.pso = GraphicsPipeline.PipelineState;
+@@ -4833,8 +4829,6 @@
+     EmitST([pso = std::move(pipeline)](ArgumentEncodingContext& enc) {
+       MTL_COMPILED_GRAPHICS_PIPELINE GraphicsPipeline{};
+       pso->GetPipeline(&GraphicsPipeline); // may block
+-      if (!GraphicsPipeline.PipelineState)
+-        return;
+       auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setpso>();
+       cmd.type = WMTRenderCommandSetPSO;
+       cmd.pso = GraphicsPipeline.PipelineState;
+@@ -4993,8 +4987,6 @@
+                ArgumentEncodingContext &enc) {
+       MTL_COMPILED_COMPUTE_PIPELINE ComputePipeline;
+       pso->GetPipeline(&ComputePipeline); // may block
+-      if (!ComputePipeline.PipelineState)
+-        return;
+       auto &cmd = enc.encodeComputeCommand<wmtcmd_compute_setpso>();
+       cmd.type = WMTComputeCommandSetPSO;
+       cmd.pso = ComputePipeline.PipelineState;
+--- a/src/dxmt/dxmt_command.cpp
++++ b/src/dxmt/dxmt_command.cpp
+@@ -406,11 +406,10 @@
+     cmd_dispatch.width = kBarrierTileSize;
+     cmd_dispatch.height = kBarrierTileSize;
+ 
+-    if (auto pso_recover = ctx_.currentRenderEncoder()->last_pso) {
+-      auto &cmd_recover = ctx_.encodeRenderCommand<wmtcmd_render_setpso>();
+-      cmd_recover.type = WMTRenderCommandSetPSO;
+-      cmd_recover.pso = pso_recover;
+-    }
++    // Keainie: also hand back "no pipeline", or the next draws would run with the tile pipeline
++    auto &cmd_recover = ctx_.encodeRenderCommand<wmtcmd_render_setpso>();
++    cmd_recover.type = WMTRenderCommandSetPSO;
++    cmd_recover.pso = ctx_.currentRenderEncoder()->last_pso;
+   }
+ }
+ 
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -799,7 +799,13 @@
+   const struct wmtcmd_base *next = params->cmd_head.ptr;
+   id<MTLComputeCommandEncoder> encoder = (id<MTLComputeCommandEncoder>)params->encoder;
+   MTLSize threadgroup_size = {0, 0, 0};
++  /* Keainie: a pipeline that failed to compile arrives as NULL; skip its dispatches. */
++  bool runnable = true;
+   while (next) {
++    if (!runnable && next->type >= WMTComputeCommandDispatch && next->type <= WMTComputeCommandDispatchIndirect) {
++      next = next->next.ptr;
++      continue;
++    }
+     switch ((enum WMTComputeCommandType)next->type) {
+     default:
+       assert(!next->type && "unhandled compute command type");
+@@ -825,6 +831,9 @@
+     }
+     case WMTComputeCommandSetPSO: {
+       struct wmtcmd_compute_setpso *body = (struct wmtcmd_compute_setpso *)next;
++      runnable = body->pso != 0;
++      if (!runnable)
++        break;
+       [encoder setComputePipelineState:(id<MTLComputePipelineState>)body->pso];
+       threadgroup_size.width = body->threadgroup_size.width;
+       threadgroup_size.height = body->threadgroup_size.height;
+@@ -884,12 +893,42 @@
+   return STATUS_SUCCESS;
+ }
+ 
++static bool
++render_command_draws(enum WMTRenderCommandType type) {
++  switch (type) {
++  case WMTRenderCommandDraw:
++  case WMTRenderCommandDrawIndexed:
++  case WMTRenderCommandDrawIndirect:
++  case WMTRenderCommandDrawIndexedIndirect:
++  case WMTRenderCommandDrawMeshThreadgroups:
++  case WMTRenderCommandDrawMeshThreadgroupsIndirect:
++  case WMTRenderCommandDXMTGeometryDraw:
++  case WMTRenderCommandDXMTGeometryDrawIndexed:
++  case WMTRenderCommandDXMTGeometryDrawIndirect:
++  case WMTRenderCommandDXMTGeometryDrawIndexedIndirect:
++  case WMTRenderCommandDXMTTessellationMeshDraw:
++  case WMTRenderCommandDXMTTessellationMeshDrawIndexed:
++  case WMTRenderCommandDXMTTessellationMeshDrawIndirect:
++  case WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect:
++    return true;
++  default:
++    return false;
++  }
++}
++
+ static NTSTATUS
+ _MTLRenderCommandEncoder_encodeCommands(void *obj) {
+   struct unixcall_generic_obj_cmd_noret *params = obj;
+   const struct wmtcmd_base *next = params->cmd_head.ptr;
+   id<MTLRenderCommandEncoder> encoder = (id<MTLRenderCommandEncoder>)params->encoder;
++  /* Keainie: a pipeline that failed to compile arrives as NULL; skip its draws instead of
++   * drawing with the previous pipeline or with none (which crashes the driver). */
++  bool drawable = true;
+   while (next) {
++    if (!drawable && render_command_draws((enum WMTRenderCommandType)next->type)) {
++      next = next->next.ptr;
++      continue;
++    }
+     switch ((enum WMTRenderCommandType)next->type) {
+     default:
+       assert(!next->type && "unhandled render command type");
+@@ -974,7 +1013,9 @@
+     }
+     case WMTRenderCommandSetPSO: {
+       struct wmtcmd_render_setpso *body = (struct wmtcmd_render_setpso *)next;
+-      [encoder setRenderPipelineState:(id<MTLRenderPipelineState>)body->pso];
++      drawable = body->pso != 0;
++      if (drawable)
++        [encoder setRenderPipelineState:(id<MTLRenderPipelineState>)body->pso];
+       break;
+     }
+     case WMTRenderCommandSetDSSO: {

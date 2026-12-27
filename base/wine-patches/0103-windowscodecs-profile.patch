@@ -1,0 +1,64 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs: 为整型像素格式提供自建 sRGB 配置
+
+依据 d2dget 的十二种像素格式和 IWICPixelFormatInfo::GetColorContext。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/info.c
++++ b/dlls/windowscodecs/info.c
+@@ -27,6 +27,7 @@
+ #include "objbase.h"
+ 
+ #include "wincodecs_private.h"
++#include "keainie_icc.h"
+ 
+ #include "wine/debug.h"
+ #include "wine/list.h"
+@@ -1331,11 +1332,45 @@
+     return S_OK;
+ }
+ 
++/* d2dget 的 GetColorContext：整型 RGB、灰度和索引色给 sRGB，
++ * 浮点没有配置。没有可分发的 CMYK 配置，也明确报不支持。 */
++static HRESULT pixel_color_context(REFGUID format, IWICColorContext **out)
++{
++    static const GUID *const srgb[] =
++    {
++        &GUID_WICPixelFormat1bppIndexed, &GUID_WICPixelFormat2bppIndexed,
++        &GUID_WICPixelFormat4bppIndexed, &GUID_WICPixelFormat8bppIndexed,
++        &GUID_WICPixelFormatBlackWhite, &GUID_WICPixelFormat2bppGray,
++        &GUID_WICPixelFormat4bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat16bppGray,
++        &GUID_WICPixelFormat16bppBGR555, &GUID_WICPixelFormat16bppBGR565, &GUID_WICPixelFormat16bppBGRA5551,
++        &GUID_WICPixelFormat24bppRGB, &GUID_WICPixelFormat24bppBGR,
++        &GUID_WICPixelFormat32bppRGB, &GUID_WICPixelFormat32bppBGR,
++        &GUID_WICPixelFormat32bppRGBA, &GUID_WICPixelFormat32bppBGRA,
++        &GUID_WICPixelFormat32bppPRGBA, &GUID_WICPixelFormat32bppPBGRA,
++        &GUID_WICPixelFormat48bppRGB, &GUID_WICPixelFormat64bppRGBA, &GUID_WICPixelFormat64bppPRGBA,
++    };
++    BYTE profile[KEAINIE_ICC_CAPACITY];
++    IWICColorContext *context;
++    UINT i, size;
++    HRESULT hr;
++
++    if (!out) return E_INVALIDARG;
++    *out = NULL;
++    for (i=0; i<ARRAY_SIZE(srgb); ++i) if (IsEqualGUID(format,srgb[i])) break;
++    if (i == ARRAY_SIZE(srgb)) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++    if (FAILED(hr = ColorContext_Create(&context))) return hr;
++    size = keainie_icc(profile,KEAINIE_SRGB);
++    hr = IWICColorContext_InitializeFromMemory(context,profile,size);
++    if (FAILED(hr)) IWICColorContext_Release(context);
++    else *out = context;
++    return hr;
++}
++
+ static HRESULT WINAPI PixelFormatInfo_GetColorContext(IWICPixelFormatInfo2 *iface,
+     IWICColorContext **ppIColorContext)
+ {
+-    FIXME("(%p,%p): stub\n", iface, ppIColorContext);
+-    return E_NOTIMPL;
++    PixelFormatInfo *This = impl_from_IWICPixelFormatInfo2(iface);
++    return pixel_color_context(&This->base.clsid,ppIColorContext);
+ }
+ 
+ static HRESULT WINAPI PixelFormatInfo_GetBitsPerPixel(IWICPixelFormatInfo2 *iface,

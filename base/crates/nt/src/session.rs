@@ -42,6 +42,11 @@ impl Reason {
         }
     }
 
+    /// 几个进程之间传的一个字节（`as u8`）认回来
+    pub fn from_byte(byte: u8) -> Option<Reason> {
+        [Reason::Quit, Reason::LogOut, Reason::ShutDown].into_iter().find(|&reason| reason as u8 == byte)
+    }
+
     /// 从退出请求带的原因（四个字符的代码）认：注销 'logo'、'rlgo'，重启关机 'rrst'、'rsdn'、'rest'、'shut'，别的（没有原因）是只退出这个程序
     pub fn from_code(code: u32) -> Reason {
         match &code.to_be_bytes() {
@@ -66,12 +71,14 @@ pub enum Leaving {
     Refused,
     /// 不理人：窗口的线程一直不取消息，或者整个进程停住了
     Silent,
+    /// 答应以后，用户又在这里按过键、点过，或者它又开了窗口：可能又有没存的，走以前要再问一遍
+    Moved,
 }
 
 impl Leaving {
     pub fn from_byte(byte: u8) -> Option<Leaving> {
-        use Leaving::{Agreed, Asking, NotAsked, Refused, Silent};
-        [NotAsked, Asking, Agreed, Refused, Silent].into_iter().find(|&l| l as u8 == byte)
+        use Leaving::{Agreed, Asking, Moved, NotAsked, Refused, Silent};
+        [NotAsked, Asking, Agreed, Refused, Silent, Moved].into_iter().find(|&l| l as u8 == byte)
     }
 }
 

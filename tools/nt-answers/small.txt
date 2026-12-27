@@ -123,6 +123,9 @@ names.c	small32/names.windows-2025.txt	509	-m32 -lntdll
 chromium/appc.c	small32/appc.windows-2025.txt	253	-m32 -ladvapi32
 glass.c	small32/glass.windows-2025.txt	62	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
+reboot.c	reboot.windows-2025.txt	47	-municode -ladvapi32 -luser32
+reboot.c	small32/reboot.windows-2025.txt	47	-m32 -municode -ladvapi32 -luser32
+runshell.c	runshell.windows-2025.txt	13	-municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
 wowmark.c	wowmark/windows-2025.tsv	298	-ladvapi32
 wowmark.c	wowmark32/windows-2025.tsv	270	-m32 -ladvapi32
@@ -396,8 +399,8 @@ piperoot.c	piperoot/windows-2025.txt	104	-m32 -lntdll
 devtype.c	devtype/windows-2025.txt	108	-m32 -lntdll
 stdinherit.c	stdinherit/windows-2025.txt	7	-m32
 # stdgui：没有终端时控制台由 Mac 的标准输入输出顶替，说「控制台」的行对不上；窗口程序那一半在 KEAINIE_BASE_LOGGED=1 时全对
-stdgui.c	stdgui/windows-2025.txt	115	-lshell32 -luser32
-stdgui.c	stdgui/windows-2025.txt	115	-m32 -lshell32 -luser32
+stdgui.c	stdgui/windows-2025.txt	168	-lshell32 -luser32
+stdgui.c	stdgui/windows-2025.txt	168	-m32 -lshell32 -luser32
 pointers.c	pointers/windows-2025.txt	188	-luser32 -lgdi32
 pointers.c	pointers/windows-2025.txt	188	-m32 -luser32 -lgdi32
 gsid.c	gsid/windows-2025.txt	1	-luser32
@@ -475,3 +478,6 @@ stacall.c	stacall/windows-2025.tsv	4	-lole32 -luuid
 stacall.c	stacall/windows-2025.tsv	4	-m32 -lole32 -luuid
 postdrop.c	postdrop/windows-2025.tsv	17	-lshell32
 postdrop.c	postdrop/windows-2025.tsv	17	-m32 -lshell32
+# 原始 conwin/windows-2025.tsv 共 49 行，六处最大尺寸按 1024×697 最大化客户区、8×16 格换算；含 END。改标题那一行真 Windows 隔一会儿才看得到，我们有时当场就到，底是 48。
+conwin.c	conwin/windows-2025-relative.tsv	48	-municode -ladvapi32 -luser32
+conwin.c	conwin/windows-2025-relative.tsv	48	-m32 -municode -ladvapi32 -luser32

@@ -1,0 +1,31 @@
+dc5	00000000
+icc/0	00000000 type=0 space=1 dxgi=0 icc=1 simple=80070057
+icc/1	00000000 type=0 space=2 dxgi=1 icc=1 simple=80070057
+simple/0	00000000 type=1 space=0 dxgi=4294967295 icc=0 simple=00000000 0.64 0.33 0.3 0.6 0.15 0.06 0.95047 1.08883 0
+simple/1	00000000 type=1 space=0 dxgi=4294967295 icc=0 simple=00000000 0.64 0.33 0.3 0.6 0.15 0.06 0.95047 1.08883 1
+simple/2	00000000 type=1 space=0 dxgi=4294967295 icc=0 simple=00000000 0.64 0.33 0.3 0.6 0.15 0.06 0.95047 1.08883 2
+dxgi/0	00000000 type=2 space=1 dxgi=0 icc=0 simple=80070057
+dxgi/1	00000000 type=2 space=2 dxgi=1 icc=0 simple=80070057
+dxgi/2	00000000 type=2 space=0 dxgi=2 icc=0 simple=80070057
+dxgi/3	00000000 type=2 space=0 dxgi=3 icc=0 simple=80070057
+dxgi/4	80070057
+dxgi/5	80070057
+dxgi/6	80070057
+dxgi/7	80070057
+dxgi/8	80070057
+dxgi/9	80070057
+dxgi/10	80070057
+dxgi/11	80070057
+dxgi/12	00000000 type=2 space=0 dxgi=12 icc=0 simple=80070057
+dxgi/13	80070057
+dxgi/14	00000000 type=2 space=0 dxgi=14 icc=0 simple=80070057
+dxgi/15	80070057
+dxgi/16	80070057
+dxgi/17	00000000 type=2 space=0 dxgi=17 icc=0 simple=80070057
+dxgi/18	80070057
+dxgi/19	80070057
+dxgi/20	80070057
+dxgi/21	80070057
+dxgi/22	80070057
+dxgi/23	80070057
+dxgi/24	80070057

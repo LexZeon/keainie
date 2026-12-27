@@ -31,6 +31,8 @@ pub(super) struct Parting {
     pub quitting: usize,
     /// 其中有 Cmd-Q、程序坞的「退出」，从投关闭命令到等程序自己退（ADR 0324）
     closing: bool,
+    /// ADR 0321：答应那一刻和那时看得见的窗口。作罢时跟这一回一起清。
+    pub agreed: Option<(u64, Vec<u32>)>,
 }
 
 impl Default for Parting {
@@ -45,6 +47,7 @@ impl Default for Parting {
             quit: false,
             quitting: 0,
             closing: false,
+            agreed: None,
         }
     }
 }
@@ -61,6 +64,13 @@ impl Parting {
         (self.next, Some(self.round))
     }
 
+    /// ADR 0321：叫停的要再问，不是准它走。先改答复，别让另一条连接看见上回的答应。
+    pub fn ask_again(&mut self) {
+        if self.agreed.take().is_some() {
+            self.how = Leaving::Asking;
+        }
+    }
+
     /// 几号说都答应了，走吧
     pub fn go(&mut self, caller: u64) {
         if let Some(caller) = self.callers.get_mut(&caller) {
@@ -72,6 +82,7 @@ impl Parting {
     pub fn leave(&mut self, caller: u64) {
         self.callers.remove(&caller);
         if self.callers.is_empty() && !self.quit {
+            self.agreed = None;
             self.round += 1;
             (self.busy, self.how) = (false, Leaving::NotAsked);
         }
@@ -123,6 +134,7 @@ impl Parting {
     pub fn over(&mut self, round: u64, how: Leaving) {
         if self.is(round) {
             let how = if self.callers.is_empty() { Leaving::NotAsked } else { how };
+            self.agreed = None;
             (self.busy, self.quit, self.how) = (false, false, how);
             // 说过的「走吧」是这一回的
             self.callers.values_mut().for_each(|caller| caller.go = false);
@@ -158,9 +170,25 @@ impl Parting {
 mod tests {
     use super::*;
 
+    #[test]
+    fn asking_again_is_not_permission_to_go() {
+        let mut p = Parting::default();
+        let (caller, _) = p.join(false, false);
+        p.agreed = Some((1, vec![7]));
+        p.ask_again();
+        assert_eq!(p.how(), Leaving::Asking);
+        assert!(!p.goes());
+        p.agreed = Some((2, vec![8]));
+        p.leave(caller);
+        assert_eq!(kept(&p), kept(&Parting::default()));
+    }
+
     /// 除了号，还记着什么
     fn kept(parting: &Parting) -> String {
-        format!("{:?}", Parting { round: 0, next: 0, callers: parting.callers.clone(), ..*parting })
+        format!(
+            "{:?}",
+            Parting { round: 0, next: 0, callers: parting.callers.clone(), agreed: parting.agreed.clone(), ..*parting }
+        )
     }
 
     /// 叫停的走了，和没停过一个样，不管走到了哪一步；在办的线程看得出不是自己的那一回了，它再说什么都不算

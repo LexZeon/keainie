@@ -1449,6 +1449,8 @@ struct Point {
 /// `kVK_ANSI_Q`（`Events.h`）：和 Command 一起是退出
 const QUIT_KEY: u16 = 0x0C;
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod console;
 pub mod cursor;
 mod file_drop;
 pub(crate) mod hotkey;
@@ -1572,6 +1574,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             }
             if Modifiers::command(flags) {
                 return true;
+            }
+            #[cfg(target_arch = "x86_64")]
+            if console::key(event, kind == KEY_UP) {
+                return false;
             }
             deliver(MacInput::Key { code: key_code(), up: kind == KEY_UP });
             false

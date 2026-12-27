@@ -67,7 +67,7 @@ pub(super) struct Grid {
     pub attr: u16,
     pub extra: Extra,
     pub mode: u32,
-    pub cells: Vec<Cell>,
+    pub cells: rows::Rows,
     pub top: u16,
     pub bottom: u16,
     pub saved: (u16, u16, u16, Extra),
@@ -82,8 +82,12 @@ impl Grid {
     pub fn valid(w: u16, h: u16) -> bool {
         (1..=32767).contains(&w) && (1..=32767).contains(&h) && u32::from(w) * u32::from(h) <= MAX_CELLS
     }
+    // 窗口的历史另设上限，单帧和伪控制台仍至多 262144 格。
+    pub fn buffer(w: u16, h: u16) -> bool {
+        (1..=32767).contains(&w) && (1..=32767).contains(&h) && u32::from(w) * u32::from(h) <= 4 * 1024 * 1024
+    }
     pub fn new(w: u16, h: u16) -> Self {
-        let (w, h) = if Self::valid(w, h) { (w, h) } else { (1, 1) };
+        let (w, h) = if Self::buffer(w, h) { (w, h) } else { (1, 1) };
         Self {
             w,
             h,
@@ -94,7 +98,7 @@ impl Grid {
             attr: 7,
             extra: Extra::default(),
             mode: 7,
-            cells: vec![Cell::plain(32, 7); usize::from(w) * usize::from(h)],
+            cells: rows::Rows::new(w, h, Cell::plain(32, 7)),
             top: 0,
             bottom: h - 1,
             saved: (0, 0, 7, Extra::default()),
@@ -107,18 +111,10 @@ impl Grid {
         }
     }
     pub fn resize(&mut self, w: u16, h: u16, external: bool) -> Result<(), Status> {
-        if !Self::valid(w, h) || !external && (w <= self.win[2] || h <= self.win[3]) {
+        if !Self::buffer(w, h) || !external && (w <= self.win[2] || h <= self.win[3]) {
             return Err(BAD);
         }
-        let mut cells = vec![self.blank(); usize::from(w) * usize::from(h)];
-        let n = usize::from(w.min(self.w));
-        for (to, from) in cells.chunks_mut(w.into()).zip(self.cells.chunks(self.w.into())) {
-            to[..n].copy_from_slice(&from[..n]);
-            if to[n - 1].attr & 256 != 0 {
-                to[n - 1] = self.blank();
-            }
-        }
-        self.cells = cells;
+        self.cells = self.cells.resized(w, h, self.blank());
         self.w = w;
         self.h = h;
         self.x = self.x.min(w - 1);
@@ -166,12 +162,17 @@ impl Grid {
         if code == console::FILL_OUTPUT {
             let value = number(b, 20)?;
             let n = n.min(self.cells.len() - start);
+            if n == self.cells.len() && (mode == 1 || value & 65535 == 32) {
+                self.cells.fill_all(mode, value);
+                return Ok((n as u32).to_le_bytes().to_vec());
+            }
             if n > 0 && mode == 0 {
                 for i in start..start + n {
                     self.clear_pair(i)
                 }
             }
-            for cell in &mut self.cells[start..start + n] {
+            for i in start..start + n {
+                let cell = &mut self.cells[i];
                 if mode != 1 {
                     cell.scalar = value & 65535
                 }
@@ -206,11 +207,12 @@ impl Grid {
             }
             for row in 0..rows {
                 for col in 0..cols {
-                    let c = &mut self.cells[start + row * self.w as usize + col];
+                    let i = start + row * self.w as usize + col;
                     if write {
                         let val = number(src, 4 * (row * n + col))?;
-                        *c = Cell::plain(val as u16, (val >> 16) as u16);
+                        self.cells[i] = Cell::plain(val as u16, (val >> 16) as u16);
                     } else {
+                        let c = self.cells[i];
                         out.extend(c.word().to_le_bytes());
                         out.extend(c.attr.to_le_bytes())
                     }
@@ -223,8 +225,9 @@ impl Grid {
                     self.clear_pair(i)
                 }
             }
-            for (i, c) in self.cells[start..start + len].iter_mut().enumerate() {
+            for i in 0..len {
                 if write {
+                    let c = &mut self.cells[start + i];
                     let word = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]);
                     if mode == 0 {
                         c.scalar = word.into();
@@ -233,6 +236,7 @@ impl Grid {
                         c.extra = Extra::default();
                     }
                 } else {
+                    let c = self.cells[start + i];
                     let word = if mode == 0 { c.word() } else { c.attr };
                     out.extend(word.to_le_bytes());
                 }
@@ -270,9 +274,6 @@ impl Grid {
 }
 
 impl Screen {
-    pub(super) fn info(&self) -> Vec<u8> {
-        self.grid.info()
-    }
     pub(super) fn set(&mut self, b: &[u8]) -> Result<(), Status> {
         let g = &mut self.grid;
         match number(b, 0)? {
@@ -304,7 +305,11 @@ impl Screen {
             }
             4 => {
                 let size = number(b, 12)?;
-                g.resize(size as u16, (size >> 16) as u16, false)?;
+                let (w, h) = (size as u16, (size >> 16) as u16);
+                if self.hwnd.is_none() && !Grid::valid(w, h) {
+                    return Err(BAD);
+                }
+                g.resize(w, h, false)?;
                 self.size_event();
                 self.redraw();
             }
@@ -320,11 +325,28 @@ impl Screen {
                 if l > r || t > d || r - l >= 32767 || d - t >= 32767 {
                     return Err(BAD);
                 }
+                // 文档「SetConsoleWindowInfo」：右下角也在缓冲区里面；普通窗口不丢窗外的行。
+                if self.hwnd.is_some() {
+                    if r >= g.w || d >= g.h || !Grid::valid(r - l + 1, d - t + 1) {
+                        return Err(BAD);
+                    }
+                    // conwin 的「改缓冲区后」：先有改可见大小时的原缓冲区，再有新大小。
+                    let changed = r - l != g.win[2] - g.win[0] || d - t != g.win[3] - g.win[1];
+                    g.win = [l, t, r, d];
+                    if changed {
+                        self.size_event();
+                    }
+                    self.dirty = true;
+                    return Ok(());
+                }
                 // ptyvt.c：伪控制台里缓冲区跟着窗口走，挪开也还从左上角算；一样大就不算改过。
                 let (w, h) = (r - l + 1, d - t + 1);
                 if (w, h) == (g.w, g.h) {
                     g.win = [0, 0, w - 1, h - 1];
                 } else {
+                    if !Grid::valid(w, h) {
+                        return Err(BAD);
+                    }
                     g.resize(w, h, true)?;
                     self.size_event();
                 }
@@ -337,15 +359,20 @@ impl Screen {
     // 文档「Console Virtual Terminal Sequences」：格子里的控制字符不能当作程序发来的指令。
     // 一次重画最多 262144 格，输入的原始属性再乱也只生成固定范围的 SGR。
     pub(super) fn redraw(&mut self) {
+        if self.hwnd.is_some() {
+            self.dirty = true;
+            return;
+        }
         let g = &self.grid;
         let [l, t, r, d] = g.win;
         let mut out = String::from("\x1b[0m\x1b[2J");
         let mut last = (7, Extra::default());
         for y in t..=d {
-            let row = &g.cells[g.at(l, y)..=g.at(r, y)];
-            let Some(end) = row.iter().rposition(|&c| c != Cell::plain(32, 7)) else { continue };
+            let mut row = g.at(l, y)..=g.at(r, y);
+            let Some(end) = row.rfind(|&i| g.cells[i] != Cell::plain(32, 7)) else { continue };
             out += &format!("\x1b[{};1H", y - t + 1);
-            for &Cell { scalar, attr, extra } in &row[..=end] {
+            for i in g.at(l, y)..=end {
+                let Cell { scalar, attr, extra } = g.cells[i];
                 if attr & 512 != 0 {
                     continue;
                 }

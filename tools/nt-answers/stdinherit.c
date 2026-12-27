@@ -24,7 +24,7 @@ static void run(const char *who, DWORD flags, BOOL inherit, int use) {
 }
 int main(int argc, char **argv) {
     setvbuf(stdout, 0, _IONBF, 0);
-    if (argc > 2) { out = (HANDLE)(ULONG_PTR)strtoull(argv[2], 0, 10); if (!GetFileType(out)) out = CreateFileA("stdinherit.txt", FILE_APPEND_DATA, 7, 0, OPEN_ALWAYS, 0, 0); look(argv[1]); return 0; }
+    if (argc > 2) { out = (HANDLE)(ULONG_PTR)strtoull(argv[2], 0, 10); if (GetFileType(out) != FILE_TYPE_DISK) out = CreateFileA("stdinherit.txt", FILE_APPEND_DATA, 7, 0, OPEN_ALWAYS, 0, 0); look(argv[1]); return 0; }
     SECURITY_ATTRIBUTES sa = { sizeof sa, 0, TRUE }; DeleteFileA("stdinherit.txt");
     out = CreateFileA("stdinherit.txt", GENERIC_READ | FILE_APPEND_DATA, 7, &sa, CREATE_ALWAYS, 0, 0);
     look("自己"); run("继承", 0, TRUE, 0); run("继承又说了标准句柄", 0, TRUE, 1); run("不继承", 0, FALSE, 0);
