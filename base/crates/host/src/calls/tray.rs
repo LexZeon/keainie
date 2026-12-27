@@ -4,7 +4,7 @@
 //! 不借任务栏进程保存图标。锁里只改表，放锁以后才去主线程或投消息。
 
 use super::*;
-use crate::cocoa::tray::Item;
+use crate::cocoa::tray::{Balloon, Item};
 use crate::mac_input::TrayButton;
 use std::sync::{atomic::AtomicU32, Mutex, PoisonError};
 
@@ -18,6 +18,11 @@ const NIF_ICON: u32 = 2;
 const NIF_TIP: u32 = 4;
 const NIF_STATE: u32 = 8;
 const NIF_INFO: u32 = 16;
+const NIF_REALTIME: u32 = 64;
+// Shell_NotifyIconW：NIN_BALLOONSHOW、NIN_BALLOONTIMEOUT、NIN_BALLOONUSERCLICK。
+const SHOW: u32 = 0x402;
+const TIMEOUT: u32 = 0x404;
+const CLICK: u32 = 0x405;
 const NIF_GUID: u32 = 32;
 const NIF_SHOWTIP: u32 = 128;
 const NIS_HIDDEN: u32 = 1;
@@ -44,6 +49,8 @@ struct Icon {
     hidden: bool,
     show_tip: bool,
     item: Item,
+    balloon: Option<Balloon>,
+    shown: bool,
 }
 
 // Wine 的 struct notify_data：前 4 个 UINT 后面是位图说明、128 个 WCHAR、状态和掩码、
@@ -58,13 +65,16 @@ impl Notice<'_> {
     fn has(&self, flag: u32) -> bool {
         self.word(8) & flag != 0
     }
+    fn string(&self, range: std::ops::Range<usize>) -> Vec<u16> {
+        self.0[range].as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p)).take_while(|&c| c != 0).collect()
+    }
     fn guid(&self) -> Option<[u8; 16]> {
         self.has(NIF_GUID).then(|| self.0[944..960].try_into().unwrap_or_default())
     }
 }
 
 impl State {
-    fn change(&mut self, op: u32, data: &Notice, pixels: Option<Arc<Vec<u32>>>) -> bool {
+    fn change(&mut self, op: u32, data: &Notice, pixels: Option<Arc<Vec<u32>>>, custom: Option<Arc<Vec<u32>>>) -> bool {
         let (hwnd, id, guid) = (data.word(0), data.word(4), data.guid());
         let found = self
             .icons
@@ -96,14 +106,25 @@ impl State {
                     icon.item.pixels = pixels;
                 }
                 if data.has(NIF_TIP) {
-                    icon.item.tip = data.0[32..288]
-                        .as_chunks::<2>()
-                        .0
-                        .iter()
-                        .map(|p| u16::from_le_bytes([p[0], p[1]]))
-                        .take_while(|&c| c != 0)
-                        .collect();
+                    icon.item.tip = data.string(32..288);
                     icon.show_tip = data.has(NIF_SHOWTIP);
+                }
+                // 文档「NOTIFYICONDATAW」szInfo 为空撤下，没给 NIF_INFO 的改动不碰气泡。
+                if data.has(NIF_INFO) {
+                    let text = data.string(296..808);
+                    icon.shown = false;
+                    icon.balloon = (!text.is_empty()).then(|| Balloon {
+                        token: next,
+                        title: data.string(812..940),
+                        text,
+                        flags: data.word(940),
+                        pixels: if data.word(940) & 15 == 4 {
+                            custom.or_else(|| icon.item.pixels.clone())
+                        } else {
+                            None
+                        },
+                        realtime: data.has(NIF_REALTIME),
+                    });
                 }
                 if data.has(NIF_STATE) && data.word(292) & NIS_HIDDEN != 0 {
                     icon.hidden = data.word(288) & NIS_HIDDEN != 0;
@@ -145,11 +166,14 @@ impl Tray {
         if crate::cocoa::headless() {
             return;
         }
-        let (revision, items) = {
+        let (revision, items, balloons) = {
             let s = self.state();
-            (s.revision, s.visible())
+            (s.revision, s.visible(), s.icons.iter().filter_map(|i| i.balloon.clone()).collect())
         };
         crate::cocoa::tray::show(revision, items);
+        if crate::shells::bundled() {
+            crate::cocoa::tray::balloons(revision, balloons);
+        }
     }
 
     pub(super) fn forget(&self, hwnd: u32) {
@@ -182,8 +206,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(2) as u32 != data.word(0) {
             return false;
         }
+        let mut first_size = 0;
         let pixels = if matches!(op, NIM_ADD | NIM_MODIFY) && data.has(NIF_ICON) {
-            let picture = bitmap(&data, len - HEADER, |out| self.memory.read(at + HEADER as u64, out));
+            let picture = bitmap(&data, 16, len - HEADER, |out| {
+                first_size = out.len();
+                self.memory.read(at + HEADER as u64, out)
+            });
             if picture.is_none() && data.word(16) != 0 {
                 return false;
             }
@@ -191,17 +219,53 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         } else {
             None
         };
+        // NOTIFYICONDATAW.hBalloonIcon：NIIF_USER 用第二张位图。借来的 shell32
+        // 把它的说明放在 960，像素紧跟托盘图标的数据，两种位数一样。
+        let custom = if matches!(op, NIM_ADD | NIM_MODIFY) && data.has(NIF_INFO) && data.word(940) & 15 == 4 {
+            bitmap(&data, 960, len - HEADER - first_size, |out| {
+                self.memory.read(at + (HEADER + first_size) as u64, out)
+            })
+            .map(Arc::new)
+        } else {
+            None
+        };
         // 窗口要在本进程里。和 remove_window 先撤窗口再撤图标配对，不能留下死窗口的图标。
         let mut s = self.tray.state();
-        if op == NIM_ADD && !self.is_there(data.word(0)) || !s.change(op, &data, pixels) {
+        if op == NIM_ADD && !self.is_there(data.word(0)) || !s.change(op, &data, pixels, custom) {
             return false;
         }
         drop(s);
-        if matches!(op, NIM_ADD | NIM_MODIFY) && data.has(NIF_INFO) {
+        if matches!(op, NIM_ADD | NIM_MODIFY)
+            && data.has(NIF_INFO)
+            && data.word(296) & 0xffff != 0
+            && (crate::cocoa::headless() || !crate::shells::bundled())
+        {
             eprintln!("底座：收到托盘气泡（NIF_INFO），没有打开 Mac 通知");
         }
         self.tray.refresh();
         true
+    }
+
+    // 文档「Shell_NotifyIconW」：一次显示、一个结束。点击先于查询显示结果回来时，
+    // 点击本身就说明已经显示。删、改、重登都会让原来的号失效。
+    pub(super) fn balloon_event(&self, token: u64, event: u32) {
+        let mut state = self.tray.state();
+        let Some(icon) = state.icons.iter_mut().find(|i| i.balloon.as_ref().is_some_and(|b| b.token == token)) else {
+            return;
+        };
+        let show = !std::mem::replace(&mut icon.shown, true);
+        let end = matches!(event, CLICK | TIMEOUT);
+        if end {
+            icon.balloon = None;
+        }
+        let (hwnd, callback, version, id) = (icon.hwnd, icon.callback, icon.version, icon.id);
+        drop(state);
+        if callback != 0 {
+            for msg in show.then_some(SHOW).into_iter().chain(end.then_some(event)) {
+                let (wp, lp) = params(version, id, msg, 0, 0);
+                self.post(hwnd.into(), callback, wp, lp);
+            }
+        }
     }
 
     pub(super) fn tray_click(&self, token: u64, button: TrayButton, x: i32, y: i32) {
@@ -243,10 +307,14 @@ fn params(version: u32, id: u32, message: u32, x: i32, y: i32) -> (u64, u64) {
 // 文档「GetBitmapBits」「ICONINFO」「DrawIconEx」：先 AND 后颜色，单色的下半是 XOR。
 // shell32 按整幅算字节数，GetBitmapBits 却按行对齐到 WORD，窄图末尾不全的行留空。
 // 只拷图标自己的部分，不按外面给的 cbData 分配。
-fn bitmap(data: &Notice, room: usize, read: impl FnOnce(&mut [u8]) -> bool) -> Option<Vec<u32>> {
+fn bitmap(data: &Notice, offset: usize, room: usize, read: impl FnOnce(&mut [u8]) -> bool) -> Option<Vec<u32>> {
     use base_nt::dib;
-    let (w, h, bpp) = (data.word(16) as usize, data.word(20) as usize, data.word(28) as usize);
-    if !(1..=1024).contains(&w) || !(1..=1024).contains(&h) || data.word(24) != 1 || !matches!(bpp, 1 | 16 | 24 | 32) {
+    let (w, h, bpp) = (data.word(offset) as usize, data.word(offset + 4) as usize, data.word(offset + 12) as usize);
+    if !(1..=1024).contains(&w)
+        || !(1..=1024).contains(&h)
+        || data.word(offset + 8) != 1
+        || !matches!(bpp, 1 | 16 | 24 | 32)
+    {
         return None;
     }
     let bytes = |bits: usize| bits.div_ceil(16) * 2;
@@ -338,15 +406,36 @@ impl Tray {
                 for (j, i) in icons.iter().enumerate() {
                     let at = skip.saturating_add(j as u32).saturating_add(1);
                     let tip = String::from_utf16_lossy(&i.item.tip);
+                    let (title, text, flags, realtime) = i
+                        .balloon
+                        .as_ref()
+                        .map(|b| {
+                            (String::from_utf16_lossy(&b.title), String::from_utf16_lossy(&b.text), b.flags, b.realtime)
+                        })
+                        .unwrap_or_default();
+                    let custom = i.balloon.as_ref().is_some_and(|b| b.pixels.is_some());
                     let _ = writeln!(
                         out,
-                        "tray {at} hwnd={:x} id={} v={} hidden={} image={} tip={tip:?}",
+                        "tray {at} hwnd={:x} id={} v={} hidden={} image={} tip={tip:?} title={title:?} text={text:?} flags={flags:x} realtime={realtime} custom={custom}",
                         i.hwnd,
                         i.id,
                         i.version,
                         u8::from(i.hidden),
                         u8::from(i.item.pixels.is_some())
                     );
+                }
+            }
+            ["trayballoon", which, how @ ("click" | "timeout")] => {
+                let balloon = which
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(|i| i.checked_sub(skip)?.checked_sub(1))
+                    .and_then(|j| icons.get(j as usize))
+                    .and_then(|i| i.balloon.as_ref());
+                if let Some(b) = balloon {
+                    deliver(MacInput::Balloon { token: b.token, event: SHOW });
+                    deliver(MacInput::Balloon { token: b.token, event: if *how == "click" { CLICK } else { TIMEOUT } });
+                    let _ = writeln!(out, "balloon {which} {how}");
                 }
             }
             ["trayclick", which, how @ ("left" | "right" | "double")] => {
@@ -396,23 +485,23 @@ mod tests {
         h[292] = 1;
         h[944] = 7;
         let mut state = State::default();
-        assert!(state.change(NIM_ADD, &Notice(&h), None));
+        assert!(state.change(NIM_ADD, &Notice(&h), None, None));
         let token = state.icons[0].item.token;
         h[4] = 3;
-        assert!(!state.change(NIM_ADD, &Notice(&h), None));
+        assert!(!state.change(NIM_ADD, &Notice(&h), None, None));
         h[8] = (NIF_GUID | NIF_STATE) as u8;
         h[288] = 0;
         h[292] = 2;
-        assert!(state.change(NIM_MODIFY, &Notice(&h), None));
+        assert!(state.change(NIM_MODIFY, &Notice(&h), None, None));
         assert!(state.visible().is_empty());
         h[292] = 1;
-        assert!(state.change(NIM_MODIFY, &Notice(&h), None));
+        assert!(state.change(NIM_MODIFY, &Notice(&h), None, None));
         assert_eq!(state.visible()[0].tip, [97]);
         h[808] = 4;
-        assert!(state.change(NIM_SETVERSION, &Notice(&h), None));
+        assert!(state.change(NIM_SETVERSION, &Notice(&h), None, None));
         assert!(state.visible()[0].tip.is_empty());
-        assert!(state.change(NIM_DELETE, &Notice(&h), None));
-        assert!(state.change(NIM_ADD, &Notice(&h), None));
+        assert!(state.change(NIM_DELETE, &Notice(&h), None, None));
+        assert!(state.change(NIM_ADD, &Notice(&h), None, None));
         assert_ne!(state.icons[0].item.token, token);
         assert_eq!(state.icons[0].version, 0);
     }
@@ -428,17 +517,17 @@ mod tests {
         let mut bytes = [0; 66];
         bytes[0] = 0x80;
         bytes[2..6].copy_from_slice(&[0, 64, 255, 128]);
-        assert!(bitmap(&Notice(&h), 65, |_| true).is_none());
+        assert!(bitmap(&Notice(&h), 16, 65, |_| true).is_none());
         let read = |out: &mut [u8]| {
             out.copy_from_slice(&bytes);
             true
         };
-        let p = bitmap(&Notice(&h), 66, read).unwrap_or_default();
+        let p = bitmap(&Notice(&h), 16, 66, read).unwrap_or_default();
         assert_eq!(p.len(), 36 * 36);
         assert_eq!(p[0], 0x80802000);
         assert_eq!(p[35], 0);
         bytes[5] = 0;
-        let p = bitmap(&Notice(&h), 66, |out| {
+        let p = bitmap(&Notice(&h), 16, 66, |out| {
             out.copy_from_slice(&bytes);
             true
         })
@@ -447,7 +536,7 @@ mod tests {
         assert_eq!(p[0], 0x15151515);
         assert_eq!(p[35], 0xff000000);
         h[28] = 1;
-        let p = bitmap(&Notice(&h), 4, |out| {
+        let p = bitmap(&Notice(&h), 16, 4, |out| {
             out.copy_from_slice(&[0, 0, 0x80, 0]);
             true
         })

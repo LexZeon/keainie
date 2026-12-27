@@ -1,0 +1,99 @@
+Subject: [PATCH] opengl32：照上下文选表，共用列表不能跨驱动
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+依据 WGL_ARB_create_context 和 wglGetProcAddress。底座两种驱动
+各有一张常驻的表。沿用句柄和 TEB 里的位置，普通 gl 函数不改。
+
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -961,6 +961,37 @@
+     return strcmp( entry_a->name, entry_b->name );
+ }
+ 
++/* WGL 的 PE 地址是固定的跳板。第一次出现第二张表时，补齐另一边已经
++ * 查过的 GL 入口。以后只在查地址时补，gl 调用仍只读本线程的 glTable。 */
++static const struct opengl_funcs *primary, *secondary;
++
++static void mirror_proc( const struct opengl_funcs *to, const struct registry_entry *entry )
++{
++    void **slot = (void **)((char *)to + entry->offset);
++    if (!__atomic_load_n( slot, __ATOMIC_ACQUIRE ))
++        __atomic_store_n( slot, to->p_wglGetProcAddress( entry->name ), __ATOMIC_RELEASE );
++}
++
++static const struct opengl_funcs *context_table( const struct opengl_funcs *dc, struct context *ctx )
++{
++    const struct opengl_funcs *table = ctx->base.internal_context;
++    int i;
++
++    if (table != dc && !__atomic_load_n( &secondary, __ATOMIC_ACQUIRE ))
++    {
++        primary = dc;
++        __atomic_store_n( &secondary, table, __ATOMIC_RELEASE );
++        for (i = 0; i < extension_registry_size; ++i)
++        {
++            const struct registry_entry *entry = extension_registry + i;
++            void **slot = (void **)((char *)dc + entry->offset);
++            if (!strncmp( entry->name, "gl", 2 ) && __atomic_load_n( slot, __ATOMIC_ACQUIRE ))
++                mirror_proc( table, entry );
++        }
++    }
++    return table;
++}
++
+ PROC wrap_wglGetProcAddress( TEB *teb, LPCSTR name )
+ {
+     const struct registry_entry entry = {.name = name}, *found;
+@@ -984,8 +1015,10 @@
+     }
+ 
+     func_ptr = (const void **)((char *)funcs + found->offset);
+-    if (!*func_ptr)
+-    {
++    if (!__atomic_load_n( func_ptr, __ATOMIC_ACQUIRE ) ||
++        (!strncmp( name, "gl", 2 ) && __atomic_load_n( &secondary, __ATOMIC_ACQUIRE )))
++    {
++        const struct opengl_funcs *other;
+         void *driver_func = funcs->p_wglGetProcAddress( name );
+ 
+         if (!is_any_extension_supported( ctx, found->extension ))
+@@ -1016,7 +1049,9 @@
+             return (void *)-1;
+         }
+ 
+-        *func_ptr = driver_func;
++        __atomic_store_n( func_ptr, driver_func, __ATOMIC_RELEASE );
++        if ((other = __atomic_load_n( &secondary, __ATOMIC_ACQUIRE )) && !strncmp( name, "gl", 2 ))
++            mirror_proc( funcs == other ? primary : other, found );
+     }
+ 
+     /* Return the index into the extension registry instead of a useless
+@@ -1535,6 +1570,7 @@
+     if (!(ret = funcs->p_wglSwapBuffers( hdc )))
+     {
+         /* default implementation: implicitly flush the context */
++        if (teb->glCurrentRC) funcs = teb->glTable;
+         flush_context( teb, funcs->p_glFlush );
+     }
+ 
+@@ -1549,7 +1585,7 @@
+ 
+     if (!(src = opengl_context_from_handle( teb, hglrcSrc, &src_funcs ))) return FALSE;
+     if (!(dst = opengl_context_from_handle( teb, hglrcDst, &dst_funcs ))) return FALSE;
+-    if (src_funcs != dst_funcs) RtlSetLastWin32Error( ERROR_INVALID_HANDLE );
++    if (src_funcs != dst_funcs) RtlSetLastWin32Error( ERROR_INVALID_OPERATION );
+     else if ((ret = dst->used != -1)) dst->share = hglrcSrc;
+     else FIXME( "Unsupported attributes on context %p/%p\n", hglrcDst, dst );
+ 
+@@ -1604,8 +1640,10 @@
+                 rb_init( &context->buffers->map, compare_buffer_name );
+             }
+         }
++        /* 底座用原本留给 win32u 的格子回传表。旧底座不写，沿用 DC 的。 */
++        context->base.internal_context = (void *)funcs;
+         if (!(funcs->p_wgl_context_reset( &context->base, hdc, share_ctx ? &share_ctx->base : NULL, attribs ))) free_context( context );
+-        else if (!(ret = alloc_handle( HANDLE_CONTEXT, funcs, context )))
++        else if (!(ret = alloc_handle( HANDLE_CONTEXT, context_table( funcs, context ), context )))
+         {
+             funcs->p_wgl_context_reset( &context->base, NULL, NULL, NULL );
+             free_context( context );

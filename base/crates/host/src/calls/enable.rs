@@ -66,7 +66,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （`Window/through_*` 的 from）；没有答 0
     pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
         let pt = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
-        let found = self.window_under(pt.0, pt.1).and_then(|first| self.pass_through(first, pt));
+        let desktop = self.desktop_id();
+        let at = |skip: &[u32]| {
+            let mut clear = skip.to_vec();
+            let local = loop {
+                let Some(hit) = self.window_under_but(pt.0, pt.1, &clear) else { break None };
+                let top = self.windows.top_level(hit.into())?;
+                if self.windows.see(top.into(), |w| w.desktop) == Some(desktop) {
+                    break Some(hit);
+                }
+                clear.push(top);
+            };
+            self.windows.desktop_hit(desktop, pt, local)
+        };
+        let found = at(&[]).and_then(|first| self.hit_from(first, pt, at));
         Status(found.map_or(0, |(hwnd, _)| hwnd))
     }
 
@@ -74,6 +87,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 先是它的兄弟，再是父窗口，再是底下的顶层窗口（真 Windows 的 `Window/through_*`）。只问这条线程的窗口，碰到别的线程的就停。
     /// 答窗口和它答的命中（没问、问的时候窗口没了是 None）；一个也不剩答 None
     pub(super) fn pass_through(&self, first: u32, pt: (i32, i32)) -> Option<(u32, Option<i64>)> {
+        self.hit_from(first, pt, |skip| self.window_under_but(pt.0, pt.1, skip))
+    }
+
+    fn hit_from(&self, first: u32, pt: (i32, i32), next: impl Fn(&[u32]) -> Option<u32>) -> Option<(u32, Option<i64>)> {
         use base_nt::window::WM_NCHITTEST;
         /// 文档「WM_NCHITTEST」
         const HTTRANSPARENT: i64 = -1;
@@ -88,7 +105,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Some((hwnd, hit));
             }
             skip.push(hwnd);
-            hwnd = self.window_under_but(pt.0, pt.1, &skip)?;
+            hwnd = next(&skip)?;
         }
     }
 

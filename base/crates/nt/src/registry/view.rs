@@ -476,6 +476,7 @@ mod tests {
             guid: "",
             mono: false,
             gecko: None,
+            powershell: false,
         };
         tree.register(&crate::system_keys::steps(&facts));
         let registry = Registry::new("S-1");

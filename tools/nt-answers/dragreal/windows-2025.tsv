@@ -1,0 +1,179 @@
+thread/ole hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query drop keys=0 escape=0
+Drop ole keys=0 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/wm hit=wm
+Query drop keys=0 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+thread/both hit=both
+Enter both keys=1 pt=256,130 effect=7->1 files=2
+Over first=yes both keys=1 pt=256,130 effect=7->1
+Query drop keys=0 escape=0
+Drop both keys=0 pt=256,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/parent hit=child
+Enter parent keys=1 pt=324,130 effect=7->1 files=2
+Over first=yes parent keys=1 pt=324,130 effect=7->1
+Query drop keys=0 escape=0
+Drop parent keys=0 pt=324,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/refuse hit=refuse
+Enter refuse keys=1 pt=392,130 effect=7->0 files=2
+Over first=yes refuse keys=1 pt=392,130 effect=7->0
+Query drop keys=0 escape=0
+Leave refuse
+WM_DROPFILES refuse pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=yes wm=yes
+thread/transparent hit=child
+Enter child keys=1 pt=460,130 effect=7->1 files=2
+Over first=yes child keys=1 pt=460,130 effect=7->1
+Query drop keys=0 escape=0
+Drop child keys=0 pt=460,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/disabled hit=disabled
+Enter disabled keys=1 pt=528,130 effect=7->1 files=2
+Over first=yes disabled keys=1 pt=528,130 effect=7->1
+Query drop keys=0 escape=0
+Drop disabled keys=0 pt=528,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/ctrl hit=ole
+Enter ole keys=9 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=9 pt=120,130 effect=7->1
+Query drop keys=8 escape=0
+Drop ole keys=8 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/shift hit=ole
+Enter ole keys=5 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=5 pt=120,130 effect=7->1
+Query drop keys=4 escape=0
+Drop ole keys=4 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/alt hit=ole
+Enter ole keys=21 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=21 pt=120,130 effect=7->1
+Query drop keys=20 escape=0
+Drop ole keys=20 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+thread/wm-ctrl hit=wm
+Query drop keys=8 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+thread/wm-shift hit=wm
+Query drop keys=4 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+thread/wm-alt hit=wm
+Query drop keys=20 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+thread/revoke hit=revoke
+Enter revoke keys=1 pt=596,130 effect=7->1 files=2
+Revoke 00000000
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+thread/escape hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query cancel keys=1 escape=1
+Leave ole
+Result hr=00040101 effect=0 feedback=1 over=yes wm=no
+thread/fail hit=fail
+Enter fail keys=1 pt=664,130 effect=7->1 files=2
+Over first=yes fail keys=1 pt=664,130 effect=7->1
+Query drop keys=0 escape=0
+Drop E_FAIL fail keys=0 pt=664,130 effect=7->1 files=2
+WM_DROPFILES fail pt=30,30 fNC=0 files=2 afterDrop=1
+Result hr=00040100 effect=1 feedback=1 over=yes wm=yes
+process/ole hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query drop keys=0 escape=0
+Drop ole keys=0 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/wm hit=wm
+Query drop keys=0 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+process/both hit=both
+Enter both keys=1 pt=256,130 effect=7->1 files=2
+Over first=yes both keys=1 pt=256,130 effect=7->1
+Query drop keys=0 escape=0
+Drop both keys=0 pt=256,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/parent hit=child
+Enter parent keys=1 pt=324,130 effect=7->1 files=2
+Over first=yes parent keys=1 pt=324,130 effect=7->1
+Query drop keys=0 escape=0
+Drop parent keys=0 pt=324,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/refuse hit=refuse
+Enter refuse keys=1 pt=392,130 effect=7->0 files=2
+Over first=yes refuse keys=1 pt=392,130 effect=7->0
+Query drop keys=0 escape=0
+Leave refuse
+WM_DROPFILES refuse pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=yes wm=yes
+process/transparent hit=child
+Enter child keys=1 pt=460,130 effect=7->1 files=2
+Over first=yes child keys=1 pt=460,130 effect=7->1
+Query drop keys=0 escape=0
+Drop child keys=0 pt=460,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/disabled hit=disabled
+Enter disabled keys=1 pt=528,130 effect=7->1 files=2
+Over first=yes disabled keys=1 pt=528,130 effect=7->1
+Query drop keys=0 escape=0
+Drop disabled keys=0 pt=528,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/ctrl hit=ole
+Enter ole keys=9 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=9 pt=120,130 effect=7->1
+Query drop keys=8 escape=0
+Drop ole keys=8 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/shift hit=ole
+Enter ole keys=5 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=5 pt=120,130 effect=7->1
+Query drop keys=4 escape=0
+Drop ole keys=4 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/alt hit=ole
+Enter ole keys=21 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=21 pt=120,130 effect=7->1
+Query drop keys=20 escape=0
+Drop ole keys=20 pt=120,130 effect=7->1 files=2
+Result hr=00040100 effect=1 feedback=1 over=yes wm=no
+process/wm-ctrl hit=wm
+Query drop keys=8 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+process/wm-shift hit=wm
+Query drop keys=4 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+process/wm-alt hit=wm
+Query drop keys=20 escape=0
+WM_DROPFILES wm pt=30,30 fNC=0 files=2 afterDrop=0
+Result hr=00040100 effect=1 feedback=1 over=no wm=yes
+process/revoke hit=revoke
+Enter revoke keys=1 pt=596,130 effect=7->1 files=2
+Revoke 00000000
+Query drop keys=0 escape=0
+Result hr=00040100 effect=0 feedback=0 over=no wm=no
+process/escape hit=ole
+Enter ole keys=1 pt=120,130 effect=7->1 files=2
+Over first=yes ole keys=1 pt=120,130 effect=7->1
+Query cancel keys=1 escape=1
+Leave ole
+Result hr=00040101 effect=0 feedback=1 over=yes wm=no
+process/fail hit=fail
+Enter fail keys=1 pt=664,130 effect=7->1 files=2
+Over first=yes fail keys=1 pt=664,130 effect=7->1
+Query drop keys=0 escape=0
+Drop E_FAIL fail keys=0 pt=664,130 effect=7->1 files=2
+WM_DROPFILES fail pt=30,30 fNC=0 files=2 afterDrop=1
+Result hr=00040100 effect=1 feedback=1 over=yes wm=yes
+END

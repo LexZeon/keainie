@@ -3,6 +3,7 @@
 //! 认不得的也读到它自己的结尾，不把剩下的字当字画出来。数据包可以停在指令中间。
 //! 只转发认得的序列，查询在这里回答，避免外面再答一次。每一种的样子以 ptyvt.c 的真答案为准。
 use super::*;
+use grid::{Cell, Colour, Extra};
 
 /// 转义读到哪了：还没完；完了、一串文字（OSC 之类）；完了、一条指令。
 enum Read {
@@ -39,8 +40,16 @@ fn rgb(n: u16) -> u16 {
     (n & 1) << 2 | n & 2 | (n & 4) >> 2
 }
 
-/// 文档「Extended Colors」：格子里只有十六色，挑最近的一个；外面收到的还是原来的颜色。
+/// 文档「Extended Colors」：CHAR_INFO 里只有十六色，挑最近的一个；外面收到的还是原来的颜色。
 fn nearest([r, g, b]: [i32; 3]) -> u16 {
+    // 微软「Color schemes」Campbell，按 Windows 属性位的次序。ptyvt 的纯红、
+    // 纯蓝、近黄仍靠近旧表的亮色，ptyvt2 的 123 则靠近 Campbell 的亮青。
+    // 两张表都作候选，这是对这两份读回结果的近似。
+    const CAMPBELL: [u32; 16] = [
+        0x0c0c0c, 0x0037da, 0x13a10e, 0x3a96dd, 0xc50f1f, 0x881798, 0xc19c00, 0xcccccc, 0x767676, 0x3b78ff, 0x16c60c,
+        0x61d6d6, 0xe74856, 0xb4009e, 0xf9f1a5, 0xf2f2f2,
+    ];
+    let distance = |[x, y, z]: [i32; 3]| (x - r).pow(2) + (y - g).pow(2) + (z - b).pow(2);
     let level = |on: u16, n: u16| match (on, n) {
         (0, _) => 0,
         (_, 0..8) => 128,
@@ -52,7 +61,10 @@ fn nearest([r, g, b]: [i32; 3]) -> u16 {
         _ => [level(n & 4, n), level(n & 2, n), level(n & 1, n)],
     };
     (0..16u16)
-        .min_by_key(|&n| of(n).iter().zip([r, g, b]).map(|(a, b)| (a - b) * (a - b)).sum::<i32>())
+        .min_by_key(|&n| {
+            let [_, x, y, z] = CAMPBELL[n as usize].to_be_bytes();
+            distance(of(n)).min(distance([x, y, z].map(i32::from)))
+        })
         .unwrap_or_default()
 }
 fn indexed(n: u16) -> u16 {
@@ -68,8 +80,8 @@ fn indexed(n: u16) -> u16 {
 }
 
 impl Grid {
-    fn blank(&self) -> (u16, u16) {
-        (32, self.attr)
+    pub(super) fn blank(&self) -> Cell {
+        Cell { scalar: 32, attr: self.attr, extra: self.extra }
     }
     /// 从 `from` 行到底边界，整段往下（或往上）挪 `n` 行，空出来的填现在的颜色。
     fn shift(&mut self, from: u16, n: u16, down: bool) {
@@ -118,10 +130,11 @@ impl Grid {
                 for at in i..i + n as usize {
                     self.clear_pair(at);
                 }
-                let u = u16::try_from(c as u32).unwrap_or(0xfffd);
-                self.cells[i] = (u, self.attr | if n == 2 { 256 } else { 0 });
+                let cell = Cell { scalar: c.into(), attr: self.attr, extra: self.extra };
+                self.cells[i] = cell;
                 if n == 2 {
-                    self.cells[i + 1] = (u, self.attr | 512)
+                    self.cells[i].attr |= 256;
+                    self.cells[i + 1] = Cell { attr: self.attr | 512, ..cell };
                 }
                 self.x += n;
                 self.last = c;
@@ -145,14 +158,23 @@ impl Grid {
                         own.push(next());
                     }
                 }
-                let colour = match own[..] {
-                    [5, n, ..] => indexed(n),
-                    [2, .., r, g, b] => nearest([r, g, b].map(|v| i32::from(v.min(255)))),
+                let (colour, original) = match own[..] {
+                    [5, n, ..] => (indexed(n), Colour::Index(n.min(255) as u8)),
+                    [2, .., r, g, b] => {
+                        let rgb = [r, g, b].map(|v| v.min(255) as u8);
+                        (nearest(rgb.map(i32::from)), Colour::Rgb(rgb))
+                    }
                     _ => continue,
                 };
                 match n {
-                    38 => self.attr = a & !15 | colour,
-                    48 => self.attr = a & !240 | colour << 4,
+                    38 => {
+                        self.attr = a & !15 | colour;
+                        self.extra.front = original;
+                    }
+                    48 => {
+                        self.attr = a & !240 | colour << 4;
+                        self.extra.back = original;
+                    }
                     _ => {}
                 }
                 continue;
@@ -161,11 +183,20 @@ impl Grid {
             if parts.next().is_some() {
                 continue;
             }
+            match n {
+                0 => self.extra = Extra::default(),
+                30..=37 | 39 | 90..=97 => self.extra.front = Colour::Basic,
+                40..=47 | 49 | 100..=107 => self.extra.back = Colour::Basic,
+                // ECMA-48 SGR 8、28：隐藏和恢复显示，不改程序能读回的字。
+                // ptyvt2 的 U、L：重画有下划线，读格子没有 8000。
+                4 | 24 => self.extra.underline = n == 4,
+                8 | 28 => self.extra.hidden = n == 8,
+                _ => {}
+            }
             self.attr = match n {
                 0 => 7,
                 1 => a | 8,
                 22 => a & !8,
-                4 => a | 0x8000,
                 24 => a & !0x8000,
                 7 => a | 0x4000,
                 27 => a & !0x4000,
@@ -180,10 +211,11 @@ impl Grid {
         }
     }
     fn save(&mut self) {
-        self.saved = (self.x.min(self.w - 1), self.y, self.attr)
+        self.saved = (self.x.min(self.w - 1), self.y, self.attr, self.extra)
     }
     fn restore(&mut self) {
-        let (x, y, attr) = self.saved;
+        let (x, y, attr, extra) = self.saved;
+        self.extra = extra;
         (self.x, self.y, self.attr) = (x.min(self.w - 1), y.min(self.h - 1), attr)
     }
     /// 行号从 1 数；说了照滚动区算的（原点模式）就从区顶算起。
@@ -197,7 +229,8 @@ impl Grid {
     }
     fn soft_reset(&mut self) {
         (self.top, self.bottom, self.origin, self.wrap, self.drawing) = (0, self.h - 1, false, true, false);
-        (self.attr, self.saved) = (7, (0, 0, 7));
+        self.extra = Extra::default();
+        (self.attr, self.saved) = (7, (0, 0, 7, self.extra));
         self.cursor |= 1 << 16;
     }
 }
@@ -281,9 +314,12 @@ impl Screen {
             "M" if g.y == g.top => g.shift(g.top, 1, true),
             "M" => g.y = g.y.saturating_sub(1),
             "c" => {
+                self.mouse.request = Default::default();
+                self.mouse.pressed = 0;
                 g.soft_reset();
                 (g.x, g.y) = (0, 0);
-                g.cells.fill((32, 7));
+                g.cells.fill(Cell::plain(32, 7));
+                self.sync_mouse();
                 self.redraw();
                 return false;
             }
@@ -299,7 +335,7 @@ impl Screen {
     }
 
     fn modes(&mut self, params: &str, on: bool) -> bool {
-        let mut known = true;
+        let mut forward = Vec::new();
         for mode in params.split(';') {
             let g = &mut self.grid;
             match mode {
@@ -314,7 +350,8 @@ impl Screen {
                         let mut new = Grid::new(g.w, g.h);
                         (new.x, new.y, new.attr, new.mode, new.cursor) =
                             (g.x.min(g.w - 1), g.y, g.attr, g.mode, g.cursor);
-                        new.cells.fill((32, g.attr));
+                        new.extra = g.extra;
+                        new.cells.fill(g.blank());
                         self.alt = Some(std::mem::replace(g, new));
                         self.size_event();
                     } else if let Some(mut old) = self.alt.take_if(|_| !on) {
@@ -323,11 +360,24 @@ impl Screen {
                         self.size_event();
                     }
                 }
+                // ptyvt2：单独合并鼠标模式，其余同一条里的指令照发。
+                "1000" | "1002" | "1003" | "1006" => {
+                    self.mouse.request.mode(mode.parse().unwrap_or_default(), on);
+                    if self.console.mode(End::Input) & 0x200 == 0 {
+                        continue;
+                    }
+                    // ptyvt2 末段：原样时程序接管鼠标，照发它自己的开关，不夹一对关、开。
+                    self.mouse.sent.mode(mode.parse().unwrap_or_default(), on);
+                }
                 "1" | "12" | "2004" | "2026" | "9001" => {}
-                _ => known = false,
+                _ => continue,
             }
+            forward.push(mode);
         }
-        known
+        if !forward.is_empty() {
+            self.emit(&format!("\x1b[?{}{}", forward.join(";"), if on { 'h' } else { 'l' }));
+        }
+        false
     }
 
     fn reply(&mut self, text: &str) {

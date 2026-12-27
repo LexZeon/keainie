@@ -1,0 +1,651 @@
+device/factory	00000000
+device/hardware	00000000
+device/context	00000000
+registered	00000000 0 66
+unknown/properties	80070490
+unknown/create	80070490
+2DAffineTransform	00000000 1 1 1 40/19=2D Affine Transform 20/9=Transform 44/21 86/42 4
+2DAffineTransform/0	InterpolationMode 11 4 00000000 01000000
+2DAffineTransform/0/fields	00000000 6
+2DAffineTransform/0/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+2DAffineTransform/0/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+2DAffineTransform/0/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+2DAffineTransform/0/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+2DAffineTransform/0/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+2DAffineTransform/0/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+2DAffineTransform/1	BorderMode 11 4 00000000 00000000
+2DAffineTransform/1/fields	00000000 2
+2DAffineTransform/1/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+2DAffineTransform/1/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+2DAffineTransform/2	TransformMatrix 14 24 00000000 0000803f00000000000000000000803f0000000000000000
+2DAffineTransform/3	Sharpness 5 4 00000000 00000000
+2DAffineTransform/factory	00000000 40/19=2D Affine Transform 20/9=Transform 44/21 86/42
+3DPerspectiveTransform	00000000 1 1 1 50/24=3D Perspective Transform 20/9=Transform 44/21 96/47 8
+3DPerspectiveTransform/0	InterpolationMode 11 4 00000000 01000000
+3DPerspectiveTransform/0/fields	00000000 5
+3DPerspectiveTransform/0/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+3DPerspectiveTransform/0/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+3DPerspectiveTransform/0/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+3DPerspectiveTransform/0/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+3DPerspectiveTransform/0/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+3DPerspectiveTransform/1	BorderMode 11 4 00000000 00000000
+3DPerspectiveTransform/1/fields	00000000 2
+3DPerspectiveTransform/1/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+3DPerspectiveTransform/1/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+3DPerspectiveTransform/2	Depth 5 4 00000000 00007a44
+3DPerspectiveTransform/3	PerspectiveOrigin 6 8 00000000 0000000000000000
+3DPerspectiveTransform/4	LocalOffset 7 12 00000000 000000000000000000000000
+3DPerspectiveTransform/5	GlobalOffset 7 12 00000000 000000000000000000000000
+3DPerspectiveTransform/6	RotationOrigin 7 12 00000000 000000000000000000000000
+3DPerspectiveTransform/7	Rotation 7 12 00000000 000000000000000000000000
+3DPerspectiveTransform/factory	00000000 50/24=3D Perspective Transform 20/9=Transform 44/21 96/47
+3DTransform	00000000 1 1 1 26/12=3D Transform 20/9=Transform 44/21 72/35 3
+3DTransform/0	InterpolationMode 11 4 00000000 01000000
+3DTransform/0/fields	00000000 5
+3DTransform/0/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+3DTransform/0/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+3DTransform/0/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+3DTransform/0/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+3DTransform/0/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+3DTransform/1	BorderMode 11 4 00000000 00000000
+3DTransform/1/fields	00000000 2
+3DTransform/1/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+3DTransform/1/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+3DTransform/2	TransformMatrix 16 64 00000000 0000803f000000000000000000000000000000000000803f000000000000000000000000000000000000803f000000000000000000000000000000000000803f
+3DTransform/factory	00000000 26/12=3D Transform 20/9=Transform 44/21 72/35
+ArithmeticComposite	00000000 2 2 2 42/20=Arithmetic Composite 20/9=Composite 44/21 356/177 2
+ArithmeticComposite/0	Coefficients 8 16 00000000 0000803f000000000000000000000000
+ArithmeticComposite/1	ClampOutput 2 4 00000000 00000000
+ArithmeticComposite/factory	00000000 42/20=Arithmetic Composite 20/9=Composite 44/21 356/177
+Atlas	00000000 1 1 1 12/5=Atlas 20/9=Transform 44/21 286/142 2
+Atlas/0	InputRect 8 16 00000000 00000000000000000000807f0000807f
+Atlas/1	InputPaddingRect 8 16 00000000 00000000000000000000807f0000807f
+Atlas/factory	00000000 12/5=Atlas 20/9=Transform 44/21 286/142
+BitmapSource	00000000 0 0 0 28/13=Bitmap Source 14/6=Source 44/21 52/25 6
+BitmapSource/0	WicBitmapSource 10 8 00000000 00
+BitmapSource/1	Scale 6 8 00000000 0000803f0000803f
+BitmapSource/2	InterpolationMode 11 4 00000000 01000000
+BitmapSource/2/fields	00000000 5
+BitmapSource/2/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+BitmapSource/2/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+BitmapSource/2/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+BitmapSource/2/fields/3	Fant 10/4=Fant hr=88990029 0/hr=80070057
+BitmapSource/2/fields/4	MipmapLinear 28/13=Mipmap Linear hr=88990029 0/hr=80070057
+BitmapSource/3	EnableDPICorrection 2 4 00000000 00000000
+BitmapSource/4	AlphaMode 11 4 00000000 01000000
+BitmapSource/4/fields	00000000 2
+BitmapSource/4/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+BitmapSource/4/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+BitmapSource/5	Orientation 11 4 00000000 01000000
+BitmapSource/5/fields	00000000 8
+BitmapSource/5/fields/0	Default 16/7=Default hr=88990029 0/hr=80070057
+BitmapSource/5/fields/1	FlipHorizontal 32/15=Flip horizontal hr=88990029 0/hr=80070057
+BitmapSource/5/fields/2	Rotate180 58/28=Rotate clockwise 180 degrees hr=88990029 0/hr=80070057
+BitmapSource/5/fields/3	Rotate180FlipHorizontal 98/48=Rotate clockwise 180 degrees and flip horizontal hr=88990029 0/hr=80070057
+BitmapSource/5/fields/4	Rotate270FlipHorizontal 98/48=Rotate clockwise 270 degrees and flip horizontal hr=88990029 0/hr=80070057
+BitmapSource/5/fields/5	Rotate90 56/27=Rotate clockwise 90 degrees hr=88990029 0/hr=80070057
+BitmapSource/5/fields/6	Rotate90FlipHorizontal 96/47=Rotate clockwise 90 degrees and flip horizontal hr=88990029 0/hr=80070057
+BitmapSource/5/fields/7	Rotate270 58/28=Rotate clockwise 270 degrees hr=88990029 0/hr=80070057
+BitmapSource/factory	00000000 28/13=Bitmap Source 14/6=Source 44/21 52/25
+Blend	00000000 2 2 2 12/5=Blend 20/9=Composite 44/21 134/66 1
+Blend/0	Mode 11 4 00000000 00000000
+Blend/0/fields	00000000 26
+Blend/0/fields/0	Multiply 18/8=Multiply hr=88990029 0/hr=80070057
+Blend/0/fields/1	Screen 14/6=Screen hr=88990029 0/hr=80070057
+Blend/0/fields/2	Darken 14/6=Darken hr=88990029 0/hr=80070057
+Blend/0/fields/3	Lighten 16/7=Lighten hr=88990029 0/hr=80070057
+Blend/0/fields/4	Dissolve 18/8=Dissolve hr=88990029 0/hr=80070057
+Blend/0/fields/5	ColorBurn 22/10=Color Burn hr=88990029 0/hr=80070057
+Blend/0/fields/6	LinearBurn 24/11=Linear Burn hr=88990029 0/hr=80070057
+Blend/0/fields/7	DarkerColor 26/12=Darker Color hr=88990029 0/hr=80070057
+Blend/0/fields/8	LighterColor 28/13=Lighter Color hr=88990029 0/hr=80070057
+Blend/0/fields/9	ColorDodge 24/11=Color Dodge hr=88990029 0/hr=80070057
+Blend/0/fields/10	LinearDodge 26/12=Linear Dodge hr=88990029 0/hr=80070057
+Blend/0/fields/11	Overlay 16/7=Overlay hr=88990029 0/hr=80070057
+Blend/0/fields/12	SoftLight 22/10=Soft Light hr=88990029 0/hr=80070057
+Blend/0/fields/13	HardLight 22/10=Hard Light hr=88990029 0/hr=80070057
+Blend/0/fields/14	VividLight 24/11=Vivid Light hr=88990029 0/hr=80070057
+Blend/0/fields/15	LinearLight 26/12=Linear Light hr=88990029 0/hr=80070057
+Blend/0/fields/16	PinLight 20/9=Pin Light hr=88990029 0/hr=80070057
+Blend/0/fields/17	HardMix 18/8=Hard Mix hr=88990029 0/hr=80070057
+Blend/0/fields/18	Difference 22/10=Difference hr=88990029 0/hr=80070057
+Blend/0/fields/19	Exclusion 20/9=Exclusion hr=88990029 0/hr=80070057
+Blend/0/fields/20	Hue 8/3=Hue hr=88990029 0/hr=80070057
+Blend/0/fields/21	Saturation 22/10=Saturation hr=88990029 0/hr=80070057
+Blend/0/fields/22	Color 12/5=Color hr=88990029 0/hr=80070057
+Blend/0/fields/23	Luminosity 22/10=Luminosity hr=88990029 0/hr=80070057
+Blend/0/fields/24	Subtract 18/8=Subtract hr=88990029 0/hr=80070057
+Blend/0/fields/25	Division 18/8=Division hr=88990029 0/hr=80070057
+Blend/factory	00000000 12/5=Blend 20/9=Composite 44/21 134/66
+Border	00000000 1 1 1 14/6=Border 20/9=Transform 44/21 136/67 2
+Border/0	EdgeModeX 11 4 00000000 00000000
+Border/0/fields	00000000 3
+Border/0/fields/0	Clamp 12/5=Clamp hr=88990029 0/hr=80070057
+Border/0/fields/1	Wrap 10/4=Wrap hr=88990029 0/hr=80070057
+Border/0/fields/2	Mirror 14/6=Mirror hr=88990029 0/hr=80070057
+Border/1	EdgeModeY 11 4 00000000 00000000
+Border/1/fields	00000000 3
+Border/1/fields/0	Clamp 12/5=Clamp hr=88990029 0/hr=80070057
+Border/1/fields/1	Wrap 10/4=Wrap hr=88990029 0/hr=80070057
+Border/1/fields/2	Mirror 14/6=Mirror hr=88990029 0/hr=80070057
+Border/factory	00000000 14/6=Border 20/9=Transform 44/21 136/67
+Brightness	00000000 1 1 1 22/10=Brightness 12/5=Photo 44/21 164/81 2
+Brightness/0	WhitePoint 6 8 00000000 0000803f0000803f
+Brightness/1	BlackPoint 6 8 00000000 0000000000000000
+Brightness/factory	00000000 22/10=Brightness 12/5=Photo 44/21 164/81
+ColorManagement	00000000 1 1 1 34/16=Color Management 12/5=Color 44/21 108/53 6
+ColorManagement/0	SourceColorContext 18 8 00000000 00
+ColorManagement/1	SourceRenderingIntent 11 4 00000000 00000000
+ColorManagement/1/fields	00000000 4
+ColorManagement/1/fields/0	Perceptual 22/10=Perceptual hr=88990029 0/hr=80070057
+ColorManagement/1/fields/1	RelativeColorimetric 44/21=Relative Colorimetric hr=88990029 0/hr=80070057
+ColorManagement/1/fields/2	Saturation 22/10=Saturation hr=88990029 0/hr=80070057
+ColorManagement/1/fields/3	AbsoluteColorimetric 44/21=Absolute Colorimetric hr=88990029 0/hr=80070057
+ColorManagement/2	DestinationColorContext 18 8 00000000 00
+ColorManagement/3	DestinationRenderingIntent 11 4 00000000 00000000
+ColorManagement/3/fields	00000000 4
+ColorManagement/3/fields/0	Perceptual 22/10=Perceptual hr=88990029 0/hr=80070057
+ColorManagement/3/fields/1	RelativeColorimetric 44/21=Relative Colorimetric hr=88990029 0/hr=80070057
+ColorManagement/3/fields/2	Saturation 22/10=Saturation hr=88990029 0/hr=80070057
+ColorManagement/3/fields/3	AbsoluteColorimetric 44/21=Absolute Colorimetric hr=88990029 0/hr=80070057
+ColorManagement/4	AlphaMode 11 4 00000000 01000000
+ColorManagement/4/fields	00000000 2
+ColorManagement/4/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+ColorManagement/4/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+ColorManagement/5	Quality 11 4 00000000 01000000
+ColorManagement/5/fields	00000000 3
+ColorManagement/5/fields/0	Proof 12/5=Proof hr=88990029 0/hr=80070057
+ColorManagement/5/fields/1	Normal 14/6=Normal hr=88990029 0/hr=80070057
+ColorManagement/5/fields/2	Best 10/4=Best hr=88990029 0/hr=80070057
+ColorManagement/factory	00000000 34/16=Color Management 12/5=Color 44/21 108/53
+ColorMatrix	00000000 1 1 1 26/12=Color Matrix 12/5=Color 44/21 150/74 3
+ColorMatrix/0	ColorMatrix 17 80 00000000 0000803f000000000000000000000000000000000000803f000000000000000000000000000000000000803f000000000000000000000000000000000000803f00000000000000000000000000000000
+ColorMatrix/1	AlphaMode 11 4 00000000 01000000
+ColorMatrix/1/fields	00000000 2
+ColorMatrix/1/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+ColorMatrix/1/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+ColorMatrix/2	ClampOutput 2 4 00000000 00000000
+ColorMatrix/factory	00000000 26/12=Color Matrix 12/5=Color 44/21 150/74
+Composite	00000000 2 1 4294967295 20/9=Composite 20/9=Composite 44/21 162/80 1
+Composite/0	Mode 11 4 00000000 00000000
+Composite/0/fields	00000000 13
+Composite/0/fields/0	SourceOver 24/11=Source Over hr=88990029 0/hr=80070057
+Composite/0/fields/1	DestinationOver 34/16=Destination Over hr=88990029 0/hr=80070057
+Composite/0/fields/2	SourceIn 20/9=Source In hr=88990029 0/hr=80070057
+Composite/0/fields/3	DestinationIn 30/14=Destination In hr=88990029 0/hr=80070057
+Composite/0/fields/4	SourceOut 22/10=Source Out hr=88990029 0/hr=80070057
+Composite/0/fields/5	DestinationOut 32/15=Destination Out hr=88990029 0/hr=80070057
+Composite/0/fields/6	SourceAtop 24/11=Source Atop hr=88990029 0/hr=80070057
+Composite/0/fields/7	DestinationAtop 34/16=Destination Atop hr=88990029 0/hr=80070057
+Composite/0/fields/8	Xor 8/3=Xor hr=88990029 0/hr=80070057
+Composite/0/fields/9	Plus 10/4=Plus hr=88990029 0/hr=80070057
+Composite/0/fields/10	SourceCopy 24/11=Source Copy hr=88990029 0/hr=80070057
+Composite/0/fields/11	BoundedSourceCopy 40/19=Bounded Source Copy hr=88990029 0/hr=80070057
+Composite/0/fields/12	MaskInvert 24/11=Mask Invert hr=88990029 0/hr=80070057
+Composite/factory	00000000 20/9=Composite 20/9=Composite 44/21 162/80
+ConvolveMatrix	00000000 1 1 1 32/15=Convolve Matrix 14/6=Filter 44/21 114/56 11
+ConvolveMatrix/0	KernelUnitLength 6 8 00000000 0000803f0000803f
+ConvolveMatrix/1	ScaleMode 11 4 00000000 01000000
+ConvolveMatrix/1/fields	00000000 6
+ConvolveMatrix/1/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+ConvolveMatrix/1/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+ConvolveMatrix/1/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+ConvolveMatrix/1/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+ConvolveMatrix/1/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+ConvolveMatrix/1/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+ConvolveMatrix/2	KernelSizeX 3 4 00000000 03000000
+ConvolveMatrix/3	KernelSizeY 3 4 00000000 03000000
+ConvolveMatrix/4	KernelMatrix 9 36 00000000 000000000000000000000000000000000000803f00000000000000000000000000000000
+ConvolveMatrix/5	Divisor 5 4 00000000 0000803f
+ConvolveMatrix/6	Bias 5 4 00000000 00000000
+ConvolveMatrix/7	KernelOffset 6 8 00000000 0000000000000000
+ConvolveMatrix/8	PreserveAlpha 2 4 00000000 00000000
+ConvolveMatrix/9	BorderMode 11 4 00000000 00000000
+ConvolveMatrix/9/fields	00000000 2
+ConvolveMatrix/9/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+ConvolveMatrix/9/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+ConvolveMatrix/10	ClampOutput 2 4 00000000 00000000
+ConvolveMatrix/factory	00000000 32/15=Convolve Matrix 14/6=Filter 44/21 114/56
+Crop	00000000 1 1 1 10/4=Crop 20/9=Transform 44/21 124/61 2
+Crop/0	Rect 8 16 00000000 000080ff000080ff0000807f0000807f
+Crop/1	BorderMode 11 4 00000000 00000000
+Crop/1/fields	00000000 2
+Crop/1/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+Crop/1/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+Crop/factory	00000000 10/4=Crop 20/9=Transform 44/21 124/61
+DirectionalBlur	00000000 1 1 1 34/16=Directional Blur 14/6=Filter 44/21 162/80 4
+DirectionalBlur/0	StandardDeviation 5 4 00000000 00004040
+DirectionalBlur/1	Angle 5 4 00000000 00000000
+DirectionalBlur/2	Optimization 11 4 00000000 01000000
+DirectionalBlur/2/fields	00000000 3
+DirectionalBlur/2/fields/0	Speed 12/5=Speed hr=88990029 0/hr=80070057
+DirectionalBlur/2/fields/1	Balanced 18/8=Balanced hr=88990029 0/hr=80070057
+DirectionalBlur/2/fields/2	Quality 16/7=Quality hr=88990029 0/hr=80070057
+DirectionalBlur/3	BorderMode 11 4 00000000 00000000
+DirectionalBlur/3/fields	00000000 2
+DirectionalBlur/3/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+DirectionalBlur/3/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+DirectionalBlur/factory	00000000 34/16=Directional Blur 14/6=Filter 44/21 162/80
+DiscreteTransfer	00000000 1 1 1 36/17=Discrete Transfer 12/5=Color 44/21 292/145 9
+DiscreteTransfer/0	RedTable 9 8 00000000 000000000000803f
+DiscreteTransfer/1	RedDisable 2 4 00000000 00000000
+DiscreteTransfer/2	GreenTable 9 8 00000000 000000000000803f
+DiscreteTransfer/3	GreenDisable 2 4 00000000 00000000
+DiscreteTransfer/4	BlueTable 9 8 00000000 000000000000803f
+DiscreteTransfer/5	BlueDisable 2 4 00000000 00000000
+DiscreteTransfer/6	AlphaTable 9 8 00000000 000000000000803f
+DiscreteTransfer/7	AlphaDisable 2 4 00000000 00000000
+DiscreteTransfer/8	ClampOutput 2 4 00000000 00000000
+DiscreteTransfer/factory	00000000 36/17=Discrete Transfer 12/5=Color 44/21 292/145
+DisplacementMap	00000000 2 2 2 34/16=Displacement Map 16/7=Stylize 44/21 142/70 3
+DisplacementMap/0	Scale 5 4 00000000 00000000
+DisplacementMap/1	XChannelSelect 11 4 00000000 03000000
+DisplacementMap/1/fields	00000000 4
+DisplacementMap/1/fields/0	RedChannel 24/11=Red Channel hr=88990029 0/hr=80070057
+DisplacementMap/1/fields/1	GreenChannel 28/13=Green Channel hr=88990029 0/hr=80070057
+DisplacementMap/1/fields/2	BlueChannel 26/12=Blue Channel hr=88990029 0/hr=80070057
+DisplacementMap/1/fields/3	AlphaChannel 28/13=Alpha Channel hr=88990029 0/hr=80070057
+DisplacementMap/2	YChannelSelect 11 4 00000000 03000000
+DisplacementMap/2/fields	00000000 4
+DisplacementMap/2/fields/0	RedChannel 24/11=Red Channel hr=88990029 0/hr=80070057
+DisplacementMap/2/fields/1	GreenChannel 28/13=Green Channel hr=88990029 0/hr=80070057
+DisplacementMap/2/fields/2	BlueChannel 26/12=Blue Channel hr=88990029 0/hr=80070057
+DisplacementMap/2/fields/3	AlphaChannel 28/13=Alpha Channel hr=88990029 0/hr=80070057
+DisplacementMap/factory	00000000 34/16=Displacement Map 16/7=Stylize 44/21 142/70
+DistantDiffuse	00000000 1 1 1 32/15=Distant-Diffuse 16/7=Stylize 44/21 126/62 7
+DistantDiffuse/0	Azimuth 5 4 00000000 00000000
+DistantDiffuse/1	Elevation 5 4 00000000 00000000
+DistantDiffuse/2	DiffuseConstant 5 4 00000000 0000803f
+DistantDiffuse/3	SurfaceScale 5 4 00000000 0000803f
+DistantDiffuse/4	Color 7 12 00000000 0000803f0000803f0000803f
+DistantDiffuse/5	KernelUnitLength 6 8 00000000 0000803f0000803f
+DistantDiffuse/6	ScaleMode 11 4 00000000 01000000
+DistantDiffuse/6/fields	00000000 6
+DistantDiffuse/6/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+DistantDiffuse/6/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+DistantDiffuse/6/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+DistantDiffuse/6/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+DistantDiffuse/6/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+DistantDiffuse/6/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+DistantDiffuse/factory	00000000 32/15=Distant-Diffuse 16/7=Stylize 44/21 126/62
+DistantSpecular	00000000 1 1 1 34/16=Distant-Specular 16/7=Stylize 44/21 128/63 8
+DistantSpecular/0	Azimuth 5 4 00000000 00000000
+DistantSpecular/1	Elevation 5 4 00000000 00000000
+DistantSpecular/2	SpecularExponent 5 4 00000000 0000803f
+DistantSpecular/3	SpecularConstant 5 4 00000000 0000803f
+DistantSpecular/4	SurfaceScale 5 4 00000000 0000803f
+DistantSpecular/5	Color 7 12 00000000 0000803f0000803f0000803f
+DistantSpecular/6	KernelUnitLength 6 8 00000000 0000803f0000803f
+DistantSpecular/7	ScaleMode 11 4 00000000 01000000
+DistantSpecular/7/fields	00000000 6
+DistantSpecular/7/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+DistantSpecular/7/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+DistantSpecular/7/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+DistantSpecular/7/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+DistantSpecular/7/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+DistantSpecular/7/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+DistantSpecular/factory	00000000 34/16=Distant-Specular 16/7=Stylize 44/21 128/63
+DpiCompensation	00000000 1 1 1 34/16=DPI Compensation 20/9=Transform 44/21 124/61 3
+DpiCompensation/0	InterpolationMode 11 4 00000000 01000000
+DpiCompensation/0/fields	00000000 6
+DpiCompensation/0/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+DpiCompensation/0/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+DpiCompensation/0/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+DpiCompensation/0/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+DpiCompensation/0/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+DpiCompensation/0/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+DpiCompensation/1	BorderMode 11 4 00000000 00000000
+DpiCompensation/1/fields	00000000 2
+DpiCompensation/1/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+DpiCompensation/1/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+DpiCompensation/2	InputDpi 6 8 00000000 0000c0420000c042
+DpiCompensation/factory	00000000 34/16=DPI Compensation 20/9=Transform 44/21 124/61
+Flood	00000000 0 0 0 12/5=Flood 14/6=Source 44/21 112/55 1
+Flood/0	Color 8 16 00000000 0000000000000000000000000000803f
+Flood/factory	00000000 12/5=Flood 14/6=Source 44/21 112/55
+GammaTransfer	00000000 1 1 1 30/14=Gamma Transfer 12/5=Color 44/21 244/121 17
+GammaTransfer/0	RedAmplitude 5 4 00000000 0000803f
+GammaTransfer/1	RedExponent 5 4 00000000 0000803f
+GammaTransfer/2	RedOffset 5 4 00000000 00000000
+GammaTransfer/3	RedDisable 2 4 00000000 00000000
+GammaTransfer/4	GreenAmplitude 5 4 00000000 0000803f
+GammaTransfer/5	GreenExponent 5 4 00000000 0000803f
+GammaTransfer/6	GreenOffset 5 4 00000000 00000000
+GammaTransfer/7	GreenDisable 2 4 00000000 00000000
+GammaTransfer/8	BlueAmplitude 5 4 00000000 0000803f
+GammaTransfer/9	BlueExponent 5 4 00000000 0000803f
+GammaTransfer/10	BlueOffset 5 4 00000000 00000000
+GammaTransfer/11	BlueDisable 2 4 00000000 00000000
+GammaTransfer/12	AlphaAmplitude 5 4 00000000 0000803f
+GammaTransfer/13	AlphaExponent 5 4 00000000 0000803f
+GammaTransfer/14	AlphaOffset 5 4 00000000 00000000
+GammaTransfer/15	AlphaDisable 2 4 00000000 00000000
+GammaTransfer/16	ClampOutput 2 4 00000000 00000000
+GammaTransfer/factory	00000000 30/14=Gamma Transfer 12/5=Color 44/21 244/121
+GaussianBlur	00000000 1 1 1 28/13=Gaussian Blur 14/6=Filter 44/21 156/77 3
+GaussianBlur/0	StandardDeviation 5 4 00000000 00004040
+GaussianBlur/1	Optimization 11 4 00000000 01000000
+GaussianBlur/1/fields	00000000 3
+GaussianBlur/1/fields/0	Speed 12/5=Speed hr=88990029 0/hr=80070057
+GaussianBlur/1/fields/1	Balanced 18/8=Balanced hr=88990029 0/hr=80070057
+GaussianBlur/1/fields/2	Quality 16/7=Quality hr=88990029 0/hr=80070057
+GaussianBlur/2	BorderMode 11 4 00000000 00000000
+GaussianBlur/2/fields	00000000 2
+GaussianBlur/2/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+GaussianBlur/2/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+GaussianBlur/factory	00000000 28/13=Gaussian Blur 14/6=Filter 44/21 156/77
+Scale	00000000 1 1 1 12/5=Scale 20/9=Transform 44/21 82/40 5
+Scale/0	Scale 6 8 00000000 0000803f0000803f
+Scale/1	CenterPoint 6 8 00000000 0000000000000000
+Scale/2	InterpolationMode 11 4 00000000 01000000
+Scale/2/fields	00000000 6
+Scale/2/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+Scale/2/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+Scale/2/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+Scale/2/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+Scale/2/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+Scale/2/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+Scale/3	BorderMode 11 4 00000000 00000000
+Scale/3/fields	00000000 2
+Scale/3/fields/0	Soft 10/4=Soft hr=88990029 0/hr=80070057
+Scale/3/fields/1	Hard 10/4=Hard hr=88990029 0/hr=80070057
+Scale/4	Sharpness 5 4 00000000 00000000
+Scale/factory	00000000 12/5=Scale 20/9=Transform 44/21 82/40
+Histogram	00000000 1 1 1 20/9=Histogram 18/8=Analysis 44/21 72/35 3
+Histogram/0	NumBins 3 4 00000000 00010000
+Histogram/1	ChannelSelect 11 4 00000000 00000000
+Histogram/1/fields	00000000 4
+Histogram/1/fields/0	RedChannel 24/11=Red Channel hr=88990029 0/hr=80070057
+Histogram/1/fields/1	GreenChannel 28/13=Green Channel hr=88990029 0/hr=80070057
+Histogram/1/fields/2	BlueChannel 26/12=Blue Channel hr=88990029 0/hr=80070057
+Histogram/1/fields/3	AlphaChannel 28/13=Alpha Channel hr=88990029 0/hr=80070057
+Histogram/2	HistogramOutput 9 0 80070057 
+Histogram/factory	00000000 20/9=Histogram 18/8=Analysis 44/21 72/35
+HueRotation	00000000 1 1 1 26/12=Hue Rotation 12/5=Color 44/21 148/73 1
+HueRotation/0	Angle 5 4 00000000 00000000
+HueRotation/factory	00000000 26/12=Hue Rotation 12/5=Color 44/21 148/73
+LinearTransfer	00000000 1 1 1 32/15=Linear Transfer 12/5=Color 44/21 246/122 13
+LinearTransfer/0	RedYIntercept 5 4 00000000 00000000
+LinearTransfer/1	RedSlope 5 4 00000000 0000803f
+LinearTransfer/2	RedDisable 2 4 00000000 00000000
+LinearTransfer/3	GreenYIntercept 5 4 00000000 00000000
+LinearTransfer/4	GreenSlope 5 4 00000000 0000803f
+LinearTransfer/5	GreenDisable 2 4 00000000 00000000
+LinearTransfer/6	BlueYIntercept 5 4 00000000 00000000
+LinearTransfer/7	BlueSlope 5 4 00000000 0000803f
+LinearTransfer/8	BlueDisable 2 4 00000000 00000000
+LinearTransfer/9	AlphaYIntercept 5 4 00000000 00000000
+LinearTransfer/10	AlphaSlope 5 4 00000000 0000803f
+LinearTransfer/11	AlphaDisable 2 4 00000000 00000000
+LinearTransfer/12	ClampOutput 2 4 00000000 00000000
+LinearTransfer/factory	00000000 32/15=Linear Transfer 12/5=Color 44/21 246/122
+LuminanceToAlpha	00000000 1 1 1 38/18=Luminance to Alpha 26/12=Transparency 44/21 140/69 0
+LuminanceToAlpha/factory	00000000 38/18=Luminance to Alpha 26/12=Transparency 44/21 140/69
+Morphology	00000000 1 1 1 22/10=Morphology 14/6=Filter 44/21 96/47 3
+Morphology/0	Mode 11 4 00000000 00000000
+Morphology/0/fields	00000000 2
+Morphology/0/fields/0	Erode 12/5=Erode hr=88990029 0/hr=80070057
+Morphology/0/fields/1	Dilate 14/6=Dilate hr=88990029 0/hr=80070057
+Morphology/1	Width 3 4 00000000 01000000
+Morphology/2	Height 3 4 00000000 01000000
+Morphology/factory	00000000 22/10=Morphology 14/6=Filter 44/21 96/47
+OpacityMetadata	00000000 1 1 1 34/16=Opacity Metadata 12/5=Color 44/21 198/98 1
+OpacityMetadata/0	InputOpaqueRect 8 16 00000000 000080ff000080ff0000807f0000807f
+OpacityMetadata/factory	00000000 34/16=Opacity Metadata 12/5=Color 44/21 198/98
+PointDiffuse	00000000 1 1 1 28/13=Point-Diffuse 16/7=Stylize 44/21 122/60 6
+PointDiffuse/0	LightPosition 7 12 00000000 000000000000000000000000
+PointDiffuse/1	DiffuseConstant 5 4 00000000 0000803f
+PointDiffuse/2	SurfaceScale 5 4 00000000 0000803f
+PointDiffuse/3	Color 7 12 00000000 0000803f0000803f0000803f
+PointDiffuse/4	KernelUnitLength 6 8 00000000 0000803f0000803f
+PointDiffuse/5	ScaleMode 11 4 00000000 01000000
+PointDiffuse/5/fields	00000000 6
+PointDiffuse/5/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+PointDiffuse/5/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+PointDiffuse/5/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+PointDiffuse/5/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+PointDiffuse/5/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+PointDiffuse/5/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+PointDiffuse/factory	00000000 28/13=Point-Diffuse 16/7=Stylize 44/21 122/60
+PointSpecular	00000000 1 1 1 30/14=Point-Specular 16/7=Stylize 44/21 124/61 7
+PointSpecular/0	LightPosition 7 12 00000000 000000000000000000000000
+PointSpecular/1	SpecularExponent 5 4 00000000 0000803f
+PointSpecular/2	SpecularConstant 5 4 00000000 0000803f
+PointSpecular/3	SurfaceScale 5 4 00000000 0000803f
+PointSpecular/4	Color 7 12 00000000 0000803f0000803f0000803f
+PointSpecular/5	KernelUnitLength 6 8 00000000 0000803f0000803f
+PointSpecular/6	ScaleMode 11 4 00000000 01000000
+PointSpecular/6/fields	00000000 6
+PointSpecular/6/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+PointSpecular/6/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+PointSpecular/6/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+PointSpecular/6/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+PointSpecular/6/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+PointSpecular/6/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+PointSpecular/factory	00000000 30/14=Point-Specular 16/7=Stylize 44/21 124/61
+Premultiply	00000000 1 1 1 24/11=Premultiply 12/5=Color 44/21 108/53 0
+Premultiply/factory	00000000 24/11=Premultiply 12/5=Color 44/21 108/53
+Saturation	00000000 1 1 1 22/10=Saturation 12/5=Color 44/21 164/81 1
+Saturation/0	Saturation 5 4 00000000 0000003f
+Saturation/factory	00000000 22/10=Saturation 12/5=Color 44/21 164/81
+Shadow	00000000 1 1 1 14/6=Shadow 16/7=Stylize 44/21 114/56 3
+Shadow/0	BlurStandardDeviation 5 4 00000000 00004040
+Shadow/1	Color 8 16 00000000 0000000000000000000000000000803f
+Shadow/2	Optimization 11 4 00000000 01000000
+Shadow/2/fields	00000000 3
+Shadow/2/fields/0	Speed 12/5=Speed hr=88990029 0/hr=80070057
+Shadow/2/fields/1	Balanced 18/8=Balanced hr=88990029 0/hr=80070057
+Shadow/2/fields/2	Quality 16/7=Quality hr=88990029 0/hr=80070057
+Shadow/factory	00000000 14/6=Shadow 16/7=Stylize 44/21 114/56
+SpotDiffuse	00000000 1 1 1 26/12=Spot-Diffuse 16/7=Stylize 44/21 120/59 9
+SpotDiffuse/0	LightPosition 7 12 00000000 000000000000000000000000
+SpotDiffuse/1	PointsAt 7 12 00000000 000000000000000000000000
+SpotDiffuse/2	Focus 5 4 00000000 0000803f
+SpotDiffuse/3	LimitingConeAngle 5 4 00000000 0000b442
+SpotDiffuse/4	DiffuseConstant 5 4 00000000 0000803f
+SpotDiffuse/5	SurfaceScale 5 4 00000000 0000803f
+SpotDiffuse/6	Color 7 12 00000000 0000803f0000803f0000803f
+SpotDiffuse/7	KernelUnitLength 6 8 00000000 0000803f0000803f
+SpotDiffuse/8	ScaleMode 11 4 00000000 01000000
+SpotDiffuse/8/fields	00000000 6
+SpotDiffuse/8/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+SpotDiffuse/8/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+SpotDiffuse/8/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+SpotDiffuse/8/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+SpotDiffuse/8/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+SpotDiffuse/8/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+SpotDiffuse/factory	00000000 26/12=Spot-Diffuse 16/7=Stylize 44/21 120/59
+SpotSpecular	00000000 1 1 1 28/13=Spot-Specular 16/7=Stylize 44/21 122/60 10
+SpotSpecular/0	LightPosition 7 12 00000000 000000000000000000000000
+SpotSpecular/1	PointsAt 7 12 00000000 000000000000000000000000
+SpotSpecular/2	Focus 5 4 00000000 0000803f
+SpotSpecular/3	LimitingConeAngle 5 4 00000000 0000b442
+SpotSpecular/4	SpecularExponent 5 4 00000000 0000803f
+SpotSpecular/5	SpecularConstant 5 4 00000000 0000803f
+SpotSpecular/6	SurfaceScale 5 4 00000000 0000803f
+SpotSpecular/7	Color 7 12 00000000 0000803f0000803f0000803f
+SpotSpecular/8	KernelUnitLength 6 8 00000000 0000803f0000803f
+SpotSpecular/9	ScaleMode 11 4 00000000 01000000
+SpotSpecular/9/fields	00000000 6
+SpotSpecular/9/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+SpotSpecular/9/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+SpotSpecular/9/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+SpotSpecular/9/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+SpotSpecular/9/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+SpotSpecular/9/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+SpotSpecular/factory	00000000 28/13=Spot-Specular 16/7=Stylize 44/21 122/60
+TableTransfer	00000000 1 1 1 30/14=Table Transfer 12/5=Color 44/21 292/145 9
+TableTransfer/0	RedTable 9 8 00000000 000000000000803f
+TableTransfer/1	RedDisable 2 4 00000000 00000000
+TableTransfer/2	GreenTable 9 8 00000000 000000000000803f
+TableTransfer/3	GreenDisable 2 4 00000000 00000000
+TableTransfer/4	BlueTable 9 8 00000000 000000000000803f
+TableTransfer/5	BlueDisable 2 4 00000000 00000000
+TableTransfer/6	AlphaTable 9 8 00000000 000000000000803f
+TableTransfer/7	AlphaDisable 2 4 00000000 00000000
+TableTransfer/8	ClampOutput 2 4 00000000 00000000
+TableTransfer/factory	00000000 30/14=Table Transfer 12/5=Color 44/21 292/145
+Tile	00000000 1 1 1 10/4=Tile 20/9=Transform 44/21 96/47 1
+Tile/0	Rect 8 16 00000000 00000000000000000000c8420000c842
+Tile/factory	00000000 10/4=Tile 20/9=Transform 44/21 96/47
+Turbulence	00000000 0 0 0 22/10=Turbulence 14/6=Source 44/21 132/65 7
+Turbulence/0	Offset 6 8 00000000 0000000000000000
+Turbulence/1	Size 6 8 00000000 0000004400000044
+Turbulence/2	BaseFrequency 6 8 00000000 0ad7233c0ad7233c
+Turbulence/3	NumOctaves 3 4 00000000 01000000
+Turbulence/4	Seed 4 4 00000000 00000000
+Turbulence/5	Noise 11 4 00000000 00000000
+Turbulence/5/fields	00000000 2
+Turbulence/5/fields/0	FractalSum 24/11=Fractal Sum hr=88990029 0/hr=80070057
+Turbulence/5/fields/1	Turbulence 22/10=Turbulence hr=88990029 0/hr=80070057
+Turbulence/6	Stitchable 2 4 00000000 00000000
+Turbulence/factory	00000000 22/10=Turbulence 14/6=Source 44/21 132/65
+UnPremultiply	00000000 1 1 1 28/13=UnPremultiply 12/5=Color 44/21 102/50 0
+UnPremultiply/factory	00000000 28/13=UnPremultiply 12/5=Color 44/21 102/50
+YCbCr	00000000 2 2 2 12/5=YCbCr 12/5=Color 44/21 330/164 3
+YCbCr/0	ChromaSubsampling 11 4 00000000 00000000
+YCbCr/0/fields	00000000 5
+YCbCr/0/fields/0	Auto 10/4=Auto hr=88990029 0/hr=80070057
+YCbCr/0/fields/1	420 8/3=420 hr=88990029 0/hr=80070057
+YCbCr/0/fields/2	422 8/3=422 hr=88990029 0/hr=80070057
+YCbCr/0/fields/3	444 8/3=444 hr=88990029 0/hr=80070057
+YCbCr/0/fields/4	440 8/3=440 hr=88990029 0/hr=80070057
+YCbCr/1	TransformMatrix 14 24 00000000 0000803f00000000000000000000803f0000000000000000
+YCbCr/2	InterpolationMode 11 4 00000000 01000000
+YCbCr/2/fields	00000000 6
+YCbCr/2/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+YCbCr/2/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+YCbCr/2/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+YCbCr/2/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+YCbCr/2/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+YCbCr/2/fields/5	HighQualityCubic 38/18=High Quality Cubic hr=88990029 0/hr=80070057
+YCbCr/factory	00000000 12/5=YCbCr 12/5=Color 44/21 330/164
+Contrast	00000000 1 1 1 18/8=Contrast 12/5=Photo 44/21 68/33 2
+Contrast/0	Contrast 5 4 00000000 00000000
+Contrast/1	ClampInput 2 4 00000000 00000000
+Contrast/factory	00000000 18/8=Contrast 12/5=Photo 44/21 68/33
+RgbToHue	00000000 1 1 1 18/8=RgbToHue 12/5=Color 44/21 76/37 1
+RgbToHue/0	OutputColorSpace 11 4 00000000 00000000
+RgbToHue/0/fields	00000000 2
+RgbToHue/0/fields/0	HSV 42/20=Hue Saturation Value hr=88990029 0/hr=80070057
+RgbToHue/0/fields/1	HSL 50/24=Hue Saturation Lightness hr=88990029 0/hr=80070057
+RgbToHue/factory	00000000 18/8=RgbToHue 12/5=Color 44/21 76/37
+HueToRgb	00000000 1 1 1 18/8=HueToRgb 12/5=Color 44/21 100/49 1
+HueToRgb/0	InputColorSpace 11 4 00000000 00000000
+HueToRgb/0/fields	00000000 2
+HueToRgb/0/fields/0	HSV 42/20=Hue Saturation Value hr=88990029 0/hr=80070057
+HueToRgb/0/fields/1	HSL 50/24=Hue Saturation Lightness hr=88990029 0/hr=80070057
+HueToRgb/factory	00000000 18/8=HueToRgb 12/5=Color 44/21 100/49
+ChromaKey	00000000 1 1 1 22/10=Chroma Key 26/12=Transparency 44/21 86/42 4
+ChromaKey/0	Color 7 12 00000000 000000000000000000000000
+ChromaKey/1	Tolerance 5 4 00000000 cdcccc3d
+ChromaKey/2	InvertAlpha 2 4 00000000 00000000
+ChromaKey/3	Feather 2 4 00000000 00000000
+ChromaKey/factory	00000000 22/10=Chroma Key 26/12=Transparency 44/21 86/42
+Emboss	00000000 1 1 1 14/6=Emboss 16/7=Stylize 44/21 82/40 2
+Emboss/0	Height 5 4 00000000 0000803f
+Emboss/1	Direction 5 4 00000000 00000000
+Emboss/factory	00000000 14/6=Emboss 16/7=Stylize 44/21 82/40
+Exposure	00000000 1 1 1 18/8=Exposure 12/5=Photo 44/21 76/37 1
+Exposure/0	ExposureValue 5 4 00000000 00000000
+Exposure/factory	00000000 18/8=Exposure 12/5=Photo 44/21 76/37
+Grayscale	00000000 1 1 1 20/9=Grayscale 12/5=Photo 44/21 74/36 0
+Grayscale/factory	00000000 20/9=Grayscale 12/5=Photo 44/21 74/36
+Invert	00000000 1 1 1 14/6=Invert 12/5=Photo 44/21 64/31 0
+Invert/factory	00000000 14/6=Invert 12/5=Photo 44/21 64/31
+Posterize	00000000 1 1 1 20/9=Posterize 16/7=Stylize 44/21 84/41 3
+Posterize/0	RedValueCount 3 4 00000000 04000000
+Posterize/1	GreenValueCount 3 4 00000000 04000000
+Posterize/2	BlueValueCount 3 4 00000000 04000000
+Posterize/factory	00000000 20/9=Posterize 16/7=Stylize 44/21 84/41
+Sepia	00000000 1 1 1 12/5=Sepia 12/5=Photo 44/21 68/33 2
+Sepia/0	Intensity 5 4 00000000 0000003f
+Sepia/1	AlphaMode 11 4 00000000 01000000
+Sepia/1/fields	00000000 2
+Sepia/1/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+Sepia/1/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+Sepia/factory	00000000 12/5=Sepia 12/5=Photo 44/21 68/33
+Sharpen	00000000 1 1 1 16/7=Sharpen 12/5=Photo 44/21 62/30 2
+Sharpen/0	Sharpness 5 4 00000000 00000000
+Sharpen/1	Threshold 5 4 00000000 00000000
+Sharpen/factory	00000000 16/7=Sharpen 12/5=Photo 44/21 62/30
+Straighten	00000000 1 1 1 22/10=Straighten 12/5=Photo 44/21 44/21 3
+Straighten/0	Angle 5 4 00000000 00000000
+Straighten/1	MaintainSize 2 4 00000000 00000000
+Straighten/2	ScaleMode 11 4 00000000 01000000
+Straighten/2/fields	00000000 5
+Straighten/2/fields/0	NearestNeighbor 34/16=Nearest Neighbor hr=88990029 0/hr=80070057
+Straighten/2/fields/1	Linear 14/6=Linear hr=88990029 0/hr=80070057
+Straighten/2/fields/2	Cubic 12/5=Cubic hr=88990029 0/hr=80070057
+Straighten/2/fields/3	MultiSampleLinear 40/19=Multi-Sample Linear hr=88990029 0/hr=80070057
+Straighten/2/fields/4	Anisotropic 24/11=Anisotropic hr=88990029 0/hr=80070057
+Straighten/factory	00000000 22/10=Straighten 12/5=Photo 44/21 44/21
+TemperatureTint	00000000 1 1 1 42/20=Temperature And Tint 12/5=Photo 44/21 92/45 2
+TemperatureTint/0	Temperature 5 4 00000000 00000000
+TemperatureTint/1	Tint 5 4 00000000 00000000
+TemperatureTint/factory	00000000 42/20=Temperature And Tint 12/5=Photo 44/21 92/45
+Vignette	00000000 1 1 1 18/8=Vignette 12/5=Photo 44/21 104/51 3
+Vignette/0	Color 8 16 00000000 0000000000000000000000000000803f
+Vignette/1	TransitionSize 5 4 00000000 cdcccc3d
+Vignette/2	Strength 5 4 00000000 0000003f
+Vignette/factory	00000000 18/8=Vignette 12/5=Photo 44/21 104/51
+EdgeDetection	00000000 1 1 1 30/14=Edge Detection 14/6=Filter 44/21 54/26 5
+EdgeDetection/0	Strength 5 4 00000000 0000003f
+EdgeDetection/1	BlurRadius 5 4 00000000 00000000
+EdgeDetection/2	Mode 11 4 00000000 00000000
+EdgeDetection/2/fields	00000000 2
+EdgeDetection/2/fields/0	Sobel 12/5=Sobel hr=88990029 0/hr=80070057
+EdgeDetection/2/fields/1	Prewitt 16/7=Prewitt hr=88990029 0/hr=80070057
+EdgeDetection/3	OverlayEdges 2 4 00000000 00000000
+EdgeDetection/4	AlphaMode 11 4 00000000 01000000
+EdgeDetection/4/fields	00000000 2
+EdgeDetection/4/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+EdgeDetection/4/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+EdgeDetection/factory	00000000 30/14=Edge Detection 14/6=Filter 44/21 54/26
+HighlightsShadows	00000000 1 1 1 46/22=Highlights and Shadows 12/5=Photo 44/21 110/54 5
+HighlightsShadows/0	Highlights 5 4 00000000 00000000
+HighlightsShadows/1	Shadows 5 4 00000000 00000000
+HighlightsShadows/2	Clarity 5 4 00000000 00000000
+HighlightsShadows/3	InputGamma 11 4 00000000 01000000
+HighlightsShadows/3/fields	00000000 2
+HighlightsShadows/3/fields/0	Linear 14/6=Linear hr=88990029 0/hr=80070057
+HighlightsShadows/3/fields/1	sRGB 10/4=sRGB hr=88990029 0/hr=80070057
+HighlightsShadows/4	MaskBlurRadius 5 4 00000000 0000a03f
+HighlightsShadows/factory	00000000 46/22=Highlights and Shadows 12/5=Photo 44/21 110/54
+LookupTable3D	00000000 1 1 1 32/15=Lookup Table 3D 12/5=Color 44/21 98/48 2
+LookupTable3D/0	Lut 10 8 00000000 00
+LookupTable3D/1	AlphaMode 11 4 00000000 01000000
+LookupTable3D/1/fields	00000000 2
+LookupTable3D/1/fields/0	Premultiplied 28/13=Premultiplied hr=88990029 0/hr=80070057
+LookupTable3D/1/fields/1	Straight 18/8=Straight hr=88990029 0/hr=80070057
+LookupTable3D/factory	00000000 32/15=Lookup Table 3D 12/5=Color 44/21 98/48
+Opacity	00000000 1 1 1 16/7=Opacity 26/12=Transparency 44/21 182/90 1
+Opacity/0	Opacity 5 4 00000000 0000803f
+Opacity/factory	00000000 16/7=Opacity 26/12=Transparency 44/21 182/90
+AlphaMask	00000000 2 2 2 22/10=Alpha Mask 20/9=Composite 44/21 186/92 0
+AlphaMask/factory	00000000 22/10=Alpha Mask 20/9=Composite 44/21 186/92
+CrossFade	00000000 2 2 2 22/10=Cross Fade 20/9=Composite 44/21 326/162 1
+CrossFade/0	Weight 5 4 00000000 0000003f
+CrossFade/factory	00000000 22/10=Cross Fade 20/9=Composite 44/21 326/162
+Tint	00000000 1 1 1 10/4=Tint 12/5=Color 44/21 182/90 2
+Tint/0	Color 8 16 00000000 0000803f0000803f0000803f0000803f
+Tint/1	ClampOutput 2 4 00000000 00000000
+Tint/factory	00000000 10/4=Tint 12/5=Color 44/21 182/90
+WhiteLevelAdjustment	00000000 1 1 1 46/22=White Level Adjustment 12/5=Color 44/21 396/197 2
+WhiteLevelAdjustment/0	InputWhiteLevel 5 4 00000000 0000a042
+WhiteLevelAdjustment/1	OutputWhiteLevel 5 4 00000000 0000a042
+WhiteLevelAdjustment/factory	00000000 46/22=White Level Adjustment 12/5=Color 44/21 396/197
+HdrToneMap	00000000 1 1 1 26/12=HDR Tone Map 12/5=Color 44/21 448/223 3
+HdrToneMap/0	InputMaxLuminance 5 4 00000000 00007a45
+HdrToneMap/1	OutputMaxLuminance 5 4 00000000 00009643
+HdrToneMap/2	DisplayMode 11 4 00000000 00000000
+HdrToneMap/2/fields	00000000 2
+HdrToneMap/2/fields/0	SDR 8/3=SDR hr=88990029 0/hr=80070057
+HdrToneMap/2/fields/1	HDR 8/3=HDR hr=88990029 0/hr=80070057
+HdrToneMap/factory	00000000 26/12=HDR Tone Map 12/5=Color 44/21 448/223
+invalid/3/4	88990029 88990029
+invalid/0/3	80070057 80070057
+invalid/0/5	80070057 80070057
+invalid/0/0	80070057 80070057
+null/get	00000000 c0000005
+null/set	00000000 c0000005

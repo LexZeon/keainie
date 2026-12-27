@@ -899,11 +899,11 @@ impl Window {
                 let text = init(text, sel(runtime, c"initWithCharacters:length:"), title.as_ptr(), title.len() as u64);
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
-                let content = object(runtime, window, c"contentView");
+                let bounds = Rect { width, height, ..Rect::default() };
+                let content = file_drop::install(runtime, window, bounds);
                 watch_leaving(runtime, content);
                 let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
-                let bounds = Rect { width, height, ..Rect::default() };
                 let client_view = init(client_view, sel(runtime, c"initWithFrame:"), bounds);
                 with_integer(runtime, client_view, c"setAutoresizingMask:", FOLLOW_SIZE);
                 // 画面的视图：先给图层再要图层，视图托管这个图层，AppKit 不往里画（AppKit 文档「wantsLayer」）；
@@ -1450,6 +1450,8 @@ struct Point {
 const QUIT_KEY: u16 = 0x0C;
 
 pub mod cursor;
+mod file_drop;
+pub(crate) mod hotkey;
 pub mod offscreen;
 pub mod panel;
 pub mod pasteboard;
@@ -1558,6 +1560,10 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     match kind {
         KEY_DOWN | KEY_UP => {
             let flags = unsigned(c"modifierFlags");
+            // 已交给 Carbon 的组合只收它的一份；登记失败仍走原来的前台路径。
+            if kind == KEY_DOWN && hotkey::registered(key_code(), flags, answer_bool(runtime, event, c"isARepeat")) {
+                return false;
+            }
             // Cmd-Q 退出（ADR 0279）：没有菜单，自己叫 `terminate:`，和 Dock 的「退出」一样问应用委托
             if kind == KEY_DOWN && Modifiers::only_command(flags) && key_code() == QUIT_KEY {
                 let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");

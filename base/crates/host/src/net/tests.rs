@@ -841,3 +841,22 @@ fn waiting_for_urgent_data_does_not_hold_up_the_rest() {
     far.send(vec![Segment::Program(buffer)], None, (base_nt::socket::MSG_OOB, true, false), request);
     assert_eq!((urgent.end(), urgent.data[0]), ((Status::SUCCESS, 1), b'!'));
 }
+
+// afunix.c 的「先关」两组：排队时取证，程序来接时不再问已经断开的那头。
+#[test]
+fn queued_local_peer_survives_close() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    let (client, server) = UnixStream::pair()?;
+    let local = Create { family: socket::AF_UNIX, kind: SOCK_STREAM, protocol: 0 };
+    let held = placeholder().map_err(|_| "占位失败")?;
+    let listener = Socket::with(held.as_raw_fd(), Some(local), Phase::Listening);
+    let entry = Incoming::new(server.into(), None, socket::AF_UNIX).map_err(|_| "取本机身份失败")?;
+    listener.state().deferred.push_back(entry);
+    drop(client);
+    let incoming = listener.take_connection(&mut listener.state()).ok_or("没排上")?.map_err(|_| "没接到")?;
+    assert_eq!(incoming.peer_pid, Some(base_nt::process::this_id()));
+    assert_eq!(incoming.peer, Some(Address::UnixUnnamed));
+    assert_eq!(UnixStream::from(incoming.fd).read(&mut [0])?, 0);
+    Ok(())
+}

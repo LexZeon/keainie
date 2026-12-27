@@ -23,6 +23,7 @@ use std::{
 
 mod grid;
 mod keys;
+mod mouse;
 mod vt;
 use grid::Grid;
 pub(super) const MAX_CELLS: u32 = 262144;
@@ -86,6 +87,7 @@ struct Screen {
     leases: Vec<(u32, UnixStream)>,
     events: VecDeque<[u8; 20]>,
     seq: String,
+    mouse: mouse::Mouse,
     signaled: bool,
     history: VecDeque<String>,
     history_at: usize,
@@ -140,6 +142,7 @@ impl Screen {
             leases: Vec::new(),
             events: VecDeque::new(),
             seq: String::new(),
+            mouse: mouse::Mouse::default(),
             signaled: false,
             history: VecDeque::new(),
             history_at: 0,
@@ -198,9 +201,11 @@ impl Screen {
             self.redraw();
             return Ok(Vec::new());
         }
+        let input_modes = self.mouse;
         let len = self.output.len();
         let result = self.control(end, code, room, b);
         if old != id {
+            self.mouse = input_modes;
             self.output.truncate(len);
             self.swap(old)?;
         }
@@ -213,7 +218,14 @@ impl Screen {
         if self.output.len() >= LIMIT
             && matches!(
                 code,
-                WRITE_CONSOLE | WRITE_FILE | SET_OUTPUT_INFO | FILL_OUTPUT | WRITE_OUTPUT | SCROLL | SET_TITLE
+                SET_MODE
+                    | WRITE_CONSOLE
+                    | WRITE_FILE
+                    | SET_OUTPUT_INFO
+                    | FILL_OUTPUT
+                    | WRITE_OUTPUT
+                    | SCROLL
+                    | SET_TITLE
             )
         {
             return Err(Status::INSUFFICIENT_RESOURCES);
@@ -227,6 +239,8 @@ impl Screen {
                 if end == End::Output {
                     self.grid.mode = mode;
                     self.grid.escape.clear();
+                } else {
+                    self.sync_mouse();
                 }
             }
             (GET_INPUT_INFO, End::Input) => {
@@ -431,7 +445,8 @@ impl Screen {
             let [l, t, r, d] = self.grid.win;
             let mut new = Grid::new(r - l + 1, d - t + 1);
             new.attr = self.grid.attr;
-            new.cells.fill((32, new.attr));
+            new.extra = self.grid.extra;
+            new.cells.fill(self.grid.blank());
             self.inactive.insert(id, (new, None));
             self.leases.push((id, reply));
             return Ok(());
@@ -506,7 +521,11 @@ pub fn run(
     let mut have = 0;
     let mut closing = None;
     let mut escape_start = None;
+    let mut disconnected = false;
     loop {
+        if disconnected && screen.output.is_empty() && !screen.pending_redraw {
+            break;
+        }
         // 文档「ClosePseudoConsole」：发送 CTRL_CLOSE_EVENT 后仍允许处理函数写最后几句。
         // 「HandlerRoutine」给的默认期限是 5 秒。不要因为输出没人读一直等。
         if let Some(until) = closing {
@@ -520,7 +539,7 @@ pub fn run(
         let input_room = screen.events.len() <= keys::MAX_EVENTS - 8192;
         let mut wait = [
             poll(if closing.is_none() { signal.as_raw_fd() } else { -1 }, libc::POLLIN),
-            poll(channel.as_raw_fd(), libc::POLLIN),
+            poll(if disconnected { -1 } else { channel.as_raw_fd() }, libc::POLLIN),
             poll(
                 if closing.is_none() && input_room { input.as_raw_fd() } else { -1 },
                 if input_room { libc::POLLIN } else { 0 },
@@ -568,8 +587,15 @@ pub fn run(
             }
         }
         if wait[1].revents != 0 {
-            let Some((_, Some(fd))) = peer::receive(&channel)? else { break };
-            let _ = screen.accept(fd.into());
+            match peer::receive(&channel)? {
+                Some((_, Some(fd))) => {
+                    let _ = screen.accept(fd.into());
+                }
+                // 文档「ReleasePseudoConsole」：补丁 0069 交出 Reference 后，最后一个客户断开
+                // 才会读到结尾。先送完排着的输出，关闭信号仍可打断等待。
+                None => disconnected = true,
+                Some(_) => break,
+            }
         }
         if input_room && wait[2].revents != 0 {
             let mut buf = [0; 4096];
@@ -604,6 +630,99 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redraw_keeps_originals_without_changing_char_info() -> Result<(), Status> {
+        let mut s = Screen::new((20, 2));
+        s.print("\x1b[38;2;12;34;56;48;5;201;4;7;8m\x1b7\x1b[0m\x1b8😀e\u{301}\x1b[28;24;27;39;49mX");
+        assert_eq!(
+            s.control(End::Output, console::READ_OUTPUT, 10, &words(&[0, 0, 0, 0]))?,
+            [0xfd, 0xff, 0xfd, 0xff, 101, 0, 1, 3, 88, 0]
+        );
+        s.output.clear();
+        s.resize(18, 2)?;
+        let text = String::from_utf8_lossy(s.output.make_contiguous());
+        assert!(text.contains(";4;7;38;2;12;34;56;48;5;201;8m😀e\u{301}\x1b[0mX"));
+        s.output.clear();
+        s.control(End::Output, console::FILL_OUTPUT, 4, &words(&[0, 0, 1, 4, 0, 7 << 16]))?;
+        let text = String::from_utf8_lossy(s.output.make_contiguous());
+        assert!(text.contains("😀e\u{301}X"));
+        assert!(!text.contains("38;2"));
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_reports() -> Result<(), Status> {
+        let mut s = Screen::new((80, 25));
+        s.console.set_mode(End::Input, 0)?;
+        s.print("\x1b[?1000h");
+        s.input(b"\x1b[M ab");
+        assert!(s.events.drain(..).map(|r| (r[0], r[14])).eq(b"  aabb".iter().map(|&c| (1, c))));
+        for b in b"\x1b[<2;4;3M\x1b[<38;5;3M\x1b[<2;5;3m" {
+            s.input(&[*b]);
+        }
+        assert_eq!(
+            s.control(End::Input, console::READ_INPUT, 100, &[])?,
+            words(&[2, 0x20003, 2, 0, 0, 2, 0x20004, 2, 16, 1, 2, 0x20004, 0, 0, 0])
+        );
+        s.input(b"\x1b[<35;2;3M\x1b[<64;2;3M\x1b[<65;2;3M\x1b[<0;0;0M\x1b[<0;99999;3M");
+        assert_eq!(
+            s.control(End::Input, console::READ_INPUT, 100, &[])?,
+            words(&[2, 0x20001, 0, 0, 1, 2, 0x20001, 0x800000, 0, 4, 2, 0x20001, 0xff800000, 0, 4])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mouse_requests_follow_input_mode() -> Result<(), Status> {
+        let mut s = Screen::new((20, 2));
+        s.print("\x1b[?1000;1006h");
+        for mode in [0xd0, 0x90, 0x90, 0x80, 0x280, 0x280] {
+            s.control(End::Input, console::SET_MODE, 0, &words(&[mode]))?;
+        }
+        assert_eq!(s.output.make_contiguous(), b"\x1b[?1003;1006h\x1b[?1003;1006l\x1b[?1000;1006h");
+        let mut s = Screen::new((20, 2));
+        s.control(End::Input, console::SET_MODE, 0, &words(&[0x290]))?;
+        s.print("\x1b[?1000;1006h\x1b[?1000;1006l");
+        assert_eq!(s.output.make_contiguous(), b"\x1b[?1003;1006h\x1b[?1000;1006h\x1b[?1000;1006l");
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_paste() -> Result<(), Status> {
+        let paste = b"\x1b[200~a\x1b[Ab\x1b[201~z";
+        for mode in [0, 0x200] {
+            for width in [1, paste.len()] {
+                let mut s = Screen::new((20, 2));
+                s.console.set_mode(End::Input, mode)?;
+                s.print("\x1b[?2004h");
+                for part in paste.chunks(width) {
+                    s.input(part)
+                }
+                let down: Vec<_> = s.events.iter().filter(|r| r[4] != 0).map(|r| r[14]).collect();
+                let up: Vec<_> = s.events.iter().filter(|r| r[4] == 0).map(|r| r[10]).collect();
+                if mode == 0 {
+                    assert_eq!(down, b"a\0bz");
+                    assert_eq!(up, b"A&BZ");
+                } else {
+                    assert_eq!(down, paste);
+                    assert_eq!(up, b"ABZ");
+                    assert!(s.events.iter().filter(|r| r[4] != 0).all(|r| r[10] == 0));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn vt_attributes() {
+        let mut s = Screen::new((20, 2));
+        s.print("\x1b[7;4mU\x1b[27mL\x1b[24mN\x1b[38;5;123mQ\x1b[38;5;196;48;5;21mY\x1b[38;2;0;0;0;48;2;250;240;10mZ");
+        assert!(s.grid.cells.iter().take(6).map(|c| c.attr).eq([0x4007, 7, 7, 11, 0x9c, 0xe0]));
+        s.output.clear();
+        s.redraw();
+        assert!(String::from_utf8_lossy(s.output.make_contiguous()).contains(";4;7mU\x1b[0;4mL\x1b[0mN"));
+    }
 
     #[test]
     fn rectangles_and_scroll() -> Result<(), Status> {
@@ -710,10 +829,10 @@ mod tests {
         let mut s = Screen::new((2, 1));
         s.print("中");
         s.control(End::Output, console::WRITE_OUTPUT, 4, &words(&[0, 0, 0, 0, 0x420041]))?;
-        assert_eq!(s.grid.cells, [(65, 7), (66, 7)]);
+        assert_eq!(s.grid.cells, [grid::Cell::plain(65, 7), grid::Cell::plain(66, 7)]);
         s.print("\x1b[HA中");
         s.resize(1, 1)?;
-        assert_eq!(s.grid.cells, [(32, 7)]);
+        assert_eq!(s.grid.cells, [grid::Cell::plain(32, 7)]);
         assert!(s.resize(32767, 32767).is_err());
         Ok(())
     }

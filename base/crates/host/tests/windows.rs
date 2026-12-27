@@ -151,6 +151,7 @@ const PLG_BLT: u32 = 0xde;
 const GRADIENT: u32 = 0xdf;
 const CHAR_WIDTH: u32 = 0xe0;
 const SET_FOCUS: u32 = 0xe1;
+const UNREGISTER_HOT_KEY: u32 = 0xe2;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -512,6 +513,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (MOVE_POINTS, "NtUserGetMouseMovePointsEx"),
         (MESSAGE_SOURCE, "NtUserGetCurrentInputMessageSource"),
         (HOT_KEY, "NtUserRegisterHotKey"),
+        (UNREGISTER_HOT_KEY, "NtUserUnregisterHotKey"),
         (COLOR_ADJUSTMENT, "NtGdiSetColorAdjustment"),
         (CREATE_DESKTOP, "NtUserCreateDesktopEx"),
         (CLOSE_DESKTOP, "NtUserCloseDesktop"),
@@ -3405,7 +3407,7 @@ fn a_desktop_closes_after_its_thread_is_gone() {
     assert_eq!((ask(CLOSE_DESKTOP, &[desk]), probe.last_error()), (1, 0));
 }
 
-/// 做了一半的要出声：快捷键只在前台、只在本进程收得到；SetColorAdjustment 记下来、缩放时不照它调（默认那一份不用说）
+/// ADR 0328：热键已能在后台收。SetColorAdjustment 仍只记下来、缩放时不照它调（默认那一份不用说）
 #[test]
 fn half_done_calls_say_so() {
     let _serial = one_at_a_time();
@@ -3415,7 +3417,14 @@ fn half_done_calls_say_so() {
     assert!(!probe.calls.told_not_done("NtUserRegisterHotKey", 0));
     // MOD_CONTROL | MOD_ALT、F9
     assert_eq!(ask(HOT_KEY, &[0, 7, 3, 0x78]), 1);
-    assert!(probe.calls.told_not_done("NtUserRegisterHotKey", 0));
+    assert!(!probe.calls.told_not_done("NtUserRegisterHotKey", 0));
+    // Window/hk_twice、hk_norepeat：防重复不改变占用的是哪组键，撤掉就能再登。
+    probe.teb_last_error_clear();
+    assert_eq!(ask(HOT_KEY, &[0, 8, 0x4003, 0x78]), 0);
+    assert_eq!(probe.last_error(), 1409);
+    assert_eq!(ask(UNREGISTER_HOT_KEY, &[0, 7]), 1);
+    assert_eq!(ask(HOT_KEY, &[0, 8, 0x4003, 0x78]), 1);
+    assert_eq!(ask(UNREGISTER_HOT_KEY, &[0, 8]), 1);
 
     probe.calls.place_gdi().unwrap();
     let d = u64::from(ask(COMPATIBLE_DC, &[0]));

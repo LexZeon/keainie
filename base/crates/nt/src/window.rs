@@ -1829,6 +1829,37 @@ impl Windows {
         self.point_in(x, y, clear, |w| w.window).map(|(hwnd, _)| hwnd)
     }
 
+    /// 文档「WindowFromPoint」「Window Features」：同一桌面按顶层窗口的 Z 序比，不能拿子窗口的 Z 值跨进程比。
+    /// 本进程的命中已扣掉形状、透明像素。别的进程只看共享的窗口矩形和样式，不等它取消息。
+    /// 子窗口像 Window/enable_click_child 那样跳过禁用的。这里只给查询用，不改变输入交给谁。
+    pub fn desktop_hit(&self, desktop: u64, (x, y): (i32, i32), local: Option<u32>) -> Option<u32> {
+        // 文档「Window Features」的 Layered Windows：分层窗口带透明样式时整个穿透。
+        const THROUGH: u32 = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        let there = self.cards(|w| {
+            let r = w.window;
+            w.desktop == desktop
+                && !w.message
+                && w.style & WS_VISIBLE != 0
+                && x >= r.left
+                && x < r.right
+                && y >= r.top
+                && y < r.bottom
+                && (w.parent == 0 || w.style & WS_DISABLED == 0)
+                && (w.parent != 0 || w.ex_style & THROUGH != THROUGH)
+        });
+        let best = |parent| there.iter().filter(|w| w.parent == parent).max_by_key(|w| w.rank());
+        let Some(mut found) = best(0) else { return local };
+        let here = local.and_then(|h| self.top_level(h.into())).and_then(|top| self.peek(top.into()));
+        if here.is_some_and(|w| w.rank() >= found.rank()) {
+            return local;
+        }
+        for _ in 0..DEEPEST {
+            let Some(child) = best(found.hwnd) else { break };
+            found = child;
+        }
+        Some(found.hwnd)
+    }
+
     /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
     /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）。落在形状外面的不算
     /// （`Window/wr_child` 的 out、`Shape/popup` 的 hit）
@@ -2317,6 +2348,29 @@ mod tests {
             let thread = 0x100 + which as u64;
             self.tables[which].add(Window { style: WS_VISIBLE, owner, thread, ..plain() }).unwrap()
         }
+    }
+
+    #[test]
+    fn desktop_hit_compares_roots_then_descends_in_the_winner() {
+        let pair = Pair::new();
+        let [a, b] = &pair.tables;
+        let here = pair.open(0, 0);
+        let there = pair.open(1, 0);
+        let kid = |parent| b.add(Window { style: WS_CHILD | WS_VISIBLE, parent, ..plain() }).unwrap();
+        let child = kid(there);
+        let deep = kid(child);
+        let hit = || a.desktop_hit(0, (3, 4), Some(here));
+        assert_eq!(hit(), Some(deep));
+        assert_eq!(a.desktop_hit(1, (3, 4), None), None);
+        assert_eq!(a.desktop_hit(0, (10, 4), None), None);
+        b.with(deep.into(), |w| w.style |= WS_DISABLED);
+        assert_eq!(hit(), Some(child));
+        b.with(child.into(), |w| w.style &= !WS_VISIBLE);
+        assert_eq!(hit(), Some(there));
+        a.put(Move { hwnd: here, after: HWND_TOP, topmost: None, stay: false });
+        assert_eq!(hit(), Some(here));
+        pair.kill();
+        assert_eq!(a.desktop_hit(0, (3, 4), None), None);
     }
 
     /// 后台的进程轮流把自己的几扇提到最上面（只到前台那扇的下面）：提多少回也盖不到前台那扇上面，最后提的在自己别的上面

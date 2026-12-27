@@ -7,8 +7,8 @@
 //! WGL_ARB_create_context_profile、WGL_EXT_swap_control。
 //!
 //! 在 Mac 上怎么画：
-//! - 上下文是 CGL 的（OpenGL.framework，公开、已弃用）：要 2.1 以下的给 2.1，要 3.1～4.1 的给核心版（苹果只有这两种）；
-//! - CGL 上下文不挂窗口。窗口的「默认帧缓冲」是一个帧缓冲对象（正面、背面两张颜色，一张深度模板），opengl32.so 本来就认得这种
+//! - 苹果能给的走 CGL；兼容版和较新的核心版按请求走无窗口 EGL（ADR 0329）。0071 把选好的表记在句柄里。
+//! - 两种上下文不挂窗口。窗口的「默认帧缓冲」是一个帧缓冲对象（正面、背面两张颜色，一张深度模板），opengl32.so 本来就认得这种
 //!   （程序绑 0 时它换成 `draw_fbo`，GL_BACK 换成 `buffer_map` 里的）；
 //! - SwapBuffers 把背面倒过来（OpenGL 的第一行在下面）拷进一块 IOSurface，Metal 再放上窗口（[`crate::cocoa::surfaces`]）。
 //!   背面自己不动，和 PFD_SWAP_COPY 说的一样。
@@ -16,7 +16,11 @@
 //! 还没做的：多重采样的像素格式、pbuffer、往位图上画（PFD_DRAW_TO_BITMAP）、两个上下文画同一扇窗口时共用一份背面、
 //! 画在整个屏幕的 DC 上的放上屏幕（画得了、读得回，看不见）。
 
+mod mesa;
 mod names;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use mesa::prepare;
+use mesa::{active, bind, Native};
 
 use crate::cocoa::surfaces::{Screen, Surface, MOST};
 use names::CORE;
@@ -39,14 +43,15 @@ pub trait Windows: Send + Sync {
     /// 图层要拆了：上面那一张（宽、高，一行行从上往下的像素）写进窗口自己的画面，从客户区左上角起
     fn keep_picture(&self, hwnd: u32, size: (u32, u32), pixels: &[u32]);
 }
-static WINDOWS: RwLock<Option<Box<dyn Windows>>> = RwLock::new(None);
+static WINDOWS: RwLock<Option<Arc<dyn Windows>>> = RwLock::new(None);
 
 pub fn serve(windows: Box<dyn Windows>) {
-    *WINDOWS.write().unwrap_or_else(PoisonError::into_inner) = Some(windows);
+    *WINDOWS.write().unwrap_or_else(PoisonError::into_inner) = Some(windows.into());
 }
 
 fn ask<R>(f: impl FnOnce(&dyn Windows) -> R) -> Option<R> {
-    WINDOWS.read().unwrap_or_else(PoisonError::into_inner).as_deref().map(f)
+    let windows = WINDOWS.read().unwrap_or_else(PoisonError::into_inner).clone();
+    windows.as_deref().map(f)
 }
 
 const ERROR_INVALID_HANDLE: u32 = 6;
@@ -117,34 +122,57 @@ fn describe(f: Format) -> [u8; DESCRIPTION] {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Profile {
-    /// 2.1，带老的固定功能
+    /// 带老的固定功能（苹果是 2.1）
     Legacy,
     /// 核心版：苹果给这台机器上最高的（4.1）
     Core,
 }
 
-/// 照 WGL_ARB_create_context：名字、值成对，0 结尾。没有的版本、没有的种类答规格里的错误码。
-/// 3.0 带着固定功能，苹果没有；程序说了只要向前兼容的部分就给核心版
-fn profile(attributes: &[i32]) -> Result<Profile, u32> {
-    let (mut major, mut minor, mut flags, mut mask) = (1, 0, 0, 1);
+const ERROR_INVALID_OPERATION: u32 = 4317;
+
+/// WGL_ARB_create_context_profile：3.2 起默认核心，掩码只能二选一。更早的版本忽略掩码，
+/// 3.0 保留旧接口，向前兼容才可以删；3.1 可给核心。底座优先让没明要核心、也没要
+/// 向前兼容的 3.1 用带旧接口的实现；没有 Mesa 仍给原来的 4.1 核心版（ADR 0329）。
+#[derive(Debug, PartialEq)]
+struct Request {
+    apple: Result<Profile, u32>,
+    core: bool,
+    prefer_mesa: bool,
+}
+
+fn request(attributes: &[i32]) -> Result<Request, u32> {
+    let (mut major, mut minor, mut flags, mut mask) = (1, 0, 0, None);
     for pair in attributes.as_chunks::<2>().0 {
         match pair[0] {
             0x2091 => major = pair[1],
             0x2092 => minor = pair[1],
             0x2094 => flags = pair[1],
-            0x9126 => mask = pair[1],
+            0x9126 => mask = Some(pair[1]),
             _ => {}
         }
     }
     let forward = flags & 2 != 0;
-    match (major, minor) {
-        (1, 0..=5) | (2, 0..=1) => Ok(Profile::Legacy),
-        (3, 0) if !forward => Err(ERROR_INVALID_VERSION_ARB),
+    let version = (major, minor);
+    let core = match version {
+        (1, 0..=5) | (2, 0..=1) if !forward => false,
+        (3, 0) => forward,
+        (3, 1) => forward || mask == Some(1),
+        (3, 2..=3) | (4, 0..=5) => match mask.unwrap_or(1) {
+            1 => true,
+            2 => false,
+            _ => return Err(ERROR_INVALID_PROFILE_ARB),
+        },
+        _ => return Err(ERROR_INVALID_VERSION_ARB),
+    };
+    let apple = match version {
+        (1 | 2, _) => Ok(Profile::Legacy),
+        (3, 0) if !core => Err(ERROR_INVALID_VERSION_ARB),
         (3, 0..=1) => Ok(Profile::Core),
-        (3, 2..=3) | (4, 0..=1) if mask & 1 != 0 => Ok(Profile::Core),
-        (3, 2..=3) | (4, 0..=1) => Err(ERROR_INVALID_PROFILE_ARB),
-        _ => Err(ERROR_INVALID_VERSION_ARB),
-    }
+        (4, 2..) => Err(ERROR_INVALID_VERSION_ARB),
+        _ if core => Ok(Profile::Core),
+        _ => Err(ERROR_INVALID_PROFILE_ARB),
+    };
+    Ok(Request { apple, core, prefer_mesa: apple.is_err() || (version == (3, 1) && !core) })
 }
 
 // ---------------------------------------------------------------- CGL 和自己要用的 OpenGL 函数
@@ -158,7 +186,7 @@ crate::late::late! { FRAMEWORK;
     fn CGLDestroyContext(context: Cgl) -> i32;
     fn CGLSetCurrentContext(context: Cgl) -> i32;
     fn CGLGetCurrentContext() -> Cgl;
-    fn CGLGetPixelFormat(context: Cgl) -> Cgl;
+
     fn CGLTexImageIOSurface2D(
         context: Cgl,
         target: u32,
@@ -170,6 +198,50 @@ crate::late::late! { FRAMEWORK;
         surface: *mut c_void,
         plane: u32,
     ) -> i32;
+}
+
+// 只供底座自己建 FBO、上屏时用。程序的入口直接填真实函数地址，不经过这些函数。
+macro_rules! internal_gl {
+    ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $out:ty)?;)*) => {
+        #[allow(non_snake_case)]
+        struct InternalGl {
+            $($name: unsafe extern "C" fn($($ty),*) $(-> $out)?,)*
+        }
+        impl InternalGl {
+            unsafe fn load(get: mesa::Lookup) -> Option<Self> {
+                Some(Self {
+                    $($name: {
+                        let at = get(concat!(stringify!($name), "\0").as_ptr().cast());
+                        if at.is_null() {return None;}
+                        std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($ty),*) $(-> $out)?>(at)
+                    },)*
+                })
+            }
+        }
+        $(
+            #[allow(non_snake_case, clippy::too_many_arguments)]
+            unsafe fn $name($($arg:$ty),*) $(-> $out)? {
+                if let Some(m) = mesa::current() { (m.gl.$name)($($arg),*) }
+                else {
+                    crate::late::late! { FRAMEWORK; fn $name($($arg:$ty),*) $(-> $out)?; }
+                    $name($($arg),*)
+                }
+            }
+        )*
+    }
+}
+internal_gl! {
+    fn glGetStringi(name:u32,index:u32)->*const c_char;
+    fn glGenBuffers(n:i32, names:*mut u32);
+    fn glDeleteBuffers(n:i32, names:*const u32);
+    fn glBindBuffer(target:u32, name:u32);
+    fn glBufferData(target:u32, size:isize, data:*const c_void, usage:u32);
+    fn glGetBufferParameteriv(target:u32,name:u32,value:*mut i32);
+    fn glPixelStorei(name:u32, value:i32);
+    fn glReadPixels(x:i32,y:i32,w:i32,h:i32,format:u32,kind:u32,ptr:*mut c_void);
+    fn glFenceSync(condition:u32,flags:u32)->Cgl;
+    fn glClientWaitSync(sync:Cgl,flags:u32,timeout:u64)->u32;
+    fn glDeleteSync(sync:Cgl);
     fn glGetIntegerv(name: u32, value: *mut i32);
     fn glIsEnabled(what: u32) -> u8;
     fn glEnable(what: u32);
@@ -267,8 +339,8 @@ impl Kept {
 /// `struct wgl_context`：opengl32.so 分配的，放在它自己的上下文开头
 #[repr(C)]
 pub struct Context {
-    /// CGL 上下文
-    private: Cgl,
+    /// 底座自己持有的宿主上下文
+    private: *mut Native,
     internal: *mut c_void,
     format: i32,
     draw: *mut Drawable,
@@ -330,6 +402,7 @@ struct Frames {
 struct Frame {
     surface: Arc<Surface>,
     texture: u32,
+    pin: u32,
     fbo: u32,
 }
 
@@ -340,7 +413,12 @@ impl Frames {
     unsafe fn clear(&mut self) {
         for frame in self.all.drain(..) {
             glDeleteFramebuffers(1, &frame.fbo);
-            glDeleteTextures(1, &frame.texture);
+            if frame.pin == 0 {
+                glDeleteTextures(1, &frame.texture);
+            } else {
+                glDeleteRenderbuffers(1, &frame.texture);
+                glDeleteBuffers(1, &frame.pin);
+            }
         }
         self.next = 0;
     }
@@ -359,6 +437,7 @@ impl Frames {
             self.all.push(frame);
         }
         let count = self.all.len();
+        let mut ready = false;
         if count > 0 {
             let at = self.next % count;
             self.next = at + 1;
@@ -368,19 +447,31 @@ impl Frames {
                 glDisable(*what);
             }
             glBindFramebuffer(READ_FRAMEBUFFER, from);
-            glBindFramebuffer(DRAW_FRAMEBUFFER, self.all[at].fbo);
-            glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, COLOR_BUFFER_BIT, NEAREST);
+            let frame = &self.all[at];
+            if frame.fbo != 0 {
+                glBindFramebuffer(DRAW_FRAMEBUFFER, frame.fbo);
+                glBlitFramebuffer(0, 0, width, height, 0, height, width, 0, COLOR_BUFFER_BIT, NEAREST);
+            }
+            ready = frame.pin == 0 || frame.pack(width, height);
             for (what, _) in on.iter().filter(|(_, on)| *on) {
                 glEnable(*what);
             }
         }
         kept.back();
-        (count > 0).then(|| self.all[self.next - 1].surface.clone())
+        ready.then(|| self.all[self.next - 1].surface.clone())
     }
 
     /// 安全：上下文是当前的，绑定由来叫的存着
     unsafe fn new_frame(&self) -> Option<Frame> {
         let (width, height) = self.size;
+        if mesa::current().is_some() {
+            let frame = Frame::pinned(width, height);
+            if frame.is_none() {
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                TOLD.call_once(|| eprintln!("底座的 OpenGL：Mesa 建不了上屏用的钉住缓冲（{width}x{height}）"));
+            }
+            return frame;
+        }
         let surface = Arc::new(Surface::new(width, height)?);
         let (mut texture, mut fbo) = (0, 0);
         glGenTextures(1, &mut texture);
@@ -405,7 +496,98 @@ impl Frames {
             glDeleteTextures(1, &texture);
             return None;
         }
-        Some(Frame { surface, texture, fbo })
+        Some(Frame { surface, texture, fbo, pin: 0 })
+    }
+}
+
+impl Frame {
+    /// GL_MESA_pack_invert 直接把最后一行写到开头。没有它才要中间的翻转帧缓冲。
+    unsafe fn can_invert() -> bool {
+        let mut count = 0;
+        glGetIntegerv(0x821d, &mut count);
+        (0..count).any(|i| {
+            let name = glGetStringi(0x1f03, i as u32);
+            !name.is_null() && CStr::from_ptr(name) == c"GL_MESA_pack_invert"
+        })
+    }
+
+    /// GL_AMD_pinned_memory：先以 EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD 建存储，
+    /// 再当 PIXEL_PACK_BUFFER 用。CPU 不搬像素。
+    unsafe fn pinned(width: u32, height: u32) -> Option<Self> {
+        let surface = Arc::new(Surface::pinned(width, height)?);
+        let (pages, bytes, _) = surface.pages()?;
+        let (mut pin, mut size, mut fbo, mut texture) = (0, 0, 0, 0);
+        glGenBuffers(1, &mut pin);
+        glBindBuffer(0x9160, pin);
+        glBufferData(0x9160, bytes, pages, 0x88e1);
+        glBindBuffer(0x9160, 0);
+        let mut previous = 0;
+        glGetIntegerv(0x88ed, &mut previous);
+        glBindBuffer(0x88eb, pin);
+        glGetBufferParameteriv(0x88eb, 0x8764, &mut size);
+        glBindBuffer(0x88eb, previous as u32);
+        if size as isize != bytes {
+            glDeleteBuffers(1, &pin);
+            return None;
+        }
+        if Self::can_invert() {
+            return Some(Self { surface, texture, pin, fbo });
+        }
+        glGenRenderbuffers(1, &mut texture);
+        glBindRenderbuffer(RENDERBUFFER, texture);
+        glRenderbufferStorage(RENDERBUFFER, RGBA8, width as i32, height as i32);
+        glGenFramebuffers(1, &mut fbo);
+        glBindFramebuffer(DRAW_FRAMEBUFFER, fbo);
+        glFramebufferRenderbuffer(DRAW_FRAMEBUFFER, COLOR_ATTACHMENT0, RENDERBUFFER, texture);
+        if glCheckFramebufferStatus(DRAW_FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
+            glDeleteFramebuffers(1, &fbo);
+            glDeleteRenderbuffers(1, &texture);
+            glDeleteBuffers(1, &pin);
+            return None;
+        }
+        Some(Self { surface, texture, pin, fbo })
+    }
+
+    /// glPixelStore、glReadPixels、ARB_sync。只交出栅栏已过的那一张。
+    unsafe fn pack(&self, width: i32, height: i32) -> bool {
+        let Some((_, _, row)) = self.surface.pages() else { return false };
+        self.surface.wait_reader();
+        let mut inverted = 0;
+        if self.fbo == 0 {
+            glGetIntegerv(0x8758, &mut inverted);
+            glPixelStorei(0x8758, 1);
+        } else {
+            glBindFramebuffer(READ_FRAMEBUFFER, self.fbo);
+        }
+        let mut previous = 0;
+        glGetIntegerv(0x88ed, &mut previous);
+        glBindBuffer(0x88eb, self.pin);
+        // PACK_ROW_LENGTH、SKIP_ROWS、SKIP_PIXELS、ALIGNMENT
+        let store = [(0x0d02, row), (0x0d03, 0), (0x0d04, 0), (0x0d05, 4)].map(|(name, value)| {
+            let mut was = 0;
+            glGetIntegerv(name, &mut was);
+            glPixelStorei(name, value);
+            (name, was)
+        });
+        glReadPixels(0, 0, width, height, BGRA, 0x1401, std::ptr::null_mut());
+        let fence = glFenceSync(0x9117, 0);
+        if self.fbo == 0 {
+            glPixelStorei(0x8758, inverted);
+        }
+        for (name, was) in store {
+            glPixelStorei(name, was);
+        }
+        glBindBuffer(0x88eb, previous as u32);
+        if !fence.is_null() {
+            let result = glClientWaitSync(fence, 1, u64::MAX);
+            glDeleteSync(fence);
+            if matches!(result, 0x911a | 0x911c) {
+                return true;
+            }
+        }
+        // 栅栏本身失败也不能提前归还这些页。
+        glFinish();
+        false
     }
 }
 
@@ -476,7 +658,7 @@ impl Drawable {
             return;
         }
         // 别的线程可能正从旁边拷这一份（[`swap_aside`]）
-        let turn = Turn::take(CGLGetCurrentContext() as usize);
+        let turn = Turn::take(active() as usize);
         self.own.size = size;
         let kept = Kept::now();
         let [front, back, depth] = self.own.buffers;
@@ -566,22 +748,22 @@ struct State {
     formats: HashMap<u32, i32>,
     /// 窗口的交换间隔（WGL_EXT_swap_control：默认 1）
     intervals: HashMap<u32, i32>,
-    /// （窗口，CGL 上下文）→ 默认帧缓冲
+    /// （窗口，宿主上下文）→ 默认帧缓冲
     drawables: HashMap<(u32, usize), Known>,
-    /// 窗口已经没了的，等 [`sweep`] 收：CGL 上下文 → 它名下的几份
+    /// 窗口已经没了的，等 [`sweep`] 收：宿主上下文 → 它名下的几份
     orphans: HashMap<usize, Vec<usize>>,
     /// 窗口在 Mac 上的图层（[`screen_of`]）。归窗口拿着：窗口没了、它的最后一份帧缓冲没了（[`take_apart`]）才拆。
     /// 拆要等 Mac 的主线程：先从这里拿出来，放了锁再丢
     screens: HashMap<u32, Arc<Mutex<Screen>>>,
-    /// 最后在这扇窗口上画的是哪个 CGL 上下文
+    /// 最后在这扇窗口上画的是哪个 宿主上下文
     painted: HashMap<u32, usize>,
     /// 画它的上下文已经删了的窗口，背面留下的那一张；格式没有背面的是 None
     left: HashMap<u32, Option<Arc<Surface>>>,
-    /// 哪些 CGL 上下文正有线程用着
+    /// 哪些 宿主上下文正有线程用着
     used: HashMap<usize, Use>,
-    /// 哪些 CGL 上下文名下的画面正有人占着（[`Turn`]）
+    /// 哪些 宿主上下文名下的画面正有人占着（[`Turn`]）
     taken: HashSet<usize>,
-    /// CGL 上下文 → 替它换画面用的
+    /// 宿主上下文 → 替它换画面用的
     sides: HashMap<usize, Side>,
 }
 
@@ -605,7 +787,7 @@ enum Use {
 /// 借去的还回来了
 static RETURNED: Condvar = Condvar::new();
 
-/// 占着一个 CGL 上下文名下的画面：别的线程从旁边拷、它自己换大小或者删，同一时间只有一个。放手时放回去、叫醒等着的
+/// 占着一个 宿主上下文名下的画面：别的线程从旁边拷、它自己换大小或者删，同一时间只有一个。放手时放回去、叫醒等着的
 struct Turn {
     by: usize,
     side: Option<Side>,
@@ -640,7 +822,7 @@ impl Drop for Turn {
     }
 }
 
-/// 替正在别的线程手里的上下文换画面用的另一个 CGL 上下文，和它共用对象（文档「CGLCreateContext」的 share）：
+/// 替正在别的线程手里的上下文换画面用的另一个 宿主上下文，和它共用对象（文档「CGLCreateContext」的 share）：
 /// 渲染缓冲共用得了，帧缓冲对象不能，所以在这边自己挂
 struct Side {
     cgl: usize,
@@ -650,12 +832,8 @@ struct Side {
 
 impl Side {
     /// 安全：`with` 还在
-    unsafe fn new(with: Cgl) -> Option<Self> {
-        let mut cgl = std::ptr::null_mut();
-        let status = CGLCreateContext(CGLGetPixelFormat(with), with, &mut cgl);
-        if status != 0 || cgl.is_null() {
-            return None;
-        }
+    unsafe fn new(with: *mut Native) -> Option<Self> {
+        let cgl = (*with).shared()?;
         Some(Self { cgl: cgl as usize, fbo: 0, frames: Frames::default() })
     }
 
@@ -685,11 +863,14 @@ impl Side {
 
     /// 安全：没有线程正用着它；当前的上下文由来叫的放回去
     unsafe fn delete(mut self) {
-        CGLSetCurrentContext(self.cgl as Cgl);
+        if !bind(self.cgl as *mut Native) {
+            Native::destroy(self.cgl as *mut Native);
+            return;
+        }
         self.frames.clear();
         glDeleteFramebuffers(1, &self.fbo);
-        CGLSetCurrentContext(std::ptr::null_mut());
-        CGLDestroyContext(self.cgl as Cgl);
+        bind(std::ptr::null_mut());
+        Native::destroy(self.cgl as *mut Native);
     }
 }
 
@@ -821,7 +1002,7 @@ fn target(hdc: u64) -> Option<(u32, i32)> {
 /// 窗口在这个上下文里的默认帧缓冲，没有就建，大小跟上客户区
 ///
 /// 安全：`cgl` 是当前的
-unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
+unsafe fn drawable(hwnd: u32, number: i32, cgl: *mut Native) -> Option<*mut Drawable> {
     let key = (hwnd, cgl as usize);
     let found = state().drawables.get(&key).copied();
     let at = match found {
@@ -840,7 +1021,7 @@ unsafe fn drawable(hwnd: u32, number: i32, cgl: Cgl) -> Option<*mut Drawable> {
 
 // ---------------------------------------------------------------- 给 opengl32.so 的函数
 
-/// 拆掉 CGL 上下文和它名下的帧缓冲，`context` 里不再有它。窗口还开着的，屏幕上的那一张和背面都留下来
+/// 拆掉 宿主上下文和它名下的帧缓冲，`context` 里不再有它。窗口还开着的，屏幕上的那一张和背面都留下来
 ///
 /// 安全：没有别的线程正用着它
 unsafe fn take_apart(context: &mut Context) {
@@ -858,16 +1039,19 @@ unsafe fn take_apart(context: &mut Context) {
         mine.filter_map(|(hwnd, _)| Some((*hwnd, state.drawables.get(&(*hwnd, by))?.at))).collect()
     };
     let mut turn = Turn::take(by);
-    let before = CGLGetCurrentContext();
-    CGLSetCurrentContext(cgl);
+    let before = active();
+    let bound = bind(cgl);
     let backs: Vec<_> = painted
         .into_iter()
         .map(|(hwnd, at)| {
+            if !bound {
+                return (hwnd, None);
+            }
             let draw = &mut *(at as *mut Drawable);
             (hwnd, if draw.double != 0 { draw.copy(true) } else { None })
         })
         .collect();
-    if !backs.is_empty() {
+    if !backs.is_empty() && mesa::current().is_none() {
         // 下面要由处理器来读
         glFinish();
     }
@@ -883,7 +1067,7 @@ unsafe fn take_apart(context: &mut Context) {
         let keys: Vec<_> = state.drawables.keys().filter(|(_, c)| *c == by).copied().collect();
         let mut own = state.orphans.remove(&by).unwrap_or_default();
         own.extend(keys.iter().filter_map(|key| state.drawables.remove(key)).map(|known| known.at));
-        // 下一个 CGL 上下文可能正好在同一处
+        // 下一个 宿主上下文可能正好在同一处
         state.used.remove(&by);
         let mut screens = Vec::new();
         for (hwnd, _) in keys {
@@ -901,15 +1085,18 @@ unsafe fn take_apart(context: &mut Context) {
         }
     }
     for at in own {
-        Box::from_raw(at as *mut Drawable).delete();
+        let draw = Box::from_raw(at as *mut Drawable);
+        if bound {
+            draw.delete();
+        }
     }
     if let Some(side) = turn.side.take() {
         side.delete();
     }
     // 先放手再拆：拆了以后，下一个上下文可能正好在同一处
     drop(turn);
-    CGLSetCurrentContext(if before == cgl { std::ptr::null_mut() } else { before });
-    CGLDestroyContext(cgl);
+    bind(if before == cgl { std::ptr::null_mut() } else { before });
+    Native::destroy(cgl);
 }
 
 /// 建（`hdc` 不是 0）、重建、拆（`hdc` 是 0）上下文。重建的先建好新的才拆旧的：wglShareLists 以后 opengl32.so 拿它把上下文
@@ -932,28 +1119,45 @@ unsafe extern "C" fn context_reset(
         length += 2;
     }
     let attributes = if length == 0 { &[][..] } else { std::slice::from_raw_parts(attributes, length) };
-    let profile = match profile(attributes) {
-        Ok(profile) => profile,
+    let wanted = match request(attributes) {
+        Ok(wanted) => wanted,
         Err(code) => return fail(code),
     };
-    // <OpenGL/CGLTypes.h>：kCGLPFAOpenGLProfile（99）、kCGLOGLPVersion_Legacy、kCGLOGLPVersion_GL4_Core、
-    // kCGLPFAAccelerated（73）、kCGLPFANoRecovery（72）
-    let version = if profile == Profile::Legacy { 0x1000 } else { 0x4100 };
-    let (mut format, mut count, mut cgl) = (std::ptr::null_mut(), 0, std::ptr::null_mut());
-    let mut status = CGLChoosePixelFormat([99, version, 73, 72, 0].as_ptr(), &mut format, &mut count);
-    if status == 0 && !format.is_null() {
-        let share = if share.is_null() { std::ptr::null_mut() } else { (*share).private };
-        status = CGLCreateContext(format, share, &mut cgl);
-        CGLDestroyPixelFormat(format);
+    // 0071 在第一次 reset 前留下 DC 表。旧 opengl32.so 不认第二张表，只能给 CGL。
+    let handshake = !context.internal.is_null();
+    let shared = share.as_ref().and_then(|other| other.private.as_ref());
+    let setting = std::env::var("KEAINIE_BASE_GL").ok();
+    let use_mesa = shared.map_or_else(
+        || match setting.as_deref() {
+            Some("apple") => false,
+            Some("mesa") => true,
+            _ => wanted.prefer_mesa,
+        },
+        |other| other.egl.is_some(),
+    );
+    let with = shared.map_or(std::ptr::null_mut(), |other| other.raw);
+    let mut native = None;
+    if use_mesa && handshake {
+        native = mesa::create(wanted.core, with);
     }
-    if cgl.is_null() {
-        // 共用不了的每回用到上下文都要再试一遍，只说一次
-        static TOLD: std::sync::Once = std::sync::Once::new();
-        TOLD.call_once(|| eprintln!("底座的 OpenGL：建不了 {profile:?} 的上下文：CGL 错误 {status}"));
-        return fail(ERROR_INVALID_VERSION_ARB);
+    if native.is_none() {
+        if shared.is_some() && (use_mesa || wanted.apple.is_err()) {
+            return fail(ERROR_INVALID_OPERATION);
+        }
+        let profile = match wanted.apple {
+            Ok(profile) => profile,
+            Err(code) => return fail(code),
+        };
+        native = Native::apple(profile, with);
     }
+    let Some(native) = native else {
+        return fail(if shared.is_some() { ERROR_INVALID_OPERATION } else { ERROR_INVALID_VERSION_ARB });
+    };
     take_apart(context);
-    context.private = cgl;
+    context.private = native;
+    if handshake {
+        context.internal = (*native).table().cast_mut();
+    }
     context.format = number;
     1
 }
@@ -975,7 +1179,9 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
     if context.is_null() {
         if !before.is_null() {
             leave(before);
-            CGLSetCurrentContext(std::ptr::null_mut());
+            if !bind(std::ptr::null_mut()) {
+                return fail(ERROR_INVALID_HANDLE);
+            }
             state().used.remove(&((*before).private as usize));
             ((*before).draw, (*before).read) = (std::ptr::null_mut(), std::ptr::null_mut());
             CURRENT.set(std::ptr::null_mut());
@@ -997,7 +1203,7 @@ unsafe extern "C" fn make_context_current(draw: u64, read: u64, context: *mut Co
             leave(before);
         }
         state_without_borrower(cgl as usize).used.insert(cgl as usize, Use::Current);
-        if CGLSetCurrentContext(cgl) != 0 {
+        if !bind(cgl) {
             state().used.remove(&(cgl as usize));
             return fail(ERROR_INVALID_HANDLE);
         }
@@ -1068,7 +1274,7 @@ unsafe extern "C" fn swap_buffers(hdc: u64) -> i32 {
 /// （真 Windows 2025 都换得上来，wgl.c 的 elsewhere、held）。帧缓冲对象不能跨上下文用，所以借那个上下文来换，换完放回去；
 /// 在别的线程手里的借不来，从旁边拷（[`swap_aside`]）。已经删了的换留下的背面，从来没画过的答 0
 unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
-    let mine = CGLGetCurrentContext();
+    let mine = active();
     let (cgl, draw) = {
         let mut state = state();
         loop {
@@ -1101,10 +1307,10 @@ unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
         (*draw).swap();
         return 1;
     }
-    let done = CGLSetCurrentContext(cgl as Cgl) == 0;
+    let done = bind(cgl as *mut Native);
     if done {
         (*draw).swap();
-        CGLSetCurrentContext(mine);
+        bind(mine);
     }
     state().used.remove(&cgl);
     RETURNED.notify_all();
@@ -1120,17 +1326,17 @@ unsafe fn swap_elsewhere(hwnd: u32) -> i32 {
 ///
 /// 安全：`turn` 占着的上下文还在
 unsafe fn swap_aside(mut turn: Turn, hwnd: u32, color: u32) -> i32 {
-    let mine = CGLGetCurrentContext();
+    let mine = active();
     if turn.side.is_none() {
-        turn.side = Side::new(turn.by as Cgl);
+        turn.side = Side::new(turn.by as *mut Native);
     }
     let mut frame = None;
     if let Some(side) = &mut turn.side {
-        if CGLSetCurrentContext(side.cgl as Cgl) == 0 {
+        if bind(side.cgl as *mut Native) {
             frame = side.copy(color);
             glFlush();
         }
-        CGLSetCurrentContext(mine);
+        bind(mine);
     }
     // 占着直到上了屏：中间让那条线程把上下文删了，图层刚拆又会建一个，盖着窗口自己的画面
     match (frame, screen_of(hwnd)) {
@@ -1280,12 +1486,14 @@ unsafe extern "C" fn get_proc_address(name: *const c_char) -> *mut c_void {
 
 /// 表里的 glFlush、glFinish：没有当前的上下文就什么也不做（真 Windows 2025，wgl.c 的 nocontext：答 0，程序好好的）
 unsafe extern "C" fn flush() {
+    crate::late::late! { FRAMEWORK; fn glFlush(); }
     if !CGLGetCurrentContext().is_null() {
         glFlush();
     }
 }
 
 unsafe extern "C" fn finish() {
+    crate::late::late! { FRAMEWORK; fn glFinish(); }
     if !CGLGetCurrentContext().is_null() {
         glFinish();
     }
@@ -1324,7 +1532,9 @@ const EXPECTED: [(usize, &CStr); 14] = [
 ];
 
 /// `struct opengl_funcs`。opengl32.so 会往里填，所以是能写的
-static TABLE: [AtomicUsize; ENTRIES] = [const { AtomicUsize::new(0) }; ENTRIES];
+type Table = [AtomicUsize; ENTRIES];
+static MESA: Table = [const { AtomicUsize::new(0) }; ENTRIES];
+static TABLE: Table = [const { AtomicUsize::new(0) }; ENTRIES];
 
 /// `__wine_get_opengl_driver(版本)`
 pub fn driver(version: u32) -> *const c_void {
@@ -1333,46 +1543,50 @@ pub fn driver(version: u32) -> *const c_void {
         return std::ptr::null();
     }
     static FILLED: std::sync::Once = std::sync::Once::new();
-    FILLED.call_once(|| {
-        let put = |at: usize, function: usize| TABLE[at].store(function, Ordering::Release);
-        put(0, context_reset as *const () as usize);
-        put(1, context_flush as *const () as usize);
-        put(5, get_pixel_format as *const () as usize);
-        put(6, get_proc_address as *const () as usize);
-        put(7, make_current as *const () as usize);
-        put(8, set_pixel_format as *const () as usize);
-        put(10, swap_buffers as *const () as usize);
-        put(11, get_pixel_formats as *const () as usize);
-        put(20, extensions as *const () as usize);
-        put(21, extensions_ext as *const () as usize);
-        put(25, get_swap_interval as *const () as usize);
-        put(26, make_context_current as *const () as usize);
-        put(27, query_renderer as *const () as usize);
-        put(35, set_pixel_format_again as *const () as usize);
-        put(36, swap_interval as *const () as usize);
-        // opengl32.so 自己做的，不调过来，只看有没有：CopyContext、CreateContext、DeleteContext、ShareLists、ChoosePixelFormatARB、
-        // CreateContextAttribsARB、GetCurrentReadDCARB、GetPixelFormatAttribfvARB、GetPixelFormatAttribivARB
-        for at in [2, 3, 4, 9, 14, 15, 19, 23, 24] {
-            put(at, 1);
-        }
-        for (i, name) in CORE.iter().enumerate() {
-            let name = std::ffi::CString::new(*name).unwrap_or_default();
-            // 安全：名字以 0 结尾
-            put(FIRST_CORE + i, unsafe { get_proc_address(name.as_ptr()) } as usize);
-        }
-        // 从没有过上下文的线程叫 SwapBuffers、这边又答 0 时，opengl32.so 不看有没有上下文就调这张表里的 glFlush，
-        // 而 OpenGL.framework 的没有当前上下文时跳到 0 去，整个进程就没了
+    FILLED.call_once(|| fill(&TABLE, get_proc_address, true));
+    TABLE.as_ptr().cast()
+}
+
+fn fill(table: &Table, lookup: mesa::Lookup, apple: bool) {
+    let put = |at: usize, function: usize| table[at].store(function, Ordering::Release);
+    put(0, context_reset as *const () as usize);
+    put(1, context_flush as *const () as usize);
+    put(5, get_pixel_format as *const () as usize);
+    put(6, lookup as *const () as usize);
+    put(7, make_current as *const () as usize);
+    put(8, set_pixel_format as *const () as usize);
+    put(10, swap_buffers as *const () as usize);
+    put(11, get_pixel_formats as *const () as usize);
+    put(20, extensions as *const () as usize);
+    put(21, extensions_ext as *const () as usize);
+    put(25, get_swap_interval as *const () as usize);
+    put(26, make_context_current as *const () as usize);
+    put(27, query_renderer as *const () as usize);
+    put(35, set_pixel_format_again as *const () as usize);
+    put(36, swap_interval as *const () as usize);
+    // opengl32.so 自己做的，不调过来，只看有没有：CopyContext、CreateContext、DeleteContext、ShareLists、ChoosePixelFormatARB、
+    // CreateContextAttribsARB、GetCurrentReadDCARB、GetPixelFormatAttribfvARB、GetPixelFormatAttribivARB
+    for at in [2, 3, 4, 9, 14, 15, 19, 23, 24] {
+        put(at, 1);
+    }
+    for (i, name) in CORE.iter().enumerate() {
+        let name = std::ffi::CString::new(*name).unwrap_or_default();
+        // 安全：名字以 0 结尾
+        put(FIRST_CORE + i, unsafe { lookup(name.as_ptr()) } as usize);
+    }
+    // 从没有过上下文的线程叫 SwapBuffers、这边又答 0 时，opengl32.so 不看有没有上下文就调这张表里的 glFlush，
+    // 而 OpenGL.framework 的没有当前上下文时跳到 0 去，整个进程就没了
+    if apple {
         for (name, ours) in [("glFlush", flush as *const () as usize), ("glFinish", finish as *const () as usize)] {
             if let Ok(i) = CORE.binary_search(&name) {
                 put(FIRST_CORE + i, ours);
             }
         }
-        for (i, name) in EXPECTED {
-            // 安全：同上
-            put(FIRST_EXTENSION + i, unsafe { get_proc_address(name.as_ptr()) } as usize);
-        }
-    });
-    TABLE.as_ptr().cast()
+    }
+    for (i, name) in EXPECTED {
+        // 安全：同上
+        put(FIRST_EXTENSION + i, unsafe { lookup(name.as_ptr()) } as usize);
+    }
 }
 
 #[cfg(test)]
@@ -1380,15 +1594,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_macos_has_not_are_refused_with_the_codes_of_the_extension() {
-        assert_eq!(profile(&[]), Ok(Profile::Legacy));
-        assert_eq!(profile(&[0x2091, 2, 0x2092, 1]), Ok(Profile::Legacy));
-        assert_eq!(profile(&[0x2091, 4, 0x2092, 4]), Err(ERROR_INVALID_VERSION_ARB));
-        assert_eq!(profile(&[0x2091, 3, 0x2092, 0]), Err(ERROR_INVALID_VERSION_ARB));
-        assert_eq!(profile(&[0x2091, 3, 0x2092, 0, 0x2094, 2]), Ok(Profile::Core));
-        assert_eq!(profile(&[0x2091, 4, 0x2092, 1]), Ok(Profile::Core));
-        assert_eq!(profile(&[0x2091, 3, 0x2092, 2, 0x9126, 2]), Err(ERROR_INVALID_PROFILE_ARB));
-        assert_eq!(profile(&[0x2091, 9, 0x2092, 9]), Err(ERROR_INVALID_VERSION_ARB));
+    fn versions_and_profiles() {
+        for (major, minor, mask, flags, mesa) in [
+            (1, 0, 0, 0, false),
+            (2, 1, 2, 0, false),
+            (3, 0, 1, 0, true),
+            (3, 0, 0, 2, false),
+            (3, 1, 0, 0, true),
+            (3, 1, 1, 0, false),
+            (3, 1, 2, 0, true),
+            (3, 1, 0, 2, false),
+            (3, 2, 0, 0, false),
+            (3, 2, 2, 0, true),
+            (3, 3, 2, 0, true),
+            (4, 0, 2, 0, true),
+            (4, 1, 1, 0, false),
+            (4, 2, 1, 0, true),
+            (4, 5, 2, 0, true),
+        ] {
+            let mut attrs = vec![0x2091, major, 0x2092, minor, 0x2094, flags];
+            if mask != 0 {
+                attrs.extend([0x9126, mask]);
+            }
+            assert_eq!(request(&attrs).unwrap().prefer_mesa, mesa, "{attrs:?}");
+        }
+        assert_eq!(request(&[]).unwrap().apple, Ok(Profile::Legacy));
+        assert_eq!(request(&[0x2091, 3, 0x2092, 1]).unwrap().apple, Ok(Profile::Core));
+        assert_eq!(request(&[0x2091, 4, 0x9126, 3]), Err(ERROR_INVALID_PROFILE_ARB));
+        assert_eq!(request(&[0x2091, 4, 0x2092, 6]), Err(ERROR_INVALID_VERSION_ARB));
     }
 
     #[test]
@@ -1405,7 +1638,7 @@ mod tests {
     /// 一个上下文名下的画面同一时间只有一个人占着，放手了等着的才轮到；别的上下文的不用等
     #[test]
     fn frames_of_a_context_are_taken_by_one_at_a_time() {
-        // 不会是哪个 CGL 上下文的地址
+        // 不会是哪个 宿主上下文的地址
         let first = Turn::take(1);
         let second = Turn::try_take(&mut state(), 1);
         assert!(second.is_none());

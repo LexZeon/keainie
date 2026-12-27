@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: MIT
-//! 运行时带着的两大件：.NET 程序要的 Mono、网页控件要的 Gecko。它们各自放在写着版本号的文件夹里
+//! 运行时带着的附件：.NET 程序要的 Mono、网页控件要的 Gecko、可选的 PowerShell。它们各自放在写着版本号的文件夹里
 //! （`share/wine/mono/wine-mono-10.4.1`、`share/wine/gecko/wine-gecko-2.47.4-x86_64`）。这里只管从名字里认版本、挑最新的一份，
 //! 和在程序那边挂在哪：借来的 dll 只认装好以后的样子。
 
 /// 借来的 mscoree.dll 头一个就看这里（Wine `dlls/mscoree/metahost.c` 的 get_mono_path_local，只为接口）
 pub const MONO: &str = r"windows\mono\mono-2.0";
+
+/// 文档「Installing PowerShell on Windows」的安装目录和 ADD_PATH。两种位数都指向同一份 x64 附件。
+pub const POWERSHELL: &str = r"Program Files\PowerShell\7";
+
+/// 只改系统给的起始值。登记项里用户或安装程序写的 Path 仍按原样覆盖它。
+pub fn add_powershell(path: &mut String) {
+    let dir = format!(r"C:\{POWERSHELL}");
+    if !path.split(';').any(|part| part.trim_end_matches('\\').eq_ignore_ascii_case(&dir)) {
+        if !path.is_empty() && !path.ends_with(';') {
+            path.push(';');
+        }
+        path.push_str(&dir);
+        path.push('\\');
+    }
+}
 
 /// 借来的 mshtml.dll 照 `HKLM\Software\Wine\MSHTML\<版本>` 里的 `GeckoPath` 找（Wine `dlls/mshtml/nsembed.c` 的 find_wine_gecko_reg，
 /// 只为接口）。放的地方照 Gecko 自己的安装包：系统文件夹下面。32 位程序说的 system32 会换成 syswow64，所以两种位数写的是同一句

@@ -83,6 +83,8 @@ const ABOUT: u8 = 16;
 const WATCH_THREAD: u8 = 17;
 /// 你的顶层窗口在屏幕的一块里是什么样：顶层窗口、哪一块（屏幕坐标）、放在哪儿的 fd → 放好了（[`Owner::read_layer`]）
 const READ_LAYER: u8 = 18;
+/// afunix.c：客户即将从 connect 返回，请监听者记住刚排队的连接。只传占位文件的设备号、inode。
+const LOCAL_CONNECTED: u8 = 19;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd、有几条托它等着的连接，后面一条一个消息
@@ -1035,6 +1037,13 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
                 }
                 return;
             }
+            Some(LOCAL_CONNECTED) => {
+                if let (Some(dev), Some(ino)) = (from.wide(), from.wide()) {
+                    crate::net::remember_clients((dev, ino));
+                    let _ = send(&line, &[], None);
+                }
+                return;
+            }
             Some(ABOUT) => {
                 let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
                 if send(&line, &about.0, None).is_err() {
@@ -1426,6 +1435,16 @@ fn find(owner: &impl Owner, handle: Handle) -> Result<Lent<Object<Mac>>, Status>
         return Ok(Lent { opened, flags: HandleFlags::default(), name: None });
     }
     owner.handles().lend(handle)
+}
+
+// afunix.c：只等确认，不带套接字的锁；旧底座、正在退出或停住的服务端仍走通常的 accept。
+pub(crate) fn local_connected(mac: u32, id: (u64, u64)) -> io::Result<()> {
+    let line = connect(mac)?;
+    let limit = Some(Duration::from_millis(200));
+    line.set_read_timeout(limit)?;
+    line.set_write_timeout(limit)?;
+    send(&line, &Body::default().byte(LOCAL_CONNECTED).wide(id.0).wide(id.1).0, None)?;
+    receive(&line).map(|_| ())
 }
 
 fn connect(mac: u32) -> io::Result<UnixStream> {

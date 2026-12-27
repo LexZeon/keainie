@@ -8,7 +8,7 @@
 
 1. 借来的 winevulkan 留着，它要的那张驱动表由底座自己给（`host/src/vulkan.rs`），下面直接接 Mesa 的 KosmicKrisp，不经装载器。
 2. 驱动从运行时的 `lib/keainie/libvulkan_kosmickrisp.dylib` 找。没有这个文件、或者系统太旧它起不来，和以前一样答没有 Vulkan。
-3. 苹果的 OpenGL 照旧是默认。Zink 那条先放在开关后面，等它自己会挑、快慢也量过再说。
+3. OpenGL 的选择已由 [0329](0329-mesa-gl.md) 取代。
 
 ## 为什么
 

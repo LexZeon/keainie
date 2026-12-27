@@ -1,0 +1,9 @@
+; SPDX-License-Identifier: MIT
+; 依据 portable-pty 的 win/pseudocon.rs 和 node-pty 的 win/conpty.cc。
+EXPORTS
+    CreatePseudoConsole=KERNEL32.CreatePseudoConsole
+    ResizePseudoConsole=KERNEL32.ResizePseudoConsole
+    ClosePseudoConsole=KERNEL32.ClosePseudoConsole
+    ConptyCreatePseudoConsole=KERNEL32.CreatePseudoConsole
+    ConptyResizePseudoConsole=KERNEL32.ResizePseudoConsole
+    ConptyClosePseudoConsole=KERNEL32.ClosePseudoConsole

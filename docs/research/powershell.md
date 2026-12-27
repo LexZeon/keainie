@@ -65,16 +65,21 @@ demo64.exe cmp=0
 
 ## 可选附件，待核对
 
-按 ADR 0322，在 [addons.rs](../../crates/keainie-wine/src/addons.rs) 单列 MIT 的 PowerShell 7.6.0。
-请维护者核对[官方发布页](https://github.com/PowerShell/PowerShell/releases/tag/v7.6.0)的
-`PowerShell-7.6.0-win-x64.zip`、字节数、SHA-256、包内许可证和第三方声明，确认根目录有 pwsh.exe。
-预留地址是 `https://github.com/LexZeon/keainie/releases/download/wine-addons-1/PowerShell-7.6.0-win-x64.zip`。
-这次没有下载、校验或发布官方包。大小为 0，摘要空，点名也当没有这一项。
+按 ADR 0322，在 [addons.rs](../../crates/keainie-wine/src/addons.rs) 单列 MIT 的 PowerShell 7.6.11。
+维护者已核对[官方发布页](https://github.com/PowerShell/PowerShell/releases/tag/v7.6.11)的
+`PowerShell-7.6.11-win-x64.zip`的字节数和 SHA-256（见下文）。发布前还要核对包内许可证、第三方声明和根目录的 pwsh.exe。
+预留地址是 `https://github.com/LexZeon/keainie/releases/download/wine-addons-1/PowerShell-7.6.11-win-x64.zip`。
+附件尚未发布，代码里大小为 0，摘要空，点名也当没有这一项。
 
 填好后只有库调用 `addons::add` 明说 `Some("powershell")` 才会装。没有新开 CLI 或界面入口。
 默认补齐仍只管 Mono 和 Gecko。沿用下载校验、临时目录、改名和锁回只读的流程。官方 zip 按根目录直接放程序处理。
 [底座](../../base/crates/host/src/bundled.rs)把 share/wine/powershell 下的版本目录只读挂到
 `C:\Program Files\PowerShell\7`，环境里原有的目录优先。假 zip 安装和只读挂载分别做了单测。
+
+照微软文档「Installing PowerShell on Windows」的 ADD_PATH 和「Application Registration」的 App Paths，
+只在挂载成功时给系统 Path 和无登记项的起始 PATH 追加 `C:\Program Files\PowerShell\7\`，
+并把 `App Paths\pwsh.exe` 的默认值设为这下面的 pwsh.exe。两种位数共用。
+附件状态随 Gecko 一起算进种子的记号。已有环境的登记项优先，不改父进程传给子进程的环境。
 
 ## 离线复测
 
@@ -192,3 +197,37 @@ nice: setpriority: Operation not permitted
 2. `powershell -v`、`powershell -Version` 不带值、`powershell -v 5.1 -NoProfile -Command "exit 23"` 各怎样？若进入提示符，记下以后用 exit 退出。
 3. `powershell -NoProfile -Command "exit 23"`、`powershell -NoProfile -File - <nul`、`powershell -NoProfile -EncodedCommand AAAA` 各退多少？把长开关换成 -c、-f、-ec 再问一次。
 4. 在伪控制台里跑 `powershell -NoProfile -Command "Start-Sleep 30"`，发一次 Ctrl-C。命令是否结束、宿主是否仍在、退出码多少？在装有 7 的机器上对 pwsh 重复。
+
+## 真的 PowerShell 7 在底座上（2026-12-27）
+
+官方的 7.6.11（长期支持版，win-x64 压缩包 109631526 字节，sha256
+6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a，和发布页说的一致）放进运行时的 `share/wine/powershell/`，
+经自己写的 `powershell.exe` 转过去：头一回 7.7 秒，往后 1.3 秒。退出码、表格、颜色、报错、对象运算都对。
+
+十种命令行拿同一份题问了真 Windows Server 2025（7.4 起都带着 pwsh）：九种逐字一样，包括「前面是表格、后面紧跟 `exit 7`，表格印不出来」
+这种脾气。不一样的是没有终端时的代码页：那边的机器是 65001，我们是 1252（没有控制台时 `GetConsoleCP` 答 0，见 BACKLOG B152 前后几条）。
+
+## 只挂附件时怎么找到 pwsh（2026-12-27）
+
+按上面的 ADD_PATH 和 App Paths，在本克隆的临时运行时树里挂一个只印 mock-pwsh 的 x64 小程序。
+只用本地 cx-things 的运行时文件。第一次没连 x86_64-unix，底座提示版本串找不到，补上再测。
+先读 PATH 和 HKLM 的默认值，把这个进程的 PATH 缩到只有系统目录，用 ShellExecuteExA 打开 pwsh、等进程。
+另起 cmd.exe /c pwsh。两个入口都没写扩展名。两种位数的调用方输出相同，四次退出码都是 0。
+这里没用真正的 PowerShell 包，没有下载或发布。标准错误里的沙盒提示同[拖放实测](drop.md)。
+
+```text
+mock-pwsh
+PATH=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;C:\Program Files\PowerShell\7\
+app=0 C:\Program Files\PowerShell\7\pwsh.exe
+shell=1 wait=0
+mock-pwsh
+```
+
+附件、挂载、登记项和起始环境的单测摘录：
+
+```text
+test addons::tests::powershell_is_opt_in_and_a_zip_has_no_outer_directory ... ok
+test run::tests::powershell_at_start_and_after_an_installer_edits_path ... ok
+test bundled::tests::what_the_runtime_carries_is_mounted_where_the_borrowed_dlls_look ... ok
+test system_keys::tests::powershell_is_in_both_views_only_when_mounted ... ok
+```

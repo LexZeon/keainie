@@ -108,15 +108,16 @@ impl Screen {
     fn raw(&self) -> bool {
         self.console.mode(End::Input) & 0x200 != 0
     }
+    // ptyvt、ptyvt2：原样模式只把转义串拆成一串按下。普通字仍经 character，
+    // 包括括号中间的字和同一包末尾的 z。非原样时两个括号是未知的 CSI ~。
+    fn raw_sequence(&mut self, last: char) {
+        self.seq.push(last);
+        for word in std::mem::take(&mut self.seq).encode_utf16() {
+            self.key(0, 0, word, 0, true, 1);
+        }
+    }
     pub(super) fn input(&mut self, bytes: &[u8]) {
         let text = decode(&Ansi::Utf8, &mut self.partial, bytes);
-        // 文档「ENABLE_VIRTUAL_TERMINAL_INPUT」：程序要原样的字节，带转义的一个字一条记录，不认成键。
-        if self.raw() && self.seq.is_empty() && text.len() > 1 && text.contains('\x1b') {
-            for word in text.encode_utf16() {
-                self.key(0, 0, word, 0, true, 1);
-            }
-            return;
-        }
         for c in text.chars() {
             if self.seq.is_empty() {
                 if c == '\x1b' {
@@ -129,6 +130,8 @@ impl Screen {
             if self.seq.len() == 1 {
                 if matches!(c, '[' | 'O') {
                     self.seq.push(c)
+                } else if self.raw() {
+                    self.raw_sequence(c)
                 } else {
                     self.seq.clear();
                     self.character(c, true)
@@ -144,7 +147,15 @@ impl Screen {
                 }
                 continue;
             }
+            if self.raw() {
+                self.raw_sequence(c);
+                continue;
+            }
             let seq = std::mem::take(&mut self.seq);
+            if let Some(body) = seq.strip_prefix("\x1b[<").filter(|_| matches!(c, 'M' | 'm')) {
+                self.sgr_mouse(body, c == 'm');
+                continue;
+            }
             if seq[2..].starts_with(['<', '=', '>', '?']) {
                 continue;
             }

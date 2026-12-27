@@ -15,6 +15,7 @@ crate::late::late! { IO_SURFACE;
     fn IOSurfaceLock(surface: Id, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceUnlock(surface: Id, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceGetBaseAddress(surface: Id) -> *const u8;
+    fn IOSurfaceGetAllocSize(surface: Id) -> usize;
     fn IOSurfaceGetBytesPerRow(surface: Id) -> usize;
 }
 crate::late::late! { c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
@@ -64,6 +65,8 @@ pub const MOST: u32 = 16384;
 pub struct Surface {
     surface: usize,
     texture: usize,
+    // GL_AMD_pinned_memory 的写入不经过 Metal 资源跟踪。复用前等最后一次读取。
+    reader: Option<AtomicUsize>,
     pub width: u32,
     pub height: u32,
 }
@@ -71,6 +74,14 @@ pub struct Surface {
 impl Surface {
     /// 是 0 的、比 [`MOST`] 大的答 None：Metal 拿断言查这个，不答空的，直接把进程结束掉
     pub fn new(width: u32, height: u32) -> Option<Self> {
+        Self::allocate(width, height, false)
+    }
+
+    pub fn pinned(width: u32, height: u32) -> Option<Self> {
+        Self::allocate(width, height, true)
+    }
+
+    fn allocate(width: u32, height: u32, pinned: bool) -> Option<Self> {
         if !(1..=MOST).contains(&width) || !(1..=MOST).contains(&height) {
             return None;
         }
@@ -82,13 +93,20 @@ impl Surface {
                 let dictionary = object(runtime, class(runtime, c"NSMutableDictionary"), c"dictionary");
                 let number = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime);
                 let put = send::<extern "C" fn(Id, Id, Id, Id)>(runtime);
-                static KEYS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
-                for (at, (name, value)) in KEYS.iter().zip([
-                    (c"kIOSurfaceWidth", u64::from(width)),
-                    (c"kIOSurfaceHeight", u64::from(height)),
-                    (c"kIOSurfaceBytesPerElement", 4),
-                    (c"kIOSurfacePixelFormat", BGRA),
-                ]) {
+                static KEYS: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+                let row = (u64::from(width) * 4).next_multiple_of(256);
+                for (at, (name, value)) in KEYS
+                    .iter()
+                    .zip([
+                        (c"kIOSurfaceWidth", u64::from(width)),
+                        (c"kIOSurfaceHeight", u64::from(height)),
+                        (c"kIOSurfaceBytesPerElement", 4),
+                        (c"kIOSurfacePixelFormat", BGRA),
+                        (c"kIOSurfaceBytesPerRow", row),
+                        (c"kIOSurfaceAllocSize", (row * u64::from(height)).next_multiple_of(16384)),
+                    ])
+                    .take(if pinned { 6 } else { 4 })
+                {
                     let of = class(runtime, c"NSNumber");
                     let value = number(of, sel(runtime, c"numberWithUnsignedLongLong:"), value);
                     put(dictionary, sel(runtime, c"setObject:forKey:"), value, key(at, name));
@@ -113,9 +131,45 @@ impl Surface {
                     CFRelease(surface);
                     return None;
                 }
-                Some(Self { surface: surface as usize, texture: texture as usize, width, height })
+                Some(Self {
+                    surface: surface as usize,
+                    texture: texture as usize,
+                    width,
+                    height,
+                    reader: pinned.then(AtomicUsize::default),
+                })
             }
         })
+    }
+
+    /// IOSurfaceRef.h：以实际行距和分配大小为准。GPU 借用这几页期间由 Frame 持有。
+    pub fn pages(&self) -> Option<(*mut c_void, isize, i32)> {
+        self.reader.as_ref()?;
+        let io = self.io_surface();
+        unsafe {
+            let addr = IOSurfaceGetBaseAddress(io);
+            let bytes = IOSurfaceGetAllocSize(io);
+            let row = IOSurfaceGetBytesPerRow(io);
+            (!addr.is_null()
+                && (addr as usize | bytes) & 16383 == 0
+                && row.is_multiple_of(4)
+                && row >= self.width as usize * 4
+                && bytes >= row.checked_mul(self.height as usize)?)
+            .then_some((addr.cast_mut().cast(), isize::try_from(bytes).ok()?, i32::try_from(row / 4).ok()?))
+        }
+    }
+
+    /// MTLCommandBuffer.waitUntilCompleted：只在轮到覆盖这一张时等，前两张可以同时在路上。
+    pub fn wait_reader(&self) {
+        if let (Some(reader), Some(runtime)) = (&self.reader, runtime()) {
+            let old = reader.swap(0, std::sync::atomic::Ordering::AcqRel) as Id;
+            if !old.is_null() {
+                unsafe {
+                    object(runtime, old, c"waitUntilCompleted");
+                    object(runtime, old, c"release");
+                }
+            }
+        }
     }
 
     /// 给 `CGLTexImageIOSurface2D` 的
@@ -150,6 +204,7 @@ impl Drop for Surface {
         let Some(runtime) = runtime() else { return };
         // 安全：建的时候拿的两份引用
         unsafe {
+            self.wait_reader();
             object(runtime, self.texture as Id, c"release");
             CFRelease(self.surface as Id);
         }
@@ -212,6 +267,14 @@ impl Screen {
                 object(runtime, blit, c"endEncoding");
                 with_object(runtime, commands, c"presentDrawable:", drawable);
                 object(runtime, commands, c"commit");
+                if let Some(reader) = &frame.reader {
+                    // 同一条 Metal 队列，等最后提交的就包含前面的。
+                    let held = object(runtime, commands, c"retain");
+                    let old = reader.swap(held as usize, std::sync::atomic::Ordering::AcqRel) as Id;
+                    if !old.is_null() {
+                        object(runtime, old, c"release");
+                    }
+                }
             }
         });
     }

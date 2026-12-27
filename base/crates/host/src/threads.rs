@@ -121,7 +121,7 @@ enum Said {
 }
 
 fn ask(process: u32, id: u64) -> io::Result<(Said, UnixStream)> {
-    let line = connect(process / 4)?;
+    let line = connect(base_nt::process::mac_from_id(process))?;
     send(&line, &Body::default().byte(WATCH_THREAD).wide(id).0, None)?;
     let said = receive(&line)?.and_then(|(body, _)| match body.split_first()? {
         (&THREAD_LOOK, look) => Fields(look).thread().map(Said::Look),
@@ -194,7 +194,7 @@ pub(super) fn unpack(about: About, line: Option<UnixStream>) -> Result<Arc<Threa
                 if mine.strong_count() == 0 {
                     return;
                 }
-                let code = told.unwrap_or_else(|| killed(about.process / 4));
+                let code = told.unwrap_or_else(|| killed(base_nt::process::mac_from_id(about.process)));
                 if let Some(thread) = mine.upgrade() {
                     thread.ended_elsewhere(code);
                 }

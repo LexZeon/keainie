@@ -398,7 +398,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
         self.place.forget(me);
-        self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
+        self.release_hotkeys(|keys| keys.forget_thread(me));
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         // 一个个收的时候前台还会换过来（主人先没了、别的线程正好交过来），清掉的是哪个以收的那一刻为准
         let mut front = None;

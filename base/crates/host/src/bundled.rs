@@ -13,6 +13,8 @@ pub struct Bundled {
     pub mono: Option<PathBuf>,
     /// Gecko 是哪一版（64 位的；两种位数同一版的才都有）
     pub gecko: Option<String>,
+    /// PowerShell 7 确实挂上了（环境里自己装的不算）
+    pub powershell: bool,
 }
 
 /// `data` 是运行时的 `share/wine`，`c` 是 C: 盘的根。每次开门都看一遍，没装的附件不挂
@@ -46,7 +48,8 @@ pub fn mount(drives: &crate::files::Drives, c: &Path, data: &Path) -> Bundled {
             && !folder.join("7").exists()
             && std::fs::create_dir_all(&folder).is_ok()
         {
-            drives.mount_read_only(b'C', r"Program Files\PowerShell\7", source);
+            drives.mount_read_only(b'C', bundled::POWERSHELL, source);
+            found.powershell = true;
         }
     }
     found
@@ -83,7 +86,7 @@ mod tests {
         assert!(!c.join("windows").join("mono").exists());
 
         for (file, text) in [
-            ("powershell/PowerShell-7.6.0-win-x64/pwsh.exe", "pwsh"),
+            ("powershell/PowerShell-7.6.11-win-x64/pwsh.exe", "pwsh"),
             ("mono/wine-mono-9.0.0/bin/libmono-2.0-x86_64.dll", "old"),
             ("mono/wine-mono-10.4.1/bin/libmono-2.0-x86_64.dll", "new"),
             ("gecko/wine-gecko-2.47.4-x86/VERSION", "narrow"),
@@ -94,6 +97,7 @@ mod tests {
             std::fs::write(file, text).unwrap();
         }
         let found = mount(&drives, &c, &data);
+        assert!(found.powershell);
         assert_eq!(found.gecko.as_deref(), Some("2.47.4"));
         assert_eq!(found.mono, Some(data.join("mono").join("wine-mono-10.4.1")));
         let read = |text: &str| {
@@ -113,7 +117,7 @@ mod tests {
         std::fs::write(local.join("pwsh.exe"), "local").unwrap();
         let second = crate::files::Drives::default();
         second.set(b'C', c.clone());
-        mount(&second, &c, &data);
+        assert!(!mount(&second, &c, &data).powershell);
         let exe = crate::files::find(&second, &path(r"Program Files\PowerShell\7\pwsh.exe")).unwrap();
         assert!(!exe.read_only);
         assert_eq!(std::fs::read_to_string(exe.path).unwrap(), "local");

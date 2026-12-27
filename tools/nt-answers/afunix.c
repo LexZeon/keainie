@@ -34,6 +34,42 @@ static void try_address(const char *name, SOCKADDR_UN *addr, int connect_it) {
     result(name,ret==0);
     closesocket(s);
 }
+/* 文档「accept」「getpeername」「recv」：对面已经关了，再接还拿得到什么？
+ * 另问一遍还连着的，分清没有绑名字和已经断开。只记长度、地址族和有没有路径。 */
+static void late(SOCKET server, SOCKADDR_UN *addr, int give, int close_first) {
+    SOCKET c=stream();
+    const char *key=!close_first ? "还在带址" : give ? "先关带址" : "先关无址";
+    if (c==INVALID_SOCKET || connect(c,(SOCKADDR *)addr,sizeof *addr)) {
+        printf("%s连接\t失败 %d\n",key,WSAGetLastError());
+        if (c!=INVALID_SOCKET) closesocket(c);
+        return;
+    }
+    if (close_first) closesocket(c);
+    SOCKADDR_UN a={0};
+    int len=sizeof a;
+    SOCKET s=accept(server,give?(SOCKADDR *)&a:NULL,give?&len:NULL);
+    int err=s==INVALID_SOCKET ? WSAGetLastError() : 0;
+    printf("%s接\t%d %d",key,s!=INVALID_SOCKET,err);
+    if (give && !err) printf(" 长%d 族%d 路径%d",len,a.sun_family,len>2 && a.sun_path[0]!=0);
+    puts("");
+    if (!close_first) closesocket(c);
+    if (s==INVALID_SOCKET) return;
+    DWORD wait=1500;
+    setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char *)&wait,sizeof wait);
+    char b;
+    int n=recv(s,&b,1,0);
+    printf("%s读\t%d %d\n",key,n,n<0?WSAGetLastError():0);
+    memset(&a,0,sizeof a);
+    len=sizeof a;
+    int ok=!getpeername(s,(SOCKADDR *)&a,&len);
+    printf("%s问名\t%d %d",key,ok,ok?0:WSAGetLastError());
+    if (ok) printf(" 长%d 族%d 路径%d",len,a.sun_family,len>2 && a.sun_path[0]!=0);
+    puts("");
+    char title[64];
+    sprintf(title,"%s查进程",key);
+    peer(title,s);
+    closesocket(s);
+}
 int main(void) {
     WSADATA w;
     SOCKET server=INVALID_SOCKET, client=INVALID_SOCKET, accepted=INVALID_SOCKET;
@@ -69,6 +105,9 @@ int main(void) {
     setsockopt(accepted,SOL_SOCKET,SO_RCVTIMEO,(char *)&wait,sizeof wait);
     if (result("发送",send(client,"a",1,0)==1))
         result("接收",recv(accepted,&ch,1,0)==1 && ch=='a');
+    late(server,&addr,1,0);
+    late(server,&addr,1,1);
+    late(server,&addr,0,1);
 done:
     if (accepted!=INVALID_SOCKET) closesocket(accepted);
     if (client!=INVALID_SOCKET) closesocket(client);

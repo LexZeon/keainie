@@ -11,6 +11,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     unix_side();
+    notifications();
     let target = ["CARGO_CFG_TARGET_OS", "CARGO_CFG_TARGET_ARCH"].map(|v| std::env::var(v).unwrap_or_default());
     if target != ["macos", "x86_64"] {
         return;
@@ -88,4 +89,45 @@ fn build(out: &Path, source: &str, name: &str, link: &[&str]) {
     }
     let status = command.status().expect("运行 rustc");
     assert!(status.success(), "编 {} 失败", source.display());
+}
+
+// UserNotifications 的异步接口收 Objective-C 的 block。让 clang 做捕获和生存期，不手拼运行时结构。
+fn notifications() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let Ok(target) = std::env::var("TARGET") else { return };
+    let Some(out) = std::env::var_os("OUT_DIR").map(PathBuf::from) else { return };
+    let source = "src/cocoa/notifications.m";
+    println!("cargo:rerun-if-changed={source}");
+    let obj = out.join("notifications.o");
+    let built = Command::new("clang")
+        .args([
+            "-target",
+            &target,
+            "-mmacosx-version-min=15.0",
+            "-fobjc-arc",
+            "-fblocks",
+            "-Wall",
+            "-Werror",
+            "-c",
+            source,
+            "-o",
+        ])
+        .arg(&obj)
+        .status();
+    if !built.is_ok_and(|s| s.success())
+        || !Command::new("ar")
+            .arg("rcs")
+            .arg(out.join("libnotifications.a"))
+            .arg(obj)
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        println!("cargo:error=编译 Mac 通知接口失败");
+        return;
+    }
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=notifications");
+    println!("cargo:rustc-link-lib=objc");
 }

@@ -64,12 +64,13 @@ fn goes(line: &str) -> Goes {
     let mouse = |x: &str, y: &str, button| point(x, y).map_or(Goes::All, |at| Goes::Mouse(Some(at), button));
     match words.as_slice() {
         ["key" | "text" | "say", ..] => Goes::Keys,
+        ["drag" | "drop", x, y, ..] => mouse(x, y, None),
         ["move" | "click" | "double" | "rclick", x, y] => mouse(x, y, None),
         ["left", how @ ("down" | "up"), x, y] => mouse(x, y, Some((1, *how == "down"))),
         ["right", how @ ("down" | "up"), x, y] => mouse(x, y, Some((2, *how == "down"))),
         ["middle", how @ ("down" | "up"), x, y] => mouse(x, y, Some((4, *how == "down"))),
         ["wheel" | "hwheel", _] => Goes::Mouse(None, None),
-        ["tray" | "trayclick", ..] => Goes::Tray,
+        ["tray" | "trayclick" | "trayballoon", ..] => Goes::Tray,
         ["wait", _] => Goes::Once,
         _ => Goes::All,
     }
@@ -245,7 +246,12 @@ fn is_there(mac: u32) -> bool {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 带头的做一行：交给该做的，别的进程答一声
     fn stage_lead(&self, stage: &mut Stage, line: &str) {
-        let others = self.elsewhere.get().map(|elsewhere| elsewhere.with_windows()).unwrap_or_default();
+        // RegisterHotKey(NULL, …) 也能登记，没有窗口的也要问。
+        let others = if line.split_whitespace().next() == Some("hotkey") {
+            crate::peer::everyone()
+        } else {
+            self.elsewhere.get().map(|elsewhere| elsewhere.with_windows()).unwrap_or_default()
+        };
         let me = std::process::id();
         let others: Vec<u32> = others.into_iter().filter(|&process| process != me).collect();
         let to = goes(line);
@@ -423,12 +429,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let child = crate::child::is_child();
         let speaks = !child || self.windows.desktop_children(None).into_iter().any(|top| self.visible(u64::from(top)));
         let answer = match part {
-            Part::Does if !speaks && goes(line) == Goes::All => return 1,
+            Part::Does if !speaks && goes(line) == Goes::All && !line.trim_start().starts_with("hotkey ") => return 1,
             Part::Does => match line.trim_end().strip_prefix("shot ").filter(|_| child) {
                 Some(path) => self.stage_line(&format!("shot {path}.{}.bmp", std::process::id())),
                 None => self.stage_line(line),
             },
             Part::Sees => {
+                if matches!(line.split_whitespace().next(), Some("drag" | "drop")) {
+                    file_drop::ask(None);
+                    return 1;
+                }
                 // Mac 上光标到了别的程序的窗口上：这边盯着鼠标的算离开（[`MacInput::Gone`]）
                 if let Some((x, y)) = at.filter(|_| speaks) {
                     deliver(MacInput::Gone { x, y });

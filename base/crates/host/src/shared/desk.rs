@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 几个进程合用的桌面（[`base_nt::desk`]：前台窗口、每扇窗口一张牌），放在共用的表（[`super::Shared`]）最后。
+//! 几个进程合用的桌面（[`base_nt::desk`]：前台窗口、每扇窗口一张牌），放在共用的表（[`super::Shared`]）里。
 //!
 //! 一扇窗口的牌 256 个字节（两份），一共八兆多，只有用到的那几页真占地方。牌只有占着那一段（[`super::ranges`]）的进程写；它没了的（槽的锁没了）
 //! 牌还在，看的人不当真（[`Shared::is_here`]），下一个占到那一段、那个槽的人收掉。
@@ -59,7 +59,7 @@ impl Shared {
     /// 合用的桌面
     pub(crate) fn desk(&self) -> Desk {
         let first: *const AtomicU64 = self.word(super::DESK_AT);
-        // 安全：表的最后 [`ROOM`] 个字节都是它的，8 字节对齐；映射一直在，不会撤掉
+        // 安全：从 DESK_AT 起 [`ROOM`] 个字节都是它的，8 字节对齐；映射一直在，不会撤掉
         let words = unsafe { std::slice::from_raw_parts(first, WORDS) };
         Desk::over(words).unwrap_or_default()
     }

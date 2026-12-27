@@ -115,7 +115,7 @@ fn with_board<R: Send + 'static>(f: impl FnOnce(&'static Runtime, Id) -> R + Sen
 /// 一个 autorelease 的 NSString
 ///
 /// 安全：同 [`send`]，在 autorelease pool 里
-unsafe fn string(runtime: &Runtime, text: &str) -> Id {
+pub(super) unsafe fn string(runtime: &Runtime, text: &str) -> Id {
     let units: Vec<u16> = text.encode_utf16().collect();
     send::<extern "C" fn(Id, Id, *const u16, u64) -> Id>(runtime)(
         class(runtime, c"NSString"),
@@ -227,22 +227,32 @@ pub fn text() -> Option<String> {
 pub fn files() -> Vec<PathBuf> {
     with_board(|runtime, board| {
         // 安全：方法照 `NSPasteboard.h`、`NSPasteboardItem.h`、`NSURL.h`；都是 autorelease 的
-        unsafe {
-            let kind = string(runtime, FILE);
-            let items = each(runtime, object(runtime, board, c"pasteboardItems"));
-            let path = |item: Id| {
-                let url = with_object(runtime, item, c"stringForType:", kind);
-                if url.is_null() {
-                    return None;
-                }
-                let url = with_object(runtime, class(runtime, c"NSURL"), c"URLWithString:", url);
-                let url = if url.is_null() { url } else { object(runtime, url, c"filePathURL") };
-                (!url.is_null()).then(|| text_of(runtime, object(runtime, url, c"path"))).flatten()
-            };
-            items.into_iter().filter_map(path).map(PathBuf::from).collect()
-        }
+        unsafe { items_with_paths(runtime, board).flatten().collect() }
     })
     .unwrap_or_default()
+}
+
+/// 文档「NSPasteboardTypeFileURL」：拖进来时整批收，不能默默少一件。
+/// 安全：主线程上，board 是这次拖放给的板。
+pub(super) unsafe fn dragged(runtime: &Runtime, board: Id) -> Vec<PathBuf> {
+    items_with_paths(runtime, board).collect::<Option<Vec<_>>>().unwrap_or_default()
+}
+
+unsafe fn items_with_paths(runtime: &Runtime, board: Id) -> impl Iterator<Item = Option<PathBuf>> + '_ {
+    let kind = string(runtime, FILE);
+    let items = each(runtime, object(runtime, board, c"pasteboardItems"));
+    let path = move |item: Id| {
+        let url = with_object(runtime, item, c"stringForType:", kind);
+        if url.is_null() {
+            return None;
+        }
+        let url = with_object(runtime, class(runtime, c"NSURL"), c"URLWithString:", url);
+        let url =
+            if answer_bool(runtime, url, c"isFileURL") { object(runtime, url, c"filePathURL") } else { return None };
+        (!url.is_null()).then(|| text_of(runtime, object(runtime, url, c"path"))).flatten()
+    };
+
+    items.into_iter().map(move |item| path(item).map(PathBuf::from))
 }
 
 /// Mac 上这几样叫什么（`NSPasteboard.h` 的 NSPasteboardType…，`UTCoreTypes.h`）

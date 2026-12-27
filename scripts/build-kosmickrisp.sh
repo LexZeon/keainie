@@ -10,9 +10,9 @@
 # mesa_clc 用，不进产物）。产物：<工作目录>/<native|x86_64>/ 下的 libvulkan_kosmickrisp.dylib 和 ICD 清单。
 set -eu
 
-MESA_VERSION=26.3.1
-# Mesa 26.3.1 发布说明里的 SHA256（https://docs.mesa3d.org/relnotes/26.3.1.html）
-MESA_SHA256=4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961
+MESA_VERSION=26.3.3
+# Mesa 26.3.3 发布说明里的 SHA256（https://docs.mesa3d.org/relnotes/26.3.3.html）
+MESA_SHA256=36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025
 MESA_URL="https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz"
 # KosmicKrisp 要 macOS 26 起（Metal 4）
 export MACOSX_DEPLOYMENT_TARGET=26.0

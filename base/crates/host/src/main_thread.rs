@@ -219,6 +219,13 @@ fn post(job: Job) {
     }
 }
 
+/// AppKit 问拖放光标时，窗口线程可能反过来要主线程摆窗口。只接这些活，不嵌套取鼠标事件。
+pub(crate) fn serve_drag() {
+    if is_main() {
+        serve(null_mut());
+    }
+}
+
 /// 主线程做的：把队里的一件件做完（做的时候不拿着锁，做的事可以再交）。也是 run loop 源被触发时叫的
 extern "C" fn serve(_: *mut c_void) {
     loop {

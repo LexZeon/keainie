@@ -6,11 +6,14 @@
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
 //! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
+//! - `hotkey <修饰> <vk>`：两个十六进制数，模拟系统发来的快捷键
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
 //! - `close <句柄>`：点那个窗口标题栏上的关闭按钮（Mac 画的，不在图里），和真的点它走同一条路
 //! - `switch <句柄> [按着的修饰键、鼠标键，十六进制的虚拟键…]`：和用户在 Mac 上切换到有这个窗口的那个程序一样（点它的程序坞图标），
 //!   不说按着什么的照现在的，`0` 是什么也没按着；`attention <句柄>`：那个程序请人注意过几回
 //!   （程序坞的图标跳几下），别的程序不理
+//! - `drag <x> <y> <Mac 路径>…`、`dragleave`、`drop <x> <y> <Mac 路径>…`：路径有空格时用双引号括住。
+//! - `trayballoon <第几个> click|timeout`：模拟气泡显示后点击或超时
 //! - `tray`：列图标（从 1 起，含隐藏）。`trayclick <第几个> left|right|double`：点菜单栏按钮（ADR 0325）
 //! - `quit`：和在 Mac 上按 Cmd-Q 一样，先试关窗口（ADR 0324）；`logout`：和 Mac 注销一样
 //!
@@ -269,6 +272,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Err(e) => format!("没写成 {path}：{e}\n"),
                 }
             }
+            ["dragleave"] => {
+                file_drop::ask(None);
+                String::new()
+            }
+            [how @ ("drag" | "drop"), x, y, _, ..] => {
+                let at = point(x, y)?;
+                let rest = [*how, *x, *y].into_iter().try_fold(line, |s, word| s.trim_start().strip_prefix(word))?;
+                let mut paths = Vec::new();
+                let mut rest = rest.trim_start();
+                while !rest.is_empty() {
+                    let (path, tail) = if let Some(s) = rest.strip_prefix('"') {
+                        s.split_once('"')?
+                    } else {
+                        rest.split_once(char::is_whitespace).unwrap_or((rest, ""))
+                    };
+                    paths.push(path.into());
+                    rest = tail.trim_start();
+                }
+                let effect = file_drop::ask(Some(file_drop::Files {
+                    at,
+                    paths,
+                    window: None,
+                    allowed: 7,
+                    keys: None,
+                    release: *how == "drop",
+                }));
+                format!("effect {effect}\n")
+            }
             ["move", x, y] => {
                 let (x, y) = point(x, y)?;
                 deliver(MacInput::Move { x, y });
@@ -298,6 +329,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             [how @ ("wheel" | "hwheel"), n] => {
                 deliver(MacInput::Wheel { delta: n.parse::<i32>().ok()?.checked_mul(120)?, across: *how == "hwheel" });
+                String::new()
+            }
+            ["hotkey", mods, vk] => {
+                self.stage_hotkey(u32::from_str_radix(mods, 16).ok()?, u32::from_str_radix(vk, 16).ok()?);
                 String::new()
             }
             ["key", vk, how @ ..] => {

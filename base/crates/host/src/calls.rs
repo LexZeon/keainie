@@ -199,6 +199,7 @@ mod odds;
 pub(crate) mod procinfo;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use procinfo::{processor, vendor};
+pub(crate) mod file_drop;
 mod raw;
 mod relate;
 mod remote;
@@ -388,7 +389,7 @@ pub struct Calls<H: Host, P> {
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
     /// 登记了的快捷键
-    hotkeys: std::sync::Mutex<base_nt::hotkey::Hotkeys>,
+    hotkeys: std::sync::Mutex<hotkey::Registry>,
     /// 光标走过的点（GetMouseMovePointsEx）
     trail: std::sync::Mutex<raw::Trail>,
     /// SetProcessDefaultLayout 设的
@@ -402,6 +403,7 @@ pub struct Calls<H: Host, P> {
     /// 窗口（ADR 0230）
     windows: base_nt::window::Windows,
     tray: tray::Tray,
+    drag: file_drop::Bridge,
     /// 顶层窗口在 Mac 上的那一半（ADR 0238）：顶层窗口显示时建（ADR 0275），DXMT 借窗口记录时没有也建
     cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
     /// 画着 D3D 的窗口（`paint/panels.rs`）
@@ -475,8 +477,10 @@ pub struct Calls<H: Host, P> {
     hooks: std::sync::Mutex<base_nt::hook::Hooks>,
     has_hooks: AtomicBool,
     /// 窗口事件的钩子（[`events`]）和有没有
-    event_hooks: std::sync::Mutex<base_nt::win_event::Hooks>,
+    event_hooks: std::sync::Mutex<events::Local>,
+    event_feed: std::sync::OnceLock<events::Feed>,
     has_event_hooks: AtomicBool,
+    event_mask: &'static AtomicU64,
     /// 攒起来一起摆的窗口位置（DeferWindowPos）
     deferred: std::sync::Mutex<base_nt::window::Deferred>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -722,6 +726,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
             tray: tray::Tray::default(),
+            drag: file_drop::Bridge::default(),
             cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
             drawn: std::sync::Mutex::default(),
             has_drawn: AtomicBool::new(false),
@@ -746,7 +751,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             hooks: std::sync::Mutex::new(base_nt::hook::Hooks::default()),
             has_hooks: AtomicBool::new(false),
             event_hooks: Default::default(),
+            event_feed: Default::default(),
             has_event_hooks: AtomicBool::new(false),
+            event_mask: {
+                static NONE: AtomicU64 = AtomicU64::new(0);
+                &NONE
+            },
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
@@ -3257,7 +3267,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let options = a.get(5) as u32;
             let file::Create { open: how, delete_on_close, .. } =
                 file::create_options(a.get(1) as u32, a.get(4) as u32, options, FILE_OPEN)?;
-            let name = self.name_of_a_file(a.get(2))?;
+            let mut name = self.name_of_a_file(a.get(2))?;
+            // 文档「Dynamic-link library search order」的系统组件优先。Wine 的 open_dll_file
+            // 用读和执行权限打开映像（loader.c），传全名时不查 KnownDlls。普通读写仍看原文件。
+            if how.access == READ_AND_EXECUTE
+                && options == file::FILE_SYNCHRONOUS_IO_NONALERT | file::FILE_NON_DIRECTORY_FILE
+            {
+                name.system_component(base_nt::wow::is_on());
+            }
             let (file, information) = match name.asked() {
                 Some(asked) => {
                     let itself = options & file::FILE_OPEN_REPARSE_POINT != 0;
@@ -4679,6 +4696,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         let hwnd = a.get(0);
         let message = a.get(1) as u32;
+        if message == file_drop::WM_DROPFILES && abroad::is_for_another() {
+            return self.receive_files(a);
+        }
         // 自己的窗口也不收（文档「PostMessageW」；xctl.c 的 `own_post_sync_only`）
         if base_nt::remote::carries_pointers(message) {
             self.set_last_error(abroad::ERROR_MESSAGE_SYNC_ONLY);
@@ -5264,6 +5284,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         match input {
+            MacInput::Hotkey { token, held } => self.system_hotkey(token, held),
+            MacInput::Balloon { token, event } => self.balloon_event(token, event),
             MacInput::Tray { token, button, x, y } => self.tray_click(token, button, x, y),
             MacInput::Active { held } => {
                 self.keyboard_here(held);
@@ -7491,7 +7513,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.notify_queues();
         }
         let front = self.input.forget(hwnd);
-        self.hotkeys.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
+        self.release_hotkeys(|keys| keys.forget_window(hwnd));
         self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
         self.clipboard_window_gone(hwnd);
@@ -9164,6 +9186,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 })
             };
             match event {
+                Some(Event::Drag(id)) => self.drag_here(id),
+                Some(Event::DropFiles { hwnd, data }) => {
+                    if self.owns(hwnd) {
+                        file_drop::post_files(hwnd.into(), &data);
+                    }
+                }
                 Some(Event::Activate { hwnd, from }) => {
                     self.activate_asked(hwnd, from, base_nt::window::WA_ACTIVE, false);
                 }
@@ -11101,6 +11129,22 @@ enum Named {
 }
 
 impl FileName {
+    // B152：可再分发的伪控制台组件和系统的 CreatePseudoConsole 用同一套接口。
+    // 只比文件名，不让随程序来的服务端接管底座的控制台。只读挂载见 run::place_drives。
+    fn system_component(&mut self, narrow: bool) {
+        let Named::Whole(base_nt::dos::Target::File(path)) = &mut self.of else { return };
+        let Some(last) = path.parts.last() else { return };
+        if path.must_be_folder
+            || last.len() != "conpty.dll".len()
+            || !String::from_utf16_lossy(last).eq_ignore_ascii_case("conpty.dll")
+        {
+            return;
+        }
+        let dir = if narrow { "syswow64" } else { "system32" };
+        path.drive = b'C';
+        path.parts = ["windows", dir, "conpty.dll"].map(|s| s.encode_utf16().collect()).into();
+    }
+
     /// 是盘上的文件、文件夹；设备、管道的 None
     fn asked(&self) -> Option<crate::files::Asked<'_>> {
         let from = match &self.of {
@@ -11289,6 +11333,24 @@ fn is_this_thread(thread: &Arc<base_nt::thread::Thread>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_component_by_basename() -> Result<(), Status> {
+        use base_nt::dos::{parse, Target};
+        let target = |path| parse(&Name::absolute(path, 0));
+        for (name, narrow, want) in [
+            (r"\??\D:\dir\CoNpTy.dll", true, r"\??\C:\windows\syswow64\conpty.dll"),
+            (r"\??\C:\conpty.dll", false, r"\??\C:\windows\system32\conpty.dll"),
+            (r"\??\C:\xconpty.dll", false, r"\??\C:\xconpty.dll"),
+            (r"\??\C:\conpty.dll\x", true, r"\??\C:\conpty.dll\x"),
+        ] {
+            let mut file = FileName { of: Named::Whole(target(name)?), flags: 0 };
+            file.system_component(narrow);
+            let Named::Whole(Target::File(got)) = file.of else { return Err(Status::INVALID_PARAMETER) };
+            assert_eq!(Target::File(got), target(want)?);
+        }
+        Ok(())
+    }
 
     /// 「答了不认的类」要说对是第几个参数：照文档里各调用的参数次序（NtQueryInformationFile 的类在 IoStatusBlock、
     /// 缓冲、长度后面，是第 5 个；NtQueryDirectoryFile 在第 8 个）

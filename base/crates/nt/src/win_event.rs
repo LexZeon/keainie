@@ -157,6 +157,11 @@ impl Hooks {
         self.list.iter().any(|h| (h.first..=h.last).contains(&event))
     }
 
+    /// 文档「SetWinEventHook」：只向别的进程订阅异步的。INCONTEXT 要在对方装 DLL。
+    pub fn hears_abroad(&self, event: u32) -> bool {
+        self.list.iter().any(|h| h.looks_out() && !h.at_once() && (h.first..=h.last).contains(&event))
+    }
+
     /// 要听这件事的，先叫的在前
     pub fn listeners(&self, e: &Happened) -> Vec<Hook> {
         self.list.iter().rev().filter(|h| h.wants(e)).copied().collect()
