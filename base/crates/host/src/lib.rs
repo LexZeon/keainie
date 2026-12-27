@@ -31,6 +31,8 @@ mod dotnet;
 mod engine;
 pub mod files;
 pub mod fonts;
+#[cfg(target_arch = "x86_64")]
+mod gate;
 pub mod gdi;
 pub mod glyphs;
 pub mod gpu;
@@ -55,6 +57,8 @@ mod prepared;
 #[cfg(feature = "count")]
 pub mod profile;
 mod progman;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+mod reboot;
 pub mod request;
 pub mod resume;
 pub mod runtime_registry;

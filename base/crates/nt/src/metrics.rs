@@ -97,6 +97,9 @@ const FIXED: [i32; 100] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,               // 90～99
 ];
 
+/// SM_SHUTTINGDOWN：正在关的时候不是 0（文档「GetSystemMetrics」）。底座另外答，不在 [`system_metric`] 里
+pub const SHUTTING_DOWN: i32 = 0x2000;
+
 /// 第 `index` 号系统指标（文档「GetSystemMetrics」）。文档没列的、超出 0～99 的答 0（文档：失败答 0）。
 /// 和屏幕有关的几个照真 Windows 1024×768 那台的数对出来的关系（ADR 0218）：
 /// - 0、1 号：主显示器多大

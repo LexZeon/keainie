@@ -1,0 +1,13 @@
+ended	0 within=1
+app_path	ran there=0 alone=1 args= after=0
+app_path_bare	ran there=0 alone=1 args= after=0
+doc	ran there=0 alone=1 args= after=0
+doc quoted	ran there=0 alone=1 args= after=0
+doc spaces	ran there=0 alone=1 args= after=0
+doc_args	ran there=0 alone=1 args=[one][two three] after=0
+doc_after	ran there=1 alone=1 args= after=0
+script	ran there=0 alone=1 args= after=0
+script_args	ran there=0 alone=1 args=[one] after=0
+doc_missing	not after=0
+doc_missing_after	not after=0
+program	ran there=0 alone=1 args= after=0

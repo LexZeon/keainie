@@ -83,6 +83,7 @@ pub mod processor;
 pub mod pulse;
 pub mod queue;
 pub mod raw_input;
+pub mod reboot;
 pub mod region;
 pub mod registrar;
 pub mod registry;
@@ -338,6 +339,8 @@ impl Status {
     pub const CHILD_MUST_BE_VOLATILE: Status = Status(0xC000_0181);
     pub const REGISTRY_IO_FAILED: Status = Status(0xC000_014D);
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
+    /// 正在关机（错误码 1115）
+    pub const SHUTDOWN_IN_PROGRESS: Status = Status(0xC000_02FE);
     /// 正在删：设成了关掉时删除、还有句柄开着，按名字查、再打开都是它（NtSetInformationFile/dispose_file 的 held、again）
     pub const DELETE_PENDING: Status = Status(0xC000_0056);
     /// 没有要找的那一样（[MS-ERREF] 2.3.1 STATUS_NOT_FOUND；文档「CancelIoEx」：没有等着的）

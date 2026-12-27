@@ -9,8 +9,8 @@
 //! - 只算头一回：以后再忙，等的人马上就有答案（`again`、`later`）。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Instant;
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// 主线程接连这么多次空手才算（`spin_fast` 停在第 100 次上下）
 const SPINS: u32 = 100;
@@ -46,6 +46,7 @@ pub struct Idle {
     /// 是窗口程序（文件头的 Subsystem 是 2）
     windows: AtomicBool,
     main: AtomicU64,
+    started: OnceLock<Instant>,
     lock: Mutex<()>,
     changed: Condvar,
 }
@@ -56,6 +57,12 @@ impl Idle {
         const IMAGE_SUBSYSTEM_WINDOWS_GUI: u16 = 2;
         self.windows.store(subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI, Ordering::Relaxed);
         self.main.store(main, Ordering::Relaxed);
+        self.started.get_or_init(Instant::now);
+    }
+    /// 窗口程序刚开、还没闲下来过：窗口可能还没摆出来（文档「WaitForInputIdle」：父进程等它，才找得到新进程的窗口）。
+    /// 开了 `within` 还没闲下来的不算，它可能从来不取消息
+    pub fn is_opening(&self, within: Duration) -> bool {
+        self.has_windows() && !self.is_reached() && self.started.get().is_some_and(|at| at.elapsed() < within)
     }
     /// 是不是窗口程序。控制台程序等不了，取过消息的也一样（`console`、`console_peek`）
     pub fn has_windows(&self) -> bool {
@@ -149,7 +156,20 @@ mod tests {
         let idle = Idle::default();
         idle.start(3, 40);
         assert!(!idle.has_windows() && idle.is_main(40) && !idle.is_main(44));
+        assert!(!idle.is_opening(Duration::MAX), "控制台程序没有窗口可等");
         idle.start(2, 40);
         assert!(idle.has_windows());
+    }
+
+    #[test]
+    fn a_new_program_is_opening_until_it_is_idle_or_too_long() {
+        let idle = Idle::default();
+        assert!(!idle.is_opening(Duration::MAX), "还没开始跑");
+        idle.start(2, 40);
+        assert!(idle.is_opening(Duration::from_secs(60)));
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!idle.is_opening(Duration::from_millis(5)), "太久了");
+        idle.reach();
+        assert!(!idle.is_opening(Duration::from_secs(60)), "闲下来过，该摆的都摆出来了");
     }
 }

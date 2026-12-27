@@ -5,7 +5,7 @@
 #
 #   tools/milestones/M10-install.sh <keainie-base> <ntdll.dll> <材料夹> [截图放哪]
 #
-# 只跑几样：M10_ONLY="msi inno"（nsis、msi、sfx、inno、old），平常全跑。
+# 只跑几样：M10_ONLY="msi inno"（nsis、msi、sfx、inno、old、restart、steps），平常全跑。
 #
 # 材料夹里要三样，没有的从官方的地方下来（一共 10 MB，核对 sha256），留着下回用；都不进仓库：
 # - nsis-3.13/：NSIS 官方的免安装包，makensis.exe 是 32 位程序（https://nsis.sourceforge.io/Download）；
@@ -28,18 +28,18 @@ fetch() { # 存成什么、从哪下、sha256
     [ "$(shasum -a 256 "$things/$1" | cut -d' ' -f1)" = "$3" ] || { echo "$things/$1 的 sha256 不对，没用它"; exit 2; }
 }
 nsis=$things/nsis-3.13 sdk=$things/lzma-sdk-26.06 inno=$things/DittoSetup_3_25_113_0.exe
-if [ ! -f "$nsis/makensis.exe" ]; then
+want() { case " ${M10_ONLY:-nsis msi sfx inno old restart steps} " in *" $1 "*) return 0 ;; esac; return 1; }
+if want nsis && [ ! -f "$nsis/makensis.exe" ]; then
     fetch nsis.zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip" ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8
     bsdtar xf "$things/nsis.zip" -C "$things" && rm "$things/nsis.zip" || exit 2
 fi
-if [ ! -f "$sdk/bin/7zSD.sfx" ]; then
+if want sfx && [ ! -f "$sdk/bin/7zSD.sfx" ]; then
     fetch lzma-sdk.7z https://github.com/ip7z/7zip/releases/download/26.06/lzma2606.7z 1d9da340870b12712e9068be178a4436fbad785486b62aed6e2aa88ea1e3bb65
     mkdir -p "$sdk" && bsdtar xf "$things/lzma-sdk.7z" -C "$sdk" && rm "$things/lzma-sdk.7z" || exit 2
 fi
-fetch "${inno##*/}" "https://github.com/sabrogden/Ditto/releases/download/3.25.113.0/${inno##*/}" fc354f1e9b9d2984099d4da93b4c569866dfe9bf1f590c1313e85e07f41224d3
+want inno && fetch "${inno##*/}" "https://github.com/sabrogden/Ditto/releases/download/3.25.113.0/${inno##*/}" fc354f1e9b9d2984099d4da93b4c569866dfe9bf1f590c1313e85e07f41224d3
 export KEAINIE_BASE_HEADLESS=1 LC_ALL=en_US.UTF-8
 good=0 all=0
-want() { case " ${M10_ONLY:-nsis msi sfx inno old} " in *" $1 "*) return 0 ;; esac; return 1; }
 say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
 bad() { say "  没过 $*"; all=$((all + 1)); }
@@ -49,12 +49,36 @@ work=$(mktemp -d) && work=$(cd "$work" && pwd -P) || exit 1
 mkdir -p "$work/bin" && cp "$base" "$work/bin/" || exit 2
 for file in "$(dirname "$base")"/*.dylib "$(dirname "$base")"/*.so; do [ -f "$file" ] && cp "$file" "$work/bin/"; done
 base=$work/bin/$(basename "$base")
-mine() { ps -axo pid=,comm= | awk -v b="$base" '{ p = $1; sub(/^ *[0-9]+ /, "") } $0 == b { print p }'; }
+# 底座每次启动把自己的号记在这一回新建的空目录里。只查这些号，退出了的划掉。
+export KEAINIE_BASE_TEST_PIDS=$work/pids
+mkdir "$KEAINIE_BASE_TEST_PIDS" || exit 2
+ours() {
+    case $1 in ''|*[!0-9]*|0) return 1 ;; esac
+    [ -f "$KEAINIE_BASE_TEST_PIDS/$1" ] && [ "$(ps -o comm= -p "$1" 2>/dev/null)" = "$base" ]
+}
+mine() {
+    local file p
+    for file in "$KEAINIE_BASE_TEST_PIDS"/[0-9]*; do
+        [ -f "$file" ] || continue
+        p=${file##*/}
+        if ours "$p"; then echo "$p"; else rm -f "$file"; fi
+    done
+}
+# 停以前再对一眼，号还是这份底座的才停。
+halt() {
+    local how=$1 p
+    shift
+    for p; do ours "$p" && kill "-$how" "$p" 2>/dev/null; done
+}
+halt_all() {
+    local p
+    while read -r p; do halt "$1" "$p"; done < <(mine)
+}
 finish() {
     local p
-    for p in $(mine); do kill "$p" 2>/dev/null; done
+    halt_all TERM
     sleep 0.3
-    for p in $(mine); do kill -9 "$p" 2>/dev/null; done
+    halt_all KILL
     for p in "$work"/keep*/volume; do [ -d "$p" ] && hdiutil detach "$p" -quiet -force 2>/dev/null; done
     rm -rf "${work:?}"
 }
@@ -463,7 +487,477 @@ named：管理员 1，令牌 2
     [ "$(printf '%s\n' "$got" | grep -c '^runas 100$')" = 6 ] && ok "ShellExecuteEx 的 runas 开起来的是管理员" || bad "runas：$(printf '%s\n' "$got" | tr '\n' ' ')"
 }
 
-for part in nsis msi sfx inno old; do want $part && ${part}_part; done
+# 六、正用着的文件说好重启以后再换（ADR 0321）：环境里一个程序都没有了，再开头一个时换好，用户看着和重启过一样
+restart_programs() {
+    make=$work/restart
+    mkdir -p "$make"
+    x86_64-w64-mingw32-gcc -O1 -static -municode -o "$make/restart.exe" "$parts/restart.c" -ladvapi32 -luser32 &&
+        x86_64-w64-mingw32-gcc -O2 -static -municode -DEDITION='"新"' -o "$make/newer.exe" "$parts/restart.c" -ladvapi32 -luser32 &&
+        i686-w64-mingw32-gcc -O1 -static -municode -o "$make/older.exe" "$parts/restart.c" -ladvapi32 -luser32 &&
+        x86_64-w64-mingw32-gcc -O1 -static -municode -mwindows -o "$make/window.exe" "$parts/restart.c" -ladvapi32 -luser32 &&
+        x86_64-w64-mingw32-gcc -O1 -static -municode -o "$make/register64.exe" "$parts/register.c" &&
+        i686-w64-mingw32-gcc -O1 -static -municode -o "$make/register32.exe" "$parts/register.c"
+}
+restart_part() {
+    restart_programs || { bad "没编成重启验收程序"; return; }
+    local before after where p tries=0 cut=0 groups=400 todo=$KEAINIE_HOME/base/reboot.todo
+    x86_64-w64-mingw32-gcc -O1 -static -o "$make/keep.exe" "$parts/keep.c" -lmsi -ladvapi32 || { bad "没编成占用文件的验收程序"; return; }
+    quiet
+    # 从头到尾一回：别的程序开着用户的 a.txt，装一个要换它的包
+    run 60 keep.exe before >"$work/before.txt" 2>"$work/restart.err" # 占着文件的那个还拿着管道，写成 $( ) 会一直等到它退
+    before=$(tr -d '\r' <"$work/before.txt")
+    case $before in *3010*"a.txt 「user a」"*"重启再换的单子：有"*) ok "换一个正开着的文件：装得上，答要重启（3010），文件先不动" ;; *) bad "换一个正开着的文件：$(printf '%s\n' "$before" | tr '\n' ' ' | cut -c1-600)" ;; esac
+    after=$(run 60 keep.exe after 2>/dev/null | tr -d '\r')
+    [ -n "$after" ] && [ "$after" = "$(printf '%s\n' "$before" | sed -n '/^-- 现在/,$p')" ] && ok "占着文件的还开着，再开一个程序：都没动" || bad "占着文件的还开着就动了：$(printf '%s\n' "$after" | tr '\n' ' ' | cut -c1-600)"
+    halt_all KILL
+    quiet
+    after=$(run 60 keep.exe after 2>/dev/null | tr -d '\r')
+    printf '%s\n' "$before" "== 重启以后" "$after" >"$work/restart.txt"
+    # 除了 a.txt、单子、收着旧文件的夹，别的和重启以前一字不差
+    unmoved() { printf '%s\n' "$1" | sed -n '/^-- 现在/,$p' | grep -v 'a\.txt\|单子\|收着旧文件的夹\|一共'; }
+    case $after in *"a.txt 「package 1」"*"重启再换的单子：没有"*"收着旧文件的夹 0"*)
+        [ "$(unmoved "$before")" = "$(unmoved "$after")" ] && ok "都关掉再开：换成新的，单子空了，用户别的文件和登记项没动" || bad "重启以后别的也变了：$(diff <(unmoved "$before") <(unmoved "$after") | tr '\n' ' ' | cut -c1-400)" ;;
+    *) bad "都关掉再开：$(printf '%s\n' "$after" | tr '\n' ' ' | cut -c1-600)" ;; esac
+    # 换的就是用户要开的那个程序：头一回开就是新的。旧的 32 位、新的 64 位，拿着旧的开头去开新的就开不起来
+    # C: 上一回，别的盘上一回（那个盘符登记时指着哪也要记得）
+    for where in "$c/捏捏重启" "$make/盘 外"; do
+        mkdir -p "$where" && cp "$make/older.exe" "$where/app.exe" && cp "$make/newer.exe" "$where/is-1.tmp"
+        case $where in "$c"/*) p=$(on_c "$where/is-1.tmp") ;; *) p=$(windows_path "$where/is-1.tmp") ;; esac
+        before=$(run 60 "$where/app.exe" swap "$p" 2>/dev/null | tr -d '\r')
+        quiet
+        after=$(for _ in 1 2; do run 60 "$where/app.exe" which 2>/dev/null | tr -d '\r'; done | tr '\n' ' ')
+        [ "$before/$after" = "1/新 新 " ] && [ ! -e "$where/is-1.tmp" ] && ok "程序换掉正跑着的自己（${p%%\\*} 盘上）：再开头一回就是新的" || bad "程序换掉正跑着的自己（${p%%\\*} 盘上）：$before/$after"
+    done
+    rm -rf "${c:?}/捏捏重启"
+    # 做到一半被杀，再开再杀，直到做完：每一件正好做一遍
+    run 60 restart.exe list $groups >/dev/null 2>&1
+    quiet
+    while [ $tries -lt 200 ]; do
+        tries=$((tries + 1))
+        "$base" --ntdll-start "$ntdll" "$make/restart.exe" </dev/null >/dev/null 2>&1 &
+        p=$!
+        # 头几回等它动手（那一本出来了）再杀，每回多给一点时间
+        for _ in $(seq 200); do [ -f "$todo" ] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.01; done
+        sleep "0.0$((tries % 9 + 1))"
+        halt KILL "$p"
+        wait $p 2>/dev/null
+        [ -f "$todo" ] || break
+        cut=$((cut + 1))
+    done
+    after=$(run 60 restart.exe check $groups 2>/dev/null | tr -d '\r')
+    [ "$after" = "不对的 0 个，单子空了" ] && [ $cut -ge 3 ] && ok "换到一半被杀了 $cut 回，$((groups * 7)) 件每件正好做一遍" || bad "换到一半被杀了 $cut 回：$(printf '%s\n' "$after" | tr '\n' ' ')"
+    # 八个程序一起开，抢着当头一个：只做一遍，都等做完才跑起来
+    rm -rf "${c:?}/捏捏重启"
+    run 60 restart.exe list 50 >/dev/null 2>&1
+    quiet
+    for p in 1 2 3 4 5 6 7 8; do (cd "$make" && timeout 60 "$base" --ntdll-start "$ntdll" restart.exe check 50 </dev/null >"$work/race.$p" 2>/dev/null) & done
+    wait $(jobs -p) 2>/dev/null
+    after=$(cat "$work"/race.? | tr -d '\r' | sort | uniq -c | tr -s ' ')
+    [ "$after" = " 8 不对的 0 个，单子空了" ] && ok "八个程序一起开：单子只做一遍，每个看到的都是换好了的" || bad "八个程序一起开：$(printf '%s\n' "$after" | head -5 | tr '\n' ' ')"
+    # 安装包自己要重启（ExitWindowsEx）：没开特权的不许；开了的先问每个程序，都肯走就全关掉、换文件、跑登录时该跑的，再什么都不留。被问到的先开一个帮手、等它跑完才答
+    local log=$c/捏捏重启/log.txt
+    asks() { # 开着的那个答走不走，占多少 MB 内存
+        quiet
+        rm -rf "${c:?}/捏捏重启"
+        run 60 restart.exe open "$@" >/dev/null 2>&1 &
+        for _ in $(seq 100); do [ -s "$log" ] && break; sleep 0.05; done
+        run 60 restart.exe leave >/dev/null 2>"$work/leave.err" &
+    }
+    # 第二回开着的占 1.5 GB：进程没了以后它的内存还要收几十毫秒，这时账本的锁还占着，得等它放了再重来，不能说成结束不掉
+    for p in 0 1500; do
+        asks 1 $p
+        for _ in $(seq 200); do grep -q '用户' "$log" && break; sleep 0.1; done
+        quiet
+        after=$(cat "$log"; grep '底座：' "$work/leave.err")
+        [ "$after" = "开着
+登记换 held.txt：1
+没开特权要重启：0 1314
+要重启：1 0，又要一回：0 1115
+问走不走，走
+说了走
+慢 一：held.txt「new」
+二：held.txt「new」
+三：held.txt「new」
+慢 用户：held.txt「new」" ] && [ -z "$(mine)" ] && ok "安装包要重启，开着的占 $p MB：问过、都关掉，文件换好，留到登录时跑的一条条跑完（Run 里的不跑），没留下进程" || bad "安装包要重启，开着的占 $p MB：$(printf '%s\n' "$after" | tr '\n' '|')"
+    done
+    run 60 restart.exe mark 再开 >/dev/null 2>&1
+    [ "$(sed -n '11,$p' "$log")" = "再开：held.txt「new」" ] && ok "再开程序：留到登录时跑的没有再跑一遍" || bad "再开程序：$(sed -n '11,$p' "$log" | tr '\n' '|')"
+    asks 0
+    for _ in $(seq 100); do grep -q '不走了' "$log" && break; sleep 0.1; done
+    sleep 1
+    after=$(sed -n '4,$p' "$log")
+    [ "$after" = "要重启：1 0，又要一回：0 1115
+问走不走，不走
+说了不走了" ] && [ "$(mine | wc -l)" -ge 2 ] && ok "有程序说不走：不重启，一个都不关，单子留着" || bad "有程序说不走：$(printf '%s\n' "$after" | tr '\n' '|')，还有 $(mine | wc -l) 个"
+    halt_all KILL
+    quiet
+    # 用户自己关了再开：先跑留到登录时跑的，所有人的跑完才轮到他开的程序
+    run 60 restart.exe mark 用户开的 >/dev/null 2>&1
+    quiet
+    after=$(sed -n '7,$p' "$log" | LC_ALL=C sort | tr '\n' '|')
+    [ "$(sed -n '7,9p' "$log" | tr '\n' '|')" = "慢 一：held.txt「new」|二：held.txt「new」|三：held.txt「new」|" ] && [ "$after" = "$(printf '%s：held.txt「new」\n' 三 二 '慢 一' '慢 用户' 用户开的 | LC_ALL=C sort | tr '\n' '|')" ] &&
+        ok "用户自己关了再开：先接着装，再开他要的程序" || bad "用户自己关了再开：$(sed -n '7,$p' "$log" | tr '\n' '|')"
+}
+
+# 七、重启和登录时的步骤（ADR 0321）碰上难缠的：步骤自己又要重启、跑着的时候用户又开别的、开的正是要换的那个、要重启的在作业里、
+# 旧版留下的单子、要靠外壳才开得了的命令；问的过程中有人存盘、有人新开，几个安装包同时登记
+steps_part() {
+    restart_programs || { bad "没编成重启验收程序"; return; }
+    local folder=$c/捏捏重启 log=$c/捏捏重启/log.txt state=$KEAINIE_HOME/base p how after tries
+    # 开一个用户的程序：等它完，答退出码
+    user() { (cd "$make" && timeout 60 "$base" --ntdll-start "$ntdll" "$@" </dev/null >/dev/null 2>>"$work/user.err"); }
+    # 等日志里有这几个字
+    seen() { for _ in $(seq "${2:-200}"); do grep -q "$1" "$log" 2>/dev/null && return; sleep 0.05; done; return 1; }
+    clean() { quiet; rm -rf "${folder:?}"; : >"$work/user.err"; }
+    # 没重启成的：开着的都关掉，留下的单子和步骤用掉
+    drop() {
+        halt_all KILL
+        wait
+        quiet
+        user restart.exe
+    } 2>/dev/null
+    # 第一步开了子进程、等它跑完，又要重启，要完马上退或者不退；这时用户又开了两个。都该排在第二步后面，第一个的退出码是它自己的
+    for how in 0 1; do
+        clean
+        run 60 restart.exe steps $how >/dev/null 2>&1
+        quiet
+        user restart.exe mark 用户开的 7 & p=$!
+        seen 第一步
+        user restart.exe mark 又开的 &
+        user restart.exe mark 又开的 &
+        wait $p; p=$?
+        wait
+        quiet
+        after=$(cat "$log")
+        [ "$p" = 7 ] && [ "$(printf '%s\n' "$after" | head -4)" = "第一步：held.txt「one」
+孩子：held.txt「one」
+孩子答 5
+慢 第二步：held.txt「two」" ] && [ "$(printf '%s\n' "$after" | tail -n +5 | LC_ALL=C sort | tr '\n' '|')" = "又开的：held.txt「two」|又开的：held.txt「two」|用户开的：held.txt「two」|" ] &&
+            ok "登录时的一步又要重启（要完$([ $how = 0 ] && echo 马上退 || echo 不退)）：再重启一回，第二步也跑完，用户开的三个程序都排在后面" || bad "登录时的一步又要重启（${how}）：退出码 ${p}，$(printf '%s\n' "$after" | tr '\n' '|')$(head -c 300 "$work/user.err")"
+    done
+    # 一步卡住了：到时限说一声，先开用户要的
+    clean
+    run 60 restart.exe slow >/dev/null 2>&1
+    quiet
+    KEAINIE_BASE_LOG_ON_LIMIT=2 user restart.exe mark 用户开的 &
+    sleep 0.5
+    KEAINIE_BASE_LOG_ON_LIMIT=1 user restart.exe mark 又开的
+    wait
+    seen 很慢 && quiet
+    after=$(tr '\n' '|' <"$log")
+    [ "$after" = "又开的：held.txt「old」|用户开的：held.txt「old」|很慢的一步：held.txt「old」|" ] && [ "$(grep -c '不等了' "$work/user.err")" = 2 ] &&
+        ok "登录时的一步卡住了：到时限说一声，先开用户要的程序" || bad "登录时的一步卡住了：$after $(head -c 400 "$work/user.err")"
+    # 直接开不了、外壳开得了的（真 Windows 也都跑：tools/nt-answers/runshell.c）；谁都开不了的说一声，接着跑后面的
+    clean
+    run 60 restart.exe shell >/dev/null 2>&1
+    quiet
+    user restart.exe mark 用户开的
+    quiet
+    after=$(sed 's/：.*//' "$log" | tr '\n' '|')
+    [ "$after" = "登记过的名字|文档|script|最后|用户开的|" ] && grep -q 'nothing.exe' "$work/user.err" &&
+        ok "登录时跑的是登记过的名字、文档、脚本：都跑了；开不了的那条说了一声" || bad "登录时跑的要靠外壳：$after $(head -c 400 "$work/user.err")"
+    # 要重启的安装包在「关了就全结束」的作业里：开它的人等着它，或者它一退就把作业关了
+    for how in "" now; do
+        clean
+        run 60 restart.exe open 1 >/dev/null 2>&1 &
+        seen 开着
+        run 60 $([ -z "$how" ] && echo restart.exe || echo older.exe) boss $how >/dev/null 2>&1 &
+        seen 用户
+        wait
+        quiet
+        after=$(sed -n '4,$p' "$log" | tr '\n' '|')
+        [ "$after" = "要重启：1 0，又要一回：0 1115|问走不走，走|说了走|慢 一：held.txt「new」|二：held.txt「new」|三：held.txt「new」|慢 用户：held.txt「new」|" ] &&
+            ok "要重启的安装包在作业里（开它的人$([ -z "$how" ] && echo 一直等着 || echo 等它一退就关掉作业，都是 32 位的)）：照样重启" || bad "要重启的安装包在作业里（${how}）：$after"
+    done
+    # 只关机、不重启的：都肯走就都结束，换文件、登录时的步骤留到下回开
+    clean
+    run 60 restart.exe open 1 >/dev/null 2>&1 &
+    seen 开着
+    run 60 restart.exe off >/dev/null 2>&1
+    wait
+    quiet
+    how=$(cat "$folder/held.txt")
+    user restart.exe mark 用户开的
+    quiet
+    after=$(tr '\n' '|' <"$log")
+    [ "$how/$after" = "old/开着|要关机：1|问走不走，走|说了走|下回才跑：held.txt「new」|用户开的：held.txt「new」|" ] &&
+        ok "程序要关机：问过、都关掉，没有自己重来，换文件和登录时的步骤下回开时做" || bad "程序要关机：$how/$after"
+    # 答了走、正在存盘的超过 5 秒，弹框问要不要结束它。点「取消」：这回不重启，它照常存完留下来；什么都不点：存完再重启。
+    # 窗口一直藏着的（托盘里的）也一样：它最后才轮到收，5 秒没存完不替用户丢。程序是一起问、一起走的，谁先谁后不一定
+    told() { sed '1,/又要一回/d' "$log" | head -5 | LC_ALL=C sort | tr '\n' '|'; }
+    local talk busy left late
+    for how in "在存盘的 12" "在存盘的 7" "藏着的 12" "藏着的 7"; do
+        busy=${how% *} how=${how#* }
+        # 没有窗口的安装包剩着；轮到收藏着窗口的时候它也走了，这时谁都进不来，藏着的开不了帮手
+        [ $busy = 藏着的 ] && left=1 late=，帮手没跑成 || left=2 late=
+        talk=$(printf '%s\n' 早答应的问走不走，走 早答应的说了走 "${busy}问走不走，走$late" "${busy}说了走" "${busy}存完" | LC_ALL=C sort | tr '\n' '|')
+        clean
+        mkdir -p "$folder" && printf old >"$folder/held.txt"
+        user window.exe work 早答应的 1 0 0 2>/dev/null &
+        seen 早答应的开着
+        user window.exe work $busy 1 0 $how 2>/dev/null &
+        seen ${busy}开着
+        launch restart.exe leave
+        if [ $how = 12 ]; then
+            sees 20 取消 && press 取消
+            seen ${busy}存完 400
+            sleep 1
+            after="$(grep -c line "$folder/save.txt") $(tail -1 "$folder/save.txt") $(cat "$folder/held.txt")，还开着 $(mine | wc -l | tr -d ' ')，$(told)"
+            [ "$after" = "24 END old，还开着 ${left}，$talk" ] && [ "$(tail -1 "$log")" = "${busy}存完" ] &&
+                ok "程序正在存盘（${busy}），用户说别结束它：存完了留下来，这回不重启" || bad "程序正在存盘（${busy}），用户说别结束它：$after"
+            drop
+        else
+            seen 用户 400
+            quiet
+            after="$(grep -c line "$folder/save.txt") $(tail -1 "$folder/save.txt") $(cat "$folder/held.txt")，$(told)$(sed "1,/${busy}存完/d" "$log" | tr '\n' '|')"
+            [ "$after" = "14 END new，${talk}慢 一：held.txt「new」|二：held.txt「new」|三：held.txt「new」|慢 用户：held.txt「new」|" ] &&
+                ok "程序存盘要 7 秒（${busy}），用户没理那个框：等它存完再重启" || bad "程序存盘要 7 秒（${busy}），用户没理那个框：$after"
+        fi
+        wait
+    done
+    # 有一个再也不理人：弹框问用户，标题是它的名字。点「中断进程」：只结束它，别的问过了一起走，重启。窗口藏着的收的时候才轮到，也一样
+    for busy in 不理人的 藏着不理人的; do
+        clean
+        mkdir -p "$folder" && printf old >"$folder/held.txt"
+        user window.exe work 早答应的 1 0 0 2>/dev/null &
+        seen 早答应的开着
+        user window.exe hang $busy 2>/dev/null &
+        seen ${busy}开着
+        launch restart.exe leave
+        sees 20 中断进程 window.exe && press 中断进程
+        seen 用户 400
+        quiet
+        after="$(cat "$folder/held.txt")，$(sed '1,/又要一回/d' "$log" | tr '\n' '|')"
+        [ "$after" = "new，早答应的问走不走，走|早答应的说了走|慢 一：held.txt「new」|二：held.txt「new」|三：held.txt「new」|慢 用户：held.txt「new」|" ] &&
+            ok "有一个不理人（${busy}），用户说结束它：别的只问一遍，照样重启" || bad "有一个不理人（${busy}），用户说结束它：${after}，$(printf '%s' "$tree" | tr '\n' '|' | cut -c1-300)"
+        wait 2>/dev/null
+    done
+    # 早答应走的，等别人的时候用户又在里面写了字、它又开了一扇窗口：走以前再问它一遍，它改了主意就都留着。没动过的不问第二遍：
+    # 用户点过「不存」的那个框不再弹（挪鼠标、按 Shift、松开键不算动过）
+    for how in 写字 开窗 不动; do
+        clean
+        rm -rf "${work:?}/typing"
+        mkdir -p "$work/typing" "$folder" && printf old >"$folder/held.txt"
+        case $how in 写字) after="0 0" ;; 开窗) after="0 0 1" ;; *) after="1 1" ;; esac
+        # shellcheck disable=SC2086 # 几个参数
+        KEAINIE_BASE_STAGE="$work/typing" user window.exe edit 早答应的 $after 2>/dev/null &
+        seen 早答应的开着
+        user window.exe work 想一会儿的 1 3 0 2>/dev/null &
+        seen 想一会儿的开着
+        run 60 restart.exe leave >/dev/null 2>&1 &
+        seen '早答应的没改过\|早答应的问存不存'
+        sleep 1
+        [ $how = 写字 ] && printf 'click 60 60\nkey 41\n' >>"$work/typing/in"
+        [ $how = 不动 ] && printf 'move 60 60\nkey 10\nkey 41 up\n' >>"$work/typing/in"
+        if [ $how = 不动 ]; then
+            seen 用户 400
+            quiet
+            after="$(cat "$folder/held.txt")，$(grep 早答应的 "$log" | tail -n +2 | tr '\n' '|')"
+            [ "$after" = "new，早答应的问存不存，用户点了不存|早答应的说了走|" ] && ok "早答应的（点过「不存」）没再动过：只问一遍，照样重启" || bad "早答应的没再动过：$after"
+        else
+            seen 早答应的说了
+            sleep 1
+            after="$(cat "$folder/held.txt")，还开着 $(mine | wc -l | tr -d ' ')，说了走的 $(grep -c 说了走 "$log")，$(grep 早答应的 "$log" | tail -n +3 | tr '\n' '|')"
+            how=$([ $how = 写字 ] && echo 早答应的又写了字 || echo 早答应的又开了一扇窗口)
+            [ "$after" = "old，还开着 3，说了走的 0，$how|早答应的说了不走了|早答应的问存不存，用户点了取消|早答应的说了不走了|" ] ||
+                [ "$after" = "old，还开着 3，说了走的 0，$how|早答应的说了不走了|早答应的问存不存，用户点了取消|" ] &&
+                ok "答应走以后，${how}：再问一遍，说不走就一个都不关，这回不重启" || bad "答应走以后，${how}：$after"
+            drop
+        fi
+        wait
+    done
+    # 问的过程中新开的也要问到：答应走的启动器这时开了一个，另一个还在想。它答不走就都留着，答走就重启。慢的那个都答完了窗口才出来
+    for how in "它开的 0" "慢出来的 0" "它开的 1"; do
+        clean
+        mkdir -p "$folder" && printf old >"$folder/held.txt"
+        # shellcheck disable=SC2086 # 两个参数
+        user window.exe work 启动器 1 0 0 $how 2>/dev/null &
+        seen 启动器开着
+        user window.exe work 想一会儿的 1 2 0 2>/dev/null &
+        seen 想一会儿的开着
+        run 60 restart.exe leave >/dev/null 2>&1 &
+        if [ "${how#* }" = 0 ]; then
+            seen 启动器说了
+            sleep 1
+            after="$(cat "$folder/held.txt")，还开着 $(mine | wc -l | tr -d ' ')，$(tail -2 "$log" | tr '\n' '|')"
+            [[ $after == "old，还开着 4，"* ]] && grep -q "${how% *}问走不走，不走" "$log" && ! grep -q '说了走' "$log" && ok "问的过程中新开的（${how% *}）答不走：问到它了，一个都没关，这回不重启" || bad "问的过程中新开的（${how% *}）答不走：$after"
+            drop
+        else
+            seen 用户
+            quiet
+            # 三个都答了才有人走
+            after="$(cat "$folder/held.txt")，$(sed '1,/又要一回/d' "$log" | grep -Eo '(问走不走，走|说了走|^慢 一.*)$' | head -7 | tr '\n' '|')"
+            [ "$after" = "new，问走不走，走|问走不走，走|问走不走，走|说了走|说了走|说了走|慢 一：held.txt「new」|" ] && ok "问的过程中新开的答走：问过它再重启" || bad "问的过程中新开的答走：$after"
+        fi
+        wait
+    done
+    # 在外面等满时限才放进来的，也一样
+    clean
+    mkdir -p "$folder" && printf old >"$folder/held.txt"
+    user window.exe work 想一会儿的 1 4 0 2>/dev/null &
+    seen 想一会儿的开着
+    run 60 restart.exe leave >/dev/null 2>&1 &
+    seen 要重启
+    KEAINIE_BASE_LOG_ON_LIMIT=1 user window.exe work 等不及的 0 0 0 2>/dev/null &
+    seen 想一会儿的说了
+    sleep 1
+    after="$(cat "$folder/held.txt")，还开着 $(mine | wc -l | tr -d ' ')，$(tail -2 "$log" | tr '\n' '|')"
+    [ "$after" = "old，还开着 3，想一会儿的问走不走，走|想一会儿的说了不走了|" ] && grep -q 等不及的问走不走，不走 "$log" && ok "等满时限才进来的答不走：问到它了，一个都没关，这回不重启" || bad "等满时限才进来的答不走：$after"
+    drop
+    # 有一个看门狗，叫它结束以后走掉一个再开一个：不跟着它没完没了，开着的每一个又都问过
+    clean
+    mkdir -p "$folder" && printf old >"$folder/held.txt"
+    user window.exe watch &
+    seen 开着
+    user window.exe work 想一会儿的 1 2 0 2>/dev/null &
+    seen 想一会儿的开着
+    run 60 restart.exe leave >/dev/null 2>&1
+    seen 用户
+    wait
+    quiet
+    how=$(grep -c 走掉的开着 "$log")
+    after="$(cat "$folder/held.txt")，问过 $(grep -c 走掉的问走不走 "$log")"
+    [ "$after" = "new，问过 $how" ] && [ "$how" -ge 8 ] && [ "$how" -lt 40 ] && ok "有看门狗走掉一个再开一个：开出来的 $how 个都问过，照样重启" || bad "有看门狗走掉一个再开一个：${after}，开了 ${how}，$(tail -3 "$log" | tr '\n' '|')"
+    # 开的正是要换的那个：位数换了，四个一起开
+    for how in 1 2 3; do
+        clean
+        mkdir -p "$folder" && cp "$make/older.exe" "$folder/app.exe" && cp "$make/newer.exe" "$folder/new.tmp"
+        run 60 "$folder/app.exe" far 'C:\捏捏重启\new.tmp' 60 >/dev/null 2>&1
+        quiet
+        for p in 1 2 3 4; do (cd "$make" && timeout 60 "$base" --ntdll-start "$ntdll" "$folder/app.exe" which </dev/null >"$work/which.$p" 2>&1) & done
+        wait
+        after=$(cat "$work"/which.? | tr -d '\r' | sort | uniq -c | tr -s ' ' | tr '\n' ' ')
+        [ "$after" = " 4 新 " ] || break
+    done
+    [ "$after" = " 4 新 " ] && ok "要换的程序 32 位换成 64 位，四个一起开（三回）：都是新的" || bad "要换的程序四个一起开：第 $how 回 $after"
+    # 换到一半被杀，它的名字正空着；再开它：先换完
+    tries=0
+    while [ $tries -lt 30 ]; do
+        tries=$((tries + 1))
+        clean
+        mkdir -p "$folder" && cp "$make/older.exe" "$folder/app.exe" && cp "$make/newer.exe" "$folder/new.tmp"
+        run 60 "$folder/app.exe" far 'C:\捏捏重启\new.tmp' 60 >/dev/null 2>&1
+        quiet
+        (cd "$make" && exec "$base" --ntdll-start "$ntdll" restart.exe) </dev/null >/dev/null 2>&1 &
+        p=$!
+        for _ in $(seq 500); do [ -e "$folder/app.exe" ] || break; kill -0 "$p" 2>/dev/null || break; sleep 0.005; done
+        halt KILL "$p"
+        wait $p 2>/dev/null
+        [ -e "$folder/app.exe" ] || break
+    done
+    [ -e "$folder/app.exe" ] && bad "没能杀在名字空着的时候" || {
+        quiet
+        after=$(run 60 "$folder/app.exe" which 2>&1 | tr -d '\r')
+        [ "$after" = 新 ] && ok "换到一半被杀，程序的名字正空着：再开它，先换完再开" || bad "名字正空着时开它：$after"
+    }
+    # 名字上本来什么都没有，重启以后才有
+    clean
+    mkdir -p "$folder" && cp "$make/newer.exe" "$folder/new.tmp"
+    run 60 restart.exe place 'C:\捏捏重启\new.tmp' 'C:\捏捏重启\新装的.exe' >/dev/null 2>&1
+    quiet
+    after=$(run 60 "$folder/新装的.exe" which 2>&1 | tr -d '\r')
+    [ "$after" = 新 ] && ok "重启以后才有的程序：直接开得了" || bad "重启以后才有的程序：$after"
+    # 换掉的里面有登记种子，从头再来时得另开一个底座进程重建：它不能停在门外，门正是等着它的那个关着的
+    clean
+    run 60 restart.exe place "Z:$(printf '%s' "$state/runtime-registry.seed" | tr / '\\')" 'C:\捏捏重启的种子' >/dev/null 2>&1
+    quiet
+    after=$(date +%s)
+    user restart.exe mark 用户开的
+    after=$(($(date +%s) - after))
+    [ -s "$c/捏捏重启的种子" ] && [ -s "$state/runtime-registry.seed" ] && [ $after -lt 20 ] && [ ! -s "$work/user.err" ] &&
+        ok "从头再来时要重建登记种子：不互相等" || bad "从头再来时要重建登记种子：等了 $after 秒，$(head -c 300 "$work/user.err") $(ls "$c" | tr '\n' ' ')"
+    rm -f "$c/捏捏重启的种子"
+    # 照单子做的那个被杀了，在等的里头有一个被停住（Ctrl-Z）：没停的接着做完再放人，不能等它，也不能做到一半就进来
+    for how in 2 5; do
+        clean
+        run 60 restart.exe list 800 >/dev/null 2>&1
+        quiet
+        after=()
+        for p in $(seq $how); do
+            (cd "$make" && exec "$base" --ntdll-start "$ntdll" restart.exe check 800 </dev/null >"$work/stop.$p" 2>/dev/null) &
+            after+=($!)
+        done
+        # 只在刚开起来的这几个里认拿着单子的那个。
+        p=
+        for _ in $(seq 300); do
+            for candidate in "${after[@]}"; do
+                if lsof -a -p "$candidate" "$state/reboot.todo" >/dev/null 2>&1; then p=$candidate; break 2; fi
+            done
+            sleep 0.01
+        done
+        sleep 0.3
+        tries=0
+        if [ -z "$p" ]; then bad "没认出拿着单子的进程"; drop; continue; fi
+        for halted in "${after[@]}"; do [ "$halted" != "$p" ] && halt STOP "$halted" && break; done
+        halt KILL "$p" && [ -s "$state/reboot.todo" ] || tries=没停在半路
+        run 40 restart.exe check 800 >"$work/stop.0" 2>/dev/null
+        for _ in $(seq 100); do [ "$(mine | wc -l)" -le 1 ] && break; sleep 0.1; done
+        [ "$(mine | tr -d ' \n')" = "$halted" ] || tries="还有 $(mine | wc -l | tr -d ' ') 个没开起来"
+        halt CONT "$halted"
+        wait 2>/dev/null
+        after=$(cat "$work"/stop.? | tr -d '\r' | sort | uniq -c | tr -s ' ' | tr '\n' '|')
+        [ "$after/$tries" = " ${how} 不对的 0 个，单子空了|/0" ] &&
+            ok "照单子做到一半被杀，${how} 个里在等的一个被停住：没停的接着做完，都开得了" || bad "照单子做到一半被杀，${how} 个里停住一个：$after $tries"
+        rm -f "$work"/stop.?
+    done
+    # 几个安装包同时登记：答了成功的一笔不丢。先登记删旧的、再登记把新的挪过去，丢了后一笔，那个 dll 重启以后就没了
+    clean
+    how=$(run 60 register64.exe race 200 register64.exe register32.exe | tr -d '\r')
+    quiet
+    after=$(run 60 register64.exe look 2 200 2>/dev/null | tr -d '\r')
+    [ "$how/$after" = "单子上 800 笔，答失败 0 笔，一共 800 笔/新的 400，旧的 0，没了 0" ] &&
+        ok "两个进程同时登记（一个 32 位）各二百个：一笔不丢，重启以后都是新的" || bad "两个进程同时登记：$how/$after"
+    quiet
+    for _ in 1 2 3; do
+        rm -rf "${c:?}/捏捏登记"
+        how=$(run 60 register64.exe race 5 register{64,32,64,32,64,32,64,32}.exe | tr -d '\r' | tail -1)
+        quiet
+        after=$(run 60 register64.exe look 8 5 2>/dev/null | tr -d '\r')
+        quiet
+        [ "$(printf '%s' "$how" | tr -dc '0-9 ' | awk '{ print $1 + $2 - $3 }')/$after" = "0/新的 40，旧的 0，没了 0" ] || break
+    done
+    [ "$after" = "新的 40，旧的 0，没了 0" ] && ok "八个进程同时登记（三回）：答了成功的都在单子上" || bad "八个进程同时登记：$how/$after"
+    # 正登记着的那个被杀了：后来的等到它没了接着登记，不能一直等，也不能不等
+    (cd "$make" && exec "$base" --ntdll-start "$ntdll" register64.exe hold 30) </dev/null >"$work/hold.txt" 2>&1 &
+    holder=$!
+    for _ in $(seq 100); do grep -q 拿着 "$work/hold.txt" && break; sleep 0.05; done
+    (sleep 1.5; halt KILL "$holder") &
+    how=$(date +%s)
+    run 60 register32.exe one 9 1 >/dev/null 2>&1
+    after="$? $(($(date +%s) - how))"
+    wait
+    case $after in "0 1" | "0 2" | "0 3") ok "正登记着的那个被杀了：后来的接着登记" ;; *) bad "正登记着的那个被杀了：退出码、秒数 ${after}，$(tr -d '\r' <"$work/hold.txt")" ;; esac
+    quiet
+    rm -rf "${c:?}/捏捏登记"
+    # 程序要重启，重来的那个一回来登记种子就没了：另开来重建的那个不能因为正在重启就不进来
+    clean
+    user window.exe work 想一会儿的 1 3 0 2>/dev/null &
+    seen 想一会儿的开着
+    run 60 restart.exe leave >/dev/null 2>&1 &
+    seen 要重启
+    sleep 1.5 # 问到它时它先开一个帮手，等帮手跑完
+    rm -f "$state/runtime-registry.seed"
+    after=$(date +%s)
+    seen 用户 400
+    after=$(($(date +%s) - after))
+    [ -s "$state/runtime-registry.seed" ] && [ $after -lt 15 ] && [ "$(tail -1 "$log")" = "慢 用户：held.txt「new」" ] &&
+        ok "重启的时候要重建登记种子：不互相等" || bad "重启的时候要重建登记种子：等了 $after 秒，$(tr '\n' '|' <"$log")"
+    halt_all KILL
+    wait 2>/dev/null
+    # 以前的版本登记的没有记号：不照做，单子留在旁边，说一声
+    clean
+    mkdir -p "$folder" && cp "$make/older.exe" "$folder/app.exe" && cp "$make/newer.exe" "$folder/new.tmp"
+    run 60 "$folder/app.exe" swap 'C:\捏捏重启\new.tmp' >/dev/null 2>&1
+    quiet
+    rm -f "$state/reboot.drives"
+    after=$(for _ in 1 2; do user "$folder/app.exe" which; run 60 "$folder/app.exe" which 2>/dev/null | tr -d '\r'; done | tr '\n' ' ')
+    [ "$after" = "旧 旧 " ] && [ "$(cat "$state/reboot.old" 2>/dev/null)" = '\??\C:\捏捏重启\new.tmp
+!\??\C:\捏捏重启\app.exe' ] && [ "$(grep -c 'reboot.old' "$work/user.err")" = 1 ] &&
+        ok "以前的版本登记的单子：不照做，留在旁边，说一声" || bad "以前的版本登记的单子：$after $(cat "$state/reboot.old" 2>&1 | tr '\n' '|') $(head -c 300 "$work/user.err")"
+    clean
+}
+
+for part in nsis msi sfx inno old restart steps; do want $part && ${part}_part; done
 quiet && ok "没留下进程" || bad "留下的进程：$(mine | tr '\n' ' ')"
 [ -n "$shots" ] && say "截图在 $shots"
 say "安装包 $good / ${all}（$SECONDS 秒）"

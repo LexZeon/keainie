@@ -123,6 +123,9 @@ names.c	small32/names.windows-2025.txt	509	-m32 -lntdll
 chromium/appc.c	small32/appc.windows-2025.txt	253	-m32 -ladvapi32
 glass.c	small32/glass.windows-2025.txt	62	-m32 -ldwmapi -lgdi32 -luser32
 regshare.c	small32/regshare.windows-2025.txt	48	-m32 -municode -ladvapi32
+reboot.c	reboot.windows-2025.txt	46	-municode -ladvapi32 -luser32
+reboot.c	small32/reboot.windows-2025.txt	46	-m32 -municode -ladvapi32 -luser32
+runshell.c	runshell.windows-2025.txt	13	-municode -ladvapi32
 reglink.c	small32/reglink.windows-2025.txt	46	-m32 -lntdll -ladvapi32
 wowmark.c	wowmark/windows-2025.tsv	298	-ladvapi32
 wowmark.c	wowmark32/windows-2025.tsv	270	-m32 -ladvapi32

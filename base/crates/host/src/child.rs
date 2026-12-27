@@ -392,6 +392,20 @@ fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static 
     [("KEAINIE_BASE_FAKE_INPUT", child_script), ("KEAINIE_BASE_FAKE_INPUT_CHILD", None)]
 }
 
+/// 开另一个底座进程时，它的 Mac 环境变量里哪些和自己的不一样
+pub(crate) fn settle_environment(command: &mut std::process::Command) {
+    for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    // 剪贴板用自己起名的那块的，子进程也用它：上面去掉了的变量不会让子进程去碰用户的剪贴板
+    if let Some((name, value)) = crate::cocoa::pasteboard::for_child(crate::cocoa::pasteboard::board()) {
+        command.env(name, value);
+    }
+}
+
 /// 跑起来、装好了的子进程，和它交过来的
 struct Started {
     process: std::process::Child,
@@ -418,16 +432,7 @@ fn begin(
     let (mut parent, child_end) = UnixStream::pair().map_err(|_| failed(Status::INSUFFICIENT_RESOURCES))?;
     let mut command = std::process::Command::new(executable);
     command.arg("--child").args(programs);
-    for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    // 剪贴板用自己起名的那块的，子进程也用它：上面去掉了的变量不会让子进程去碰用户的剪贴板
-    if let Some((name, value)) = crate::cocoa::pasteboard::for_child(crate::cocoa::pasteboard::board()) {
-        command.env(name, value);
-    }
+    settle_environment(&mut command);
     // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
     let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
     moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));

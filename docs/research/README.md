@@ -22,6 +22,7 @@
 
 | 试了什么 | 结果 | 记录 |
 |---|---|---|
+| 环境重启时换文件、接着安装 | 两种位数的登记、断点续做、改盘符和取消。跨进程验收待补 | [reboot.md](reboot.md) |
 | D3D10/11 走 DXMT 直接到 Metal | 现在的默认图形后端 | [graphics-m2.md](graphics-m2.md)、[bgfx-d3d11.md](bgfx-d3d11.md) |
 | 窗口出图只有 120 fps | 起先误以为是 macOS 对所有窗口的限制；其实只限不在前台的窗口，玩的时候不受影响，不用改 | [graphics-m2.md](graphics-m2.md)、[ADR 0118](../adr/0118-present-cap-only-in-background.md) |
 | 窗口里帧率减半 | 查到是 DXMT 把「帧延迟 0」原样当 0 用，补丁已修（55.6 → 99 fps） | [bgfx-d3d11.md](bgfx-d3d11.md)、[ADR 0018](../adr/0018-build-dxmt-in-ci.md) |

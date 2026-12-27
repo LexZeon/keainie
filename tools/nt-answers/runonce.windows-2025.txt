@@ -1,0 +1,108 @@
+== alternate
+alternate
+plain：没跑，事后值在
+plain2：没跑，事后值在
+after：没跑，事后值在
+safe：没跑，事后值在
+both：没跑，事后值在
+fails：没跑，事后值在
+afterfails：没跑，事后值在
+narrow：没跑，事后值在
+narrow2：没跑，事后值在
+user：跑了，跑的时候值不在，和别的一起跑，事后值不在
+user2：跑了，跑的时候值不在，和别的一起跑，事后值不在
+userafter：跑了，跑的时候值不在，和别的一起跑，事后值不在
+always：没跑，事后值在
+always32：没跑，事后值在
+useralways：没跑，事后值在
+expand：没跑
+plainpercent：没跑
+batch-one：没跑
+spaces：没跑
+path：没跑
+default：没跑
+long：没跑
+sub：没跑
+「nie1 missing」事后值在
+「!nie2 missing」事后值在
+「nie3 expand」事后值在
+「nie4 plainpercent」事后值在
+「nie5 number」事后值在
+「nie6 batch」事后值在
+「nie7 spaces」事后值在
+「nie8 empty」事后值在
+「nie9 path」事后值在
+「」事后值在
+「nie10 long」事后值在
+== once32
+once32
+plain：跑了，跑的时候值不在，和别的不重叠，事后值不在
+plain2：跑了，跑的时候值不在，和别的不重叠，事后值不在
+after：跑了，跑的时候值在，和别的不重叠，事后值不在
+safe：跑了，跑的时候值不在，和别的不重叠，事后值不在
+both：跑了，跑的时候值在，和别的不重叠，事后值不在
+fails：跑了，跑的时候值不在，和别的不重叠，事后值不在
+afterfails：跑了，跑的时候值在，和别的不重叠，事后值不在
+narrow：跑了，跑的时候值不在，和别的不重叠，事后值不在
+narrow2：跑了，跑的时候值不在，和别的不重叠，事后值不在
+user：没跑，事后值在
+user2：没跑，事后值在
+userafter：没跑，事后值在
+always：没跑，事后值在
+always32：没跑，事后值在
+useralways：没跑，事后值在
+expand：跑了
+plainpercent：没跑
+batch-one：跑了
+spaces：跑了
+path：跑了
+default：跑了
+long：跑了
+sub：没跑
+「nie1 missing」事后值不在
+「!nie2 missing」事后值不在
+「nie3 expand」事后值不在
+「nie4 plainpercent」事后值不在
+「nie5 number」事后值在
+「nie6 batch」事后值不在
+「nie7 spaces」事后值不在
+「nie8 empty」事后值不在
+「nie9 path」事后值不在
+「」事后值不在
+「nie10 long」事后值不在
+== run32
+run32
+plain：没跑，事后值在
+plain2：没跑，事后值在
+after：没跑，事后值在
+safe：没跑，事后值在
+both：没跑，事后值在
+fails：没跑，事后值在
+afterfails：没跑，事后值在
+narrow：没跑，事后值在
+narrow2：没跑，事后值在
+user：没跑，事后值在
+user2：没跑，事后值在
+userafter：没跑，事后值在
+always：没跑，事后值在
+always32：跑了，跑的时候值在，和别的不重叠，事后值在
+useralways：没跑，事后值在
+expand：没跑
+plainpercent：没跑
+batch-one：没跑
+spaces：没跑
+path：没跑
+default：没跑
+long：没跑
+sub：没跑
+「nie1 missing」事后值在
+「!nie2 missing」事后值在
+「nie3 expand」事后值在
+「nie4 plainpercent」事后值在
+「nie5 number」事后值在
+「nie6 batch」事后值在
+「nie7 spaces」事后值在
+「nie8 empty」事后值在
+「nie9 path」事后值在
+「」事后值在
+「nie10 long」事后值在

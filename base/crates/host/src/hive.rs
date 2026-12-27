@@ -11,6 +11,8 @@
 //!   这个开门的把整个的样子压成一棵新的接在账后面，正开着的进程不受影响；
 //! - 活着的进程都共享地锁着 [`ALIVE`] 那一格。开门时独占得到的，就是没有别的进程：有易失的键就丢掉它们；要压的换成只有
 //!   一棵树的新文件，旧的那些不占地方了；
+//! - 没有别的进程时，独占着的那个还替环境做「开机」的事（[`crate::reboot`]：换上回说好重启再换的文件），做完才放别人进来。
+//!   半路没了的，[`BUSY`] 还亮着，等着的不能接着用，要自己独占着从那里接着做；
 //! - 每次开机头一个开的核对一遍。机器忽然没电时，开头那一页和后面的账哪个先到盘上说不准：「写到哪」只当参考，
 //!   校验连得上的都收下，坏的从那里起不要（不要以前抄一份留在旁边）。核对完才写上 [`BOOT`]，没写上的谁都不能用。
 
@@ -21,6 +23,7 @@ use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use base_nt::registry::ledger::{self, Ledger};
 use base_nt::registry::{tree, Registry};
@@ -38,6 +41,26 @@ const TREE: usize = 3;
 const BOOT: usize = 4;
 /// 盘上占好的地方到哪：写到这里以前不会忽然盘满
 const ROOM: usize = 5;
+/// 独占着的还没做完，不是 0
+const BUSY: usize = 6;
+/// ADR 0321：核对过没有待办时的账尾加一。可能改过待办、换了账本、机器重开过的都要重看。
+const EMPTY: usize = 7;
+
+/// 只有独占着账本的头一个能记「没有待办」。账尾是开门本来就读的，平常只再看映射里的一个字。
+pub(crate) struct Day<'a> {
+    empty: &'a AtomicU64,
+    end: u64,
+}
+
+impl Day<'_> {
+    pub fn empty(&self) -> bool {
+        self.empty.load(Ordering::Relaxed) == self.end + 1
+    }
+
+    pub fn remember_empty(&self) {
+        self.empty.store(self.end + 1, Ordering::Relaxed);
+    }
+}
 /// 锁的两格（文件里的位置，锁不挡读写）
 const ALIVE: i64 = 0;
 const WRITING: i64 = 1;
@@ -48,6 +71,11 @@ const LONG: u64 = 64 << 10;
 const STEP: u64 = 64 << 10;
 
 const FILE: &str = "registry.ledger";
+
+/// 别的进程一直占着、独占不到，最多等这么久
+const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+/// 独占着的那个半路没了，别人都让开了还独占不到，等这么久就算有老版本的程序开着。程序退出、收完内存用不了零点几秒
+const IN_USE: Duration = Duration::from_millis(1500);
 
 /// 映射着的一段文件
 #[derive(Debug)]
@@ -142,72 +170,114 @@ impl std::fmt::Debug for Heard {
 }
 
 /// 打开 `folder` 里的账本，照着它把 `registry` 补成现在的样子，以后改的都记上。`plain` 建一份只接了种子的；
-/// `heard` 是别的进程记了新的以后叫的（要去叫 [`Registry::fresh`]），答 false 是不用再听了
-pub(crate) fn attach(
+/// `heard` 是别的进程记了新的以后叫的（要去叫 [`Registry::fresh`]），答 false 是不用再听了。没有别的进程在时接好了先叫 `first`，
+/// 它回来了才放别的进程进来；答它答的，还有别的进程的答 None。`insist` 是说好了来当头一个的（[`crate::gate`]）：
+/// 这时来的别的进程看一眼就走，抢不到独占的多等一会儿
+pub(crate) fn attach<T>(
     registry: &Registry,
     folder: &Path,
     plain: impl Fn() -> Registry,
     heard: impl Fn() -> bool + Send + Sync + 'static,
-) -> io::Result<()> {
-    let book = Arc::new(open(&folder.join(FILE), &plain)?);
+    insist: bool,
+    first: impl FnOnce(&Registry, Day) -> T,
+) -> io::Result<Option<T>> {
+    let (book, alone) = open(&folder.join(FILE), &plain, insist)?;
+    let book = Arc::new(book);
     let tree = book.tree()?;
     let hive = Hive {
-        book,
+        book: Arc::clone(&book),
         followed: Arc::new(AtomicU64::new(tree.as_ref().map_or(0, |tree| tree.end))),
         tree,
         heard: Heard(Arc::new(heard)),
         listening: Arc::default(),
     };
     registry.attach(Box::new(hive));
-    Ok(())
+    let Some(end) = alone else { return Ok(None) };
+    let done = first(registry, Day { empty: book.head.word(EMPTY), end });
+    book.head.word(BUSY).store(0, Ordering::Release);
+    crate::shared::ofd(book.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true)?;
+    Ok(Some(done))
 }
 
-fn open(path: &Path, plain: &dyn Fn() -> Registry) -> io::Result<Book> {
-    let start = std::time::Instant::now();
+/// 没有别的进程时第二个答账尾：[`ALIVE`] 还独占着、[`BUSY`] 亮着，用完了叫的人放。
+///
+/// 等的时候手里什么锁都没有，隔一会儿看一眼，不睡在锁上：睡着的那个被停住（Ctrl-Z）了，Mac 照样把锁给它，它自己一步不往下走，
+/// 别人就都独占不到。做到一半的账本也不去占着看，几百个一起等时会互相挡着
+fn open(path: &Path, plain: &dyn Fn() -> Registry, insist: bool) -> io::Result<(Book, Option<u64>)> {
+    const GLANCE: Duration = Duration::from_millis(2);
+    let start = Instant::now();
+    // 没有人在做、可有人一直占着，进不去，连着从什么时候起
+    let mut kept_out: Option<Instant> = None;
     loop {
         let mut options = File::options();
         let file = options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
-        let alone = crate::shared::ofd(file.as_raw_fd(), ALIVE, libc::F_WRLCK, false).is_ok();
-        if !alone {
-            // 独占着的正在核对、压短，等它换好
-            crate::shared::ofd(file.as_raw_fd(), ALIVE, libc::F_RDLCK, true)?;
-        }
+        let lock = |kind| crate::shared::ofd(file.as_raw_fd(), ALIVE, kind, false).is_ok();
+        let alone = loop {
+            if lock(libc::F_WRLCK) {
+                break true;
+            }
+            // 独占着的正在核对、压短、换说好重启再换的文件，等它做完，多久都等
+            let at_work = crate::shared::blocker(file.as_raw_fd(), ALIVE)? == libc::F_WRLCK;
+            if at_work {
+                kept_out = None;
+            } else if !(insist && start.elapsed() < LONGEST) {
+                break false;
+            }
+            std::thread::sleep(GLANCE);
+        };
+        let same = || -> io::Result<bool> {
+            let mine = file.metadata()?;
+            match std::fs::metadata(path) {
+                Ok(there) => Ok((there.dev(), there.ino()) == (mine.dev(), mine.ino())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error),
+            }
+        };
         // 等的时候换成了另一个文件：重来
-        let mine = file.metadata()?;
-        match std::fs::metadata(path) {
-            Ok(there) if (there.dev(), there.ino()) == (mine.dev(), mine.ino()) => {}
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => continue,
+        if !same()? {
+            continue;
         }
         if !alone {
-            let checked = mine.len() >= HEAD;
+            let waited = kept_out.get_or_insert_with(Instant::now).elapsed();
+            let checked = file.metadata()?.len() >= HEAD;
             let head = checked.then(|| Mapped::new(&file, 0, HEAD as usize, true)).transpose()?;
-            let word = |head: &Mapped, at: usize| head.word(at).load(Ordering::Acquire);
-            if head.as_ref().is_some_and(|head| ![0, MAGIC].contains(&word(head, KIND))) {
+            let word = |at: usize| head.as_ref().map_or(0, |head| head.word(at).load(Ordering::Acquire));
+            let foreign = || ![0, MAGIC].contains(&word(KIND));
+            // 做到一半的没有人接着做，还有人占着：是不认识 BUSY 的老版本先进来用着了。账是好的，照平常接上；
+            // 没做完的那一本还在，都关了再开时做
+            let ready = || word(BOOT) == this_boot() && (word(BUSY) == 0 || waited > IN_USE);
+            // 看着能用才去占着，占着了再看一遍：这中间可能又有人独占过
+            let entered = (ready() || foreign()) && lock(libc::F_RDLCK);
+            if entered && foreign() {
                 return Err(io::Error::other("别的版本的底座正用着它"));
             }
-            let Some(head) = head.filter(|head| word(head, BOOT) == this_boot()) else {
-                // 核对的那个半路没了。放开锁重来，让谁独占着核对；几个一起等的错开一点
-                drop(file);
-                if start.elapsed() > std::time::Duration::from_secs(10) {
+            let joined = entered && ready() && same()?;
+            let Some(head) = head.filter(|_| joined) else {
+                if waited > LONGEST {
                     return Err(io::Error::other("一直没核对完"));
                 }
-                std::thread::sleep(std::time::Duration::from_micros(500 + u64::from(std::process::id() % 16) * 200));
+                drop(file);
+                std::thread::sleep(GLANCE);
                 continue;
             };
+            head.word(BUSY).store(0, Ordering::Release);
             let book = Book { head, file };
             // 压不成（盘满了）照旧能用，只是慢一点
             let _ = book.shorten(plain).inspect_err(|error| told("压不短", error));
-            return Ok(book);
+            return Ok((book, None));
         }
         let mut book = check(file, path)?;
         // 换不成（盘满了）旧的还在原处，接着用：易失的键多留一回
-        match book.alone(plain).and_then(|short| short.map(|short| replace(path, Some(&short))).transpose()) {
-            Ok(short) => book = short.unwrap_or(book),
+        let mut end = book.end();
+        match book.alone(plain, end).and_then(|short| short.map(|short| replace(path, Some(&short))).transpose()) {
+            Ok(Some(short)) => {
+                end = short.end();
+                book = short;
+            }
+            Ok(None) => {}
             Err(error) => told("压不短", &error),
         }
-        crate::shared::ofd(book.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true)?;
-        return Ok(book);
+        return Ok((book, Some(end)));
     }
 }
 
@@ -219,11 +289,13 @@ fn check(file: File, path: &Path) -> io::Result<Book> {
     let head = Mapped::new(&file, 0, HEAD as usize, true)?;
     let book = Book { file, head };
     let word = |at: usize| book.head.word(at);
+    word(BUSY).store(1, Ordering::Relaxed);
     word(LISTENERS).store(0, Ordering::Relaxed);
     word(ROOM).store(0, Ordering::Relaxed);
     if word(BOOT).load(Ordering::Relaxed) == this_boot() {
         return Ok(book);
     }
+    word(EMPTY).store(0, Ordering::Relaxed);
     let there = book.file.metadata()?.len() - HEAD;
     let kind = word(KIND).load(Ordering::Relaxed);
     if kind != MAGIC && kind != 0 {
@@ -286,6 +358,7 @@ fn fresh(path: &Path, tree: Option<&[u8]>) -> io::Result<Book> {
     crate::shared::ofd(file.as_raw_fd(), ALIVE, libc::F_WRLCK, true)?;
     file.set_len(HEAD)?;
     let head = Mapped::new(&file, 0, HEAD as usize, true)?;
+    head.word(BUSY).store(1, Ordering::Relaxed);
     head.word(KIND).store(MAGIC, Ordering::Relaxed);
     if let Some(tree) = tree {
         let entry = ledger::tree_entry(tree);
@@ -378,8 +451,8 @@ impl Book {
     }
 
     /// 没有别的进程：要不要换一份新的，要的答新的那棵树
-    fn alone(&self, plain: &dyn Fn() -> Registry) -> io::Result<Option<Vec<u8>>> {
-        let (tree, end) = (self.tree()?, self.end());
+    fn alone(&self, plain: &dyn Fn() -> Registry, end: u64) -> io::Result<Option<Vec<u8>>> {
+        let tree = self.tree()?;
         let from = tree.as_ref().map_or(0, |tree| tree.end);
         let tail = self.bytes(from, end)?;
         let volatile = tree.as_ref().and_then(Tree::bytes).is_some_and(tree::has_volatile);
@@ -443,6 +516,20 @@ fn told(what: &str, error: &io::Error) {
     TOLD.call_once(|| eprintln!("底座：注册表的账本{what}：{error}"));
 }
 
+/// ADR 0321：只认一笔普通的改值。名字长度对得上就重看，不依赖大小写折叠。
+/// 链接（文档「Registry Value Types」的 REG_LINK）、整串、长数据都交给开门时核对，免得为此再抄一遍大块数据。
+fn unrelated_value(bytes: &[u8]) -> bool {
+    if bytes.len() > 512 || ledger::length(bytes) != Some(bytes.len()) {
+        return false;
+    }
+    let Some(ledger::Entry { path, what: ledger::What::Set { name, kind, .. }, .. }) = ledger::Entry::read(bytes)
+    else {
+        return false;
+    };
+    let key = path.rsplit(|&c| c == b'\\' as u16).next().unwrap_or_default();
+    kind != 6 && key.len() != "RunOnce".len() && name.len() != base_nt::reboot::LIST.len()
+}
+
 impl Ledger for Hive {
     fn tree(&self) -> Option<(tree::Held, usize)> {
         let tree = self.tree.as_ref()?;
@@ -491,9 +578,15 @@ impl Ledger for Hive {
             told("写不进去，这个进程里已经改了", &error);
             return false;
         }
-        let end = end + bytes.len() as u64;
-        self.followed.store(end, Ordering::Relaxed);
-        self.book.wrote(end);
+        let next = end + bytes.len() as u64;
+        self.followed.store(next, Ordering::Relaxed);
+        self.book.wrote(next);
+        // ADR 0321：空程序开门也会写时区。只有确认这一笔碰不到待办，才把上回的结论带到新账尾。
+        // 先发布账尾，后挪记号。中间没了只会多核对一回，不会让下一次同样长的写入借用记号。
+        let empty = self.book.head.word(EMPTY);
+        if empty.load(Ordering::Relaxed) == end + 1 && unrelated_value(&bytes) {
+            empty.store(next + 1, Ordering::Release);
+        }
         true
     }
 
@@ -525,7 +618,6 @@ mod tests {
     use super::*;
     use base_nt::registry::{Key, OpenKey, REG_CREATED_NEW_KEY, REG_NOTIFY_CHANGE_LAST_SET, REG_OPTION_VOLATILE};
     use base_nt::Status;
-    use std::time::{Duration, Instant};
 
     struct Folder(std::path::PathBuf);
     impl Folder {
@@ -554,7 +646,7 @@ mod tests {
         let registry = Arc::new(plain());
         let weak = Arc::downgrade(&registry);
         let heard = move || weak.upgrade().inspect(|registry| registry.fresh()).is_some();
-        attach(&registry, &folder.0, plain, heard).unwrap();
+        attach(&registry, &folder.0, plain, heard, false, |_, _| ()).unwrap();
         registry
     }
     /// 账本自己：测试另开一份看
@@ -692,6 +784,7 @@ mod tests {
             assert!(!waiting.is_finished());
             let short = old.now(&plain, None, &old.bytes(0, old.end()).unwrap(), false);
             let new = replace(&folder.ledger(), Some(&short)).unwrap();
+            new.head.word(BUSY).store(0, Ordering::Release);
             crate::shared::ofd(new.file.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
             drop(old);
             let registry = waiting.join().unwrap();
@@ -789,6 +882,208 @@ mod tests {
             });
             assert_eq!(book(&folder).head.word(BOOT).load(Ordering::Relaxed), this_boot());
         }
+    }
+
+    /// ADR 0321：只量独占账本以后没有待办的那一步。各一百万回，扣掉同样传参和取回答复的时间。
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "手动量开门的时间"]
+    fn cost_of_an_empty_day() {
+        use std::hint::black_box;
+        let folder = Folder::new("cost");
+        let registry = plain();
+        let drives = crate::files::Drives::default();
+        let empty = AtomicU64::new(1);
+        let measure = |run: bool| {
+            let start = Instant::now();
+            for _ in 0..1_000_000 {
+                let day = black_box(Day { empty: &empty, end: 0 });
+                let (r, d, f) = black_box((&registry, &drives, &folder.0));
+                black_box(if run { crate::reboot::begin_day(r, d, f, "user", day) } else { crate::reboot::Next::Stay });
+            }
+            start.elapsed().as_secs_f64()
+        };
+        for _ in 0..5 {
+            let (old, new) = (measure(false), measure(true));
+            println!("空循环 {old:.4}，没有待办 {new:.4}，多 {:.4} 微秒", new - old);
+        }
+    }
+
+    /// ADR 0321：上回没事做的，登记过新的不能漏。
+    #[test]
+    fn a_new_entry_invalidates_an_empty_day() {
+        let folder = Folder::new("empty");
+        let empty = || {
+            attach(
+                &plain(),
+                &folder.0,
+                plain,
+                || false,
+                false,
+                |_, day| {
+                    let was = day.empty();
+                    day.remember_empty();
+                    was
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(empty(), Some(false));
+        assert_eq!(empty(), Some(true));
+        make(&process(&folder), r"\Vendor", 0);
+        assert_eq!(empty(), Some(false));
+        set(&process(&folder), r"\Vendor", "ordinary", b"one");
+        assert_eq!(empty(), Some(true));
+        set(&process(&folder), r"\Vendor", base_nt::reboot::LIST, b"two");
+        set(&process(&folder), r"\Vendor", "ordinary", b"three");
+        assert_eq!(empty(), Some(false));
+        make(&process(&folder), r"\RunOnce", 0);
+        assert_eq!(empty(), Some(false));
+        set(&process(&folder), r"\RunOnce", "setup", b"four");
+        assert_eq!(empty(), Some(false));
+    }
+
+    /// 没有别的进程时才叫 `first`，叫完以前谁都进不来；做到一半没了的，下一个独占着的再叫一回，等着的不能当没事接着用
+    #[test]
+    fn the_first_one_in_works_alone() {
+        let folder = Folder::new("first");
+        let enter =
+            |first: &dyn Fn()| attach(&plain(), &folder.0, plain, || false, false, |_, _| first()).unwrap().is_some();
+        let steps = std::sync::Mutex::new(Vec::new());
+        let say = |what| steps.lock().unwrap().push(what);
+        // 答的是 attach 用完就关：每回进来都没有别人
+        assert!(enter(&|| ()) && enter(&|| ()));
+        let held = process(&folder);
+        assert!(!enter(&|| ()), "还有别的进程");
+        drop(held);
+        std::thread::scope(|scope| {
+            assert!(enter(&|| {
+                scope.spawn(|| {
+                    process(&folder);
+                    say("后来的");
+                });
+                std::thread::sleep(Duration::from_millis(100));
+                say("头一个");
+            }));
+        });
+        assert_eq!(*steps.lock().unwrap(), ["头一个", "后来的"]);
+        // 半路没了的：BUSY 还亮着，锁已经放了。先来的拿到的是共享的锁（别人也在等），要等没有人占着时独占
+        for long in [false, true] {
+            if long {
+                // 有易失的键：接手的还会换一份短的文件
+                make(&process(&folder), r"\Vendor", 0);
+                make(&process(&folder), r"\Vendor\Now", REG_OPTION_VOLATILE);
+            }
+            book(&folder).head.word(BUSY).store(1, Ordering::Relaxed);
+            let stuck = File::options().read(true).write(true).open(folder.ledger()).unwrap();
+            crate::shared::ofd(stuck.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
+            let called = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                let waiting = scope.spawn(|| enter(&|| _ = called.fetch_add(1, Ordering::Relaxed)));
+                std::thread::sleep(Duration::from_millis(100));
+                assert!(!waiting.is_finished());
+                drop(stuck);
+                assert!(waiting.join().unwrap());
+            });
+            assert_eq!(called.load(Ordering::Relaxed), 1);
+            assert_eq!(book(&folder).head.word(BUSY).load(Ordering::Relaxed), 0);
+        }
+    }
+
+    /// 独占着的那个半路没了，等着的几百个一起醒：正好有一个接着做。不排队就互相挡着，全当成有老版本开着
+    #[test]
+    fn one_of_many_goes_on_with_what_was_left() {
+        const MANY: usize = 400;
+        crate::limits::more_open_files().unwrap();
+        let folder = Folder::new("left");
+        make(&process(&folder), r"\Vendor", 0);
+        book(&folder).head.word(BUSY).store(1, Ordering::Relaxed);
+        let gone = File::options().read(true).write(true).open(folder.ledger()).unwrap();
+        crate::shared::ofd(gone.as_raw_fd(), ALIVE, libc::F_WRLCK, true).unwrap();
+        let called = std::sync::atomic::AtomicUsize::new(0);
+        let all_in = std::sync::Barrier::new(MANY);
+        std::thread::scope(|scope| {
+            for _ in 0..MANY {
+                scope.spawn(|| {
+                    let first = |_: &Registry, _: Day| called.fetch_add(1, Ordering::Relaxed);
+                    let registry = plain();
+                    attach(&registry, &folder.0, plain, || false, false, first).unwrap();
+                    all_in.wait();
+                });
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            drop(gone);
+        });
+        assert_eq!(called.load(Ordering::Relaxed), 1);
+    }
+
+    /// 独占着的那个半路没了，接着先进来的是不认识 [`BUSY`] 的老版本，一直用着：等不到独占就照平常接上，不能自己另用一份；
+    /// 几个一起来的也不一个一个地等满
+    #[test]
+    fn an_older_version_already_in_is_joined() {
+        let folder = Folder::new("older");
+        make(&process(&folder), r"\Vendor", 0);
+        let older = File::options().read(true).write(true).open(folder.ledger()).unwrap();
+        crate::shared::ofd(older.as_raw_fd(), ALIVE, libc::F_RDLCK, true).unwrap();
+        book(&folder).head.word(BUSY).store(1, Ordering::Relaxed);
+        let start = Instant::now();
+        let enter = |at: u8| {
+            let registry = plain();
+            let entered = attach(&registry, &folder.0, plain, || false, false, |_, _| ()).unwrap();
+            set(&registry, r"\Vendor", &at.to_string(), &[at]);
+            assert!(entered.is_none());
+        };
+        std::thread::scope(|scope| (0..6).for_each(|at| _ = scope.spawn(move || enter(at))));
+        assert!(start.elapsed() > IN_USE && start.elapsed() < IN_USE * 2, "{:?}", start.elapsed());
+        drop(older);
+        let after = process(&folder);
+        (0..6).for_each(|at| assert_eq!(value(&after, r"\Vendor", &at.to_string()), Ok(vec![at])));
+    }
+
+    /// 做到一半的账本上有人占着共享的锁，连着 1.5 秒才算老版本开着：中间又有人独占着做的，从头算；都让开了就独占着接着做。
+    /// 算错了会做到一半就放人进来，以后接着做的盖掉新写的文件
+    #[test]
+    fn waiting_for_the_one_at_work_is_not_being_kept_out() {
+        let folder = Folder::new("two-gone");
+        make(&process(&folder), r"\Vendor", 0);
+        let other = File::options().read(true).write(true).open(folder.ledger()).unwrap();
+        let fd = other.as_raw_fd();
+        let hold = |kind| crate::shared::ofd(fd, ALIVE, kind, true).unwrap();
+        hold(libc::F_WRLCK);
+        book(&folder).head.word(BUSY).store(1, Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            let next =
+                scope.spawn(|| attach(&plain(), &folder.0, plain, || false, false, |_, _| ()).unwrap().is_some());
+            let other = other;
+            for kind in [libc::F_RDLCK, libc::F_WRLCK, libc::F_RDLCK] {
+                hold(kind);
+                std::thread::sleep(IN_USE * 2 / 3);
+                assert!(!next.is_finished());
+            }
+            drop(other);
+            assert!(next.join().unwrap(), "做到一半就接上了");
+        });
+    }
+
+    /// 说好来当头一个的：别人看一眼就走，多等一会儿；不走的不能一直等
+    #[test]
+    fn the_one_who_is_to_be_first_waits_a_little() {
+        let folder = Folder::new("insist");
+        let enter = || attach(&plain(), &folder.0, plain, || false, true, |_, _| ()).unwrap().is_some();
+        assert!(enter());
+        let passing = process(&folder);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(enter);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!first.is_finished());
+            drop(passing);
+            assert!(first.join().unwrap());
+        });
+        // 占着不走的是老版本，做到一半的还亮着：等满了也照平常接上
+        let _stays = process(&folder);
+        book(&folder).head.word(BUSY).store(1, Ordering::Relaxed);
+        let start = Instant::now();
+        assert!(!enter() && start.elapsed() > LONGEST + IN_USE);
     }
 
     /// 换不成短的（盘满了、写不了那个文件夹）：旧的照样用，不能当成什么都没有

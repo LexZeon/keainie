@@ -2371,6 +2371,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let kind = a.get(3) as u32;
             let data = if base_nt::wow::is_on() { open.reworded(kind, &data).unwrap_or(data) } else { data };
+            // 「重启以后再换」的单子：先记下各盘符现在指着哪（ADR 0321）
+            if crate::reboot::is_list(open.key(), &name) {
+                crate::reboot::remember(&self.drives, open.key(), &data);
+            }
             self.registry.set_value(open.key(), &name, kind, &data)
         };
         set().err().unwrap_or(Status::SUCCESS)
@@ -3701,8 +3705,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_PEN => self.sys_color_pen(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
+                let index = a.get(0) as i32;
+                #[cfg(target_arch = "x86_64")]
+                if index == base_nt::metrics::SHUTTING_DOWN {
+                    return Status(crate::reboot::is_shutting_down().into());
+                }
                 let screen = self.screen.get_or_init(crate::display::screen);
-                Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
+                Status(base_nt::metrics::system_metric(index, screen) as u32)
             }
             _ => {
                 self.not_done("NtUserCallOneParam", code, crate::wine::one_param(code));
@@ -5116,6 +5125,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 没有窗口，可是刚开、窗口可能还没摆出来：叫停的等它一会儿再问，最多到它开了 5 秒（和多久算不理人一样长）
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn is_opening(&self) -> bool {
+        let long = std::time::Duration::from_nanos(base_nt::session::HUNG_AFTER * 100);
+        self.idle.is_opening(long)
+    }
+
     /// 请它走以前要先问（[`Calls::leave`]）：有看得见的顶层窗口，或者已经在问了、正在退：好些程序先藏了窗口、关了窗口再存盘。
     /// 都没有的不许挡（文档「Application Shutdown Changes in Windows Vista」表 1），等有窗口的都走了再收
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
@@ -5137,7 +5153,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 给它 5 秒，这里不是关机，是用户在 App 里点了停、卸：丢了文件比多问一句坏得多，所以到了 5 秒不拦腰结束，照实说它怎么样，
     /// 由叫停的人定。一个顶层窗口也没有、又没有在收尾的（[`Calls::nothing_left`]），已经照 `hard` 问过又到了点的，马上结束
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(crate) fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64
+    pub(crate) fn leave(self: Arc<Self>, hard: bool, last: bool, reason: base_nt::session::Reason) -> u64
     where
         Self: Send + Sync + 'static,
     {
@@ -5150,7 +5166,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (caller, round) = parting.join(hard, last);
         if let Some(round) = round {
             let calls = Arc::clone(&self);
-            if std::thread::Builder::new().name("keainie-leaving".into()).spawn(move || calls.part(round)).is_err() {
+            if std::thread::Builder::new()
+                .name("keainie-leaving".into())
+                .spawn(move || calls.part(round, reason))
+                .is_err()
+            {
                 parting.over(round, base_nt::session::Leaving::Silent);
             }
         }
@@ -5160,14 +5180,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// [`Calls::leave`] 的那条线程，办第 `round` 回。走了就不回来；叫停的都走了（[`parting::Parting::is`]）就收手
-    fn part(&self, round: u64) {
-        use base_nt::session::{Leaving, Reason, HUNG_AFTER};
+    fn part(&self, round: u64, reason: base_nt::session::Reason) {
+        use base_nt::session::{Leaving, HUNG_AFTER};
         use finishing::{Asked, Finished};
         use std::cell::Cell;
         use std::collections::HashSet;
         use std::time::{Duration, Instant};
         const HUNG: Duration = Duration::from_nanos(HUNG_AFTER * 100);
-        let flags = Reason::LogOut.flags();
+        let flags = reason.flags();
         let gone = || !self.parting().is(round);
         let hard = || self.parting().hard();
         // 一开始就看得见的窗口；等着的时候弹出来、问过了的对话框
@@ -5196,7 +5216,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.parting().say(round, if hung || late { Leaving::Silent } else { Leaving::Asking });
             };
             let no_matter = || hard() || unseen && !boxed.get();
-            let asked = self.ask_everyone(self.left_to_ask(), Reason::LogOut, hard, no_matter, gone, look);
+            let asked = self.ask_everyone(self.left_to_ask(), reason, hard, no_matter, gone, look);
             let Some(Asked { how: mut why, threads, hung, skipped }) = asked else {
                 // 刚好这时候点了「退出」，或者上一回的还没收完
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -5214,12 +5234,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let agreed = counter();
             self.end_said(agreed);
             why = left_alone(why);
-            if why == Leaving::Agreed && !self.told_to_go(round) {
-                why = Leaving::NotAsked;
+            let windows: Vec<_> = self.windows.seen().iter().map(|w| w.hwnd).collect();
+            let mut again = false;
+            if why == Leaving::Agreed {
+                match self.told_to_go(round, agreed, &windows) {
+                    None => why = Leaving::NotAsked,
+                    Some(go) => again = !go,
+                }
             }
             why = left_alone(why);
             // 答应以后等别的程序的时候，用户又在这里按过键、点过：可能又有没存的，重新问
-            let mut again = why == Leaving::Agreed && !hard() && self.touched_since(agreed);
+            again = why == Leaving::Agreed && !hard() && (again || self.moved(agreed, &windows));
             if why == Leaving::Agreed && !again {
                 // 在存盘的不拦腰结束：久了还不取消息，告诉叫停的人它不理人，由他定
                 look(false);
@@ -5258,14 +5283,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 都答应了，等叫停的人说走。答走不走
-    fn told_to_go(&self, round: u64) -> bool {
+    /// 都答应了，等叫停的人说走。答走不走，false 是重新问，None 是作罢
+    fn told_to_go(&self, round: u64, agreed: u64, windows: &[u32]) -> Option<bool> {
         let mut parting = self.parting();
+        if !parting.is(round) {
+            return None;
+        }
+        parting.agreed = Some((agreed, windows.to_vec()));
         parting.say(round, base_nt::session::Leaving::Agreed);
-        while parting.is(round) && !parting.goes() {
+        while parting.is(round) && !parting.goes() && parting.agreed.is_some() {
             parting = self.parting_changed.wait(parting).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        parting.is(round)
+        if !parting.is(round) {
+            return None;
+        }
+        parting.agreed = None;
+        Some(parting.goes())
+    }
+
+    /// ADR 0321：答应以后又有新输入或新窗口，只重问这个程序。
+    fn moved(&self, agreed: u64, windows: &[u32]) -> bool {
+        self.touched_since(agreed) || self.windows.seen().iter().any(|w| !windows.contains(&w.hwnd))
+    }
+
+    fn moved_since_agreeing(&self, parting: &parting::Parting) -> bool {
+        parting.agreed.as_ref().is_some_and(|(at, windows)| self.moved(*at, windows))
+    }
+
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+    pub(crate) fn ask_again(&self) {
+        let mut parting = self.parting();
+        if self.moved_since_agreeing(&parting) {
+            parting.ask_again();
+            self.parting_changed.notify_all();
+        }
     }
 
     /// 大家都答应了，走吧

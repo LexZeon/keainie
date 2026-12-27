@@ -9,6 +9,8 @@ use std::sync::{Mutex, PoisonError};
 
 /// 一次最多读几个值：多了当是坏的
 const MOST_VALUES: u32 = 0x1_0000;
+/// 关机的特权（文档「Privilege Constants」的 SE_SHUTDOWN_NAME，号码照 LsaLookupPrivilegeValue）
+const SE_SHUTDOWN: u64 = 19;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtFlushKey`（文档「RegFlushKey」）：什么权限的键句柄都行（`/read_only`、`/no_access`）。改的早就写进账本文件了
@@ -170,22 +172,52 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtShutdownSystem(怎么关)`、`NtInitiatePowerAction(…)`：关机的特权普通用户有，平时关着（`/no_privilege`）。
-    /// 程序开了它再来要的：底座不替程序关用户的 Mac、也不让它睡，说一声
+    /// 程序开了它再来要的：底座不替程序关用户的 Mac、也不让它睡，关、重开的是这个环境（ADR 0321，[`crate::reboot::ask_everyone`]）
     pub(super) fn shut_down(&self, a: &Arguments) -> Status {
-        // 文档「SHUTDOWN_ACTION」只有三种（`/bad`）
-        if a.get(0) as u32 > 2 {
-            Status::INVALID_PARAMETER
-        } else {
-            self.power_action(a)
+        // 文档「SHUTDOWN_ACTION」只有三种（`/bad`），1 是重启
+        match a.get(0) as u32 {
+            3.. => Status::INVALID_PARAMETER,
+            _ if !self.token.enabled(SE_SHUTDOWN) => Status::PRIVILEGE_NOT_HELD,
+            #[cfg(target_arch = "x86_64")]
+            how => {
+                use crate::reboot::{After, Ask};
+                crate::reboot::ask_everyone(if how == 1 { After::Restart } else { After::ShutDown }, Ask::Everyone)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            _ => Status::NOT_SUPPORTED,
         }
     }
-    pub(super) fn power_action(&self, _: &Arguments) -> Status {
-        const SE_SHUTDOWN: u64 = 19;
-        if !self.token.enabled(SE_SHUTDOWN) {
+    /// `NtInitiatePowerAction(做什么, 最少到哪一档, 怎么做, …)`：做什么照文档「POWER_ACTION」：4、6 关机，5 重启；怎么做照文档
+    /// 「POWER_ACTION_POLICY」的 Flags。`ExitWindowsEx`（补丁 0080）从这里来：80000000 是谁都不问（EWX_FORCE），
+    /// 别的都问，有一个不肯就不关。4（EWX_FORCEIFHUNG）照文档不理人的不问就结束，这里还是问用户：分不出它是死了还是正在存盘。
+    /// 注销和电源没有关系，补丁 0080 写成「什么也不做、到关机那一档」（0、6），只在它和底座之间算数；注销不要特权
+    /// （tools/nt-answers/reboot.c），别的写法照真 Windows 要（`/none`）
+    pub(super) fn power_action(&self, a: &Arguments) -> Status {
+        const POWER_SYSTEM_SHUTDOWN: u32 = 6;
+        let log_off = (a.get(0) as u32, a.get(1) as u32) == (0, POWER_SYSTEM_SHUTDOWN);
+        if !log_off && !self.token.enabled(SE_SHUTDOWN) {
             return Status::PRIVILEGE_NOT_HELD;
         }
-        self.not_done("NtInitiatePowerAction", 0, Some("程序要关机、睡眠，底座不替它动这台 Mac"));
-        Status::NOT_SUPPORTED
+        match a.get(0) as u32 {
+            #[cfg(target_arch = "x86_64")]
+            action @ (0 | 4..=6) if action != 0 || log_off => {
+                use crate::reboot::{After, Ask};
+                let after = match action {
+                    0 => After::LogOff,
+                    5 => After::Restart,
+                    _ => After::ShutDown,
+                };
+                let ask = match a.get(2) as u32 {
+                    flags if flags & 0x8000_0000 != 0 => Ask::Nobody,
+                    _ => Ask::Everyone,
+                };
+                crate::reboot::ask_everyone(after, ask)
+            }
+            _ => {
+                self.not_done("NtInitiatePowerAction", 0, Some("程序要睡眠，底座不替它动这台 Mac"));
+                Status::NOT_SUPPORTED
+            }
+        }
     }
 
     /// `NtSetSystemTime(新的, 原来的放在哪)`（文档「SetSystemTime」）：什么都没给的成功（`/null_both`），别的没有特权

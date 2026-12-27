@@ -241,7 +241,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let works = writes_lately()
             || self.heard().inside().any(|(thread, _)| !stuck.contains(&thread) && acts(thread))
             || self.windows.seen().iter().any(|w| w.dialog && acts(w.thread));
-        Standing { how: self.parting().how(), works, awaits }
+        let parting = self.parting();
+        let how = if self.moved_since_agreeing(&parting) { Leaving::Moved } else { parting.how() };
+        Standing { how, works, awaits }
     }
 
     /// 它开的、从来没有过窗口的，一层层往下：多半在替它做事（压缩、转码），和它自己的线程一样看。答有没有谁手上有事；

@@ -156,7 +156,11 @@ pub(crate) fn move_in<'a>(program: &Path, arguments: impl IntoIterator<Item = &'
         return;
     }
     if let Some(shell) = wanted.shell(windowed) {
-        let _ = std::process::Command::new(shell).args(arguments).env(MOVED, me).exec();
+        let mut command = std::process::Command::new(shell);
+        command.args(arguments).env(MOVED, me);
+        #[cfg(target_arch = "x86_64")]
+        crate::reboot::carry(&mut command);
+        let _ = command.exec();
     }
 }
 

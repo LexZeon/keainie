@@ -173,8 +173,14 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     fn asks_before_leaving(&self) -> bool {
         Calls::asks_before_leaving(self)
     }
-    fn leave(self: Arc<Self>, hard: bool, last: bool) -> u64 {
-        Calls::leave(self, hard, last)
+    fn is_opening(&self) -> bool {
+        Calls::is_opening(self)
+    }
+    fn ask_again(&self) {
+        Calls::ask_again(self);
+    }
+    fn leave(self: Arc<Self>, hard: bool, last: bool, reason: base_nt::session::Reason) -> u64 {
+        Calls::leave(self, hard, last, reason)
     }
     fn go_ahead(&self, caller: u64) {
         Calls::go_ahead(self, caller);
@@ -217,6 +223,13 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
+    finish(code);
+    // 安全：不再回来
+    unsafe { libc::_exit(mac_exit_code(code).into()) }
+}
+
+/// 进程要没了：该告诉别人的都告诉，该收拾的收拾掉
+pub(crate) fn finish(code: u32) {
     // 别的线程可能正在开子进程：从现在起不放行（作业，[`crate::jobs::place_new`]）
     crate::peer::leave();
     // 前台交给别的进程，自己的窗口从桌面上收掉
@@ -228,8 +241,6 @@ pub fn exit_now(code: u32) -> ! {
     crate::runtime_registry::finish(code);
     crate::peer::report_exit(code);
     crate::net::finish();
-    // 安全：不再回来
-    unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
 
 /// 执行 `exe`。`start` 里的三个句柄不用填：是这个 Mac 进程自己的标准输入、输出、错误。
@@ -690,7 +701,14 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     if let Some(shared) = crate::shared::shared() {
         shared.here();
     }
-    let head = load::Head::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    crate::reboot::started_with(ntdll);
+    let before = crate::reboot::seen(exe);
+    let head = load::Head::read(exe).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            crate::reboot::it_vanished();
+        }
+        Error::File(exe.to_path_buf(), e)
+    })?;
     let image = head.image()?;
     if image.characteristics & FILE_DLL != 0 {
         return Err(Error::Unsupported("直接执行 dll"));
@@ -830,8 +848,17 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         };
         let weak = Arc::downgrade(&calls);
         let heard = move || weak.upgrade().inspect(|calls| calls.registry.fresh()).is_some();
-        if let Err(error) = crate::hive::attach(&calls.registry, &folder, plain, heard) {
-            eprintln!("底座：注册表的账本开不了（{error}）：程序写的别的进程看不到，关了就没了");
+        // 环境里一个程序都没有了再开的头一个：上回说好重启以后再换的文件现在换（ADR 0321），换过了、有登录时该跑的，从头再来
+        let first = |registry: &Registry, day: crate::hive::Day| {
+            crate::reboot::begin_day(registry, &calls.drives, &folder, &user, day)
+        };
+        let insist = crate::reboot::is_to_be_first();
+        match crate::hive::attach(&calls.registry, &folder, plain, heard, insist, first) {
+            Ok(next) => crate::reboot::look_again(next, &folder, exe, before),
+            Err(error) => {
+                crate::reboot::give_up();
+                eprintln!("底座：注册表的账本开不了（{error}）：程序写的别的进程看不到，关了就没了")
+            }
         }
     }
     if let Some(count) = built.filter(|c| c.failed != 0) {
@@ -1022,6 +1049,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         }) {
             eprintln!("底座：别的进程往这个进程放不了句柄：{e}");
         }
+        crate::reboot::may_stay().map_err(Error::Status)?;
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
         if let Some(token) = crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64)
         {

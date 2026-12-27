@@ -27,6 +27,7 @@
 - [docs/compat.md](docs/compat.md): 兼容性表：哪个程序在哪台机器、哪个运行时、哪个图形后端走到了哪一步
 - [docs/research/README.md](docs/research/README.md): 试过的路：成的、没成的、还没结果的，动手试新东西前先看
 - [docs/research/d2deffects.md](docs/research/d2deffects.md): Direct2D 特效的属性、绘图和自定义变换三份题（B151）
+- [docs/research/reboot.md](docs/research/reboot.md): 底座重启时换文件、RunOnce 接着装，和停环境合到一起的复审与验收
 - [docs/research/d3d12.md](docs/research/d3d12.md): D3D12（vkd3d → MoltenVK）的实测和缺的功能
 - [docs/research/kosmickrisp.md](docs/research/kosmickrisp.md): KosmicKrisp 和 MoltenVK 的比较
 - [docs/research/graphics-m2.md](docs/research/graphics-m2.md): 图形后端在 M2 Max 上的实测
