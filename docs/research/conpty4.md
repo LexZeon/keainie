@@ -1,6 +1,6 @@
 # 伪控制台第四轮和系统消息（B152）
 
-依据[第三轮](conpty3.md)留下的三道题和 Windows Server 2025 的回答。两种位数的 ptyvt2 各对上 12 行，新增的 3 行待问。系统消息多了 822 条。AF_UNIX 做了提前接收和身份核对，沙盒里没跑通路径绑定。没有测真窗口。
+依据[第三轮](conpty3.md)留下的三道题和 Windows Server 2025 的回答。两种位数的 ptyvt2 各对上 15 行，全对；afunix 29 行，全对（沙盒外跑的）。系统消息多了 822 条。AF_UNIX 做了提前接收和身份核对，沙盒里没跑通路径绑定。没有测真窗口。
 
 ## 请再问真 Windows
 
@@ -101,7 +101,7 @@ END
 
 在工作目录用 nice、四个作业、离线锁定依赖，关闭增量和 dev、test 调试信息，CARGO_TARGET_DIR 为 target-cx。题用两套 mingw-w64-gcc -O2 -static 现编，五份控制台题带 -municode，afunix 带 -lws2_32。x86_64 调试版底座带 --ntdll-start，给定的运行时用硬链接另排，两个 kernelbase.dll 单独生成。KEAINIE_BASE_HEADLESS=1，KEAINIE_HOME、KEAINIE_BASE_HOME 和 TMPDIR 都在新建的 target-cx/4 下，单显示器、en-US。
 
-下面依次是本机行数、真机行数、同位置相同行数和是否有 END。ptyvt2 跳过三条待问。afunix 提前跳过一段，后面的行错位，不能用退出码判通过。conptystd 仍是原来那一行不同。
+下面依次是本机行数、真机行数、同位置相同行数和是否有 END。ptyvt2 那时跳过三条待问，后来问到了，全对。afunix 提前跳过一段，后面的行错位，不能用退出码判通过。conptystd 仍是原来那一行不同。
 
 ```text
 conpty x86_64 19 19 same 19 True
