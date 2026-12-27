@@ -18,10 +18,11 @@ pub(super) struct Extra {
     pub front: Colour,
     pub back: Colour,
     pub hidden: bool,
+    pub underline: bool,
 }
 impl Extra {
     fn paint(self, attr: u16) -> String {
-        let mut out = console::paint(attr);
+        let mut out = console::paint(if self.underline { attr | 0x8000 } else { attr });
         if self == Self::default() {
             return out;
         }

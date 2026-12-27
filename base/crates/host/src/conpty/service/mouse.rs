@@ -5,12 +5,17 @@ use super::*;
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Mouse {
-    tracking: u16,
-    sgr: bool,
-    pressed: u32,
+    pub request: Tracking,
+    pub sent: Tracking,
+    pub pressed: u32,
 }
 
-impl Mouse {
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Tracking {
+    tracking: u16,
+    sgr: bool,
+}
+impl Tracking {
     pub fn mode(&mut self, mode: u16, on: bool) {
         if mode == 1006 {
             self.sgr = on;
@@ -18,24 +23,40 @@ impl Mouse {
             self.tracking = mode;
         } else if self.tracking == mode {
             self.tracking = 0;
-            self.pressed = 0;
         }
     }
 
-    pub fn legacy(self) -> bool {
-        self.tracking != 0 && !self.sgr
-    }
-
-    pub fn active(self) -> bool {
-        self.tracking != 0
+    fn sequence(self, on: bool) -> String {
+        let params = match (self.tracking, self.sgr) {
+            (0, false) => return String::new(),
+            (0, true) => "1006".to_owned(),
+            (n, false) => n.to_string(),
+            (n, true) => format!("{n};1006"),
+        };
+        format!("\x1b[?{params}{}", if on { 'h' } else { 'l' })
     }
 }
 
 impl Screen {
-    pub(super) fn sgr_mouse(&mut self, body: &str, release: bool) {
-        if !self.mouse.sgr {
-            return;
+    // ptyvt2 的管道和 SetConsoleMode：控制台自己要全移动和 SGR，快速编辑时不要。
+    // 程序自己要的模式只在原样输入时交给终端，模式没变就不重发。
+    pub(super) fn sync_mouse(&mut self) {
+        let mode = self.console.mode(End::Input);
+        let wanted = if mode & 0x200 != 0 && self.mouse.request != Tracking::default() {
+            self.mouse.request
+        } else if mode & (16 | 64) == 16 {
+            Tracking { tracking: 1003, sgr: true }
+        } else {
+            Tracking::default()
+        };
+        if wanted != self.mouse.sent {
+            self.emit(&self.mouse.sent.sequence(false));
+            self.emit(&wanted.sequence(true));
+            self.mouse.sent = wanted;
         }
+    }
+
+    pub(super) fn sgr_mouse(&mut self, body: &str, release: bool) {
         let mut fields = body.split(';').map(|v| v.parse::<u16>().ok());
         if let (Some(Some(code)), Some(Some(x)), Some(Some(y)), None) =
             (fields.next(), fields.next(), fields.next(), fields.next())
@@ -44,34 +65,24 @@ impl Screen {
         }
     }
 
-    pub(super) fn mouse_event(&mut self, code: u16, x: u16, y: u16, release: bool) {
-        // 文档「SetConsoleMode」：没有 ENABLE_MOUSE_INPUT 不把鼠标放进记录队列。
+    fn mouse_event(&mut self, code: u16, x: u16, y: u16, release: bool) {
+        // ptyvt2「关鼠标输入」：模式决定向终端要什么，已经送来的 SGR 仍进队。
         let mouse = &mut self.mouse;
         let [l, t, r, d] = self.grid.win;
-        if !mouse.active()
-            || self.console.mode(End::Input) & 16 == 0
-            || x == 0
-            || y == 0
-            || x > r - l + 1
-            || y > d - t + 1
-            || code >= 128
-        {
+        if x == 0 || y == 0 || x > r - l + 1 || y > d - t + 1 || code >= 128 {
             return;
         }
         let button = [1, 4, 2, 0][usize::from(code & 3)];
         let mut flags = 0u32;
         let mut wheel = 0u32;
         if code & 64 != 0 {
-            // 文档「WM_MOUSEWHEEL」：一格是 WHEEL_DELTA，方向放高字。
+            // ptyvt2「空移滚轮」：高字是正负 128。
             if release || code & 32 != 0 || code & 3 > 1 {
                 return;
             }
             flags = 4;
-            wheel = (if code & 1 == 0 { 120u32 } else { (-120i32) as u32 }) << 16;
+            wheel = if code & 1 == 0 { 0x0080_0000 } else { 0xff80_0000 };
         } else if code & 32 != 0 {
-            if mouse.tracking == 1000 || (mouse.tracking == 1002 && button == 0) {
-                return;
-            }
             flags = 1;
             if button == 0 {
                 mouse.pressed = 0;
@@ -79,7 +90,6 @@ impl Screen {
                 mouse.pressed |= button;
             }
         } else if button == 0 {
-            // 旧格式松开不带键号。
             mouse.pressed = 0;
         } else if release {
             mouse.pressed &= !button;

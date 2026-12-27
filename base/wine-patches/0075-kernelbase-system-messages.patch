@@ -1,0 +1,4283 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 补上系统、网络和套接字的英文消息
+
+依据 tools/nt-answers/sysmessage 的 Windows Server 2025 答案和公开的
+System Error Codes、Network Management Error Codes、Windows Sockets Error Codes。
+编号和符号名核对 Wine、mingw-w64 的 winerror.h 和 lmerr.h。英文短句另写，
+不收录 Windows 的文字。没有确认含义的号保留缺项。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/winerror.mc
++++ b/dlls/kernelbase/winerror.mc
+@@ -690,6 +690,11 @@
+ Language=ENU
+ Resource in use.
+ .
++MessageId=171
++SymbolicName=ERROR_DEVICE_SUPPORT_IN_PROGRESS
++Language=ENU
++Device support is still being prepared.
++.
+ MessageId=173
+ SymbolicName=ERROR_CANCEL_VIOLATION
+ Language=ENU
+@@ -855,6 +860,56 @@
+ Language=ENU
+ Machine type mismatch.
+ .
++MessageId=217
++SymbolicName=ERROR_EXE_CANNOT_MODIFY_SIGNED_BINARY
++Language=ENU
++Editing this signed executable is forbidden.
++.
++MessageId=218
++SymbolicName=ERROR_EXE_CANNOT_MODIFY_STRONG_SIGNED_BINARY
++Language=ENU
++This executable has a strong signature and cannot be edited.
++.
++MessageId=220
++SymbolicName=ERROR_FILE_CHECKED_OUT
++Language=ENU
++Someone has checked out this file.
++.
++MessageId=221
++SymbolicName=ERROR_CHECKOUT_REQUIRED
++Language=ENU
++Check out the file before editing it.
++.
++MessageId=222
++SymbolicName=ERROR_BAD_FILE_TYPE
++Language=ENU
++This kind of file is unsuitable here.
++.
++MessageId=223
++SymbolicName=ERROR_FILE_TOO_LARGE
++Language=ENU
++The file exceeds the size limit.
++.
++MessageId=224
++SymbolicName=ERROR_FORMS_AUTH_REQUIRED
++Language=ENU
++Sign in using the web form.
++.
++MessageId=225
++SymbolicName=ERROR_VIRUS_INFECTED
++Language=ENU
++Malware was detected in the file.
++.
++MessageId=226
++SymbolicName=ERROR_VIRUS_DELETED
++Language=ENU
++The infected file has been removed.
++.
++MessageId=229
++SymbolicName=ERROR_PIPE_LOCAL
++Language=ENU
++This pipe accepts local clients only.
++.
+ MessageId=230
+ SymbolicName=ERROR_BAD_PIPE
+ Language=ENU
+@@ -880,6 +935,11 @@
+ Language=ENU
+ More data available.
+ .
++MessageId=235
++SymbolicName=ERROR_NO_WORK_DONE
++Language=ENU
++No part of the task ran.
++.
+ MessageId=240
+ SymbolicName=ERROR_VC_DISCONNECTED
+ Language=ENU
+@@ -895,6 +955,11 @@
+ Language=ENU
+ Extended attribute list inconsistent.
+ .
++MessageId=258
++SymbolicName=WAIT_TIMEOUT
++Language=ENU
++The wait ended at its deadline.
++.
+ MessageId=259
+ SymbolicName=ERROR_NO_MORE_ITEMS
+ Language=ENU
+@@ -960,16 +1025,1041 @@
+ Language=ENU
+ Invalid oplock message received.
+ .
++MessageId=302
++SymbolicName=ERROR_DISK_TOO_FRAGMENTED
++Language=ENU
++Disk fragmentation prevents this request.
++.
++MessageId=303
++SymbolicName=ERROR_DELETE_PENDING
++Language=ENU
++Removal of this item is pending.
++.
++MessageId=304
++SymbolicName=ERROR_INCOMPATIBLE_WITH_GLOBAL_SHORT_NAME_REGISTRY_SETTING
++Language=ENU
++The system short-name setting conflicts with this choice.
++.
++MessageId=305
++SymbolicName=ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME
++Language=ENU
++This volume has short names turned off.
++.
++MessageId=306
++SymbolicName=ERROR_SECURITY_STREAM_IS_INCONSISTENT
++Language=ENU
++Security stream records disagree.
++.
++MessageId=307
++SymbolicName=ERROR_INVALID_LOCK_RANGE
++Language=ENU
++The requested lock covers an invalid interval.
++.
++MessageId=308
++SymbolicName=ERROR_IMAGE_SUBSYSTEM_NOT_PRESENT
++Language=ENU
++The program needs a missing subsystem.
++.
++MessageId=309
++SymbolicName=ERROR_NOTIFICATION_GUID_ALREADY_DEFINED
++Language=ENU
++That notification identifier is taken.
++.
++MessageId=310
++SymbolicName=ERROR_INVALID_EXCEPTION_HANDLER
++Language=ENU
++The exception handler failed validation.
++.
++MessageId=311
++SymbolicName=ERROR_DUPLICATE_PRIVILEGES
++Language=ENU
++A privilege occurs more than once.
++.
++MessageId=312
++SymbolicName=ERROR_NO_RANGES_PROCESSED
++Language=ENU
++None of the ranges were processed.
++.
++MessageId=313
++SymbolicName=ERROR_NOT_ALLOWED_ON_SYSTEM_FILE
++Language=ENU
++System files exclude this operation.
++.
++MessageId=314
++SymbolicName=ERROR_DISK_RESOURCES_EXHAUSTED
++Language=ENU
++Disk resources ran out.
++.
++MessageId=315
++SymbolicName=ERROR_INVALID_TOKEN
++Language=ENU
++Token validation failed.
++.
++MessageId=316
++SymbolicName=ERROR_DEVICE_FEATURE_NOT_SUPPORTED
++Language=ENU
++This device lacks the requested feature.
++.
+ MessageId=317
+ SymbolicName=ERROR_MR_MID_NOT_FOUND
+ Language=ENU
+ Message 0x%1 not found in file %2.
+ .
++MessageId=318
++SymbolicName=ERROR_SCOPE_NOT_FOUND
++Language=ENU
++The requested scope could not be located.
++.
++MessageId=319
++SymbolicName=ERROR_UNDEFINED_SCOPE
++Language=ENU
++No scope was defined.
++.
++MessageId=320
++SymbolicName=ERROR_INVALID_CAP
++Language=ENU
++The central access policy is invalid.
++.
++MessageId=321
++SymbolicName=ERROR_DEVICE_UNREACHABLE
++Language=ENU
++The device cannot be reached.
++.
++MessageId=322
++SymbolicName=ERROR_DEVICE_NO_RESOURCES
++Language=ENU
++Device resources ran out.
++.
++MessageId=323
++SymbolicName=ERROR_DATA_CHECKSUM_ERROR
++Language=ENU
++The data did not pass its checksum.
++.
++MessageId=324
++SymbolicName=ERROR_INTERMIXED_KERNEL_EA_OPERATION
++Language=ENU
++Kernel and ordinary extended attributes cannot be mixed here.
++.
++MessageId=326
++SymbolicName=ERROR_FILE_LEVEL_TRIM_NOT_SUPPORTED
++Language=ENU
++This storage cannot trim individual files.
++.
++MessageId=327
++SymbolicName=ERROR_OFFSET_ALIGNMENT_VIOLATION
++Language=ENU
++The offset violates alignment requirements.
++.
++MessageId=328
++SymbolicName=ERROR_INVALID_FIELD_IN_PARAMETER_LIST
++Language=ENU
++Check the fields in the parameter list.
++.
++MessageId=329
++SymbolicName=ERROR_OPERATION_IN_PROGRESS
++Language=ENU
++Work is still underway.
++.
++MessageId=330
++SymbolicName=ERROR_BAD_DEVICE_PATH
++Language=ENU
++Check the path to the device.
++.
++MessageId=331
++SymbolicName=ERROR_TOO_MANY_DESCRIPTORS
++Language=ENU
++The descriptor limit was reached.
++.
++MessageId=332
++SymbolicName=ERROR_SCRUB_DATA_DISABLED
++Language=ENU
++Data scrubbing is off.
++.
++MessageId=333
++SymbolicName=ERROR_NOT_REDUNDANT_STORAGE
++Language=ENU
++The storage lacks redundancy.
++.
++MessageId=334
++SymbolicName=ERROR_RESIDENT_FILE_NOT_SUPPORTED
++Language=ENU
++Resident files cannot be used here.
++.
++MessageId=335
++SymbolicName=ERROR_COMPRESSED_FILE_NOT_SUPPORTED
++Language=ENU
++Compressed files cannot be used here.
++.
++MessageId=336
++SymbolicName=ERROR_DIRECTORY_NOT_SUPPORTED
++Language=ENU
++Directories cannot be used here.
++.
++MessageId=337
++SymbolicName=ERROR_NOT_READ_FROM_COPY
++Language=ENU
++The read did not use the requested copy.
++.
++MessageId=338
++SymbolicName=ERROR_FT_WRITE_FAILURE
++Language=ENU
++Writing to redundant storage failed.
++.
++MessageId=339
++SymbolicName=ERROR_FT_DI_SCAN_REQUIRED
++Language=ENU
++Redundant storage needs an integrity scan.
++.
++MessageId=340
++SymbolicName=ERROR_INVALID_KERNEL_INFO_VERSION
++Language=ENU
++The kernel information version is unsuitable.
++.
++MessageId=341
++SymbolicName=ERROR_INVALID_PEP_INFO_VERSION
++Language=ENU
++The power plug-in information version is unsuitable.
++.
++MessageId=342
++SymbolicName=ERROR_OBJECT_NOT_EXTERNALLY_BACKED
++Language=ENU
++This object has no external backing.
++.
++MessageId=343
++SymbolicName=ERROR_EXTERNAL_BACKING_PROVIDER_UNKNOWN
++Language=ENU
++The external backing provider is unrecognized.
++.
++MessageId=344
++SymbolicName=ERROR_COMPRESSION_NOT_BENEFICIAL
++Language=ENU
++Compression would save too little space.
++.
++MessageId=345
++SymbolicName=ERROR_STORAGE_TOPOLOGY_ID_MISMATCH
++Language=ENU
++The storage layout identifiers disagree.
++.
++MessageId=346
++SymbolicName=ERROR_BLOCKED_BY_PARENTAL_CONTROLS
++Language=ENU
++Parental controls blocked this request.
++.
++MessageId=347
++SymbolicName=ERROR_BLOCK_TOO_MANY_REFERENCES
++Language=ENU
++The block reference limit was reached.
++.
++MessageId=348
++SymbolicName=ERROR_MARKED_TO_DISALLOW_WRITES
++Language=ENU
++This item explicitly forbids writes.
++.
++MessageId=349
++SymbolicName=ERROR_ENCLAVE_FAILURE
++Language=ENU
++The enclave reported a failure.
++.
++MessageId=350
++SymbolicName=ERROR_FAIL_NOACTION_REBOOT
++Language=ENU
++The action failed and requires a reboot.
++.
++MessageId=351
++SymbolicName=ERROR_FAIL_SHUTDOWN
++Language=ENU
++The shutdown attempt failed.
++.
++MessageId=352
++SymbolicName=ERROR_FAIL_RESTART
++Language=ENU
++The restart attempt failed.
++.
++MessageId=353
++SymbolicName=ERROR_MAX_SESSIONS_REACHED
++Language=ENU
++No additional sessions are available.
++.
++MessageId=354
++SymbolicName=ERROR_NETWORK_ACCESS_DENIED_EDP
++Language=ENU
++Enterprise data rules block this network access.
++.
++MessageId=355
++SymbolicName=ERROR_DEVICE_HINT_NAME_BUFFER_TOO_SMALL
++Language=ENU
++Allow more room for the device name hint.
++.
++MessageId=356
++SymbolicName=ERROR_EDP_POLICY_DENIES_OPERATION
++Language=ENU
++Enterprise data rules forbid this action.
++.
++MessageId=357
++SymbolicName=ERROR_EDP_DPL_POLICY_CANT_BE_SATISFIED
++Language=ENU
++The required enterprise protection level cannot be met.
++.
++MessageId=358
++SymbolicName=ERROR_CLOUD_FILE_SYNC_ROOT_METADATA_CORRUPT
++Language=ENU
++Sync root metadata is damaged.
++.
++MessageId=359
++SymbolicName=ERROR_DEVICE_IN_MAINTENANCE
++Language=ENU
++Maintenance is underway on the device.
++.
++MessageId=360
++SymbolicName=ERROR_NOT_SUPPORTED_ON_DAX
++Language=ENU
++Direct access storage excludes this request.
++.
++MessageId=361
++SymbolicName=ERROR_DAX_MAPPING_EXISTS
++Language=ENU
++A direct access mapping is already in place.
++.
++MessageId=362
++SymbolicName=ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING
++Language=ENU
++Start the cloud file provider first.
++.
++MessageId=363
++SymbolicName=ERROR_CLOUD_FILE_METADATA_CORRUPT
++Language=ENU
++Cloud file metadata is damaged.
++.
++MessageId=364
++SymbolicName=ERROR_CLOUD_FILE_METADATA_TOO_LARGE
++Language=ENU
++Cloud metadata exceeds its size limit.
++.
++MessageId=365
++SymbolicName=ERROR_CLOUD_FILE_PROPERTY_BLOB_TOO_LARGE
++Language=ENU
++A cloud property exceeds its size limit.
++.
++MessageId=366
++SymbolicName=ERROR_CLOUD_FILE_PROPERTY_BLOB_CHECKSUM_MISMATCH
++Language=ENU
++The cloud property failed its checksum.
++.
++MessageId=367
++SymbolicName=ERROR_CHILD_PROCESS_BLOCKED
++Language=ENU
++Starting a child process was blocked.
++.
++MessageId=368
++SymbolicName=ERROR_STORAGE_LOST_DATA_PERSISTENCE
++Language=ENU
++Storage no longer guarantees persistence.
++.
++MessageId=369
++SymbolicName=ERROR_FILE_SYSTEM_VIRTUALIZATION_UNAVAILABLE
++Language=ENU
++File system virtualization is unavailable.
++.
++MessageId=370
++SymbolicName=ERROR_FILE_SYSTEM_VIRTUALIZATION_METADATA_CORRUPT
++Language=ENU
++Virtual file metadata is damaged.
++.
++MessageId=371
++SymbolicName=ERROR_FILE_SYSTEM_VIRTUALIZATION_BUSY
++Language=ENU
++The file virtualization service is busy.
++.
++MessageId=372
++SymbolicName=ERROR_FILE_SYSTEM_VIRTUALIZATION_PROVIDER_UNKNOWN
++Language=ENU
++The file virtualization provider is unrecognized.
++.
++MessageId=373
++SymbolicName=ERROR_GDI_HANDLE_LEAK
++Language=ENU
++Graphics handles are leaking.
++.
++MessageId=374
++SymbolicName=ERROR_CLOUD_FILE_TOO_MANY_PROPERTY_BLOBS
++Language=ENU
++The cloud property count exceeds its limit.
++.
++MessageId=375
++SymbolicName=ERROR_CLOUD_FILE_PROPERTY_VERSION_NOT_SUPPORTED
++Language=ENU
++This cloud property version is unsupported.
++.
++MessageId=376
++SymbolicName=ERROR_NOT_A_CLOUD_FILE
++Language=ENU
++This item is outside cloud storage.
++.
++MessageId=377
++SymbolicName=ERROR_CLOUD_FILE_NOT_IN_SYNC
++Language=ENU
++The cloud file needs synchronization.
++.
++MessageId=378
++SymbolicName=ERROR_CLOUD_FILE_ALREADY_CONNECTED
++Language=ENU
++The cloud connection is already open.
++.
++MessageId=379
++SymbolicName=ERROR_CLOUD_FILE_NOT_SUPPORTED
++Language=ENU
++Cloud storage lacks this feature.
++.
++MessageId=380
++SymbolicName=ERROR_CLOUD_FILE_INVALID_REQUEST
++Language=ENU
++The cloud file request is malformed.
++.
++MessageId=381
++SymbolicName=ERROR_CLOUD_FILE_READ_ONLY_VOLUME
++Language=ENU
++The cloud volume forbids changes.
++.
++MessageId=382
++SymbolicName=ERROR_CLOUD_FILE_CONNECTED_PROVIDER_ONLY
++Language=ENU
++Only the connected provider can do this.
++.
++MessageId=383
++SymbolicName=ERROR_CLOUD_FILE_VALIDATION_FAILED
++Language=ENU
++The cloud file failed validation.
++.
++MessageId=384
++SymbolicName=ERROR_SMB1_NOT_AVAILABLE
++Language=ENU
++SMB version 1 is unavailable.
++.
++MessageId=385
++SymbolicName=ERROR_FILE_SYSTEM_VIRTUALIZATION_INVALID_OPERATION
++Language=ENU
++File virtualization rejects this operation.
++.
++MessageId=386
++SymbolicName=ERROR_CLOUD_FILE_AUTHENTICATION_FAILED
++Language=ENU
++The cloud provider could not authenticate.
++.
++MessageId=387
++SymbolicName=ERROR_CLOUD_FILE_INSUFFICIENT_RESOURCES
++Language=ENU
++Cloud storage lacks resources for this request.
++.
++MessageId=388
++SymbolicName=ERROR_CLOUD_FILE_NETWORK_UNAVAILABLE
++Language=ENU
++The cloud provider has no network access.
++.
++MessageId=389
++SymbolicName=ERROR_CLOUD_FILE_UNSUCCESSFUL
++Language=ENU
++The cloud file operation did not succeed.
++.
++MessageId=390
++SymbolicName=ERROR_CLOUD_FILE_NOT_UNDER_SYNC_ROOT
++Language=ENU
++The file lies outside the sync tree.
++.
++MessageId=391
++SymbolicName=ERROR_CLOUD_FILE_IN_USE
++Language=ENU
++The cloud file is busy.
++.
++MessageId=392
++SymbolicName=ERROR_CLOUD_FILE_PINNED
++Language=ENU
++The cloud file must stay local.
++.
++MessageId=393
++SymbolicName=ERROR_CLOUD_FILE_REQUEST_ABORTED
++Language=ENU
++The cloud request stopped early.
++.
++MessageId=394
++SymbolicName=ERROR_CLOUD_FILE_PROPERTY_CORRUPT
++Language=ENU
++A cloud property is damaged.
++.
++MessageId=395
++SymbolicName=ERROR_CLOUD_FILE_ACCESS_DENIED
++Language=ENU
++Permission to use the cloud file was refused.
++.
++MessageId=396
++SymbolicName=ERROR_CLOUD_FILE_INCOMPATIBLE_HARDLINKS
++Language=ENU
++These hard links conflict with cloud storage.
++.
++MessageId=397
++SymbolicName=ERROR_CLOUD_FILE_PROPERTY_LOCK_CONFLICT
++Language=ENU
++A lock blocks this cloud property.
++.
++MessageId=398
++SymbolicName=ERROR_CLOUD_FILE_REQUEST_CANCELED
++Language=ENU
++The cloud request was withdrawn.
++.
++MessageId=399
++SymbolicName=ERROR_EXTERNAL_SYSKEY_NOT_SUPPORTED
++Language=ENU
++External system keys are unsupported.
++.
++MessageId=400
++SymbolicName=ERROR_THREAD_MODE_ALREADY_BACKGROUND
++Language=ENU
++The thread already runs in background mode.
++.
++MessageId=401
++SymbolicName=ERROR_THREAD_MODE_NOT_BACKGROUND
++Language=ENU
++The thread is outside background mode.
++.
++MessageId=402
++SymbolicName=ERROR_PROCESS_MODE_ALREADY_BACKGROUND
++Language=ENU
++The process already runs in background mode.
++.
++MessageId=403
++SymbolicName=ERROR_PROCESS_MODE_NOT_BACKGROUND
++Language=ENU
++The process is outside background mode.
++.
++MessageId=404
++SymbolicName=ERROR_CLOUD_FILE_PROVIDER_TERMINATED
++Language=ENU
++The cloud provider exited.
++.
++MessageId=405
++SymbolicName=ERROR_NOT_A_CLOUD_SYNC_ROOT
++Language=ENU
++This directory is not a sync root.
++.
++MessageId=406
++SymbolicName=ERROR_FILE_PROTECTED_UNDER_DPL
++Language=ENU
++Data protection rules cover this file.
++.
++MessageId=407
++SymbolicName=ERROR_VOLUME_NOT_CLUSTER_ALIGNED
++Language=ENU
++The volume boundary misses a cluster boundary.
++.
++MessageId=408
++SymbolicName=ERROR_NO_PHYSICALLY_ALIGNED_FREE_SPACE_FOUND
++Language=ENU
++No free extent meets physical alignment requirements.
++.
++MessageId=409
++SymbolicName=ERROR_APPX_FILE_NOT_ENCRYPTED
++Language=ENU
++The application package file lacks encryption.
++.
++MessageId=410
++SymbolicName=ERROR_RWRAW_ENCRYPTED_FILE_NOT_ENCRYPTED
++Language=ENU
++Raw encrypted I/O requires an encrypted file.
++.
++MessageId=411
++SymbolicName=ERROR_RWRAW_ENCRYPTED_INVALID_EDATAINFO_FILEOFFSET
++Language=ENU
++The encrypted data offset is invalid.
++.
++MessageId=412
++SymbolicName=ERROR_RWRAW_ENCRYPTED_INVALID_EDATAINFO_FILERANGE
++Language=ENU
++The encrypted data range is invalid.
++.
++MessageId=413
++SymbolicName=ERROR_RWRAW_ENCRYPTED_INVALID_EDATAINFO_PARAMETER
++Language=ENU
++Check the encrypted data parameters.
++.
++MessageId=414
++SymbolicName=ERROR_LINUX_SUBSYSTEM_NOT_PRESENT
++Language=ENU
++The Linux subsystem is missing.
++.
++MessageId=415
++SymbolicName=ERROR_FT_READ_FAILURE
++Language=ENU
++Reading redundant storage failed.
++.
++MessageId=416
++SymbolicName=ERROR_STORAGE_RESERVE_ID_INVALID
++Language=ENU
++The storage reservation identifier is invalid.
++.
++MessageId=417
++SymbolicName=ERROR_STORAGE_RESERVE_DOES_NOT_EXIST
++Language=ENU
++No such storage reservation exists.
++.
++MessageId=418
++SymbolicName=ERROR_STORAGE_RESERVE_ALREADY_EXISTS
++Language=ENU
++That storage reservation is taken.
++.
++MessageId=419
++SymbolicName=ERROR_STORAGE_RESERVE_NOT_EMPTY
++Language=ENU
++The storage reservation still contains data.
++.
++MessageId=420
++SymbolicName=ERROR_NOT_A_DAX_VOLUME
++Language=ENU
++The volume lacks direct access.
++.
++MessageId=421
++SymbolicName=ERROR_NOT_DAX_MAPPABLE
++Language=ENU
++A direct access mapping is impossible here.
++.
++MessageId=422
++SymbolicName=ERROR_TIME_SENSITIVE_THREAD
++Language=ENU
++The thread has timing constraints.
++.
++MessageId=423
++SymbolicName=ERROR_DPL_NOT_SUPPORTED_FOR_USER
++Language=ENU
++This user cannot use the requested protection level.
++.
++MessageId=424
++SymbolicName=ERROR_CASE_DIFFERING_NAMES_IN_DIR
++Language=ENU
++Some directory entries differ only in case.
++.
++MessageId=425
++SymbolicName=ERROR_FILE_NOT_SUPPORTED
++Language=ENU
++This operation excludes the specified file.
++.
++MessageId=426
++SymbolicName=ERROR_CLOUD_FILE_REQUEST_TIMEOUT
++Language=ENU
++The cloud request exceeded its deadline.
++.
++MessageId=427
++SymbolicName=ERROR_NO_TASK_QUEUE
++Language=ENU
++No task queue is available.
++.
++MessageId=428
++SymbolicName=ERROR_SRC_SRV_DLL_LOAD_FAILED
++Language=ENU
++The source server library could not load.
++.
++MessageId=429
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_BTT
++Language=ENU
++Block translation tables exclude this operation.
++.
++MessageId=430
++SymbolicName=ERROR_ENCRYPTION_DISABLED
++Language=ENU
++File encryption is turned off.
++.
++MessageId=431
++SymbolicName=ERROR_ENCRYPTING_METADATA_DISALLOWED
++Language=ENU
++Metadata encryption is forbidden.
++.
++MessageId=432
++SymbolicName=ERROR_CANT_CLEAR_ENCRYPTION_FLAG
++Language=ENU
++Encryption must remain enabled.
++.
++MessageId=433
++SymbolicName=ERROR_NO_SUCH_DEVICE
++Language=ENU
++No device matches the request.
++.
++MessageId=434
++SymbolicName=ERROR_CLOUD_FILE_DEHYDRATION_DISALLOWED
++Language=ENU
++The cloud copy must remain available locally.
++.
++MessageId=435
++SymbolicName=ERROR_FILE_SNAP_IN_PROGRESS
++Language=ENU
++File snapshot creation is underway.
++.
++MessageId=436
++SymbolicName=ERROR_FILE_SNAP_USER_SECTION_NOT_SUPPORTED
++Language=ENU
++File snapshots exclude user mappings.
++.
++MessageId=437
++SymbolicName=ERROR_FILE_SNAP_MODIFY_NOT_SUPPORTED
++Language=ENU
++The file snapshot cannot be altered.
++.
++MessageId=438
++SymbolicName=ERROR_FILE_SNAP_IO_NOT_COORDINATED
++Language=ENU
++Snapshot I/O lacks coordination.
++.
++MessageId=439
++SymbolicName=ERROR_FILE_SNAP_UNEXPECTED_ERROR
++Language=ENU
++File snapshot processing failed unexpectedly.
++.
++MessageId=440
++SymbolicName=ERROR_FILE_SNAP_INVALID_PARAMETER
++Language=ENU
++Check the file snapshot parameters.
++.
++MessageId=441
++SymbolicName=ERROR_UNSATISFIED_DEPENDENCIES
++Language=ENU
++Required dependencies are missing.
++.
++MessageId=442
++SymbolicName=ERROR_CASE_SENSITIVE_PATH
++Language=ENU
++Letter case matters in this path.
++.
++MessageId=443
++SymbolicName=ERROR_UNEXPECTED_NTCACHEMANAGER_ERROR
++Language=ENU
++The cache manager failed unexpectedly.
++.
++MessageId=444
++SymbolicName=ERROR_LINUX_SUBSYSTEM_UPDATE_REQUIRED
++Language=ENU
++Update the Linux subsystem first.
++.
++MessageId=445
++SymbolicName=ERROR_DLP_POLICY_WARNS_AGAINST_OPERATION
++Language=ENU
++Data loss prevention warns against this action.
++.
++MessageId=446
++SymbolicName=ERROR_DLP_POLICY_DENIES_OPERATION
++Language=ENU
++Data loss prevention blocked this action.
++.
++MessageId=447
++SymbolicName=ERROR_SECURITY_DENIES_OPERATION
++Language=ENU
++Security rules blocked this request.
++.
++MessageId=448
++SymbolicName=ERROR_UNTRUSTED_MOUNT_POINT
++Language=ENU
++The mount point failed trust checks.
++.
++MessageId=449
++SymbolicName=ERROR_DLP_POLICY_SILENTLY_FAIL
++Language=ENU
++Data loss prevention suppressed this request.
++.
++MessageId=450
++SymbolicName=ERROR_CAPAUTHZ_NOT_DEVUNLOCKED
++Language=ENU
++Capability authorization requires developer access.
++.
++MessageId=451
++SymbolicName=ERROR_CAPAUTHZ_CHANGE_TYPE
++Language=ENU
++The capability authorization type needs changing.
++.
++MessageId=452
++SymbolicName=ERROR_CAPAUTHZ_NOT_PROVISIONED
++Language=ENU
++Capability authorization has not been provisioned.
++.
++MessageId=453
++SymbolicName=ERROR_CAPAUTHZ_NOT_AUTHORIZED
++Language=ENU
++Capability authorization was refused.
++.
++MessageId=454
++SymbolicName=ERROR_CAPAUTHZ_NO_POLICY
++Language=ENU
++No capability policy applies.
++.
++MessageId=455
++SymbolicName=ERROR_CAPAUTHZ_DB_CORRUPTED
++Language=ENU
++The capability database is damaged.
++.
++MessageId=456
++SymbolicName=ERROR_CAPAUTHZ_SCCD_INVALID_CATALOG
++Language=ENU
++The capability declaration catalog failed validation.
++.
++MessageId=457
++SymbolicName=ERROR_CAPAUTHZ_SCCD_NO_AUTH_ENTITY
++Language=ENU
++The capability declaration lacks an authorization entity.
++.
++MessageId=458
++SymbolicName=ERROR_CAPAUTHZ_SCCD_PARSE_ERROR
++Language=ENU
++The capability declaration could not be parsed.
++.
++MessageId=459
++SymbolicName=ERROR_CAPAUTHZ_SCCD_DEV_MODE_REQUIRED
++Language=ENU
++The capability declaration requires developer mode.
++.
++MessageId=460
++SymbolicName=ERROR_CAPAUTHZ_SCCD_NO_CAPABILITY_MATCH
++Language=ENU
++No capability matches the declaration.
++.
++MessageId=470
++SymbolicName=ERROR_CIMFS_IMAGE_CORRUPT
++Language=ENU
++The CIM file system image is damaged.
++.
++MessageId=471
++SymbolicName=ERROR_CIMFS_IMAGE_VERSION_NOT_SUPPORTED
++Language=ENU
++This CIM image version is unsupported.
++.
++MessageId=472
++SymbolicName=ERROR_STORAGE_STACK_ACCESS_DENIED
++Language=ENU
++The storage stack refused access.
++.
++MessageId=473
++SymbolicName=ERROR_INSUFFICIENT_VIRTUAL_ADDR_RESOURCES
++Language=ENU
++Virtual address space ran short.
++.
++MessageId=474
++SymbolicName=ERROR_INDEX_OUT_OF_BOUNDS
++Language=ENU
++The index lies outside the allowed range.
++.
++MessageId=475
++SymbolicName=ERROR_CLOUD_FILE_US_MESSAGE_TIMEOUT
++Language=ENU
++The cloud user-mode message exceeded its deadline.
++.
++MessageId=476
++SymbolicName=ERROR_NOT_A_DEV_VOLUME
++Language=ENU
++This volume is not a developer drive.
++.
++MessageId=477
++SymbolicName=ERROR_FS_GUID_MISMATCH
++Language=ENU
++The file system identifiers disagree.
++.
++MessageId=478
++SymbolicName=ERROR_CANT_ATTACH_TO_DEV_VOLUME
++Language=ENU
++Attachment to this developer volume failed.
++.
++MessageId=479
++SymbolicName=ERROR_MEMORY_DECOMPRESSION_FAILURE
++Language=ENU
++Memory decompression failed.
++.
++MessageId=480
++SymbolicName=ERROR_PNP_QUERY_REMOVE_DEVICE_TIMEOUT
++Language=ENU
++The device took too long to answer a removal query.
++.
++MessageId=481
++SymbolicName=ERROR_PNP_QUERY_REMOVE_RELATED_DEVICE_TIMEOUT
++Language=ENU
++A related device delayed the removal query beyond its deadline.
++.
++MessageId=482
++SymbolicName=ERROR_PNP_QUERY_REMOVE_UNRELATED_DEVICE_TIMEOUT
++Language=ENU
++An unrelated device delayed the removal query beyond its deadline.
++.
++MessageId=483
++SymbolicName=ERROR_DEVICE_HARDWARE_ERROR
++Language=ENU
++The device reported a hardware fault.
++.
+ MessageId=487
+ SymbolicName=ERROR_INVALID_ADDRESS
+ Language=ENU
+ Invalid address.
+ .
++MessageId=488
++SymbolicName=ERROR_HAS_SYSTEM_CRITICAL_FILES
++Language=ENU
++Critical system files reside here.
++.
++MessageId=489
++SymbolicName=ERROR_ENCRYPTED_FILE_NOT_SUPPORTED
++Language=ENU
++This request excludes encrypted files.
++.
++MessageId=490
++SymbolicName=ERROR_SPARSE_FILE_NOT_SUPPORTED
++Language=ENU
++This request excludes sparse files.
++.
++MessageId=491
++SymbolicName=ERROR_PAGEFILE_NOT_SUPPORTED
++Language=ENU
++This request excludes paging files.
++.
++MessageId=492
++SymbolicName=ERROR_VOLUME_NOT_SUPPORTED
++Language=ENU
++This request excludes the selected volume.
++.
++MessageId=493
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_BYPASSIO
++Language=ENU
++This request conflicts with BypassIO.
++.
++MessageId=494
++SymbolicName=ERROR_NO_BYPASSIO_DRIVER_SUPPORT
++Language=ENU
++The driver lacks BypassIO support.
++.
++MessageId=495
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_ENCRYPTION
++Language=ENU
++Encryption conflicts with this operation.
++.
++MessageId=496
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_COMPRESSION
++Language=ENU
++Compression conflicts with this operation.
++.
++MessageId=497
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_REPLICATION
++Language=ENU
++Replication conflicts with this operation.
++.
++MessageId=498
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_DEDUPLICATION
++Language=ENU
++Deduplication conflicts with this operation.
++.
++MessageId=499
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_AUDITING
++Language=ENU
++Auditing conflicts with this operation.
++.
++MessageId=500
++SymbolicName=ERROR_USER_PROFILE_LOAD
++Language=ENU
++Loading the user profile failed.
++.
++MessageId=501
++SymbolicName=ERROR_SESSION_KEY_TOO_SHORT
++Language=ENU
++The session key needs more bits.
++.
++MessageId=502
++SymbolicName=ERROR_ACCESS_DENIED_APPDATA
++Language=ENU
++Access to application data was refused.
++.
++MessageId=503
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_MONITORING
++Language=ENU
++Monitoring conflicts with this operation.
++.
++MessageId=504
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_SNAPSHOT
++Language=ENU
++Snapshots conflict with this operation.
++.
++MessageId=505
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_VIRTUALIZATION
++Language=ENU
++Virtualization conflicts with this operation.
++.
++MessageId=506
++SymbolicName=ERROR_BYPASSIO_FLT_NOT_SUPPORTED
++Language=ENU
++The filter cannot use BypassIO.
++.
++MessageId=507
++SymbolicName=ERROR_DEVICE_RESET_REQUIRED
++Language=ENU
++Reset the device before continuing.
++.
++MessageId=508
++SymbolicName=ERROR_VOLUME_WRITE_ACCESS_DENIED
++Language=ENU
++The volume refused write access.
++.
++MessageId=509
++SymbolicName=ERROR_NOT_SUPPORTED_WITH_CACHED_HANDLE
++Language=ENU
++A cached handle conflicts with this operation.
++.
++MessageId=510
++SymbolicName=ERROR_FS_METADATA_INCONSISTENT
++Language=ENU
++File system metadata records disagree.
++.
++MessageId=511
++SymbolicName=ERROR_BLOCK_WEAK_REFERENCE_INVALID
++Language=ENU
++The weak block reference is invalid.
++.
++MessageId=512
++SymbolicName=ERROR_BLOCK_SOURCE_WEAK_REFERENCE_INVALID
++Language=ENU
++The source block has a bad weak reference.
++.
++MessageId=513
++SymbolicName=ERROR_BLOCK_TARGET_WEAK_REFERENCE_INVALID
++Language=ENU
++The destination block has a bad weak reference.
++.
++MessageId=514
++SymbolicName=ERROR_BLOCK_SHARED
++Language=ENU
++Other data shares this block.
++.
++MessageId=515
++SymbolicName=ERROR_VOLUME_UPGRADE_NOT_NEEDED
++Language=ENU
++The volume requires no upgrade.
++.
++MessageId=516
++SymbolicName=ERROR_VOLUME_UPGRADE_PENDING
++Language=ENU
++The volume awaits an upgrade.
++.
++MessageId=517
++SymbolicName=ERROR_VOLUME_UPGRADE_DISABLED
++Language=ENU
++Volume upgrades are turned off.
++.
++MessageId=518
++SymbolicName=ERROR_VOLUME_UPGRADE_DISABLED_TILL_OS_DOWNGRADE_EXPIRED
++Language=ENU
++Volume upgrades must wait until the OS rollback period ends.
++.
++MessageId=519
++SymbolicName=ERROR_INVALID_CONFIG_VALUE
++Language=ENU
++The configuration value failed validation.
++.
++MessageId=520
++SymbolicName=ERROR_MEMORY_DECOMPRESSION_HW_ERROR
++Language=ENU
++Hardware failed while decompressing memory.
++.
++MessageId=521
++SymbolicName=ERROR_VOLUME_ROLLBACK_DETECTED
++Language=ENU
++A rollback of the volume was detected.
++.
+ MessageId=534
+ SymbolicName=ERROR_ARITHMETIC_OVERFLOW
+ Language=ENU
+@@ -985,6 +2075,1366 @@
+ Language=ENU
+ Pipe listening.
+ .
++MessageId=537
++SymbolicName=ERROR_VERIFIER_STOP
++Language=ENU
++The verifier stopped execution.
++.
++MessageId=538
++SymbolicName=ERROR_ABIOS_ERROR
++Language=ENU
++The advanced BIOS reported a fault.
++.
++MessageId=539
++SymbolicName=ERROR_WX86_WARNING
++Language=ENU
++The x86 emulation layer issued a warning.
++.
++MessageId=540
++SymbolicName=ERROR_WX86_ERROR
++Language=ENU
++The x86 emulation layer failed.
++.
++MessageId=541
++SymbolicName=ERROR_TIMER_NOT_CANCELED
++Language=ENU
++The timer remains active.
++.
++MessageId=542
++SymbolicName=ERROR_UNWIND
++Language=ENU
++Stack unwinding has begun.
++.
++MessageId=543
++SymbolicName=ERROR_BAD_STACK
++Language=ENU
++The call stack failed validation.
++.
++MessageId=544
++SymbolicName=ERROR_INVALID_UNWIND_TARGET
++Language=ENU
++The unwind target is unsuitable.
++.
++MessageId=545
++SymbolicName=ERROR_INVALID_PORT_ATTRIBUTES
++Language=ENU
++Check the port attributes.
++.
++MessageId=546
++SymbolicName=ERROR_PORT_MESSAGE_TOO_LONG
++Language=ENU
++The port cannot carry a message this large.
++.
++MessageId=547
++SymbolicName=ERROR_INVALID_QUOTA_LOWER
++Language=ENU
++The quota cannot drop to that value.
++.
++MessageId=548
++SymbolicName=ERROR_DEVICE_ALREADY_ATTACHED
++Language=ENU
++The device already has an attachment.
++.
++MessageId=549
++SymbolicName=ERROR_INSTRUCTION_MISALIGNMENT
++Language=ENU
++The instruction address is misaligned.
++.
++MessageId=550
++SymbolicName=ERROR_PROFILING_NOT_STARTED
++Language=ENU
++Profiling did not begin.
++.
++MessageId=551
++SymbolicName=ERROR_PROFILING_NOT_STOPPED
++Language=ENU
++Profiling did not stop.
++.
++MessageId=552
++SymbolicName=ERROR_COULD_NOT_INTERPRET
++Language=ENU
++The supplied information could not be interpreted.
++.
++MessageId=553
++SymbolicName=ERROR_PROFILING_AT_LIMIT
++Language=ENU
++Profiling capacity is exhausted.
++.
++MessageId=554
++SymbolicName=ERROR_CANT_WAIT
++Language=ENU
++This context forbids waiting.
++.
++MessageId=555
++SymbolicName=ERROR_CANT_TERMINATE_SELF
++Language=ENU
++A caller cannot terminate itself here.
++.
++MessageId=556
++SymbolicName=ERROR_UNEXPECTED_MM_CREATE_ERR
++Language=ENU
++The memory manager failed during creation.
++.
++MessageId=557
++SymbolicName=ERROR_UNEXPECTED_MM_MAP_ERROR
++Language=ENU
++The memory manager failed during mapping.
++.
++MessageId=558
++SymbolicName=ERROR_UNEXPECTED_MM_EXTEND_ERR
++Language=ENU
++The memory manager failed during expansion.
++.
++MessageId=559
++SymbolicName=ERROR_BAD_FUNCTION_TABLE
++Language=ENU
++The function table failed validation.
++.
++MessageId=560
++SymbolicName=ERROR_NO_GUID_TRANSLATION
++Language=ENU
++No GUID mapping exists.
++.
++MessageId=561
++SymbolicName=ERROR_INVALID_LDT_SIZE
++Language=ENU
++The local descriptor table size is invalid.
++.
++MessageId=563
++SymbolicName=ERROR_INVALID_LDT_OFFSET
++Language=ENU
++The local descriptor table offset is invalid.
++.
++MessageId=564
++SymbolicName=ERROR_INVALID_LDT_DESCRIPTOR
++Language=ENU
++The local descriptor entry is malformed.
++.
++MessageId=565
++SymbolicName=ERROR_TOO_MANY_THREADS
++Language=ENU
++The thread count reached its limit.
++.
++MessageId=566
++SymbolicName=ERROR_THREAD_NOT_IN_PROCESS
++Language=ENU
++This thread belongs to another process.
++.
++MessageId=567
++SymbolicName=ERROR_PAGEFILE_QUOTA_EXCEEDED
++Language=ENU
++Paging file usage exceeds the quota.
++.
++MessageId=568
++SymbolicName=ERROR_LOGON_SERVER_CONFLICT
++Language=ENU
++Logon servers conflict.
++.
++MessageId=569
++SymbolicName=ERROR_SYNCHRONIZATION_REQUIRED
++Language=ENU
++Synchronization must finish first.
++.
++MessageId=570
++SymbolicName=ERROR_NET_OPEN_FAILED
++Language=ENU
++Opening the network resource failed.
++.
++MessageId=571
++SymbolicName=ERROR_IO_PRIVILEGE_FAILED
++Language=ENU
++I/O privilege could not be granted.
++.
++MessageId=572
++SymbolicName=ERROR_CONTROL_C_EXIT
++Language=ENU
++Control-C ended execution.
++.
++MessageId=573
++SymbolicName=ERROR_MISSING_SYSTEMFILE
++Language=ENU
++A required system file is missing.
++.
++MessageId=574
++SymbolicName=ERROR_UNHANDLED_EXCEPTION
++Language=ENU
++An exception escaped every handler.
++.
++MessageId=575
++SymbolicName=ERROR_APP_INIT_FAILURE
++Language=ENU
++The program failed during startup.
++.
++MessageId=576
++SymbolicName=ERROR_PAGEFILE_CREATE_FAILED
++Language=ENU
++Creating a paging file failed.
++.
++MessageId=577
++SymbolicName=ERROR_INVALID_IMAGE_HASH
++Language=ENU
++The executable failed hash verification.
++.
++MessageId=578
++SymbolicName=ERROR_NO_PAGEFILE
++Language=ENU
++No paging file is available.
++.
++MessageId=579
++SymbolicName=ERROR_ILLEGAL_FLOAT_CONTEXT
++Language=ENU
++Floating-point state is forbidden in this context.
++.
++MessageId=580
++SymbolicName=ERROR_NO_EVENT_PAIR
++Language=ENU
++No event pair is available.
++.
++MessageId=581
++SymbolicName=ERROR_DOMAIN_CTRLR_CONFIG_ERROR
++Language=ENU
++Check the domain controller configuration.
++.
++MessageId=582
++SymbolicName=ERROR_ILLEGAL_CHARACTER
++Language=ENU
++The character is illegal here.
++.
++MessageId=583
++SymbolicName=ERROR_UNDEFINED_CHARACTER
++Language=ENU
++The character has no defined mapping.
++.
++MessageId=584
++SymbolicName=ERROR_FLOPPY_VOLUME
++Language=ENU
++The volume uses floppy media.
++.
++MessageId=585
++SymbolicName=ERROR_BIOS_FAILED_TO_CONNECT_INTERRUPT
++Language=ENU
++The BIOS could not connect the interrupt.
++.
++MessageId=586
++SymbolicName=ERROR_BACKUP_CONTROLLER
++Language=ENU
++This controller serves as a backup.
++.
++MessageId=587
++SymbolicName=ERROR_MUTANT_LIMIT_EXCEEDED
++Language=ENU
++The mutex recursion limit was exceeded.
++.
++MessageId=588
++SymbolicName=ERROR_FS_DRIVER_REQUIRED
++Language=ENU
++Load the required file system driver first.
++.
++MessageId=589
++SymbolicName=ERROR_CANNOT_LOAD_REGISTRY_FILE
++Language=ENU
++Loading the registry file failed.
++.
++MessageId=590
++SymbolicName=ERROR_DEBUG_ATTACH_FAILED
++Language=ENU
++The debugger could not attach.
++.
++MessageId=591
++SymbolicName=ERROR_SYSTEM_PROCESS_TERMINATED
++Language=ENU
++A system process exited.
++.
++MessageId=592
++SymbolicName=ERROR_DATA_NOT_ACCEPTED
++Language=ENU
++The recipient declined the data.
++.
++MessageId=593
++SymbolicName=ERROR_VDM_HARD_ERROR
++Language=ENU
++The virtual DOS machine encountered a serious fault.
++.
++MessageId=594
++SymbolicName=ERROR_DRIVER_CANCEL_TIMEOUT
++Language=ENU
++The driver took too long to cancel I/O.
++.
++MessageId=595
++SymbolicName=ERROR_REPLY_MESSAGE_MISMATCH
++Language=ENU
++The reply does not match the request.
++.
++MessageId=596
++SymbolicName=ERROR_LOST_WRITEBEHIND_DATA
++Language=ENU
++Buffered data was lost before reaching storage.
++.
++MessageId=597
++SymbolicName=ERROR_CLIENT_SERVER_PARAMETERS_INVALID
++Language=ENU
++Client and server parameters are incompatible.
++.
++MessageId=598
++SymbolicName=ERROR_NOT_TINY_STREAM
++Language=ENU
++The stream does not qualify as tiny.
++.
++MessageId=599
++SymbolicName=ERROR_STACK_OVERFLOW_READ
++Language=ENU
++The stack overflowed during a read.
++.
++MessageId=600
++SymbolicName=ERROR_CONVERT_TO_LARGE
++Language=ENU
++Convert to the large representation first.
++.
++MessageId=601
++SymbolicName=ERROR_FOUND_OUT_OF_SCOPE
++Language=ENU
++The match lies outside the search scope.
++.
++MessageId=602
++SymbolicName=ERROR_ALLOCATE_BUCKET
++Language=ENU
++Allocate another bucket.
++.
++MessageId=603
++SymbolicName=ERROR_MARSHALL_OVERFLOW
++Language=ENU
++The marshalled data exceeds capacity.
++.
++MessageId=604
++SymbolicName=ERROR_INVALID_VARIANT
++Language=ENU
++The variant value is malformed.
++.
++MessageId=605
++SymbolicName=ERROR_BAD_COMPRESSION_BUFFER
++Language=ENU
++The compression buffer failed validation.
++.
++MessageId=606
++SymbolicName=ERROR_AUDIT_FAILED
++Language=ENU
++Recording the audit failed.
++.
++MessageId=607
++SymbolicName=ERROR_TIMER_RESOLUTION_NOT_SET
++Language=ENU
++The timer resolution did not change.
++.
++MessageId=608
++SymbolicName=ERROR_INSUFFICIENT_LOGON_INFO
++Language=ENU
++More information is needed to sign in.
++.
++MessageId=609
++SymbolicName=ERROR_BAD_DLL_ENTRYPOINT
++Language=ENU
++The library entry point is unusable.
++.
++MessageId=610
++SymbolicName=ERROR_BAD_SERVICE_ENTRYPOINT
++Language=ENU
++The service entry point is unusable.
++.
++MessageId=611
++SymbolicName=ERROR_IP_ADDRESS_CONFLICT1
++Language=ENU
++Another device claims this IP address.
++.
++MessageId=612
++SymbolicName=ERROR_IP_ADDRESS_CONFLICT2
++Language=ENU
++An IP address collision was detected.
++.
++MessageId=613
++SymbolicName=ERROR_REGISTRY_QUOTA_LIMIT
++Language=ENU
++The registry has reached its quota.
++.
++MessageId=614
++SymbolicName=ERROR_NO_CALLBACK_ACTIVE
++Language=ENU
++No callback is in progress.
++.
++MessageId=615
++SymbolicName=ERROR_PWD_TOO_SHORT
++Language=ENU
++Choose a longer password.
++.
++MessageId=616
++SymbolicName=ERROR_PWD_TOO_RECENT
++Language=ENU
++Wait before changing the password again.
++.
++MessageId=617
++SymbolicName=ERROR_PWD_HISTORY_CONFLICT
++Language=ENU
++Choose a password outside the recent history.
++.
++MessageId=618
++SymbolicName=ERROR_UNSUPPORTED_COMPRESSION
++Language=ENU
++This compression method is unavailable.
++.
++MessageId=619
++SymbolicName=ERROR_INVALID_HW_PROFILE
++Language=ENU
++The hardware profile is unusable.
++.
++MessageId=620
++SymbolicName=ERROR_INVALID_PLUGPLAY_DEVICE_PATH
++Language=ENU
++Check the Plug and Play device path.
++.
++MessageId=621
++SymbolicName=ERROR_QUOTA_LIST_INCONSISTENT
++Language=ENU
++Quota entries disagree.
++.
++MessageId=622
++SymbolicName=ERROR_EVALUATION_EXPIRATION
++Language=ENU
++The evaluation period has ended.
++.
++MessageId=623
++SymbolicName=ERROR_ILLEGAL_DLL_RELOCATION
++Language=ENU
++A library was relocated to a forbidden address.
++.
++MessageId=624
++SymbolicName=ERROR_DLL_INIT_FAILED_LOGOFF
++Language=ENU
++Sign-out interrupted library startup.
++.
++MessageId=625
++SymbolicName=ERROR_VALIDATE_CONTINUE
++Language=ENU
++Continue checking the remaining data.
++.
++MessageId=626
++SymbolicName=ERROR_NO_MORE_MATCHES
++Language=ENU
++The search has no further matches.
++.
++MessageId=627
++SymbolicName=ERROR_RANGE_LIST_CONFLICT
++Language=ENU
++The range list contains a conflict.
++.
++MessageId=628
++SymbolicName=ERROR_SERVER_SID_MISMATCH
++Language=ENU
++The server security identifier differs from the expected one.
++.
++MessageId=629
++SymbolicName=ERROR_CANT_ENABLE_DENY_ONLY
++Language=ENU
++A deny-only group cannot be enabled.
++.
++MessageId=630
++SymbolicName=ERROR_FLOAT_MULTIPLE_FAULTS
++Language=ENU
++Several floating-point faults occurred.
++.
++MessageId=631
++SymbolicName=ERROR_FLOAT_MULTIPLE_TRAPS
++Language=ENU
++Several floating-point traps occurred.
++.
++MessageId=632
++SymbolicName=ERROR_NOINTERFACE
++Language=ENU
++The object lacks the requested interface.
++.
++MessageId=633
++SymbolicName=ERROR_DRIVER_FAILED_SLEEP
++Language=ENU
++A driver prevented sleep.
++.
++MessageId=634
++SymbolicName=ERROR_CORRUPT_SYSTEM_FILE
++Language=ENU
++A system file is damaged.
++.
++MessageId=635
++SymbolicName=ERROR_COMMITMENT_MINIMUM
++Language=ENU
++Committed memory is near its lower limit.
++.
++MessageId=636
++SymbolicName=ERROR_PNP_RESTART_ENUMERATION
++Language=ENU
++Restart device enumeration.
++.
++MessageId=637
++SymbolicName=ERROR_SYSTEM_IMAGE_BAD_SIGNATURE
++Language=ENU
++The system image signature failed verification.
++.
++MessageId=638
++SymbolicName=ERROR_PNP_REBOOT_REQUIRED
++Language=ENU
++Restart to finish configuring the device.
++.
++MessageId=639
++SymbolicName=ERROR_INSUFFICIENT_POWER
++Language=ENU
++The available power is insufficient.
++.
++MessageId=640
++SymbolicName=ERROR_MULTIPLE_FAULT_VIOLATION
++Language=ENU
++Several faults occurred together.
++.
++MessageId=641
++SymbolicName=ERROR_SYSTEM_SHUTDOWN
++Language=ENU
++System shutdown is underway.
++.
++MessageId=642
++SymbolicName=ERROR_PORT_NOT_SET
++Language=ENU
++No port has been assigned.
++.
++MessageId=643
++SymbolicName=ERROR_DS_VERSION_CHECK_FAILURE
++Language=ENU
++The directory service version check failed.
++.
++MessageId=644
++SymbolicName=ERROR_RANGE_NOT_FOUND
++Language=ENU
++No matching range exists.
++.
++MessageId=646
++SymbolicName=ERROR_NOT_SAFE_MODE_DRIVER
++Language=ENU
++Safe mode excludes this driver.
++.
++MessageId=647
++SymbolicName=ERROR_FAILED_DRIVER_ENTRY
++Language=ENU
++The driver entry routine failed.
++.
++MessageId=648
++SymbolicName=ERROR_DEVICE_ENUMERATION_ERROR
++Language=ENU
++Listing devices failed.
++.
++MessageId=649
++SymbolicName=ERROR_MOUNT_POINT_NOT_RESOLVED
++Language=ENU
++The mount point could not be resolved.
++.
++MessageId=650
++SymbolicName=ERROR_INVALID_DEVICE_OBJECT_PARAMETER
++Language=ENU
++Check the device object argument.
++.
++MessageId=651
++SymbolicName=ERROR_MCA_OCCURED
++Language=ENU
++The machine check architecture reported a fault.
++.
++MessageId=652
++SymbolicName=ERROR_DRIVER_DATABASE_ERROR
++Language=ENU
++The driver database reported an error.
++.
++MessageId=653
++SymbolicName=ERROR_SYSTEM_HIVE_TOO_LARGE
++Language=ENU
++The system registry hive exceeds its size limit.
++.
++MessageId=654
++SymbolicName=ERROR_DRIVER_FAILED_PRIOR_UNLOAD
++Language=ENU
++The previous driver instance failed to unload.
++.
++MessageId=655
++SymbolicName=ERROR_VOLSNAP_PREPARE_HIBERNATE
++Language=ENU
++Volume snapshots are preparing for hibernation.
++.
++MessageId=656
++SymbolicName=ERROR_HIBERNATION_FAILURE
++Language=ENU
++Hibernation did not complete.
++.
++MessageId=657
++SymbolicName=ERROR_PWD_TOO_LONG
++Language=ENU
++Choose a shorter password.
++.
++MessageId=665
++SymbolicName=ERROR_FILE_SYSTEM_LIMITATION
++Language=ENU
++The file system reached an implementation limit.
++.
++MessageId=668
++SymbolicName=ERROR_ASSERTION_FAILURE
++Language=ENU
++A program assertion failed.
++.
++MessageId=669
++SymbolicName=ERROR_ACPI_ERROR
++Language=ENU
++The ACPI subsystem reported a fault.
++.
++MessageId=670
++SymbolicName=ERROR_WOW_ASSERTION
++Language=ENU
++An assertion failed in the compatibility layer.
++.
++MessageId=671
++SymbolicName=ERROR_PNP_BAD_MPS_TABLE
++Language=ENU
++Plug and Play rejected the multiprocessor table.
++.
++MessageId=672
++SymbolicName=ERROR_PNP_TRANSLATION_FAILED
++Language=ENU
++Device resource translation failed.
++.
++MessageId=673
++SymbolicName=ERROR_PNP_IRQ_TRANSLATION_FAILED
++Language=ENU
++Device interrupt translation failed.
++.
++MessageId=674
++SymbolicName=ERROR_PNP_INVALID_ID
++Language=ENU
++Plug and Play rejected the identifier.
++.
++MessageId=675
++SymbolicName=ERROR_WAKE_SYSTEM_DEBUGGER
++Language=ENU
++Wake the system debugger.
++.
++MessageId=676
++SymbolicName=ERROR_HANDLES_CLOSED
++Language=ENU
++The handles have been closed.
++.
++MessageId=677
++SymbolicName=ERROR_EXTRANEOUS_INFORMATION
++Language=ENU
++The request contains surplus information.
++.
++MessageId=678
++SymbolicName=ERROR_RXACT_COMMIT_NECESSARY
++Language=ENU
++Commit the registry transaction first.
++.
++MessageId=679
++SymbolicName=ERROR_MEDIA_CHECK
++Language=ENU
++Check the storage medium.
++.
++MessageId=680
++SymbolicName=ERROR_GUID_SUBSTITUTION_MADE
++Language=ENU
++A different GUID was substituted.
++.
++MessageId=681
++SymbolicName=ERROR_STOPPED_ON_SYMLINK
++Language=ENU
++Traversal stopped at a symbolic link.
++.
++MessageId=682
++SymbolicName=ERROR_LONGJUMP
++Language=ENU
++A nonlocal jump was requested.
++.
++MessageId=683
++SymbolicName=ERROR_PLUGPLAY_QUERY_VETOED
++Language=ENU
++A device vetoed the Plug and Play query.
++.
++MessageId=684
++SymbolicName=ERROR_UNWIND_CONSOLIDATE
++Language=ENU
++Unwind frames are being consolidated.
++.
++MessageId=685
++SymbolicName=ERROR_REGISTRY_HIVE_RECOVERED
++Language=ENU
++The registry hive was restored.
++.
++MessageId=686
++SymbolicName=ERROR_DLL_MIGHT_BE_INSECURE
++Language=ENU
++The library may pose a security risk.
++.
++MessageId=687
++SymbolicName=ERROR_DLL_MIGHT_BE_INCOMPATIBLE
++Language=ENU
++The library may be incompatible.
++.
++MessageId=688
++SymbolicName=ERROR_DBG_EXCEPTION_NOT_HANDLED
++Language=ENU
++The debugger left the exception unhandled.
++.
++MessageId=689
++SymbolicName=ERROR_DBG_REPLY_LATER
++Language=ENU
++The debugger deferred its reply.
++.
++MessageId=690
++SymbolicName=ERROR_DBG_UNABLE_TO_PROVIDE_HANDLE
++Language=ENU
++The debugger could not supply a handle.
++.
++MessageId=691
++SymbolicName=ERROR_DBG_TERMINATE_THREAD
++Language=ENU
++The debugger requested thread termination.
++.
++MessageId=692
++SymbolicName=ERROR_DBG_TERMINATE_PROCESS
++Language=ENU
++The debugger requested process termination.
++.
++MessageId=693
++SymbolicName=ERROR_DBG_CONTROL_C
++Language=ENU
++The debugger received Control-C.
++.
++MessageId=694
++SymbolicName=ERROR_DBG_PRINTEXCEPTION_C
++Language=ENU
++A debug print event occurred.
++.
++MessageId=695
++SymbolicName=ERROR_DBG_RIPEXCEPTION
++Language=ENU
++The debugger received a RIP event.
++.
++MessageId=696
++SymbolicName=ERROR_DBG_CONTROL_BREAK
++Language=ENU
++The debugger received Control-Break.
++.
++MessageId=697
++SymbolicName=ERROR_DBG_COMMAND_EXCEPTION
++Language=ENU
++A debugger command raised an exception.
++.
++MessageId=698
++SymbolicName=ERROR_OBJECT_NAME_EXISTS
++Language=ENU
++An object already uses that name.
++.
++MessageId=699
++SymbolicName=ERROR_THREAD_WAS_SUSPENDED
++Language=ENU
++The thread had been suspended.
++.
++MessageId=700
++SymbolicName=ERROR_IMAGE_NOT_AT_BASE
++Language=ENU
++The image loaded away from its preferred base.
++.
++MessageId=701
++SymbolicName=ERROR_RXACT_STATE_CREATED
++Language=ENU
++Registry transaction state was created.
++.
++MessageId=702
++SymbolicName=ERROR_SEGMENT_NOTIFICATION
++Language=ENU
++A segment change was reported.
++.
++MessageId=703
++SymbolicName=ERROR_BAD_CURRENT_DIRECTORY
++Language=ENU
++The current directory is unusable.
++.
++MessageId=704
++SymbolicName=ERROR_FT_READ_RECOVERY_FROM_BACKUP
++Language=ENU
++A redundant copy supplied the read data.
++.
++MessageId=705
++SymbolicName=ERROR_FT_WRITE_RECOVERY
++Language=ENU
++Redundancy allowed the write to recover.
++.
++MessageId=706
++SymbolicName=ERROR_IMAGE_MACHINE_TYPE_MISMATCH
++Language=ENU
++The image targets a different processor architecture.
++.
++MessageId=707
++SymbolicName=ERROR_RECEIVE_PARTIAL
++Language=ENU
++Only part of the incoming data arrived.
++.
++MessageId=708
++SymbolicName=ERROR_RECEIVE_EXPEDITED
++Language=ENU
++Expedited data arrived.
++.
++MessageId=709
++SymbolicName=ERROR_RECEIVE_PARTIAL_EXPEDITED
++Language=ENU
++Part of the expedited data arrived.
++.
++MessageId=710
++SymbolicName=ERROR_EVENT_DONE
++Language=ENU
++Event processing finished.
++.
++MessageId=711
++SymbolicName=ERROR_EVENT_PENDING
++Language=ENU
++Event processing is pending.
++.
++MessageId=712
++SymbolicName=ERROR_CHECKING_FILE_SYSTEM
++Language=ENU
++The file system is being checked.
++.
++MessageId=713
++SymbolicName=ERROR_FATAL_APP_EXIT
++Language=ENU
++A fatal condition ended the program.
++.
++MessageId=714
++SymbolicName=ERROR_PREDEFINED_HANDLE
++Language=ENU
++The handle has a predefined value.
++.
++MessageId=715
++SymbolicName=ERROR_WAS_UNLOCKED
++Language=ENU
++The resource was unlocked.
++.
++MessageId=716
++SymbolicName=ERROR_SERVICE_NOTIFICATION
++Language=ENU
++A service sent a notification.
++.
++MessageId=717
++SymbolicName=ERROR_WAS_LOCKED
++Language=ENU
++The resource was locked.
++.
++MessageId=718
++SymbolicName=ERROR_LOG_HARD_ERROR
++Language=ENU
++A serious error needs logging.
++.
++MessageId=719
++SymbolicName=ERROR_ALREADY_WIN32
++Language=ENU
++The thread already uses the Win32 subsystem.
++.
++MessageId=720
++SymbolicName=ERROR_IMAGE_MACHINE_TYPE_MISMATCH_EXE
++Language=ENU
++The executable targets another architecture.
++.
++MessageId=721
++SymbolicName=ERROR_NO_YIELD_PERFORMED
++Language=ENU
++The thread kept its time slice.
++.
++MessageId=722
++SymbolicName=ERROR_TIMER_RESUME_IGNORED
++Language=ENU
++The timer wake request was ignored.
++.
++MessageId=723
++SymbolicName=ERROR_ARBITRATION_UNHANDLED
++Language=ENU
++No arbiter handled the request.
++.
++MessageId=724
++SymbolicName=ERROR_CARDBUS_NOT_SUPPORTED
++Language=ENU
++CardBus support is unavailable.
++.
++MessageId=725
++SymbolicName=ERROR_MP_PROCESSOR_MISMATCH
++Language=ENU
++The processors are incompatible with one another.
++.
++MessageId=726
++SymbolicName=ERROR_HIBERNATED
++Language=ENU
++The system entered hibernation.
++.
++MessageId=727
++SymbolicName=ERROR_RESUME_HIBERNATION
++Language=ENU
++The system resumed from hibernation.
++.
++MessageId=728
++SymbolicName=ERROR_FIRMWARE_UPDATED
++Language=ENU
++Firmware installation finished.
++.
++MessageId=729
++SymbolicName=ERROR_DRIVERS_LEAKING_LOCKED_PAGES
++Language=ENU
++Drivers left memory pages locked.
++.
++MessageId=730
++SymbolicName=ERROR_WAKE_SYSTEM
++Language=ENU
++The system received a wake request.
++.
++MessageId=731
++SymbolicName=ERROR_WAIT_1
++Language=ENU
++Wait object 1 became ready.
++.
++MessageId=732
++SymbolicName=ERROR_WAIT_2
++Language=ENU
++Wait object 2 became ready.
++.
++MessageId=733
++SymbolicName=ERROR_WAIT_3
++Language=ENU
++Wait object 3 became ready.
++.
++MessageId=734
++SymbolicName=ERROR_WAIT_63
++Language=ENU
++Wait object 63 became ready.
++.
++MessageId=735
++SymbolicName=ERROR_ABANDONED_WAIT_0
++Language=ENU
++The owner abandoned mutex 0.
++.
++MessageId=736
++SymbolicName=ERROR_ABANDONED_WAIT_63
++Language=ENU
++The owner abandoned mutex 63.
++.
++MessageId=737
++SymbolicName=ERROR_USER_APC
++Language=ENU
++A user APC interrupted the wait.
++.
++MessageId=738
++SymbolicName=ERROR_KERNEL_APC
++Language=ENU
++A kernel APC interrupted the wait.
++.
++MessageId=739
++SymbolicName=ERROR_ALERTED
++Language=ENU
++An alert interrupted the thread.
++.
++MessageId=740
++SymbolicName=ERROR_ELEVATION_REQUIRED
++Language=ENU
++Run with elevated privileges to continue.
++.
++MessageId=741
++SymbolicName=ERROR_REPARSE
++Language=ENU
++The path needs another parsing pass.
++.
++MessageId=742
++SymbolicName=ERROR_OPLOCK_BREAK_IN_PROGRESS
++Language=ENU
++An opportunistic lock is breaking.
++.
++MessageId=743
++SymbolicName=ERROR_VOLUME_MOUNTED
++Language=ENU
++The volume is now mounted.
++.
++MessageId=744
++SymbolicName=ERROR_RXACT_COMMITTED
++Language=ENU
++The registry transaction took effect.
++.
++MessageId=745
++SymbolicName=ERROR_NOTIFY_CLEANUP
++Language=ENU
++Change notification ended during cleanup.
++.
++MessageId=746
++SymbolicName=ERROR_PRIMARY_TRANSPORT_CONNECT_FAILED
++Language=ENU
++The primary transport could not connect.
++.
++MessageId=747
++SymbolicName=ERROR_PAGE_FAULT_TRANSITION
++Language=ENU
++The faulted page was in transition.
++.
++MessageId=748
++SymbolicName=ERROR_PAGE_FAULT_DEMAND_ZERO
++Language=ENU
++The fault requires a zero-filled page.
++.
++MessageId=749
++SymbolicName=ERROR_PAGE_FAULT_COPY_ON_WRITE
++Language=ENU
++A write triggered a private page copy.
++.
++MessageId=750
++SymbolicName=ERROR_PAGE_FAULT_GUARD_PAGE
++Language=ENU
++Access triggered a guard page fault.
++.
++MessageId=751
++SymbolicName=ERROR_PAGE_FAULT_PAGING_FILE
++Language=ENU
++The faulted page resides in the paging file.
++.
++MessageId=752
++SymbolicName=ERROR_CACHE_PAGE_LOCKED
++Language=ENU
++The cache page is locked in memory.
++.
++MessageId=753
++SymbolicName=ERROR_CRASH_DUMP
++Language=ENU
++A crash dump was requested.
++.
++MessageId=754
++SymbolicName=ERROR_BUFFER_ALL_ZEROS
++Language=ENU
++Every byte in the buffer is zero.
++.
++MessageId=755
++SymbolicName=ERROR_REPARSE_OBJECT
++Language=ENU
++Object lookup needs another parsing pass.
++.
++MessageId=756
++SymbolicName=ERROR_RESOURCE_REQUIREMENTS_CHANGED
++Language=ENU
++Resource needs have changed.
++.
++MessageId=757
++SymbolicName=ERROR_TRANSLATION_COMPLETE
++Language=ENU
++Translation has finished.
++.
++MessageId=758
++SymbolicName=ERROR_NOTHING_TO_TERMINATE
++Language=ENU
++No target remains to terminate.
++.
++MessageId=759
++SymbolicName=ERROR_PROCESS_NOT_IN_JOB
++Language=ENU
++The process belongs to no job.
++.
++MessageId=760
++SymbolicName=ERROR_PROCESS_IN_JOB
++Language=ENU
++A job contains this process.
++.
++MessageId=761
++SymbolicName=ERROR_VOLSNAP_HIBERNATE_READY
++Language=ENU
++Volume snapshots are ready for hibernation.
++.
++MessageId=762
++SymbolicName=ERROR_FSFILTER_OP_COMPLETED_SUCCESSFULLY
++Language=ENU
++The file system filter completed the request.
++.
++MessageId=763
++SymbolicName=ERROR_INTERRUPT_VECTOR_ALREADY_CONNECTED
++Language=ENU
++The interrupt vector already has a connection.
++.
++MessageId=764
++SymbolicName=ERROR_INTERRUPT_STILL_CONNECTED
++Language=ENU
++The interrupt remains connected.
++.
++MessageId=765
++SymbolicName=ERROR_WAIT_FOR_OPLOCK
++Language=ENU
++Wait for the opportunistic lock.
++.
++MessageId=766
++SymbolicName=ERROR_DBG_EXCEPTION_HANDLED
++Language=ENU
++The debugger handled the exception.
++.
++MessageId=767
++SymbolicName=ERROR_DBG_CONTINUE
++Language=ENU
++The debugger requested continued execution.
++.
++MessageId=768
++SymbolicName=ERROR_CALLBACK_POP_STACK
++Language=ENU
++Restore the stack on return from the callback.
++.
++MessageId=769
++SymbolicName=ERROR_COMPRESSION_DISABLED
++Language=ENU
++Compression has been turned off.
++.
++MessageId=770
++SymbolicName=ERROR_CANTFETCHBACKWARDS
++Language=ENU
++The provider cannot fetch earlier rows.
++.
++MessageId=771
++SymbolicName=ERROR_CANTSCROLLBACKWARDS
++Language=ENU
++The provider cannot scroll toward earlier rows.
++.
++MessageId=772
++SymbolicName=ERROR_ROWSNOTRELEASED
++Language=ENU
++Release the outstanding rows first.
++.
++MessageId=773
++SymbolicName=ERROR_BAD_ACCESSOR_FLAGS
++Language=ENU
++Check the accessor options.
++.
++MessageId=774
++SymbolicName=ERROR_ERRORS_ENCOUNTERED
++Language=ENU
++One or more steps reported errors.
++.
++MessageId=775
++SymbolicName=ERROR_NOT_CAPABLE
++Language=ENU
++The required capability is missing.
++.
++MessageId=776
++SymbolicName=ERROR_REQUEST_OUT_OF_SEQUENCE
++Language=ENU
++The request arrived out of order.
++.
++MessageId=777
++SymbolicName=ERROR_VERSION_PARSE_ERROR
++Language=ENU
++The version string could not be parsed.
++.
++MessageId=778
++SymbolicName=ERROR_BADSTARTPOSITION
++Language=ENU
++The starting position is outside the valid range.
++.
++MessageId=779
++SymbolicName=ERROR_MEMORY_HARDWARE
++Language=ENU
++The memory hardware reported a fault.
++.
++MessageId=780
++SymbolicName=ERROR_DISK_REPAIR_DISABLED
++Language=ENU
++Disk repair is turned off.
++.
++MessageId=781
++SymbolicName=ERROR_INSUFFICIENT_RESOURCE_FOR_SPECIFIED_SHARED_SECTION_SIZE
++Language=ENU
++Resources are insufficient for a shared section of this size.
++.
++MessageId=782
++SymbolicName=ERROR_SYSTEM_POWERSTATE_TRANSITION
++Language=ENU
++A power state change is underway.
++.
++MessageId=783
++SymbolicName=ERROR_SYSTEM_POWERSTATE_COMPLEX_TRANSITION
++Language=ENU
++A complex power state change is underway.
++.
++MessageId=784
++SymbolicName=ERROR_MCA_EXCEPTION
++Language=ENU
++The machine check architecture raised an exception.
++.
++MessageId=785
++SymbolicName=ERROR_ACCESS_AUDIT_BY_POLICY
++Language=ENU
++Policy requires an audit of this access.
++.
++MessageId=786
++SymbolicName=ERROR_ACCESS_DISABLED_NO_SAFER_UI_BY_POLICY
++Language=ENU
++Policy blocks access without offering a prompt.
++.
++MessageId=787
++SymbolicName=ERROR_ABANDON_HIBERFILE
++Language=ENU
++Discard the hibernation file.
++.
++MessageId=788
++SymbolicName=ERROR_LOST_WRITEBEHIND_DATA_NETWORK_DISCONNECTED
++Language=ENU
++A network disconnect lost a buffered write.
++.
++MessageId=789
++SymbolicName=ERROR_LOST_WRITEBEHIND_DATA_NETWORK_SERVER_ERROR
++Language=ENU
++A server failure lost a buffered network write.
++.
++MessageId=790
++SymbolicName=ERROR_LOST_WRITEBEHIND_DATA_LOCAL_DISK_ERROR
++Language=ENU
++A local disk fault lost a buffered write.
++.
++MessageId=791
++SymbolicName=ERROR_BAD_MCFG_TABLE
++Language=ENU
++The firmware MCFG table is invalid.
++.
++MessageId=792
++SymbolicName=ERROR_DISK_REPAIR_REDIRECTED
++Language=ENU
++Disk repair was redirected.
++.
++MessageId=793
++SymbolicName=ERROR_DISK_REPAIR_UNSUCCESSFUL
++Language=ENU
++Disk repair did not succeed.
++.
++MessageId=794
++SymbolicName=ERROR_CORRUPT_LOG_OVERFULL
++Language=ENU
++The corruption log exceeded capacity.
++.
++MessageId=795
++SymbolicName=ERROR_CORRUPT_LOG_CORRUPTED
++Language=ENU
++The corruption log itself is damaged.
++.
++MessageId=796
++SymbolicName=ERROR_CORRUPT_LOG_UNAVAILABLE
++Language=ENU
++The corruption log is inaccessible.
++.
++MessageId=797
++SymbolicName=ERROR_CORRUPT_LOG_DELETED_FULL
++Language=ENU
++The full corruption log was removed.
++.
++MessageId=798
++SymbolicName=ERROR_CORRUPT_LOG_CLEARED
++Language=ENU
++The corruption log was emptied.
++.
++MessageId=799
++SymbolicName=ERROR_ORPHAN_NAME_EXHAUSTED
++Language=ENU
++No names remain for orphaned files.
++.
++MessageId=800
++SymbolicName=ERROR_OPLOCK_SWITCHED_TO_NEW_HANDLE
++Language=ENU
++The opportunistic lock moved to a new handle.
++.
++MessageId=801
++SymbolicName=ERROR_CANNOT_GRANT_REQUESTED_OPLOCK
++Language=ENU
++The requested opportunistic lock cannot be granted.
++.
++MessageId=802
++SymbolicName=ERROR_CANNOT_BREAK_OPLOCK
++Language=ENU
++The opportunistic lock cannot be broken.
++.
++MessageId=803
++SymbolicName=ERROR_OPLOCK_HANDLE_CLOSED
++Language=ENU
++The handle holding the opportunistic lock closed.
++.
++MessageId=804
++SymbolicName=ERROR_NO_ACE_CONDITION
++Language=ENU
++The access entry has no condition.
++.
++MessageId=805
++SymbolicName=ERROR_INVALID_ACE_CONDITION
++Language=ENU
++The access entry condition is malformed.
++.
++MessageId=806
++SymbolicName=ERROR_FILE_HANDLE_REVOKED
++Language=ENU
++The file handle lost authorization.
++.
++MessageId=807
++SymbolicName=ERROR_IMAGE_AT_DIFFERENT_BASE
++Language=ENU
++The image uses a different base address.
++.
++MessageId=808
++SymbolicName=ERROR_ENCRYPTED_IO_NOT_POSSIBLE
++Language=ENU
++Encrypted I/O cannot proceed.
++.
++MessageId=809
++SymbolicName=ERROR_FILE_METADATA_OPTIMIZATION_IN_PROGRESS
++Language=ENU
++File metadata optimization is underway.
++.
++MessageId=810
++SymbolicName=ERROR_QUOTA_ACTIVITY
++Language=ENU
++Quota processing is active.
++.
++MessageId=811
++SymbolicName=ERROR_HANDLE_REVOKED
++Language=ENU
++The handle lost authorization.
++.
++MessageId=812
++SymbolicName=ERROR_CALLBACK_INVOKE_INLINE
++Language=ENU
++Invoke the callback directly.
++.
++MessageId=813
++SymbolicName=ERROR_CPU_SET_INVALID
++Language=ENU
++The CPU set is unsuitable.
++.
++MessageId=814
++SymbolicName=ERROR_ENCLAVE_NOT_TERMINATED
++Language=ENU
++The enclave is still running.
++.
++MessageId=815
++SymbolicName=ERROR_ENCLAVE_VIOLATION
++Language=ENU
++An enclave rule was violated.
++.
++MessageId=816
++SymbolicName=ERROR_SERVER_TRANSPORT_CONFLICT
++Language=ENU
++Server transport settings conflict.
++.
++MessageId=817
++SymbolicName=ERROR_CERTIFICATE_VALIDATION_PREFERENCE_CONFLICT
++Language=ENU
++Certificate validation preferences disagree.
++.
++MessageId=818
++SymbolicName=ERROR_FT_READ_FROM_COPY_FAILURE
++Language=ENU
++Reading the redundant copy failed.
++.
++MessageId=819
++SymbolicName=ERROR_SECTION_DIRECT_MAP_ONLY
++Language=ENU
++This section requires a direct mapping.
++.
+ MessageId=994
+ SymbolicName=ERROR_EA_ACCESS_DENIED
+ Language=ENU
+@@ -1290,6 +3740,11 @@
+ Language=ENU
+ Service not implemented by exe.
+ .
++MessageId=1084
++SymbolicName=ERROR_NOT_SAFEBOOT_SERVICE
++Language=ENU
++Safe mode excludes this service.
++.
+ MessageId=1100
+ SymbolicName=ERROR_END_OF_MEDIA
+ Language=ENU
+@@ -1625,6 +4080,26 @@
+ Language=ENU
+ The journal entry was deleted.
+ .
++MessageId=1184
++SymbolicName=ERROR_PARTITION_TERMINATING
++Language=ENU
++The partition is shutting down.
++.
++MessageId=1190
++SymbolicName=ERROR_SHUTDOWN_IS_SCHEDULED
++Language=ENU
++A shutdown is already scheduled.
++.
++MessageId=1191
++SymbolicName=ERROR_SHUTDOWN_USERS_LOGGED_ON
++Language=ENU
++Users are still signed in at shutdown.
++.
++MessageId=1192
++SymbolicName=ERROR_SHUTDOWN_DISKS_NOT_IN_MAINTENANCE_MODE
++Language=ENU
++Place the disks in maintenance mode before shutdown.
++.
+ MessageId=1200
+ SymbolicName=ERROR_BAD_DEVICE
+ Language=ENU
+@@ -1900,6 +4375,206 @@
+ Language=ENU
+ Not supported on Small Business Server.
+ .
++MessageId=1255
++SymbolicName=ERROR_SERVER_SHUTDOWN_IN_PROGRESS
++Language=ENU
++The server has begun shutting down.
++.
++MessageId=1256
++SymbolicName=ERROR_HOST_DOWN
++Language=ENU
++The destination host is down.
++.
++MessageId=1257
++SymbolicName=ERROR_NON_ACCOUNT_SID
++Language=ENU
++The SID does not identify an account.
++.
++MessageId=1258
++SymbolicName=ERROR_NON_DOMAIN_SID
++Language=ENU
++The SID does not identify a domain.
++.
++MessageId=1259
++SymbolicName=ERROR_APPHELP_BLOCK
++Language=ENU
++Compatibility checks blocked this program.
++.
++MessageId=1260
++SymbolicName=ERROR_ACCESS_DISABLED_BY_POLICY
++Language=ENU
++Policy prevents access to this item.
++.
++MessageId=1261
++SymbolicName=ERROR_REG_NAT_CONSUMPTION
++Language=ENU
++An instruction used a register marked NaT.
++.
++MessageId=1262
++SymbolicName=ERROR_CSCSHARE_OFFLINE
++Language=ENU
++The cached share is offline.
++.
++MessageId=1263
++SymbolicName=ERROR_PKINIT_FAILURE
++Language=ENU
++Public-key sign-in failed.
++.
++MessageId=1264
++SymbolicName=ERROR_SMARTCARD_SUBSYSTEM_FAILURE
++Language=ENU
++The smart card subsystem reported a failure.
++.
++MessageId=1265
++SymbolicName=ERROR_DOWNGRADE_DETECTED
++Language=ENU
++A security negotiation downgrade was detected.
++.
++MessageId=1271
++SymbolicName=ERROR_MACHINE_LOCKED
++Language=ENU
++Unlock the computer first.
++.
++MessageId=1272
++SymbolicName=ERROR_SMB_GUEST_LOGON_BLOCKED
++Language=ENU
++Guest access over SMB was blocked.
++.
++MessageId=1273
++SymbolicName=ERROR_CALLBACK_SUPPLIED_INVALID_DATA
++Language=ENU
++The callback returned unusable data.
++.
++MessageId=1274
++SymbolicName=ERROR_SYNC_FOREGROUND_REFRESH_REQUIRED
++Language=ENU
++A synchronous foreground policy refresh is needed.
++.
++MessageId=1275
++SymbolicName=ERROR_DRIVER_BLOCKED
++Language=ENU
++Loading this driver was blocked.
++.
++MessageId=1276
++SymbolicName=ERROR_INVALID_IMPORT_OF_NON_DLL
++Language=ENU
++The imported module is not a library.
++.
++MessageId=1277
++SymbolicName=ERROR_ACCESS_DISABLED_WEBBLADE
++Language=ENU
++Web server restrictions prevent access.
++.
++MessageId=1278
++SymbolicName=ERROR_ACCESS_DISABLED_WEBBLADE_TAMPER
++Language=ENU
++Modified web server restrictions prevent access.
++.
++MessageId=1279
++SymbolicName=ERROR_RECOVERY_FAILURE
++Language=ENU
++Recovery did not succeed.
++.
++MessageId=1280
++SymbolicName=ERROR_ALREADY_FIBER
++Language=ENU
++Execution is already on a fiber.
++.
++MessageId=1281
++SymbolicName=ERROR_ALREADY_THREAD
++Language=ENU
++Execution is already on a thread.
++.
++MessageId=1282
++SymbolicName=ERROR_STACK_BUFFER_OVERRUN
++Language=ENU
++A write exceeded a stack buffer.
++.
++MessageId=1283
++SymbolicName=ERROR_PARAMETER_QUOTA_EXCEEDED
++Language=ENU
++The parameter quota ran out.
++.
++MessageId=1284
++SymbolicName=ERROR_DEBUGGER_INACTIVE
++Language=ENU
++No debugger is active.
++.
++MessageId=1285
++SymbolicName=ERROR_DELAY_LOAD_FAILED
++Language=ENU
++A deferred library load failed.
++.
++MessageId=1286
++SymbolicName=ERROR_VDM_DISALLOWED
++Language=ENU
++Virtual DOS machines are disabled.
++.
++MessageId=1287
++SymbolicName=ERROR_UNIDENTIFIED_ERROR
++Language=ENU
++The cause could not be identified.
++.
++MessageId=1288
++SymbolicName=ERROR_INVALID_CRUNTIME_PARAMETER
++Language=ENU
++The C runtime rejected an argument.
++.
++MessageId=1289
++SymbolicName=ERROR_BEYOND_VDL
++Language=ENU
++The offset exceeds the valid data length.
++.
++MessageId=1290
++SymbolicName=ERROR_INCOMPATIBLE_SERVICE_SID_TYPE
++Language=ENU
++Service SID types are incompatible.
++.
++MessageId=1291
++SymbolicName=ERROR_DRIVER_PROCESS_TERMINATED
++Language=ENU
++The driver host exited.
++.
++MessageId=1292
++SymbolicName=ERROR_IMPLEMENTATION_LIMIT
++Language=ENU
++An implementation limit was reached.
++.
++MessageId=1293
++SymbolicName=ERROR_PROCESS_IS_PROTECTED
++Language=ENU
++This process has protected status.
++.
++MessageId=1294
++SymbolicName=ERROR_SERVICE_NOTIFY_CLIENT_LAGGING
++Language=ENU
++The service notification client fell behind.
++.
++MessageId=1295
++SymbolicName=ERROR_DISK_QUOTA_EXCEEDED
++Language=ENU
++Disk usage exceeded the quota.
++.
++MessageId=1296
++SymbolicName=ERROR_CONTENT_BLOCKED
++Language=ENU
++Access to the content was blocked.
++.
++MessageId=1297
++SymbolicName=ERROR_INCOMPATIBLE_SERVICE_PRIVILEGE
++Language=ENU
++Service privilege requirements are incompatible.
++.
++MessageId=1298
++SymbolicName=ERROR_APP_HANG
++Language=ENU
++The program stopped responding.
++.
++MessageId=1299
++SymbolicName=ERROR_INVALID_LABEL
++Language=ENU
++The label failed validation.
++.
+ MessageId=1300
+ SymbolicName=ERROR_NOT_ALL_ASSIGNED
+ Language=ENU
+@@ -2390,6 +5065,11 @@
+ Language=ENU
+ Time skew between client and server.
+ .
++MessageId=1399
++SymbolicName=ERROR_CURRENT_DOMAIN_NOT_ALLOWED
++Language=ENU
++The current domain is excluded.
++.
+ MessageId=1400
+ SymbolicName=ERROR_INVALID_WINDOW_HANDLE
+ Language=ENU
+@@ -2700,6 +5380,56 @@
+ Language=ENU
+ Invalid monitor handle.
+ .
++MessageId=1462
++SymbolicName=ERROR_INCORRECT_SIZE
++Language=ENU
++The supplied size does not match.
++.
++MessageId=1463
++SymbolicName=ERROR_SYMLINK_CLASS_DISABLED
++Language=ENU
++Policy disables this kind of symbolic link.
++.
++MessageId=1464
++SymbolicName=ERROR_SYMLINK_NOT_SUPPORTED
++Language=ENU
++Symbolic links are unavailable here.
++.
++MessageId=1465
++SymbolicName=ERROR_XML_PARSE_ERROR
++Language=ENU
++The XML document could not be parsed.
++.
++MessageId=1466
++SymbolicName=ERROR_XMLDSIG_ERROR
++Language=ENU
++XML signature processing failed.
++.
++MessageId=1467
++SymbolicName=ERROR_RESTART_APPLICATION
++Language=ENU
++Relaunch the program to continue.
++.
++MessageId=1468
++SymbolicName=ERROR_WRONG_COMPARTMENT
++Language=ENU
++The network compartment is incorrect.
++.
++MessageId=1469
++SymbolicName=ERROR_AUTHIP_FAILURE
++Language=ENU
++AuthIP negotiation failed.
++.
++MessageId=1470
++SymbolicName=ERROR_NO_NVRAM_RESOURCES
++Language=ENU
++Nonvolatile memory resources ran out.
++.
++MessageId=1471
++SymbolicName=ERROR_NOT_GUI_PROCESS
++Language=ENU
++This process has no graphical subsystem.
++.
+ MessageId=1500
+ SymbolicName=ERROR_EVENTLOG_FILE_CORRUPT
+ Language=ENU
+@@ -2720,6 +5450,31 @@
+ Language=ENU
+ Event log file changed.
+ .
++MessageId=1504
++SymbolicName=ERROR_CONTAINER_ASSIGNED
++Language=ENU
++A container is already assigned.
++.
++MessageId=1505
++SymbolicName=ERROR_JOB_NO_CONTAINER
++Language=ENU
++The job lacks a container.
++.
++MessageId=1550
++SymbolicName=ERROR_INVALID_TASK_NAME
++Language=ENU
++Check the task name.
++.
++MessageId=1551
++SymbolicName=ERROR_INVALID_TASK_INDEX
++Language=ENU
++The task index is out of range.
++.
++MessageId=1552
++SymbolicName=ERROR_THREAD_ALREADY_IN_TASK
++Language=ENU
++This thread already belongs to a task.
++.
+ MessageId=1601
+ SymbolicName=ERROR_INSTALL_SERVICE_FAILURE
+ Language=ENU
+@@ -2925,6 +5680,101 @@
+ Language=ENU
+ Reboot initiated after successful install.
+ .
++MessageId=1642
++SymbolicName=ERROR_PATCH_TARGET_NOT_FOUND
++Language=ENU
++No installed target matches the update.
++.
++MessageId=1643
++SymbolicName=ERROR_PATCH_PACKAGE_REJECTED
++Language=ENU
++The installer rejected the update package.
++.
++MessageId=1644
++SymbolicName=ERROR_INSTALL_TRANSFORM_REJECTED
++Language=ENU
++The installer rejected the requested transform.
++.
++MessageId=1645
++SymbolicName=ERROR_INSTALL_REMOTE_PROHIBITED
++Language=ENU
++Remote installation is forbidden.
++.
++MessageId=1646
++SymbolicName=ERROR_PATCH_REMOVAL_UNSUPPORTED
++Language=ENU
++This update has no uninstall support.
++.
++MessageId=1647
++SymbolicName=ERROR_UNKNOWN_PATCH
++Language=ENU
++The update is unrecognized.
++.
++MessageId=1648
++SymbolicName=ERROR_PATCH_NO_SEQUENCE
++Language=ENU
++The installer could not order the updates.
++.
++MessageId=1649
++SymbolicName=ERROR_PATCH_REMOVAL_DISALLOWED
++Language=ENU
++Policy prevents removing the update.
++.
++MessageId=1650
++SymbolicName=ERROR_INVALID_PATCH_XML
++Language=ENU
++The update XML is malformed.
++.
++MessageId=1651
++SymbolicName=ERROR_PATCH_MANAGED_ADVERTISED_PRODUCT
++Language=ENU
++The update targets an advertised managed product.
++.
++MessageId=1652
++SymbolicName=ERROR_INSTALL_SERVICE_SAFEBOOT
++Language=ENU
++Safe mode prevents the installer from running.
++.
++MessageId=1653
++SymbolicName=ERROR_FAIL_FAST_EXCEPTION
++Language=ENU
++A fail-fast exception ended execution.
++.
++MessageId=1654
++SymbolicName=ERROR_INSTALL_REJECTED
++Language=ENU
++The installation was refused.
++.
++MessageId=1655
++SymbolicName=ERROR_DYNAMIC_CODE_BLOCKED
++Language=ENU
++Policy prevents generating executable code.
++.
++MessageId=1656
++SymbolicName=ERROR_NOT_SAME_OBJECT
++Language=ENU
++The handles refer to different objects.
++.
++MessageId=1657
++SymbolicName=ERROR_STRICT_CFG_VIOLATION
++Language=ENU
++Strict control flow checks failed.
++.
++MessageId=1660
++SymbolicName=ERROR_SET_CONTEXT_DENIED
++Language=ENU
++Permission to change the thread context was refused.
++.
++MessageId=1661
++SymbolicName=ERROR_CROSS_PARTITION_VIOLATION
++Language=ENU
++The request crossed a partition boundary illegally.
++.
++MessageId=1662
++SymbolicName=ERROR_RETURN_ADDRESS_HIJACK_ATTEMPT
++Language=ENU
++An attempt to divert a return address was detected.
++.
+ MessageId=1700
+ SymbolicName=RPC_S_INVALID_STRING_BINDING
+ Language=ENU
+@@ -3070,6 +5920,11 @@
+ Language=ENU
+ RPC protocol error.
+ .
++MessageId=1729
++SymbolicName=RPC_S_PROXY_ACCESS_DENIED
++Language=ENU
++The RPC proxy refused access.
++.
+ MessageId=1730
+ SymbolicName=RPC_S_UNSUPPORTED_TRANS_SYN
+ Language=ENU
+@@ -3570,6 +6425,26 @@
+ Language=ENU
+ Wrong pipe version.
+ .
++MessageId=1833
++SymbolicName=RPC_S_COOKIE_AUTH_FAILED
++Language=ENU
++RPC cookie verification failed.
++.
++MessageId=1834
++SymbolicName=RPC_S_DO_NOT_DISTURB
++Language=ENU
++The RPC endpoint is declining interruptions.
++.
++MessageId=1835
++SymbolicName=RPC_S_SYSTEM_HANDLE_COUNT_EXCEEDED
++Language=ENU
++The RPC system handle count exceeds the limit.
++.
++MessageId=1836
++SymbolicName=RPC_S_SYSTEM_HANDLE_TYPE_MISMATCH
++Language=ENU
++The RPC handle has the wrong object type.
++.
+ MessageId=1898
+ SymbolicName=RPC_S_GROUP_MEMBER_NOT_FOUND
+ Language=ENU
+@@ -3730,16 +6605,861 @@
+ Language=ENU
+ The group element could not be removed.
+ .
++MessageId=1930
++SymbolicName=ERROR_KM_DRIVER_BLOCKED
++Language=ENU
++The kernel driver was prevented from loading.
++.
++MessageId=1931
++SymbolicName=ERROR_CONTEXT_EXPIRED
++Language=ENU
++The security context is no longer current.
++.
++MessageId=1932
++SymbolicName=ERROR_PER_USER_TRUST_QUOTA_EXCEEDED
++Language=ENU
++The user reached the trust quota.
++.
++MessageId=1933
++SymbolicName=ERROR_ALL_USER_TRUST_QUOTA_EXCEEDED
++Language=ENU
++The combined trust quota ran out.
++.
++MessageId=1934
++SymbolicName=ERROR_USER_DELETE_TRUST_QUOTA_EXCEEDED
++Language=ENU
++The user reached the trust deletion quota.
++.
++MessageId=1935
++SymbolicName=ERROR_AUTHENTICATION_FIREWALL_FAILED
++Language=ENU
++The authentication firewall check failed.
++.
++MessageId=1936
++SymbolicName=ERROR_REMOTE_PRINT_CONNECTIONS_BLOCKED
++Language=ENU
++Remote printer connections are disabled.
++.
++MessageId=1937
++SymbolicName=ERROR_NTLM_BLOCKED
++Language=ENU
++Policy prevents NTLM authentication.
++.
++MessageId=1938
++SymbolicName=ERROR_PASSWORD_CHANGE_REQUIRED
++Language=ENU
++Choose a new password before continuing.
++.
++MessageId=1939
++SymbolicName=ERROR_LOST_MODE_LOGON_RESTRICTION
++Language=ENU
++Lost mode restricts sign-in.
++.
++MessageId=2000
++SymbolicName=ERROR_INVALID_PIXEL_FORMAT
++Language=ENU
++The pixel format is unsuitable.
++.
++MessageId=2001
++SymbolicName=ERROR_BAD_DRIVER
++Language=ENU
++The driver failed validation.
++.
++MessageId=2002
++SymbolicName=ERROR_INVALID_WINDOW_STYLE
++Language=ENU
++The window style is unsuitable.
++.
++MessageId=2003
++SymbolicName=ERROR_METAFILE_NOT_SUPPORTED
++Language=ENU
++Metafiles are unavailable here.
++.
++MessageId=2004
++SymbolicName=ERROR_TRANSFORM_NOT_SUPPORTED
++Language=ENU
++This transformation is unavailable.
++.
++MessageId=2005
++SymbolicName=ERROR_CLIPPING_NOT_SUPPORTED
++Language=ENU
++This operation cannot apply clipping.
++.
++MessageId=2010
++SymbolicName=ERROR_INVALID_CMM
++Language=ENU
++The color management module is unusable.
++.
++MessageId=2011
++SymbolicName=ERROR_INVALID_PROFILE
++Language=ENU
++The color profile failed validation.
++.
++MessageId=2012
++SymbolicName=ERROR_TAG_NOT_FOUND
++Language=ENU
++No matching color tag was found.
++.
++MessageId=2013
++SymbolicName=ERROR_TAG_NOT_PRESENT
++Language=ENU
++The profile lacks the required tag.
++.
++MessageId=2014
++SymbolicName=ERROR_DUPLICATE_TAG
++Language=ENU
++The profile repeats a tag.
++.
++MessageId=2015
++SymbolicName=ERROR_PROFILE_NOT_ASSOCIATED_WITH_DEVICE
++Language=ENU
++The device has no association with this profile.
++.
++MessageId=2016
++SymbolicName=ERROR_PROFILE_NOT_FOUND
++Language=ENU
++The color profile could not be located.
++.
++MessageId=2017
++SymbolicName=ERROR_INVALID_COLORSPACE
++Language=ENU
++The color space is invalid.
++.
++MessageId=2018
++SymbolicName=ERROR_ICM_NOT_ENABLED
++Language=ENU
++Image color management is off.
++.
++MessageId=2019
++SymbolicName=ERROR_DELETING_ICM_XFORM
++Language=ENU
++Removing the color transform failed.
++.
++MessageId=2020
++SymbolicName=ERROR_INVALID_TRANSFORM
++Language=ENU
++The color transform failed validation.
++.
++MessageId=2021
++SymbolicName=ERROR_COLORSPACE_MISMATCH
++Language=ENU
++The color spaces differ.
++.
++MessageId=2022
++SymbolicName=ERROR_INVALID_COLORINDEX
++Language=ENU
++The color index is outside the palette.
++.
++MessageId=2023
++SymbolicName=ERROR_PROFILE_DOES_NOT_MATCH_DEVICE
++Language=ENU
++The device and profile are incompatible.
++.
++MessageId=2102
++SymbolicName=NERR_NetNotStarted
++Language=ENU
++Network services have not started.
++.
++MessageId=2103
++SymbolicName=NERR_UnknownServer
++Language=ENU
++The network server is unrecognized.
++.
++MessageId=2104
++SymbolicName=NERR_ShareMem
++Language=ENU
++Shared memory for networking ran short.
++.
++MessageId=2105
++SymbolicName=NERR_NoNetworkResource
++Language=ENU
++Networking resources are exhausted.
++.
++MessageId=2106
++SymbolicName=NERR_RemoteOnly
++Language=ENU
++This action requires a remote computer.
++.
++MessageId=2107
++SymbolicName=NERR_DevNotRedirected
++Language=ENU
++This device has no redirection.
++.
++MessageId=2108
++SymbolicName=ERROR_CONNECTED_OTHER_PASSWORD
++Language=ENU
++The connection used a different password.
++.
++MessageId=2109
++SymbolicName=ERROR_CONNECTED_OTHER_PASSWORD_DEFAULT
++Language=ENU
++The default connection used a different password.
++.
++MessageId=2114
++SymbolicName=NERR_ServerNotStarted
++Language=ENU
++The server service is inactive.
++.
++MessageId=2115
++SymbolicName=NERR_ItemNotFound
++Language=ENU
++The requested network item is missing.
++.
++MessageId=2116
++SymbolicName=NERR_UnknownDevDir
++Language=ENU
++The device directory is unrecognized.
++.
++MessageId=2117
++SymbolicName=NERR_RedirectedPath
++Language=ENU
++The path has been redirected.
++.
++MessageId=2118
++SymbolicName=NERR_DuplicateShare
++Language=ENU
++A share already uses that name.
++.
++MessageId=2119
++SymbolicName=NERR_NoRoom
++Language=ENU
++The server ran out of space.
++.
++MessageId=2121
++SymbolicName=NERR_TooManyItems
++Language=ENU
++The network item count exceeds its limit.
++.
++MessageId=2122
++SymbolicName=NERR_InvalidMaxUsers
++Language=ENU
++Check the maximum user count.
++.
++MessageId=2123
++SymbolicName=NERR_BufTooSmall
++Language=ENU
++Allow more room for the network reply.
++.
++MessageId=2127
++SymbolicName=NERR_RemoteErr
++Language=ENU
++The remote computer reported an error.
++.
++MessageId=2131
++SymbolicName=NERR_LanmanIniError
++Language=ENU
++The network configuration file has an error.
++.
++MessageId=2136
++SymbolicName=NERR_NetworkError
++Language=ENU
++The network operation failed.
++.
++MessageId=2137
++SymbolicName=NERR_WkstaInconsistentState
++Language=ENU
++Workstation state is inconsistent.
++.
++MessageId=2138
++SymbolicName=NERR_WkstaNotStarted
++Language=ENU
++The workstation service is inactive.
++.
++MessageId=2139
++SymbolicName=NERR_BrowserNotStarted
++Language=ENU
++The browser service is inactive.
++.
++MessageId=2140
++SymbolicName=NERR_InternalError
++Language=ENU
++A network service failed internally.
++.
++MessageId=2141
++SymbolicName=NERR_BadTransactConfig
++Language=ENU
++Check the transaction configuration.
++.
++MessageId=2142
++SymbolicName=NERR_InvalidAPI
++Language=ENU
++The network API is unrecognized.
++.
++MessageId=2143
++SymbolicName=NERR_BadEventName
++Language=ENU
++The event name is unsuitable.
++.
++MessageId=2144
++SymbolicName=NERR_DupNameReboot
++Language=ENU
++A name collision requires a restart.
++.
++MessageId=2146
++SymbolicName=NERR_CfgCompNotFound
++Language=ENU
++The configuration component is missing.
++.
++MessageId=2147
++SymbolicName=NERR_CfgParamNotFound
++Language=ENU
++The configuration parameter is missing.
++.
++MessageId=2149
++SymbolicName=NERR_LineTooLong
++Language=ENU
++A configuration line exceeds the length limit.
++.
++MessageId=2150
++SymbolicName=NERR_QNotFound
++Language=ENU
++The print queue is missing.
++.
++MessageId=2151
++SymbolicName=NERR_JobNotFound
++Language=ENU
++No matching print job exists.
++.
++MessageId=2152
++SymbolicName=NERR_DestNotFound
++Language=ENU
++The print destination is missing.
++.
++MessageId=2153
++SymbolicName=NERR_DestExists
++Language=ENU
++That print destination is taken.
++.
++MessageId=2154
++SymbolicName=NERR_QExists
++Language=ENU
++That print queue name is taken.
++.
++MessageId=2155
++SymbolicName=NERR_QNoRoom
++Language=ENU
++There is no room for another queue.
++.
++MessageId=2156
++SymbolicName=NERR_JobNoRoom
++Language=ENU
++There is no room for another job.
++.
++MessageId=2157
++SymbolicName=NERR_DestNoRoom
++Language=ENU
++There is no room for another destination.
++.
++MessageId=2158
++SymbolicName=NERR_DestIdle
++Language=ENU
++The print destination is idle.
++.
++MessageId=2159
++SymbolicName=NERR_DestInvalidOp
++Language=ENU
++This destination rejects the operation.
++.
++MessageId=2160
++SymbolicName=NERR_ProcNoRespond
++Language=ENU
++The print processor did not respond.
++.
++MessageId=2161
++SymbolicName=NERR_SpoolerNotLoaded
++Language=ENU
++The spooler has not loaded.
++.
++MessageId=2162
++SymbolicName=NERR_DestInvalidState
++Language=ENU
++The print destination is in the wrong state.
++.
++MessageId=2163
++SymbolicName=NERR_QInvalidState
++Language=ENU
++The queue is in the wrong state.
++.
++MessageId=2164
++SymbolicName=NERR_JobInvalidState
++Language=ENU
++The print job is in the wrong state.
++.
++MessageId=2165
++SymbolicName=NERR_SpoolNoMemory
++Language=ENU
++The spooler ran out of memory.
++.
++MessageId=2166
++SymbolicName=NERR_DriverNotFound
++Language=ENU
++The print driver is missing.
++.
++MessageId=2167
++SymbolicName=NERR_DataTypeInvalid
++Language=ENU
++The print data type is unsuitable.
++.
++MessageId=2168
++SymbolicName=NERR_ProcNotFound
++Language=ENU
++The print processor is missing.
++.
++MessageId=2180
++SymbolicName=NERR_ServiceTableLocked
++Language=ENU
++The service table is busy.
++.
++MessageId=2181
++SymbolicName=NERR_ServiceTableFull
++Language=ENU
++The service table has no free entries.
++.
++MessageId=2182
++SymbolicName=NERR_ServiceInstalled
++Language=ENU
++This service is present already.
++.
++MessageId=2183
++SymbolicName=NERR_ServiceEntryLocked
++Language=ENU
++The service entry is locked.
++.
++MessageId=2184
++SymbolicName=NERR_ServiceNotInstalled
++Language=ENU
++This service is missing.
++.
++MessageId=2185
++SymbolicName=NERR_BadServiceName
++Language=ENU
++Check the service name.
++.
++MessageId=2186
++SymbolicName=NERR_ServiceCtlTimeout
++Language=ENU
++Service control exceeded its deadline.
++.
++MessageId=2187
++SymbolicName=NERR_ServiceCtlBusy
++Language=ENU
++The service controller is busy.
++.
++MessageId=2188
++SymbolicName=NERR_BadServiceProgName
++Language=ENU
++Check the service executable name.
++.
++MessageId=2189
++SymbolicName=NERR_ServiceNotCtrl
++Language=ENU
++The service cannot accept controls.
++.
++MessageId=2190
++SymbolicName=NERR_ServiceKillProc
++Language=ENU
++The service process must stop.
++.
++MessageId=2191
++SymbolicName=NERR_ServiceCtlNotValid
++Language=ENU
++The service control code is unsuitable.
++.
++MessageId=2192
++SymbolicName=NERR_NotInDispatchTbl
++Language=ENU
++The dispatch table lacks this service.
++.
++MessageId=2193
++SymbolicName=NERR_BadControlRecv
++Language=ENU
++The service received an unexpected control.
++.
++MessageId=2194
++SymbolicName=NERR_ServiceNotStarting
++Language=ENU
++The service did not begin starting.
++.
++MessageId=2200
++SymbolicName=NERR_AlreadyLoggedOn
++Language=ENU
++A sign-in session is active already.
++.
++MessageId=2201
++SymbolicName=NERR_NotLoggedOn
++Language=ENU
++There is no active sign-in session.
++.
++MessageId=2202
++SymbolicName=ERROR_BAD_USERNAME
++Language=ENU
++Check the account name.
++.
++MessageId=2203
++SymbolicName=NERR_BadPassword
++Language=ENU
++The supplied password was rejected.
++.
++MessageId=2204
++SymbolicName=NERR_UnableToAddName_W
++Language=ENU
++The workstation could not register the name.
++.
++MessageId=2205
++SymbolicName=NERR_UnableToAddName_F
++Language=ENU
++The server could not register the name.
++.
++MessageId=2206
++SymbolicName=NERR_UnableToDelName_W
++Language=ENU
++The workstation could not remove the name.
++.
++MessageId=2207
++SymbolicName=NERR_UnableToDelName_F
++Language=ENU
++The server could not remove the name.
++.
++MessageId=2209
++SymbolicName=NERR_LogonsPaused
++Language=ENU
++New sign-ins are paused.
++.
++MessageId=2210
++SymbolicName=NERR_LogonServerConflict
++Language=ENU
++Sign-in servers conflict.
++.
++MessageId=2211
++SymbolicName=NERR_LogonNoUserPath
++Language=ENU
++The account lacks a user path.
++.
++MessageId=2212
++SymbolicName=NERR_LogonScriptError
++Language=ENU
++The sign-in script failed.
++.
++MessageId=2214
++SymbolicName=NERR_StandaloneLogon
++Language=ENU
++The sign-in is local only.
++.
++MessageId=2215
++SymbolicName=NERR_LogonServerNotFound
++Language=ENU
++No sign-in server was found.
++.
++MessageId=2216
++SymbolicName=NERR_LogonDomainExists
++Language=ENU
++That sign-in domain is already registered.
++.
++MessageId=2217
++SymbolicName=NERR_NonValidatedLogon
++Language=ENU
++The sign-in was not verified.
++.
++MessageId=2219
++SymbolicName=NERR_ACFNotFound
++Language=ENU
++The access control file is missing.
++.
++MessageId=2220
++SymbolicName=NERR_GroupNotFound
++Language=ENU
++No such network group exists.
++.
+ MessageId=2221
+ SymbolicName=NERR_UserNotFound
+ Language=ENU
+ The username could not be found.
+ .
++MessageId=2222
++SymbolicName=NERR_ResourceNotFound
++Language=ENU
++No matching network resource exists.
++.
++MessageId=2223
++SymbolicName=NERR_GroupExists
++Language=ENU
++A group already uses that name.
++.
++MessageId=2224
++SymbolicName=NERR_UserExists
++Language=ENU
++An account already uses that name.
++.
++MessageId=2225
++SymbolicName=NERR_ResourceExists
++Language=ENU
++A resource already uses that name.
++.
++MessageId=2226
++SymbolicName=NERR_NotPrimary
++Language=ENU
++The primary controller must handle this request.
++.
++MessageId=2227
++SymbolicName=NERR_ACFNotLoaded
++Language=ENU
++The access control file has not loaded.
++.
++MessageId=2228
++SymbolicName=NERR_ACFNoRoom
++Language=ENU
++The access control file ran out of space.
++.
++MessageId=2229
++SymbolicName=NERR_ACFFileIOFail
++Language=ENU
++Access control file I/O failed.
++.
++MessageId=2230
++SymbolicName=NERR_ACFTooManyLists
++Language=ENU
++The access control file contains too many lists.
++.
++MessageId=2231
++SymbolicName=NERR_UserLogon
++Language=ENU
++The account has an active session.
++.
++MessageId=2232
++SymbolicName=NERR_ACFNoParent
++Language=ENU
++The access control entry lacks a parent.
++.
++MessageId=2233
++SymbolicName=NERR_CanNotGrowSegment
++Language=ENU
++The memory segment cannot grow.
++.
++MessageId=2234
++SymbolicName=NERR_SpeGroupOp
++Language=ENU
++Special groups exclude this operation.
++.
++MessageId=2235
++SymbolicName=NERR_NotInCache
++Language=ENU
++The cache lacks the item.
++.
++MessageId=2236
++SymbolicName=NERR_UserInGroup
++Language=ENU
++The account already belongs to this group.
++.
++MessageId=2237
++SymbolicName=NERR_UserNotInGroup
++Language=ENU
++The account is outside this group.
++.
++MessageId=2238
++SymbolicName=NERR_AccountUndefined
++Language=ENU
++No account definition exists.
++.
++MessageId=2239
++SymbolicName=NERR_AccountExpired
++Language=ENU
++The account has passed its expiration date.
++.
++MessageId=2240
++SymbolicName=NERR_InvalidWorkstation
++Language=ENU
++This workstation is excluded from sign-in.
++.
++MessageId=2241
++SymbolicName=NERR_InvalidLogonHours
++Language=ENU
++Sign-in is outside permitted hours.
++.
++MessageId=2242
++SymbolicName=NERR_PasswordExpired
++Language=ENU
++The password is past its expiration date.
++.
++MessageId=2243
++SymbolicName=NERR_PasswordCantChange
++Language=ENU
++Password changes are disabled for this account.
++.
++MessageId=2244
++SymbolicName=NERR_PasswordHistConflict
++Language=ENU
++A recent password cannot be reused.
++.
++MessageId=2245
++SymbolicName=NERR_PasswordTooShort
++Language=ENU
++The password needs more characters.
++.
++MessageId=2246
++SymbolicName=NERR_PasswordTooRecent
++Language=ENU
++The last password change was too recent.
++.
++MessageId=2247
++SymbolicName=NERR_InvalidDatabase
++Language=ENU
++The account database is invalid.
++.
++MessageId=2248
++SymbolicName=NERR_DatabaseUpToDate
++Language=ENU
++The database needs no update.
++.
++MessageId=2249
++SymbolicName=NERR_SyncRequired
++Language=ENU
++Synchronize the account database first.
++.
+ MessageId=2250
+ SymbolicName=ERROR_NOT_CONNECTED
+ Language=ENU
+ This network connection does not exist.
+ .
++MessageId=2251
++SymbolicName=NERR_BadAsgType
++Language=ENU
++The device assignment type is unsuitable.
++.
++MessageId=2252
++SymbolicName=NERR_DeviceIsShared
++Language=ENU
++Other users share this device.
++.
++MessageId=2270
++SymbolicName=NERR_NoComputerName
++Language=ENU
++The computer lacks a network name.
++.
++MessageId=2271
++SymbolicName=NERR_MsgAlreadyStarted
++Language=ENU
++Messaging is active already.
++.
++MessageId=2272
++SymbolicName=NERR_MsgInitFailed
++Language=ENU
++Messaging failed to start.
++.
++MessageId=2273
++SymbolicName=NERR_NameNotFound
++Language=ENU
++The messaging name is missing.
++.
++MessageId=2274
++SymbolicName=NERR_AlreadyForwarded
++Language=ENU
++Messages for this name are already forwarded.
++.
++MessageId=2275
++SymbolicName=NERR_AddForwarded
++Language=ENU
++Adding a forwarding name failed.
++.
++MessageId=2276
++SymbolicName=NERR_AlreadyExists
++Language=ENU
++That messaging name is taken.
++.
++MessageId=2277
++SymbolicName=NERR_TooManyNames
++Language=ENU
++The messaging name limit was reached.
++.
++MessageId=2278
++SymbolicName=NERR_DelComputerName
++Language=ENU
++The computer name cannot be removed.
++.
++MessageId=2279
++SymbolicName=NERR_LocalForward
++Language=ENU
++Forwarding to a local name is forbidden.
++.
++MessageId=2280
++SymbolicName=NERR_GrpMsgProcessor
++Language=ENU
++Group message processing failed.
++.
++MessageId=2281
++SymbolicName=NERR_PausedRemote
++Language=ENU
++Remote messaging is paused.
++.
++MessageId=2282
++SymbolicName=NERR_BadReceive
++Language=ENU
++A message receive failed.
++.
++MessageId=2283
++SymbolicName=NERR_NameInUse
++Language=ENU
++Another recipient uses this name.
++.
++MessageId=2284
++SymbolicName=NERR_MsgNotStarted
++Language=ENU
++Messaging is inactive.
++.
++MessageId=2285
++SymbolicName=NERR_NotLocalName
++Language=ENU
++This name belongs to another computer.
++.
++MessageId=2286
++SymbolicName=NERR_NoForwardName
++Language=ENU
++No forwarding name exists.
++.
++MessageId=2287
++SymbolicName=NERR_RemoteFull
++Language=ENU
++The remote message queue is full.
++.
++MessageId=2288
++SymbolicName=NERR_NameNotForwarded
++Language=ENU
++This name has no forwarding rule.
++.
++MessageId=2289
++SymbolicName=NERR_TruncatedBroadcast
++Language=ENU
++The broadcast message was shortened.
++.
++MessageId=2294
++SymbolicName=NERR_InvalidDevice
++Language=ENU
++The messaging device is invalid.
++.
++MessageId=2295
++SymbolicName=NERR_WriteFault
++Language=ENU
++Writing to the messaging device failed.
++.
++MessageId=2297
++SymbolicName=NERR_DuplicateName
++Language=ENU
++The network name is duplicated.
++.
++MessageId=2298
++SymbolicName=NERR_DeleteLater
++Language=ENU
++Name removal was deferred.
++.
++MessageId=2299
++SymbolicName=NERR_IncompleteDel
++Language=ENU
++Name removal did not finish.
++.
++MessageId=2300
++SymbolicName=NERR_MultipleNets
++Language=ENU
++Several networks are involved.
++.
+ MessageId=10004
+ SymbolicName=WSAEINTR
+ Language=ENU
+@@ -3770,21 +7490,266 @@
+ Language=ENU
+ Too many open files.
+ .
++MessageId=10035
++SymbolicName=WSAEWOULDBLOCK
++Language=ENU
++The socket needs to wait for I/O.
++.
++MessageId=10036
++SymbolicName=WSAEINPROGRESS
++Language=ENU
++A socket operation is underway.
++.
++MessageId=10037
++SymbolicName=WSAEALREADY
++Language=ENU
++A connection attempt is pending already.
++.
++MessageId=10038
++SymbolicName=WSAENOTSOCK
++Language=ENU
++This handle does not refer to a socket.
++.
++MessageId=10039
++SymbolicName=WSAEDESTADDRREQ
++Language=ENU
++Supply a destination for this send.
++.
++MessageId=10040
++SymbolicName=WSAEMSGSIZE
++Language=ENU
++The message exceeds the transport limit.
++.
++MessageId=10041
++SymbolicName=WSAEPROTOTYPE
++Language=ENU
++The protocol does not fit this socket type.
++.
++MessageId=10042
++SymbolicName=WSAENOPROTOOPT
++Language=ENU
++The protocol lacks this socket option.
++.
++MessageId=10043
++SymbolicName=WSAEPROTONOSUPPORT
++Language=ENU
++The requested protocol is unavailable.
++.
++MessageId=10044
++SymbolicName=WSAESOCKTNOSUPPORT
++Language=ENU
++The requested socket type is unavailable.
++.
++MessageId=10045
++SymbolicName=WSAEOPNOTSUPP
++Language=ENU
++This socket cannot perform that operation.
++.
++MessageId=10046
++SymbolicName=WSAEPFNOSUPPORT
++Language=ENU
++The protocol family is unavailable.
++.
++MessageId=10047
++SymbolicName=WSAEAFNOSUPPORT
++Language=ENU
++The socket cannot use this address family.
++.
++MessageId=10048
++SymbolicName=WSAEADDRINUSE
++Language=ENU
++Another endpoint occupies this address.
++.
+ MessageId=10049
+ SymbolicName=WSAEADDRNOTAVAIL
+ Language=ENU
+ Cannot assign requested address.
+ .
++MessageId=10050
++SymbolicName=WSAENETDOWN
++Language=ENU
++The local network is down.
++.
++MessageId=10051
++SymbolicName=WSAENETUNREACH
++Language=ENU
++No route reaches the destination network.
++.
++MessageId=10052
++SymbolicName=WSAENETRESET
++Language=ENU
++A network reset broke the connection.
++.
++MessageId=10053
++SymbolicName=WSAECONNABORTED
++Language=ENU
++Local software aborted the connection.
++.
+ MessageId=10054
+ SymbolicName=WSAECONNRESET
+ Language=ENU
+ Connection reset by peer.
+ .
++MessageId=10055
++SymbolicName=WSAENOBUFS
++Language=ENU
++Socket buffer space ran out.
++.
++MessageId=10056
++SymbolicName=WSAEISCONN
++Language=ENU
++This socket already has a connection.
++.
++MessageId=10057
++SymbolicName=WSAENOTCONN
++Language=ENU
++This socket has no connected peer.
++.
++MessageId=10058
++SymbolicName=WSAESHUTDOWN
++Language=ENU
++This side of the socket has shut down.
++.
++MessageId=10059
++SymbolicName=WSAETOOMANYREFS
++Language=ENU
++The socket reference count reached its limit.
++.
++MessageId=10060
++SymbolicName=WSAETIMEDOUT
++Language=ENU
++The connection exceeded its deadline.
++.
+ MessageId=10061
+ SymbolicName=WSAECONNREFUSED
+ Language=ENU
+ Connection refused.
+ .
++MessageId=10062
++SymbolicName=WSAELOOP
++Language=ENU
++Name resolution encountered a loop.
++.
++MessageId=10063
++SymbolicName=WSAENAMETOOLONG
++Language=ENU
++The network name exceeds its length limit.
++.
++MessageId=10064
++SymbolicName=WSAEHOSTDOWN
++Language=ENU
++The remote host is down.
++.
++MessageId=10065
++SymbolicName=WSAEHOSTUNREACH
++Language=ENU
++No route reaches the remote host.
++.
++MessageId=10066
++SymbolicName=WSAENOTEMPTY
++Language=ENU
++The directory still contains entries.
++.
++MessageId=10067
++SymbolicName=WSAEPROCLIM
++Language=ENU
++The process limit prevents another socket user.
++.
++MessageId=10068
++SymbolicName=WSAEUSERS
++Language=ENU
++The user limit was reached.
++.
++MessageId=10069
++SymbolicName=WSAEDQUOT
++Language=ENU
++Storage usage reached its quota.
++.
++MessageId=10070
++SymbolicName=WSAESTALE
++Language=ENU
++The network file handle is stale.
++.
++MessageId=10071
++SymbolicName=WSAEREMOTE
++Language=ENU
++The item resides on a remote system.
++.
++MessageId=10091
++SymbolicName=WSASYSNOTREADY
++Language=ENU
++Network services are not ready yet.
++.
++MessageId=10092
++SymbolicName=WSAVERNOTSUPPORTED
++Language=ENU
++The requested Winsock version is unavailable.
++.
++MessageId=10093
++SymbolicName=WSANOTINITIALISED
++Language=ENU
++Initialize Winsock before using sockets.
++.
++MessageId=10101
++SymbolicName=WSAEDISCON
++Language=ENU
++The peer began an orderly disconnect.
++.
++MessageId=10102
++SymbolicName=WSAENOMORE
++Language=ENU
++The lookup has no further results.
++.
++MessageId=10103
++SymbolicName=WSAECANCELLED
++Language=ENU
++The lookup was withdrawn.
++.
++MessageId=10104
++SymbolicName=WSAEINVALIDPROCTABLE
++Language=ENU
++The provider procedure table is malformed.
++.
++MessageId=10105
++SymbolicName=WSAEINVALIDPROVIDER
++Language=ENU
++The service provider failed validation.
++.
++MessageId=10106
++SymbolicName=WSAEPROVIDERFAILEDINIT
++Language=ENU
++The service provider could not start.
++.
++MessageId=10107
++SymbolicName=WSASYSCALLFAILURE
++Language=ENU
++A system call failed inside Winsock.
++.
++MessageId=10108
++SymbolicName=WSASERVICE_NOT_FOUND
++Language=ENU
++The requested network service is missing.
++.
++MessageId=10109
++SymbolicName=WSATYPE_NOT_FOUND
++Language=ENU
++The network service class is missing.
++.
++MessageId=10110
++SymbolicName=WSA_E_NO_MORE
++Language=ENU
++The result set is exhausted.
++.
++MessageId=10111
++SymbolicName=WSA_E_CANCELLED
++Language=ENU
++The lookup request was cancelled.
++.
++MessageId=10112
++SymbolicName=WSAEREFUSED
++Language=ENU
++The provider declined the request.
++.
+ MessageId=11001
+ SymbolicName=WSAHOST_NOT_FOUND
+ Language=ENU
+@@ -3804,6 +7769,151 @@
+ SymbolicName=WSANO_DATA
+ Language=ENU
+ Name valid, no data record.
++.
++MessageId=11005
++SymbolicName=WSA_QOS_RECEIVERS
++Language=ENU
++A quality-of-service receiver joined.
++.
++MessageId=11006
++SymbolicName=WSA_QOS_SENDERS
++Language=ENU
++A quality-of-service sender joined.
++.
++MessageId=11007
++SymbolicName=WSA_QOS_NO_SENDERS
++Language=ENU
++No quality-of-service senders remain.
++.
++MessageId=11008
++SymbolicName=WSA_QOS_NO_RECEIVERS
++Language=ENU
++No quality-of-service receivers remain.
++.
++MessageId=11009
++SymbolicName=WSA_QOS_REQUEST_CONFIRMED
++Language=ENU
++The bandwidth reservation was confirmed.
++.
++MessageId=11010
++SymbolicName=WSA_QOS_ADMISSION_FAILURE
++Language=ENU
++Admission control denied the reservation.
++.
++MessageId=11011
++SymbolicName=WSA_QOS_POLICY_FAILURE
++Language=ENU
++Policy rejected the reservation.
++.
++MessageId=11012
++SymbolicName=WSA_QOS_BAD_STYLE
++Language=ENU
++The reservation style is unsuitable.
++.
++MessageId=11013
++SymbolicName=WSA_QOS_BAD_OBJECT
++Language=ENU
++A reservation object failed validation.
++.
++MessageId=11014
++SymbolicName=WSA_QOS_TRAFFIC_CTRL_ERROR
++Language=ENU
++Traffic control failed to apply the reservation.
++.
++MessageId=11015
++SymbolicName=WSA_QOS_GENERIC_ERROR
++Language=ENU
++Quality-of-service processing failed.
++.
++MessageId=11016
++SymbolicName=WSA_QOS_ESERVICETYPE
++Language=ENU
++The service type is unsuitable for this flow.
++.
++MessageId=11017
++SymbolicName=WSA_QOS_EFLOWSPEC
++Language=ENU
++The flow specification is malformed.
++.
++MessageId=11018
++SymbolicName=WSA_QOS_EPROVSPECBUF
++Language=ENU
++Check the provider-specific buffer.
++.
++MessageId=11019
++SymbolicName=WSA_QOS_EFILTERSTYLE
++Language=ENU
++The flow filter style is invalid.
++.
++MessageId=11020
++SymbolicName=WSA_QOS_EFILTERTYPE
++Language=ENU
++The flow filter type is invalid.
++.
++MessageId=11021
++SymbolicName=WSA_QOS_EFILTERCOUNT
++Language=ENU
++The filter count does not match.
++.
++MessageId=11022
++SymbolicName=WSA_QOS_EOBJLENGTH
++Language=ENU
++The reservation object length is invalid.
++.
++MessageId=11023
++SymbolicName=WSA_QOS_EFLOWCOUNT
++Language=ENU
++The flow count does not match.
++.
++MessageId=11024
++SymbolicName=WSA_QOS_EUNKOWNPSOBJ
++Language=ENU
++The provider object type is unrecognized.
++.
++MessageId=11025
++SymbolicName=WSA_QOS_EPOLICYOBJ
++Language=ENU
++The reservation policy object is malformed.
++.
++MessageId=11026
++SymbolicName=WSA_QOS_EFLOWDESC
++Language=ENU
++The flow descriptor is invalid.
++.
++MessageId=11027
++SymbolicName=WSA_QOS_EPSFLOWSPEC
++Language=ENU
++The provider flow specification is invalid.
++.
++MessageId=11028
++SymbolicName=WSA_QOS_EPSFILTERSPEC
++Language=ENU
++The provider filter specification is invalid.
++.
++MessageId=11029
++SymbolicName=WSA_QOS_ESDMODEOBJ
++Language=ENU
++The shaping mode object is invalid.
++.
++MessageId=11030
++SymbolicName=WSA_QOS_ESHAPERATEOBJ
++Language=ENU
++The shaping rate object is invalid.
++.
++MessageId=11031
++SymbolicName=WSA_QOS_RESERVED_PETYPE
++Language=ENU
++The policy element type is reserved.
++.
++MessageId=11032
++SymbolicName=WSA_SECURE_HOST_NOT_FOUND
++Language=ENU
++No secure host matched the lookup.
++.
++MessageId=11033
++SymbolicName=WSA_IPSEC_NAME_POLICY_ERROR
++Language=ENU
++The name conflicts with IPsec policy.
+ .
+ MessageId=0x100
+ Severity=CoError

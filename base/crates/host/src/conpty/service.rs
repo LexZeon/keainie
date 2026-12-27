@@ -88,9 +88,6 @@ struct Screen {
     events: VecDeque<[u8; 20]>,
     seq: String,
     mouse: mouse::Mouse,
-    mouse_bytes: Vec<u8>,
-    bracketed: bool,
-    pasting: bool,
     signaled: bool,
     history: VecDeque<String>,
     history_at: usize,
@@ -146,9 +143,6 @@ impl Screen {
             events: VecDeque::new(),
             seq: String::new(),
             mouse: mouse::Mouse::default(),
-            mouse_bytes: Vec::new(),
-            bracketed: false,
-            pasting: false,
             signaled: false,
             history: VecDeque::new(),
             history_at: 0,
@@ -207,11 +201,11 @@ impl Screen {
             self.redraw();
             return Ok(Vec::new());
         }
-        let input_modes = (self.mouse, self.bracketed, self.pasting);
+        let input_modes = self.mouse;
         let len = self.output.len();
         let result = self.control(end, code, room, b);
         if old != id {
-            (self.mouse, self.bracketed, self.pasting) = input_modes;
+            self.mouse = input_modes;
             self.output.truncate(len);
             self.swap(old)?;
         }
@@ -224,7 +218,14 @@ impl Screen {
         if self.output.len() >= LIMIT
             && matches!(
                 code,
-                WRITE_CONSOLE | WRITE_FILE | SET_OUTPUT_INFO | FILL_OUTPUT | WRITE_OUTPUT | SCROLL | SET_TITLE
+                SET_MODE
+                    | WRITE_CONSOLE
+                    | WRITE_FILE
+                    | SET_OUTPUT_INFO
+                    | FILL_OUTPUT
+                    | WRITE_OUTPUT
+                    | SCROLL
+                    | SET_TITLE
             )
         {
             return Err(Status::INSUFFICIENT_RESOURCES);
@@ -238,6 +239,8 @@ impl Screen {
                 if end == End::Output {
                     self.grid.mode = mode;
                     self.grid.escape.clear();
+                } else {
+                    self.sync_mouse();
                 }
             }
             (GET_INPUT_INFO, End::Input) => {
@@ -280,8 +283,6 @@ impl Screen {
             }
             (FLUSH, End::Input) => {
                 self.seq.clear();
-                self.mouse_bytes.clear();
-                self.pasting = false;
                 self.events.clear();
                 self.lines.clear();
                 self.remainder.clear();
@@ -547,7 +548,7 @@ pub fn run(
         ];
         // 安全：四个打开的 fd，数组和长度相符。
         // Alt 和独立的 Esc 共享前缀。期间别的线程不断查询也要能等到单独的 Esc。
-        if screen.seq.is_empty() || screen.pasting {
+        if screen.seq.is_empty() {
             escape_start = None
         } else if escape_start.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() >= 40 {
             screen.flush_escape();
@@ -651,48 +652,76 @@ mod tests {
     }
 
     #[test]
-    fn mouse_bytes_and_sgr() -> Result<(), Status> {
-        let mut s = Screen::new((200, 25));
-        s.console.set_mode(End::Input, 16)?;
+    fn mouse_reports() -> Result<(), Status> {
+        let mut s = Screen::new((80, 25));
+        s.console.set_mode(End::Input, 0)?;
         s.print("\x1b[?1000h");
-        for b in b"\x1b[M \xc8!\x1b[M#\xc8!" {
+        s.input(b"\x1b[M ab");
+        assert!(s.events.drain(..).map(|r| (r[0], r[14])).eq(b"  aabb".iter().map(|&c| (1, c))));
+        for b in b"\x1b[<2;4;3M\x1b[<38;5;3M\x1b[<2;5;3m" {
             s.input(&[*b]);
         }
-        let records = s.control(End::Input, console::READ_INPUT, 100, &[])?;
-        assert_eq!(records, words(&[2, 167, 1, 0, 0, 2, 167, 0, 0, 0]));
-        s.print("\x1b[?1002;1006h");
-        for b in b"\x1b[<2;4;3M\x1b[<38;5;3M\x1b[<2;5;3m\x1b[<35;4;4M" {
-            s.input(&[*b]);
-        }
-        let records = s.control(End::Input, console::READ_INPUT, 100, &[])?;
-        assert_eq!(records, words(&[2, 0x20003, 2, 0, 0, 2, 0x20004, 2, 16, 1, 2, 0x20004, 0, 0, 0]));
-        s.print("\x1b[?1003h");
-        s.input(b"\x1b[<35;2;3M\x1b[<65;2;3M\x1b[<0;0;0M\x1b[<0;99999;3M");
         assert_eq!(
             s.control(End::Input, console::READ_INPUT, 100, &[])?,
-            words(&[2, 0x20001, 0, 0, 1, 2, 0x20001, 0xff880000, 0, 4])
+            words(&[2, 0x20003, 2, 0, 0, 2, 0x20004, 2, 16, 1, 2, 0x20004, 0, 0, 0])
         );
-        s.console.set_mode(End::Input, 0)?;
-        s.input(b"\x1b[<0;1;1M");
-        assert!(s.events.is_empty());
+        s.input(b"\x1b[<35;2;3M\x1b[<64;2;3M\x1b[<65;2;3M\x1b[<0;0;0M\x1b[<0;99999;3M");
+        assert_eq!(
+            s.control(End::Input, console::READ_INPUT, 100, &[])?,
+            words(&[2, 0x20001, 0, 0, 1, 2, 0x20001, 0x800000, 0, 4, 2, 0x20001, 0xff800000, 0, 4])
+        );
         Ok(())
     }
 
     #[test]
-    fn paste_split_between_bytes() -> Result<(), Status> {
+    fn mouse_requests_follow_input_mode() -> Result<(), Status> {
         let mut s = Screen::new((20, 2));
-        s.print("\x1b[?2004h");
-        let paste = "\x1b[200~中\x1b[A\x03\x1b[201~";
-        for (mode, want) in [(1, "中\x1b[A\x03"), (0x200, paste)] {
-            s.console.set_mode(End::Input, mode)?;
-            for b in paste.bytes() {
-                s.input(&[b]);
+        s.print("\x1b[?1000;1006h");
+        for mode in [0xd0, 0x90, 0x90, 0x80, 0x280, 0x280] {
+            s.control(End::Input, console::SET_MODE, 0, &words(&[mode]))?;
+        }
+        assert_eq!(s.output.make_contiguous(), b"\x1b[?1003;1006h\x1b[?1003;1006l\x1b[?1000;1006h");
+        let mut s = Screen::new((20, 2));
+        s.control(End::Input, console::SET_MODE, 0, &words(&[0x290]))?;
+        s.print("\x1b[?1000;1006h\x1b[?1000;1006l");
+        assert_eq!(s.output.make_contiguous(), b"\x1b[?1003;1006h\x1b[?1000;1006h\x1b[?1000;1006l");
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_paste() -> Result<(), Status> {
+        let paste = b"\x1b[200~a\x1b[Ab\x1b[201~z";
+        for mode in [0, 0x200] {
+            for width in [1, paste.len()] {
+                let mut s = Screen::new((20, 2));
+                s.console.set_mode(End::Input, mode)?;
+                s.print("\x1b[?2004h");
+                for part in paste.chunks(width) {
+                    s.input(part)
+                }
+                let down: Vec<_> = s.events.iter().filter(|r| r[4] != 0).map(|r| r[14]).collect();
+                let up: Vec<_> = s.events.iter().filter(|r| r[4] == 0).map(|r| r[10]).collect();
+                if mode == 0 {
+                    assert_eq!(down, b"a\0bz");
+                    assert_eq!(up, b"A&BZ");
+                } else {
+                    assert_eq!(down, paste);
+                    assert_eq!(up, b"ABZ");
+                    assert!(s.events.iter().filter(|r| r[4] != 0).all(|r| r[10] == 0));
+                }
             }
-            let keys = s.events.drain(..).map(|a| u16::from_le_bytes([a[14], a[15]]));
-            assert!(keys.eq(want.encode_utf16()));
-            assert!(!s.pasting);
         }
         Ok(())
+    }
+
+    #[test]
+    fn vt_attributes() {
+        let mut s = Screen::new((20, 2));
+        s.print("\x1b[7;4mU\x1b[27mL\x1b[24mN\x1b[38;5;123mQ\x1b[38;5;196;48;5;21mY\x1b[38;2;0;0;0;48;2;250;240;10mZ");
+        assert!(s.grid.cells.iter().take(6).map(|c| c.attr).eq([0x4007, 7, 7, 11, 0x9c, 0xe0]));
+        s.output.clear();
+        s.redraw();
+        assert!(String::from_utf8_lossy(s.output.make_contiguous()).contains(";4;7mU\x1b[0;4mL\x1b[0mN"));
     }
 
     #[test]

@@ -40,7 +40,7 @@
 | 从访达拖进文件 | 两种位数在台子上收到 OLE 和文件消息，拆文件清单的 33 行和真 Windows 一字不差；待看真窗口 | [drop.md](drop.md) |
 | 常驻软件：全局热键、气泡、听别的程序的窗口事件 | 热键 6 行和真 Windows 一字不差，气泡 6／7，窗口事件 3／4；待看真窗口 | [resident.md](resident.md) |
 | 自己的底座跑 32 位 Windows 程序 | 探路走通：Notepad++ 32 位版能打字存盘，NSIS 安装包走到许可页，真 Windows 的 32 位整卷 2422 / 2542。挡着「装得上」的是登记项不留、32 位那份不分开 | [wow64.md](wow64.md) |
-| 底座上的终端（伪控制台） | 从头写了一条服务端线程，屏幕、转义、按键 165 行两种位数和真 Windows 一字不差，AF_UNIX 套接字通了 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md) |
+| 底座上的终端（伪控制台） | 两种位数的 ptyscreen、ptyvt、ptyvt2 已有答案共 177 行相符，系统消息补了 822 条，AF_UNIX 先关后接待实测 | [conpty.md](conpty.md)、[conpty2.md](conpty2.md)、[conpty3.md](conpty3.md)、[conpty4.md](conpty4.md) |
 | 底座的 Vulkan 和新 OpenGL | Mesa 的 KosmicKrisp 直接接上，两种位数画对；叠 Zink 有 OpenGL 3.3，ImHex、WezTerm、PPSSPP 开得了，还没打进运行时 | [vulkan.md](vulkan.md)、[ADR 0326](../adr/0326-vulkan-through-kosmickrisp.md) |
 | 底座按上下文选 Mac 版 Mesa | 两张表和高地址映射用测试替身核过，Mesa 构建、读回、上屏和换帧计时等真机 | [mesagl.md](mesagl.md)、[ADR 0329](../adr/0329-mesa-gl.md) |
 | 托盘图标放到 Mac 菜单栏 | 每个程序放自己的，点击照 Windows 的消息送回去；气泡和问图标位置还没有 | [tray.md](tray.md)、[ADR 0325](../adr/0325-tray-in-menu-bar.md) |

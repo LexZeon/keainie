@@ -36,14 +36,43 @@ pub(super) fn identity(fd: RawFd) -> Option<u32> {
 
 #[derive(Debug)]
 pub(super) struct Endpoint {
+    id: (u64, u64),
     path: PathBuf,
     _marker: OwnedFd,
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
         // 真机关闭后原文件仍在，只撤销本机监听地址。
+        listeners().remove(&self.id);
         let _ = fs::remove_file(&self.path);
     }
+}
+
+// afunix.c「先关带址接」「先关无址接」：Mac 在断开后可能只答用户，不答
+// LOCAL_PEERPID。趁 connect 还没返回，叫监听者先接到自己的队里，照旧让内核
+// 证明身份。不信客户报的进程号，不在程序的数据流里插字节。
+fn listeners() -> MutexGuard<'static, BTreeMap<(u64, u64), Weak<Socket>>> {
+    static ALL: Mutex<BTreeMap<(u64, u64), Weak<Socket>>> = Mutex::new(BTreeMap::new());
+    ALL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn remember_clients(id: (u64, u64)) {
+    let listener = listeners().get(&id).and_then(Weak::upgrade);
+    let Some(listener) = listener else { return };
+    let mut state = listener.state();
+    if state.closed || state.phase != Phase::Listening || state.local.as_ref().is_none_or(|ep| ep.id != id) {
+        return;
+    }
+    // 同时连来的按 Mac 给的次序排。程序一直不来接也要给 fd 数目封顶。
+    for _ in state.deferred.len()..128 {
+        let Some(Ok((fd, peer))) = mac::accept(listener.fd) else { break };
+        if let Ok(client) = Incoming::new(fd, peer, socket::AF_UNIX) {
+            state.deferred.push_back(client);
+        }
+    }
+    drop(state);
+    // 内核里的可读事件可能已经消失，让先挂着的 accept、select 也看见队列。
+    listener.look_again(0);
 }
 
 fn address(id: (u64, u64), bind: bool) -> Result<(PathBuf, Vec<u8>), Status> {
@@ -88,7 +117,8 @@ fn address(id: (u64, u64), bind: bool) -> Result<(PathBuf, Vec<u8>), Status> {
 
 impl Socket {
     pub(crate) fn bind_local(&self, marker: &crate::files::MacFile) -> Result<(), Status> {
-        let (path, bytes) = address(marker.id().ok_or(Status::ACCESS_DENIED)?, true)?;
+        let id = marker.id().ok_or(Status::ACCESS_DENIED)?;
+        let (path, bytes) = address(id, true)?;
         let kept = marker.duplicate_fd()?;
         let (mut state, c) = self.made()?;
         if c.family != socket::AF_UNIX || state.bound {
@@ -102,7 +132,8 @@ impl Socket {
             }
             return Err(if e.kind() == std::io::ErrorKind::AddrInUse { status::IN_USE } else { Status::ACCESS_DENIED });
         }
-        state.local = Some(Box::new(Endpoint { path, _marker: kept }));
+        listeners().insert(id, self.me.clone());
+        state.local = Some(Box::new(Endpoint { id, path, _marker: kept }));
         state.bound = true;
         Ok(())
     }
@@ -132,6 +163,14 @@ impl Socket {
         self.connected(&mut state);
         self.tell(&mut state, flag::CONNECT, Status::SUCCESS);
         self.settle(&mut state);
+        drop(state);
+        let mac = base_nt::process::mac_from_id(pid);
+        if mac == std::process::id() {
+            remember_clients(id);
+        } else {
+            #[cfg(target_arch = "x86_64")]
+            let _ = crate::peer::local_connected(mac, id);
+        }
         Ok(())
     }
 

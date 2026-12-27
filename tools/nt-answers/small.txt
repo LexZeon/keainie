@@ -452,7 +452,7 @@ droptarget.c	droptarget/windows-2025.tsv	6	-lole32 -luuid
 droptarget.c	droptarget/windows-2025.tsv	6	-m32 -lole32 -luuid
 conpty.c	conpty/windows-2025.tsv	19	-municode
 conptystd.c	conptystd/windows-2025.tsv	23	-municode
-afunix.c	afunix/windows-2025.tsv	21	-lws2_32
+afunix.c	afunix/windows-2025.tsv	29	-lws2_32
 afunixchild.c	afunixchild/windows-2025.tsv	1	-lws2_32
 afunixchild.c	afunixchild/windows-2025.tsv	1	-m32 -lws2_32
 tray.c	tray/windows-2025.tsv	8	-lshell32 -luser32 -lgdi32 -lole32
@@ -469,3 +469,5 @@ ptyscreen.c	ptyscreen/windows-2025.tsv	58	-municode
 ptyscreen.c	ptyscreen/windows-2025.tsv	58	-m32 -municode
 ptyvt.c	ptyvt/windows-2025.tsv	107	-municode
 ptyvt.c	ptyvt/windows-2025.tsv	107	-m32 -municode
+ptyvt2.c	ptyvt2/windows-2025.tsv	15	-municode
+ptyvt2.c	ptyvt2/windows-2025.tsv	15	-m32 -municode

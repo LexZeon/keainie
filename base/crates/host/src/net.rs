@@ -13,6 +13,8 @@
 
 mod leave;
 mod local;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use local::remember_clients;
 mod mac;
 mod poll;
 
@@ -234,7 +236,25 @@ pub struct Socket {
 }
 
 /// 接到的一个连接，和对面是谁
-type Incoming = (OwnedFd, Option<Address>);
+#[derive(Debug)]
+struct Incoming {
+    fd: OwnedFd,
+    peer: Option<Address>,
+    // afunix.c：客户在程序 accept 之前就能关掉，核过的身份和连接一起排队。
+    peer_pid: Option<u32>,
+}
+
+impl Incoming {
+    fn new(fd: OwnedFd, peer: Option<Address>, family: i32) -> Result<Self, Status> {
+        if family == socket::AF_UNIX {
+            let pid = local::identity(fd.as_raw_fd()).ok_or(Status::ACCESS_DENIED)?;
+            // afunix.c：未绑名也给整个 110 字节，不能把 Mac 的私有路径交出去。
+            Ok(Self { fd, peer: Some(Address::UnixUnnamed), peer_pid: Some(pid) })
+        } else {
+            Ok(Self { fd, peer, peer_pid: None })
+        }
+    }
+}
 
 /// 试了一次
 type Tried = Option<(Status, u64)>;
@@ -730,23 +750,20 @@ impl Socket {
     }
 
     fn take_connection(&self, state: &mut State) -> Option<Result<Incoming, Status>> {
-        state.deferred.pop_front().map(Ok).or_else(|| mac::accept(self.fd))
+        let family = state.create?.family;
+        state.deferred.pop_front().map(Ok).or_else(|| {
+            mac::accept(self.fd).map(|result| result.and_then(|(fd, peer)| Incoming::new(fd, peer, family)))
+        })
     }
 
     /// 接到一个：照要的样子交出去
-    fn accepted(self: &Arc<Self>, state: &mut State, (fd, peer): Incoming, one: Accepting) -> Status {
+    fn accepted(
+        self: &Arc<Self>,
+        state: &mut State,
+        Incoming { fd, peer, peer_pid }: Incoming,
+        one: Accepting,
+    ) -> Status {
         let Some(create) = state.create else { return Status::INVALID_PARAMETER };
-        let (peer, peer_pid) = if create.family == socket::AF_UNIX {
-            let Some(pid) = local::identity(fd.as_raw_fd()) else {
-                return one.request.finish(Status::ACCESS_DENIED, 0);
-            };
-            // 文档「accept」「getpeername」：接到时记住对端。ws2_32 在给了地址时
-            // 还要问一次名字；没有 IP 地址也能是已连接的本地客户（afunix.c）。
-            // 没绑过的给整个空的 sockaddr_un（长度 110）。绑定过的 Windows 路径还不能还原。
-            (peer.or(Some(Address::UnixUnnamed)), Some(pid))
-        } else {
-            (peer, None)
-        };
         match one.into {
             Target::New(out) => {
                 let socket = Socket::with(fd.as_raw_fd(), Some(create), Phase::Connected);
@@ -845,9 +862,15 @@ impl Socket {
     /// DEFER：`socket` 是 WSAAccept 刚接到又不要的，放回去等下一次接
     pub fn defer(self: &Arc<Self>, socket: &Socket) -> Result<(), Status> {
         let fd = mac::duplicate(socket.fd).ok_or(Status::INSUFFICIENT_RESOURCES)?;
-        let peer = socket.state().peer;
+        let (peer, peer_pid) = {
+            let state = socket.state();
+            (state.peer, state.peer_pid)
+        };
         let mut state = self.state();
-        state.deferred.push_back((fd, peer));
+        if state.create.is_some_and(|c| c.family == socket::AF_UNIX) && peer_pid.is_none() {
+            return Err(Status::ACCESS_DENIED);
+        }
+        state.deferred.push_back(Incoming { fd, peer, peer_pid });
         self.settle(&mut state);
         Ok(())
     }
@@ -1334,6 +1357,7 @@ impl Socket {
         let mut state = self.state();
         state.closed = true;
         let _local = state.local.take();
+        state.deferred.clear();
         state.knocking = None;
         engine::forget(self.id);
         if let Some(changes) = state.addresses.take() {
