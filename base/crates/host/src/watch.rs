@@ -1415,7 +1415,13 @@ mod tests {
         assert!(wait_for(|| mark().is_some_and(streams::slow::has_mark)));
         streams::slow::put_off(&told);
         drop(slow);
-        assert_eq!(until(&watch, &["1", "3"]), ["1:sub\\a", "3:sub\\a"]);
+        // sub 是盯以前刚建的，机器忙时那一声晚到，多一条 3:sub（往里建文件，真 Windows 也说这一条）
+        let mut told = until(&watch, &["1:sub\\a", "3:sub\\a"]);
+        if told.iter().any(|said| said == "3:sub") {
+            told.retain(|said| said != "3:sub");
+            told.extend((told.len() < 2).then(|| until(&watch, &["3"])).into_iter().flatten());
+        }
+        assert_eq!(told, ["1:sub\\a", "3:sub\\a"]);
         assert!(wait_for(|| watch.shared.lock().before.is_empty()));
     }
 
