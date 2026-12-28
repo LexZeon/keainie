@@ -1,0 +1,1859 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11、airconv：按图元写回顶点和几何着色器的流输出
+
+依据 D3D11.3 功能规格 §8.9、§13.5、§14、§20.4.9～10。原来只在顶点
+着色器里写槽零，几何管线只报错。现在让顶点或网格着色器按调用顺序留格，
+立即上下文等 GPU 做完再按声明写回，按资源记字节数，按流数完整图元。
+不使用流输出的绘制不分配暂存，也不查布局缓存。
+
+本机 CPU 写回自测遍历 0～64 字节的 65 种容量，另测断带、空洞和独立溢出。
+两种位数的小题见 tools/nt-answers/streamout.c。未测 Metal 和真 Windows。
+每笔流输出有同步开销，单块暂存上限 256 MiB。延迟上下文和曲面细分未接。
+核对范围见 docs/research/streamout.md。
+
+License: LGPL-2.1-or-later
+---
+diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
+index 9c4b6f32..45ac4198 100644
+--- a/src/airconv/airconv_public.h
++++ b/src/airconv/airconv_public.h
+@@ -123,6 +123,8 @@ struct MTL_SHADER_REFLECTION {
+   uint32_t NumOutputElement;
+   uint32_t ThreadsPerPatch;
+   uint32_t ArgumentTableQwords;
++  // D3D11.3 §13、§14。区分空 GS 和真 GS，给每次调用留足 emit 的位置。
++  uint32_t so_vertex, so_max_vertices, so_instances, so_primitive_size;
+ };
+ 
+ #if defined(__LP64__) || defined(_WIN64)
+@@ -217,12 +219,13 @@ struct SM50_STREAM_OUTPUT_ELEMENT {
+   uint32_t component;
+   uint32_t output_slot;
+   uint32_t offset;
++  uint32_t stream;
+ };
+ 
+ struct SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA {
+   void *next;
+   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+-  uint32_t num_output_slots;
++  uint32_t rasterized_stream;
+   uint32_t num_elements;
+   uint32_t strides[4];
+   struct SM50_STREAM_OUTPUT_ELEMENT *elements;
+diff --git a/src/airconv/dxbc_converter.cpp b/src/airconv/dxbc_converter.cpp
+index ce009f91..ecd48e32 100644
+--- a/src/airconv/dxbc_converter.cpp
++++ b/src/airconv/dxbc_converter.cpp
+@@ -582,7 +582,7 @@ llvm::Error convert_dxbc_vertex_shader(
+   bool rasterization_disabled =
+       (args_get_data<SM50_SHADER_GS_PASS_THROUGH, SM50_SHADER_GS_PASS_THROUGH_DATA>(pArgs, &gs_passthrough) &&
+        gs_passthrough->RasterizationDisabled) ||
+-      (vertex_so != nullptr);
++      (vertex_so && vertex_so->rasterized_stream == ~0u);
+   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
+   SM50_SHADER_FLAG shader_flags = {};
+   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
+@@ -618,18 +618,20 @@ llvm::Error convert_dxbc_vertex_shader(
+   if (vertex_so) {
+     auto bv = func_signature.DefineInput(air::InputBaseVertex{});
+     auto vid = func_signature.DefineInput(air::InputVertexID{});
++    auto instance = func_signature.DefineInput(air::InputInstanceID{});
++    auto base_instance = func_signature.DefineInput(air::InputBaseInstance{});
+     auto so_table = func_signature.DefineInput(air::ArgumentBindingBuffer{
+       .buffer_size = {},
+       .location_index = SM50_BINDING_INDEX_STREAM_OUTPUT0,
+       .array_size = 0,
+-      .memory_access = air::MemoryAccess::read,
+-      .address_space = air::AddressSpace::constant,
++      .memory_access = air::MemoryAccess::read_write,
++      .address_space = air::AddressSpace::device,
+       .type = air::MSLUint{},
+       .arg_name = "stream_outputs",
+       .raster_order_group = {}
+     });
+     epilogue.Add([=](llvm::Value *value, IOHelper &io) -> llvm::Expected<llvm::Value *> {
+-      return io.PopulateOutputStreamOutput(value, vertex_so, bv, vid, so_table);
++      return io.PopulateOutputStreamOutput(value, vertex_so, bv, vid, so_table, instance, base_instance);
+     });
+   }
+ 
+@@ -747,7 +749,7 @@ llvm::Error convert_dxbc_vertex_shader(
+   }
+   auto value = epilogue_result.get();
+ 
+-  if (pShaderInternal->clip_distance_scalars.size()) {
++  if (value && pShaderInternal->clip_distance_scalars.size()) {
+     auto clip_distance_ty = llvm::ArrayType::get(
+       types._float, pShaderInternal->clip_distance_scalars.size()
+     );
+@@ -1247,12 +1249,17 @@ AIRCONV_API int SM50Initialize(
+             CheckGSSignatureIsPassThrough(inputParser, outputParser, pRefl->GeometryShader.Data))) {
+         pRefl->GeometryShader.GSPassThrough = ~0u;
+       }
++      pRefl->so_max_vertices = sm50_shader->gs_max_vertex_output;
++      pRefl->so_instances = sm50_shader->gs_instance_count;
++      pRefl->so_primitive_size = sm50_shader->gs_output_topology == microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
++          ? 3 : sm50_shader->gs_output_topology == microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY_LINESTRIP ? 2 : 1;
+       pRefl->GeometryShader.Primitive = sm50_shader->gs_input_primitive;
+     }
+     if (sm50_shader->shader_type == microsoft::D3D10_SB_PIXEL_SHADER) {
+       pRefl->PixelShader.ValidRenderTargets = sm50_shader->pso_valid_output_reg_mask;
+       pRefl->PixelShader.HasCoverageOutput = sm50_shader->ps_has_coverage_output;
+     }
++    pRefl->so_vertex = sm50_shader->shader_type == microsoft::D3D10_SB_VERTEX_SHADER;
+     pRefl->NumOutputElement = sm50_shader->max_output_register;
+     pRefl->ArgumentTableQwords = binding_table.Size();
+   }
+diff --git a/src/airconv/dxbc_converter.hpp b/src/airconv/dxbc_converter.hpp
+index 238ff2db..e5025359 100644
+--- a/src/airconv/dxbc_converter.hpp
++++ b/src/airconv/dxbc_converter.hpp
+@@ -196,6 +196,8 @@ struct io_binding_map {
+ 
+   // geometry shader ops
+   llvm::Value *mesh = nullptr;
++  void (*capture)(void *, unsigned, bool) = nullptr;
++  void *capture_state = nullptr;
+   std::function<void()> call_emit;
+   std::function<void()> call_cut;
+ };
+@@ -376,6 +378,14 @@ public:
+   std::vector<std::function<void(MeshOutputContext &, IOHelper &)>> mesh_output_handlers;
+   uint32_t num_mesh_vertex_data = 0;
+   microsoft::D3D10_SB_PRIMITIVE_TOPOLOGY gs_output_topology = {};
++  // D3D11.3 §13.5。流可复用输出寄存器，只有选中的流接到光栅器。
++  uint32_t declared_stream = 0;
++  struct StreamSignature {
++    air::FunctionSignatureBuilder signature;
++    std::vector<std::function<void(MeshOutputContext &, IOHelper &)>> handlers;
++    uint32_t count = 0;
++  };
++  std::unique_ptr<StreamSignature> other_streams[3];
+   uint32_t gs_max_vertex_output = 0;
+   uint32_t gs_instance_count = 1;
+   uint32_t ps_has_coverage_output = 0;
+diff --git a/src/airconv/dxbc_converter_cfg.cpp b/src/airconv/dxbc_converter_cfg.cpp
+index 360e325e..427ed5c9 100644
+--- a/src/airconv/dxbc_converter_cfg.cpp
++++ b/src/airconv/dxbc_converter_cfg.cpp
+@@ -586,6 +586,8 @@ read_control_flow(
+       sm50_shader->gs_instance_count = Inst.m_GSInstanceCountDecl.InstanceCount;
+       break;
+     case D3D11_SB_OPCODE_DCL_STREAM:
++      sm50_shader->declared_stream = Inst.m_Operands[0].m_Index[0].m_RegIndex;
++      break;
+     case D3D11_SB_OPCODE_DCL_INTERFACE:
+     case D3D11_SB_OPCODE_DCL_FUNCTION_TABLE:
+     case D3D11_SB_OPCODE_DCL_FUNCTION_BODY:
+@@ -635,20 +637,17 @@ read_control_flow(
+       bb_current->instructions.push_back(InstCut{});
+       break;
+     }
+-    case D3D11_SB_OPCODE_EMIT_STREAM: {
+-      assert(Inst.m_Operands[0].m_Value[0] == 0 && "multiple streams not supported");
+-      bb_current->instructions.push_back(InstEmit{});
+-      break;
+-    }
+-    case D3D11_SB_OPCODE_EMITTHENCUT_STREAM: {
+-      assert(Inst.m_Operands[0].m_Value[0] == 0 && "multiple streams not supported");
+-      bb_current->instructions.push_back(InstEmit{});
+-      bb_current->instructions.push_back(InstCut{});
+-      break;
+-    }
++    case D3D11_SB_OPCODE_EMIT_STREAM:
++    case D3D11_SB_OPCODE_EMITTHENCUT_STREAM:
+     case D3D11_SB_OPCODE_CUT_STREAM: {
+-      assert(Inst.m_Operands[0].m_Value[0] == 0 && "multiple streams not supported");
+-      bb_current->instructions.push_back(InstCut{});
++      // D3D11.3 §22，emit_stream 和 cut_stream 的操作数是流寄存器。
++      auto stream = Inst.m_Operands[0].m_Index[0].m_RegIndex;
++      if (stream < 4) {
++        if (Inst.m_OpCode != D3D11_SB_OPCODE_CUT_STREAM)
++          bb_current->instructions.push_back(InstEmit{stream});
++        if (Inst.m_OpCode != D3D11_SB_OPCODE_EMIT_STREAM)
++          bb_current->instructions.push_back(InstCut{stream});
++      }
+       break;
+     }
+     default:
+diff --git a/src/airconv/dxbc_converter_gs.cpp b/src/airconv/dxbc_converter_gs.cpp
+index d97798da..5ca08caa 100644
+--- a/src/airconv/dxbc_converter_gs.cpp
++++ b/src/airconv/dxbc_converter_gs.cpp
+@@ -101,7 +101,6 @@ convert_dxbc_geometry_shader(
+     SM50ShaderInternal *pShaderInternal, const char *name, SM50ShaderInternal *pVertexStage, llvm::LLVMContext &context,
+     llvm::Module &module, SM50_SHADER_COMPILATION_ARGUMENT_DATA *pArgs
+ ) {
+-  auto func_signature = pShaderInternal->func_signature; // copy
+   auto shader_info = &(pShaderInternal->shader_info);
+ 
+   bool is_strip = false;
+@@ -111,6 +110,22 @@ convert_dxbc_geometry_shader(
+   if (args_get_data<SM50_SHADER_PSO_GEOMETRY_SHADER, SM50_SHADER_PSO_GEOMETRY_SHADER_DATA>(pArgs, &pso_data)) {
+     is_strip = pso_data->strip_topology;
+   }
++  SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so = nullptr;
++  // 管线有流输出才在几何参数后接布局，不另查参数链。
++  auto next = pso_data ? static_cast<SM50_SHADER_COMPILATION_ARGUMENT_DATA *>(pso_data->next) : nullptr;
++  if (next && next->type == SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT)
++    so = reinterpret_cast<SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *>(next);
++  auto raster = so ? so->rasterized_stream : 0;
++  auto other = raster && raster < 4 ? pShaderInternal->other_streams[raster - 1].get() : nullptr;
++  auto func_signature = other ? other->signature : pShaderInternal->func_signature;
++  uint32_t so_arg = 0;
++  if (so) {
++    so_arg = func_signature.DefineInput(air::ArgumentBindingBuffer{
++        .buffer_size = {}, .location_index = SM50_BINDING_INDEX_STREAM_OUTPUT0, .array_size = 0,
++        .memory_access = air::MemoryAccess::read_write, .address_space = air::AddressSpace::device,
++        .type = air::MSLUint{}, .arg_name = "stream_outputs", .raster_order_group = {}
++    });
++  }
+   SM50_SHADER_METAL_VERSION metal_version = SM50_SHADER_METAL_310;
+   SM50_SHADER_FLAG shader_flags = {};
+   SM50_SHADER_COMMON_DATA *sm50_common = nullptr;
+@@ -133,7 +148,7 @@ convert_dxbc_geometry_shader(
+       p(sig_ctx);
+     }
+   }
+-  auto& gs_output_handlers = pShaderInternal->mesh_output_handlers;
++  auto& gs_output_handlers = other ? other->handlers : pShaderInternal->mesh_output_handlers;
+ 
+   auto binding_map = rootsig ? setup_binding_rootsig(
+                                    shader_info, func_signature, module, D3D10_SB_GEOMETRY_SHADER, rootsig->bytecode,
+@@ -160,7 +175,9 @@ convert_dxbc_geometry_shader(
+ 
+   uint32_t payload_idx = func_signature.DefineInput(air::InputPayload{.size = 16256});
+   // it's intended to declare a bit more max primitive count
+-  auto mesh_idx = func_signature.DefineInput(air::InputMesh{(uint32_t)max_vertex_out, (uint32_t)max_vertex_out, topology});
++  // §14.7。关闭光栅化的流只写暂存，网格本身不会发出图元。
++  auto mesh_capacity = raster == ~0u ? 1u : uint32_t(max_vertex_out);
++  auto mesh_idx = func_signature.DefineInput(air::InputMesh{mesh_capacity, mesh_capacity, topology});
+   uint32_t tg_in_grid_idx = func_signature.DefineInput(air::InputThreadgroupPositionInGrid{});
+ 
+   if (pShaderInternal->clip_distance_scalars.size() > 0) {
+@@ -338,6 +355,37 @@ convert_dxbc_geometry_shader(
+ 
+   resource_map.patch_id = builder.CreateAdd(builder.CreateMul(warp_id, builder.getInt32(warp_primitive_count)), primitive_id_in_warp);
+ 
++  // D3D11.3 §13.5、§14。每个 GS 实例占连续的 maxvertexcount 格。
++  // 不以线程完成次序决定写入次序。cut 不占格，只给下一顶点加起带标志。
++  llvm::Value *cursor = nullptr, *first = nullptr;
++  auto capture = [&](unsigned stream, bool emit) {
++    if (emit) {
++      auto index = builder.CreateLoad(types._int, cursor);
++      io.CaptureStreamVertex(so, so_arg, index, stream, builder.CreateLoad(types._int, first));
++      builder.CreateStore(builder.CreateAdd(index, one_const), cursor);
++      builder.CreateStore(zero_const, first);
++      if (stream == raster) resource_map.call_emit();
++    } else {
++      builder.CreateStore(builder.getInt32(8), first);
++      if (stream == raster) resource_map.call_cut();
++    }
++  };
++  if (so) {
++    auto width = builder.CreateLoad(types._int, function->getArg(so_arg));
++    auto instance = builder.CreateLoad(types._int, payload);
++    auto input = builder.CreateAdd(builder.CreateMul(instance, width), resource_map.patch_id);
++    auto invocation = builder.CreateAdd(builder.CreateMul(input, builder.getInt32(pShaderInternal->gs_instance_count)),
++                                        resource_map.gs_instance_id);
++    cursor = builder.CreateAlloca(types._int);
++    first = builder.CreateAlloca(types._int);
++    builder.CreateStore(builder.CreateMul(invocation, builder.getInt32(max_vertex_out)), cursor);
++    builder.CreateStore(builder.getInt32(8), first);
++    resource_map.capture_state = &capture;
++    resource_map.capture = [](void *state, unsigned stream, bool emit) {
++      (*static_cast<decltype(capture) *>(state))(stream, emit);
++    };
++  }
++
+   auto input_per_vertex_type = llvm::ArrayType::get(types._int4, pVertexStage->max_output_register);
+   auto input_per_vertex_type_float = llvm::ArrayType::get(types._float4, pVertexStage->max_output_register);
+ 
+diff --git a/src/airconv/dxbc_instructions.hpp b/src/airconv/dxbc_instructions.hpp
+index fee440dc..9a7d8791 100644
+--- a/src/airconv/dxbc_instructions.hpp
++++ b/src/airconv/dxbc_instructions.hpp
+@@ -760,9 +760,9 @@ struct InstInterpolateOffset {
+   Swizzle read_swizzle;
+ };
+ 
+-struct InstEmit {};
++struct InstEmit { uint32_t stream = 0; };
+ 
+-struct InstCut {};
++struct InstCut { uint32_t stream = 0; };
+ 
+ using InstructionList = PackedVariantList<
+   /* Generic */
+diff --git a/src/airconv/dxbc_signature.cpp b/src/airconv/dxbc_signature.cpp
+index 792518e8..6a39e811 100644
+--- a/src/airconv/dxbc_signature.cpp
++++ b/src/airconv/dxbc_signature.cpp
+@@ -1053,9 +1053,16 @@ handle_signature_gs(
+     SM50ShaderInternal *sm50_shader, uint32_t phase
+ ) {
+   uint32_t &max_output_register = sm50_shader->max_output_register;
+-  auto &func_signature = sm50_shader->func_signature;
+-  auto &mesh_output_handlers = sm50_shader->mesh_output_handlers;
+-  uint32_t &num_mesh_vertex_data = sm50_shader->num_mesh_vertex_data;
++  SM50ShaderInternal::StreamSignature *other = nullptr;
++  if (auto stream = sm50_shader->declared_stream) {
++    if (stream > 3) return;
++    auto &entry = sm50_shader->other_streams[stream-1];
++    if (!entry) entry = std::make_unique<SM50ShaderInternal::StreamSignature>();
++    other = entry.get();
++  }
++  auto &func_signature = other ? other->signature : sm50_shader->func_signature;
++  auto &mesh_output_handlers = other ? other->handlers : sm50_shader->mesh_output_handlers;
++  auto &num_mesh_vertex_data = other ? other->count : sm50_shader->num_mesh_vertex_data;
+ 
+   auto findOutputElement = [&](auto matcher) -> Signature {
+     const D3D11_SIGNATURE_PARAMETER *parameters;
+@@ -1255,7 +1262,9 @@ void handle_signature(
+   case D3D11_SB_COMPUTE_SHADER:
+     return handle_signature_cs(inputParser, *outputParser.Signature(0), Inst, shader, phase);
+   case D3D10_SB_GEOMETRY_SHADER:
+-    return handle_signature_gs(inputParser, *outputParser.Signature(0), Inst, shader, phase);
++    if (shader->declared_stream < outputParser.NumStreams())
++      return handle_signature_gs(inputParser, *outputParser.Signature(shader->declared_stream), Inst, shader, phase);
++    return;
+   default:
+     assert(0);
+     break;
+diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+index abd86215..37b4693e 100644
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -2649,13 +2649,15 @@ Converter::operator()(const InstMaskedSumOfAbsDiff &msad) {
+   StoreOperand(msad.dst, Result);
+ }
+ void
+-Converter::operator()(const InstEmit &) {
+-  res.call_emit();
++Converter::operator()(const InstEmit &inst) {
++  if (res.capture) return res.capture(res.capture_state, inst.stream, true);
++  if (!inst.stream) res.call_emit();
+ }
+ 
+ void
+-Converter::operator()(const InstCut &) {
+-  res.call_cut();
++Converter::operator()(const InstCut &inst) {
++  if (res.capture) return res.capture(res.capture_state, inst.stream, false);
++  if (!inst.stream) res.call_cut();
+ }
+ 
+ llvm::Value *
+diff --git a/src/airconv/nt/dxbc_io_helper.cpp b/src/airconv/nt/dxbc_io_helper.cpp
+index 624cba4e..9820110f 100644
+--- a/src/airconv/nt/dxbc_io_helper.cpp
++++ b/src/airconv/nt/dxbc_io_helper.cpp
+@@ -374,34 +374,40 @@ IOHelper::PopulateDefaultCoverageMask(llvm::Value *StructRet, uint32_t to_elemen
+ llvm::Value *
+ IOHelper::PopulateOutputStreamOutput(
+     llvm::Value *StructRet, const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *vertex_so,
+-    uint32_t base_vertex_arg_index, uint32_t vertex_id_arg_index, uint32_t stream_output_table_arg_index
++    uint32_t base_vertex_arg_index, uint32_t vertex_id_arg_index, uint32_t table,
++    uint32_t instance, uint32_t base_instance
+ ) {
+-  auto base_vertex = function->getArg(base_vertex_arg_index);
+-  auto vertex_id = function->getArg(vertex_id_arg_index);
+-  auto so_entries_type = types._dxmt_stream_output_buffer_entry;
+-  auto so_entries = ir.CreateBitCast(
+-      function->getArg(stream_output_table_arg_index),
+-      so_entries_type->getPointerTo((uint32_t)air::AddressSpace::constant)
+-  );
+-  auto slot0_entry = ir.CreateLoad(so_entries_type, ir.CreateConstInBoundsGEP1_32(so_entries_type, so_entries, 0));
+-  auto slot0 = ir.CreateExtractValue(slot0_entry, {0});
+-  auto adjusted_vertex_id = ir.CreateSub(vertex_id, base_vertex);
+-  auto output_regs = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
+-  for (unsigned i = 0; i < vertex_so->num_elements; i++) {
+-    auto &element = vertex_so->elements[i];
+-    if (element.reg_id == 0xffffffff)
+-      continue;
+-    auto ptr = ir.CreateConstGEP1_32(types._int, output_regs, (unsigned)(element.reg_id * 4 + element.component));
+-    auto target_offset = ir.CreateAdd(
+-        ir.CreateMul(adjusted_vertex_id, air.getInt(vertex_so->strides[element.output_slot /* expected to be 0 */])),
+-        air.getInt(element.offset)
+-    );
+-    auto target_ptr = ir.CreateGEP(types._int, slot0, {ir.CreateLShr(target_offset, 2)});
+-    ir.CreateStore(ir.CreateLoad(types._int, ptr), target_ptr, true);
+-  }
++  auto buf = function->getArg(table);
++  auto width = ir.CreateLoad(types._int, buf);
++  auto low = ir.CreateLoad(types._int, ir.CreateConstGEP1_32(types._int, buf, 1));
++  auto row = ir.CreateSub(function->getArg(instance), function->getArg(base_instance));
++  auto col = ir.CreateSub(function->getArg(vertex_id_arg_index), function->getArg(base_vertex_arg_index));
++  auto index = ir.CreateAdd(ir.CreateMul(width, row), ir.CreateSub(col, low));
++  CaptureStreamVertex(vertex_so, table, index, 0, air.getInt(0));
+   return StructRet;
+ }
+ 
++// D3D11.3 §14.2～5。按调用顺序留格，首字标流号及带的起点，分量原样保存。
++// 前四个字留给绘制参数，空洞和步长到整图元写回时才处理。
++void
++IOHelper::CaptureStreamVertex(const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so, uint32_t arg,
++                              llvm::Value *index, unsigned stream, llvm::Value *first) {
++  auto buf = function->getArg(arg);
++  // 末尾多留一格，截住越界索引，不把它交给写回。
++  auto limit = ir.CreateLoad(types._int, ir.CreateConstGEP1_32(types._int, buf, 2));
++  index = ir.CreateSelect(ir.CreateICmpULT(index, limit), index, limit);
++  auto offset = ir.CreateAdd(air.getInt(4), ir.CreateMul(index, air.getInt(1 + so->num_elements)));
++  auto dst = ir.CreateGEP(types._int, buf, offset);
++  auto src = ir.CreateBitOrPointerCast(io.output.ptr_int4, llvm::PointerType::get(types._int, 0));
++  ir.CreateStore(ir.CreateOr(first, air.getInt(stream + 1)), dst, true);
++  for (unsigned i = 0; i < so->num_elements; ++i) {
++    auto &e = so->elements[i];
++    if (e.stream != stream || e.reg_id >= io.output_element_count) continue;
++    auto word = ir.CreateConstGEP1_32(types._int, src, 4 * e.reg_id + e.component);
++    ir.CreateStore(ir.CreateLoad(types._int, word), ir.CreateConstGEP1_32(types._int, dst, 1 + i), true);
++  }
++}
++
+ void
+ IOHelper::PopulateMeshOutputRenderTargetArrayIndex(uint32_t from_reg, uint32_t mask, llvm::Value *primitive_id) {
+   auto result = ToDesiredTypeFromIntVec4(LoadFromArrayAt(io.output.ptr_int4, air.getInt(from_reg)), types._int, mask);
+diff --git a/src/airconv/nt/dxbc_io_helper.hpp b/src/airconv/nt/dxbc_io_helper.hpp
+index deeb4003..77099e8f 100644
+--- a/src/airconv/nt/dxbc_io_helper.hpp
++++ b/src/airconv/nt/dxbc_io_helper.hpp
+@@ -68,9 +68,13 @@ public:
+ 
+   llvm::Value *PopulateOutputStreamOutput(
+       llvm::Value *StructRet, const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *VertexSO,
+-      uint32_t BaseVertexArgumentIndex, uint32_t VertexIDArgumentIndex, uint32_t StreamOutputTableArgumentIndex
++      uint32_t BaseVertexArgumentIndex, uint32_t VertexIDArgumentIndex, uint32_t StreamOutputTableArgumentIndex,
++      uint32_t Instance, uint32_t BaseInstance
+   );
+ 
++  void CaptureStreamVertex(const SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA *so, uint32_t arg,
++                           llvm::Value *index, unsigned stream, llvm::Value *first);
++
+   void PopulateMeshOutputRenderTargetArrayIndex(uint32_t FromRegister, uint32_t Mask, llvm::Value *PrimitiveId);
+ 
+   void PopulateMeshOutputViewportArrayIndex(uint32_t FromRegister, uint32_t Mask, llvm::Value *PrimitiveId);
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index c354db35..d6db9f33 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -89,7 +89,12 @@ public:
+     // if (pDesc->Usage != D3D11_USAGE_DEFAULT)
+     if (pDesc->Usage == D3D11_USAGE_IMMUTABLE)
+       flags.set(BufferAllocationFlag::GpuReadonly);
+-    if (pDesc->Usage != D3D11_USAGE_DYNAMIC) {
++    // D3D11.3 §14.3。保留空洞中的原字节，等 GPU 完成后在共享缓冲内写回。
++    if (pDesc->BindFlags & D3D11_BIND_STREAM_OUTPUT) {
++#ifdef __i386__
++      flags.set(BufferAllocationFlag::CpuPlaced, BufferAllocationFlag::StreamOutput);
++#endif
++    } else if (pDesc->Usage != D3D11_USAGE_DYNAMIC) {
+       if (pInitialData)
+         flags.set(BufferAllocationFlag::GpuManaged);
+       else if (pDesc->BindFlags & kD3D11OutputBindFlags)
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index c7e368ac..70be5a0b 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -331,6 +331,7 @@ public:
+     // However `Predicate` and `Counter` are not supported at all
+     D3D11_QUERY_DESC desc;
+     ((ID3D11Query *)pAsync)->GetDesc(&desc);
++    if (SOQuery::accepts(desc.Query)) return static_cast<SOQuery *>(pAsync)->begin(so_counts);
+     switch (desc.Query) {
+     case D3D11_QUERY_TIMESTAMP_DISJOINT:
+     case D3D11_QUERY_TIMESTAMP:
+@@ -365,6 +366,7 @@ public:
+ 
+     D3D11_QUERY_DESC desc;
+     ((ID3D11Query *)pAsync)->GetDesc(&desc);
++    if (SOQuery::accepts(desc.Query)) return static_cast<SOQuery *>(pAsync)->end(so_counts);
+     switch (desc.Query) {
+     case D3D11_QUERY_TIMESTAMP_DISJOINT:
+     case D3D11_QUERY_EVENT: {
+@@ -425,6 +427,10 @@ public:
+ 
+     D3D11_QUERY_DESC desc;
+     ((ID3D11Query *)pAsync)->GetDesc(&desc);
++    if (SOQuery::accepts(desc.Query)) {
++      std::lock_guard<d3d11_device_mutex> lock(mutex);
++      return static_cast<SOQuery *>(pAsync)->read(DataSize ? pData : nullptr);
++    }
+     switch (desc.Query) {
+     case D3D11_QUERY_EVENT:
+     case D3D11_QUERY_TIMESTAMP_DISJOINT: {
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index 68660ea9..59482928 100644
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -31,6 +31,7 @@
+ #include "d3d11_device.hpp"
+ #include "d3d11_pipeline.hpp"
+ #include "d3d11_query.hpp"
++#include "d3d11_stream_output.hpp"
+ #include "dxmt_buffer.hpp"
+ #include "dxmt_context.hpp"
+ #include "dxmt_format.hpp"
+@@ -1296,6 +1297,7 @@ public:
+     if (unlikely(!VertexCount))
+       return;
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SODraw(false, VertexCount, 1, StartVertexLocation, 0, 0);
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1329,6 +1331,7 @@ public:
+     if (unlikely(!IndexCount))
+       return;
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SODraw(true, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1372,6 +1375,11 @@ public:
+     if (unlikely(!VertexCountPerInstance || !InstanceCount))
+       return;
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SODraw(false, VertexCountPerInstance, InstanceCount, StartVertexLocation, 0, StartInstanceLocation);
++    DrawBody(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
++  }
++
++  void DrawBody(UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1411,6 +1419,14 @@ public:
+     if (unlikely(!IndexCountPerInstance || !InstanceCount))
+       return;
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SODraw(true, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
++    DrawIndexedBody(IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
++  }
++
++  void DrawIndexedBody(
++      UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation,
++      UINT StartInstanceLocation
++  ) {
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1611,6 +1627,7 @@ public:
+   STDMETHODCALLTYPE
+   DrawIndexedInstancedIndirect(ID3D11Buffer *pBufferForArgs, UINT AlignedByteOffsetForArgs) override {
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SOIndirect(pBufferForArgs, AlignedByteOffsetForArgs, true);
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1653,6 +1670,7 @@ public:
+   STDMETHODCALLTYPE
+   DrawInstancedIndirect(ID3D11Buffer *pBufferForArgs, UINT AlignedByteOffsetForArgs) override {
+     std::lock_guard<mutex_t> lock(mutex);
++    if (unlikely(SOLayout() != nullptr)) return SOIndirect(pBufferForArgs, AlignedByteOffsetForArgs, false);
+ 
+     WMTPrimitiveType Primitive;
+     uint32_t ControlPointCount;
+@@ -1832,7 +1850,17 @@ public:
+   DrawAuto() override {
+     std::lock_guard<mutex_t> lock(mutex);
+ 
+-    EmitST([](ArgumentEncodingContext &enc) { enc.setCompatibilityFlag(FeatureCompatibility::UnsupportedDrawAuto); });
++    // D3D11.3 §8.9。按 IA 槽零此刻的偏移、步长和资源上的已填字节数画。
++    auto &buffers = state_.InputAssembler.VertexBuffers;
++    if (!buffers.test_bound(0) || this->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
++    const auto &v = buffers[0];
++    if (!v.Buffer || !v.Stride) return;
++    auto filled = v.Buffer->buffer()->so_filled;
++    if (filled <= v.Offset) return;
++    auto count = (filled - v.Offset) / v.Stride;
++    if (!count) return;
++    if (SOLayout()) SODraw(false, count, 1, 0, 0, 0);
++    else DrawBody(count, 1, 0, 0);
+   }
+ 
+   void
+@@ -2253,7 +2281,7 @@ public:
+   SOSetTargets(UINT NumBuffers, ID3D11Buffer *const *ppSOTargets, const UINT *pOffsets) override {
+     std::lock_guard<mutex_t> lock(mutex);
+ 
+-    if (!ValidateMultiSOTargets(NumBuffers, ppSOTargets))
++    if (NumBuffers > 4 || (NumBuffers && !ppSOTargets) || !ValidateMultiSOTargets(NumBuffers, ppSOTargets))
+       return;
+ 
+     for (unsigned slot = 0; slot < D3D11_SO_BUFFER_SLOT_COUNT; slot++) {
+@@ -2261,19 +2289,12 @@ public:
+       if (pBuffer && (pBuffer->bindFlags() & D3D11_BIND_STREAM_OUTPUT)) {
+         bool replaced = false;
+         auto &entry = state_.StreamOutput.Targets.bind(slot, {pBuffer}, replaced);
+-        if (!replaced) {
+-          auto offset = pOffsets ? pOffsets[slot] : 0;
+-          if (offset != entry.Offset) {
+-            state_.StreamOutput.Targets.set_dirty(slot);
+-            entry.Offset = offset;
+-            EmitST([=, buffer = pBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
+-              enc.bindStreamOutputBufferOffset(slot, offset);
+-            });
+-          }
+-          continue;
+-        }
+-        entry.Buffer = pBuffer;
++        // D3D11.3 §14.4。即使参数没变也要重置，-1 才保留资源的游标。
+         entry.Offset = pOffsets ? pOffsets[slot] : 0;
++        if (entry.Offset != ~0u && this->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
++          pBuffer->buffer()->so_filled = entry.Offset;
++        if (!replaced) continue;
++        entry.Buffer = pBuffer;
+         SOResolveSRVHazard(pBuffer);
+         ResolveIAHazard(pBuffer);
+         /**
+@@ -2283,14 +2304,8 @@ public:
+          * - DSV can't even be a buffer
+          * - RTV is questionable: we don't support buffer-backed RTV at the moment
+          */
+-        EmitST([=, buffer = pBuffer->buffer()](ArgumentEncodingContext &enc) mutable {
+-          enc.bindStreamOutputBuffer(slot, entry.Offset, forward_rc(buffer), {});
+-        });
+       } else {
+         state_.StreamOutput.Targets.unbind(slot);
+-        EmitST([=](ArgumentEncodingContext &enc) mutable {
+-          enc.bindStreamOutputBuffer(slot, 0, {}, {});
+-        });
+       }
+     }
+   }
+@@ -4434,10 +4449,6 @@ public:
+     state_.ShaderStages[PipelineStage::Geometry].Samplers.set_dirty();
+     state_.ShaderStages[PipelineStage::Geometry].SRVs.set_dirty();
+     state_.InputAssembler.VertexBuffers.set_dirty();
+-    {
+-      if (state_.StreamOutput.Targets.any_bound())
+-        state_.StreamOutput.Targets.set_dirty();
+-    }
+     state_.OutputMerger.UAVs.set_dirty();
+     dirty_state.set(
+         DirtyState::BlendFactorAndStencilRef, DirtyState::RasterizerState, DirtyState::DepthStencilState,
+@@ -4487,6 +4498,13 @@ public:
+         dsv_info.viewId = state_.OutputMerger.DSV->viewId();
+         dsv_info.PixelFormat = state_.OutputMerger.DSV->pixelFormat();
+         dsv_info.ReadOnlyFlags =  state_.OutputMerger.DSV->readonlyFlags();
++      } else if (!effective_render_target && SOLayout()) {
++        // D3D11.3 §4.1.5。只往缓冲写时不需要视口或颜色附件。
++        render_target_width = std::max(1u, UINT(state_.Rasterizer.viewports[0].Width));
++        render_target_height = std::max(1u, UINT(state_.Rasterizer.viewports[0].Height));
++        sample_count = 1;
++        render_target_array = 1;
++        uav_only = true;
+       } else if (effective_render_target == 0) {
+         if (!state_.OutputMerger.UAVs.any_bound()) {
+           DEBUG("No rendering attachment or uav is bounded");
+@@ -4633,12 +4651,7 @@ public:
+     } else {
+       Desc.InputLayout = nullptr;
+     }
+-    auto so_layout = com_cast<IMTLD3D11StreamOutputLayout>(state_.ShaderStages[PipelineStage::Geometry].Shader.ptr());
+-    if (unlikely(so_layout)) {
+-      Desc.SOLayout = so_layout.ptr();
+-    } else {
+-      Desc.SOLayout = nullptr;
+-    }
++    Desc.SOLayout = SOLayout();
+     Desc.NumColorAttachments = state_.OutputMerger.NumRTVs;
+     for (unsigned i = 0; i < ARRAYSIZE(state_.OutputMerger.RTVs); i++) {
+       auto &rtv = state_.OutputMerger.RTVs[i];
+@@ -4661,7 +4674,7 @@ public:
+     if (!Desc.RasterizationEnabled)
+       Desc.PixelShader = nullptr; // Even rasterization is disabled, Metal still checks if VS-PS signatures match.
+     Desc.SampleMask = state_.OutputMerger.SampleMask;
+-    Desc.GSPassthrough = GS ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
++    Desc.GSPassthrough = GS && !Desc.SOLayout ? GS->reflection().GeometryShader.GSPassThrough : ~0u;
+     if (unlikely(Desc.GSPassthrough == ~0u && Desc.GeometryShader != nullptr)) {
+       Desc.GSStripTopology = is_strip_topology(state_.InputAssembler.Topology);
+     } else {
+@@ -4811,7 +4824,7 @@ public:
+       return DrawCallStatus::Ordinary;
+     auto GS = GetManagedShader<PipelineStage::Geometry>();
+     if (GS) {
+-      if (GS->reflection().GeometryShader.GSPassThrough == ~0u) {
++      if (SOLayout() || GS->reflection().GeometryShader.GSPassThrough == ~0u) {
+         return FinalizeGeometryRenderPipeline<IndexedDraw>();
+       }
+     }
+@@ -4860,7 +4873,15 @@ public:
+       return status;
+     }
+     UpdateVertexBuffer();
+-    UpdateSOTargets();
++    if (unlikely(bool(so_capture))) {
++      EmitST([buffer = so_capture, mesh = status == DrawCallStatus::Geometry](ArgumentEncodingContext &enc) {
++        auto &cmd = enc.encodeRenderCommand<wmtcmd_render_setbuffer>();
++        cmd.type = mesh ? WMTRenderCommandSetMeshBuffer : WMTRenderCommandSetVertexBuffer;
++        cmd.buffer = buffer;
++        cmd.offset = 0;
++        cmd.index = SM50_BINDING_INDEX_STREAM_OUTPUT0;
++      });
++    }
+     if (dirty_state.any(DirtyState::DepthStencilState)) {
+       IMTLD3D11DepthStencilState *state =
+           state_.OutputMerger.DepthStencilState ? state_.OutputMerger.DepthStencilState : default_depth_stencil_state;
+@@ -4897,7 +4918,7 @@ public:
+     IMTLD3D11RasterizerState *current_rs =
+         state_.Rasterizer.RasterizerState ? state_.Rasterizer.RasterizerState : default_rasterizer_state;
+     bool allow_scissor = current_rs->IsScissorEnabled();
+-    if (dirty_state.any(DirtyState::Viewport)) {
++    if (dirty_state.any(DirtyState::Viewport) && (state_.Rasterizer.NumViewports || !so_capture)) {
+       auto viewports = AllocateCommandData<WMTViewport>(state_.Rasterizer.NumViewports);
+       for (unsigned i = 0; i < state_.Rasterizer.NumViewports; i++) {
+         auto &d3dViewport = state_.Rasterizer.viewports[i];
+@@ -4911,7 +4932,7 @@ public:
+         cmd.viewport_count = viewports.size();
+       });
+     }
+-    if (dirty_state.any(DirtyState::Scissors)) {
++    if (dirty_state.any(DirtyState::Scissors) && (state_.Rasterizer.NumViewports || !so_capture)) {
+       auto render_target_width = state_.OutputMerger.RenderTargetWidth == 0
+                                      ? (UINT)state_.Rasterizer.viewports[0].Width
+                                      : state_.OutputMerger.RenderTargetWidth;
+@@ -5006,25 +5027,146 @@ public:
+     return true;
+   }
+ 
+-  void
+-  UpdateSOTargets() {
+-    if (!state_.ShaderStages[PipelineStage::Geometry].Shader)
++  IMTLD3D11StreamOutputLayout *SOLayout() {
++    auto shader = state_.ShaderStages[PipelineStage::Geometry].Shader.ptr();
++    return shader ? shader->so_layout : nullptr;
++  }
++
++  SOCounts so_counts{};
++
++  // D3D11.3 §8、§14。只在流输出绘制时留暂存，等本次命令完成才读。
++  Rc<BufferAllocation> SOAllocate(uint64_t size) {
++    if (!size || size > 256ull * 1024 * 1024) {
++      ERR("流输出暂存超过 256 MiB");
++      return {};
++    }
++    Flags<BufferAllocationFlag> flags;
++#ifdef __i386__
++    flags.set(BufferAllocationFlag::CpuPlaced, BufferAllocationFlag::StreamOutput);
++#endif
++    Rc<Buffer> buf = new Buffer(size, device->GetMTLDevice());
++    auto mem = buf->allocate(flags);
++    if (!mem->buffer() || !mem->mappedMemory(0)) {
++      ERR("无法分配流输出暂存");
++      return {};
++    }
++    return mem;
++  }
++
++  Rc<BufferAllocation> SORead(const Rc<Buffer> &src, uint64_t start, uint64_t bytes) {
++    if (start > src->length() || bytes > src->length() - start) return {};
++    auto mem = SOAllocate(bytes);
++    if (!mem.ptr()) return {};
++    SwitchToBlitEncoder(CommandBufferState::ReadbackBlitEncoderActive);
++    EmitOP([src, start, bytes, dst = mem->buffer()](ArgumentEncodingContext &enc) {
++      auto [allocation, offset] = enc.access(src, start, bytes, ResourceAccess::Read);
++      auto &cmd = enc.encodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_buffer>();
++      cmd.type = WMTBlitCommandCopyFromBufferToBuffer;
++      cmd.copy_length = bytes;
++      cmd.src = allocation->buffer();
++      cmd.src_offset = offset + start;
++      cmd.dst = dst;
++      cmd.dst_offset = 0;
++    });
++    this->WaitUntilGPUIdle();
++    return mem;
++  }
++
++  void SOIndirect(ID3D11Buffer *args, UINT offset, bool indexed) {
++    auto resource = GetResourceCommon(args);
++    if (!resource || this->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
++    auto mem = SORead(resource->buffer(), offset, indexed ? 20 : 16);
++    if (!mem.ptr()) return;
++    auto a = static_cast<const uint32_t *>(mem->mappedMemory(0));
++    SODraw(indexed, a[0], a[1], a[2], indexed ? INT(a[3]) : 0, a[indexed ? 4 : 3]);
++  }
++
++  void SODraw(bool indexed, UINT count, UINT instances, UINT start, INT base, UINT first_instance) {
++    auto &ia = state_.InputAssembler;
++    auto layout = SOLayout();
++    if (!count || !instances || !layout || (indexed && !ia.IndexBuffer) ||
++        !state_.ShaderStages[PipelineStage::Vertex].Shader) return;
++    if (this->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE || state_.ShaderStages[PipelineStage::Hull].Shader) {
++      ERR("流输出还不能用于延迟上下文或曲面细分");
+       return;
+-    if (!state_.StreamOutput.Targets.any_dirty())
++    }
++    auto gs = GetManagedShader<PipelineStage::Geometry>();
++    const auto *info = gs ? &gs->reflection() : nullptr;
++    MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *elements;
++    uint32_t strides[4];
++    auto fields = layout->GetStreamOutputElements(&elements, strides);
++    SOCollector collector{so_counts, elements, fields, strides};
++    collector.prepare();
++    uint32_t width = count, low = 0;
++    std::unique_ptr<uint32_t[]> indices;
++    if (indexed && !gs) {
++      unsigned step = ia.IndexBufferFormat == DXGI_FORMAT_R32_UINT ? 4 : 2;
++      auto mem = SORead(ia.IndexBuffer->buffer(), ia.IndexBufferOffset + uint64_t(start) * step, uint64_t(count) * step);
++      if (!mem.ptr()) return;
++      indices.reset(new (std::nothrow) uint32_t[count]);
++      if (!indices) return;
++      auto raw = static_cast<const uint8_t *>(mem->mappedMemory(0));
++      low = ~0u;
++      uint32_t high = 0;
++      for (unsigned i = 0; i < count; ++i) {
++        uint32_t x = 0;
++        memcpy(&x, raw + i * step, step);
++        if (step == 2 && x == 0xffff) x = ~0u;
++        indices[i] = x;
++        if (x == ~0u) continue;
++        low = std::min(low, x);
++        high = std::max(high, x);
++      }
++      if (low == ~0u) return;
++      width = high - low + 1;
++    }
++    // §13.5。每个输入图元至多占 maxvertexcount 格，实例间不复用。
++    uint64_t records = uint64_t(width) * instances;
++    uint64_t factor = info ? uint64_t(info->so_instances) * info->so_max_vertices : 1;
++    if (!factor || factor > 32768 || records > UINT32_MAX / factor) {
++      ERR("流输出顶点数超限");
+       return;
+-
+-    auto offset = PreAllocateArgumentBuffer(16 /* size of two pointer */ * kStreamOutputSlots, 32);
+-
+-    if (cmdbuf_state == CommandBufferState::RenderPipelineReady)
+-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Ordinary>(offset); });
+-    else if (cmdbuf_state == CommandBufferState::TessellationRenderPipelineReady)
+-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Tessellation>(offset); });
+-    else if (cmdbuf_state == CommandBufferState::GeometryRenderPipelineReady)
+-      EmitST([=](ArgumentEncodingContext &enc) { enc.encodeStreamOutputBuffers<PipelineKind::Geometry>(offset); });
+-
+-    state_.StreamOutput.Targets.clear_dirty();
++    }
++    records *= factor;
++    auto bytes = 16 + 4 * (records + 1) * (1 + fields);
++    auto mem = SOAllocate(bytes);
++    if (!mem.ptr()) return;
++    auto words = static_cast<uint32_t *>(mem->mappedMemory(0));
++    memset(words, 0, bytes);
++    words[0] = width;
++    words[1] = low;
++    words[2] = records;
++    so_capture = mem->buffer();
++    if (indexed) DrawIndexedBody(count, instances, start, base, first_instance);
++    else DrawBody(count, instances, start, first_instance);
++    so_capture = {};
++    this->WaitUntilGPUIdle();
++    auto &bound = state_.StreamOutput.Targets;
++    for (unsigned j = 0; j < 4; ++j) {
++      if (!bound.test_bound(j)) continue;
++      auto b = bound[j].Buffer->buffer();
++      auto allocation = b->current();
++      auto ptr = allocation->mappedMemory(allocation->currentSuballocation());
++      collector.slots[j] = {static_cast<uint8_t *>(ptr), &b->so_filled, uint32_t(b->length())};
++    }
++    if (gs) {
++      collector.geometry(words + 4, records, info->so_primitive_size);
++    } else {
++      auto topology = ia.Topology;
++      unsigned n = 1;
++      if (topology >= D3D_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST) n = topology - 32;
++      else if (topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST || topology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP ||
++               topology == D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ || topology == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP_ADJ) n = 2;
++      else if (topology != D3D_PRIMITIVE_TOPOLOGY_POINTLIST) n = 3;
++      bool adj = topology >= D3D_PRIMITIVE_TOPOLOGY_LINELIST_ADJ && topology <= D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP_ADJ;
++      for (unsigned i = 0; i < instances; ++i)
++        collector.vertex(words + 4 + i * width * (fields + 1), count, indices.get(), low, n,
++                         is_strip_topology(topology), adj);
++    }
+   }
+ 
++  WMT::Buffer so_capture{};
++
+   template <PipelineStage Stage>
+   void RestoreEncodingContextStageState() {
+       auto &ShaderStage = state_.ShaderStages[Stage];
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index af1c6177..fc8d9f81 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -277,24 +277,20 @@ public:
+     if (pClassLinkage != nullptr)
+       WARN("Class linkage not supported");
+ 
+-    if (NumEntries > 0 && RasterizedStream == D3D11_SO_NO_RASTERIZED_STREAM &&
+-        ((char *)pShaderBytecode)[0] == 'D' &&
+-        ((char *)pShaderBytecode)[1] == 'X' &&
+-        ((char *)pShaderBytecode)[2] == 'B' &&
+-        ((char *)pShaderBytecode)[3] == 'C') {
+-      // FIXME: ensure the input shader is a vertex shader
+-      WARN("Emulate stream output");
+-
+-      Com<IMTLD3D11StreamOutputLayout> so_layout;
+-      HRESULT hr = pipeline_cache_->AddStreamOutputLayout(
+-          pShaderBytecode, NumEntries, pSODeclaration, NumStrides,
+-          pBufferStrides, RasterizedStream, &so_layout);
+-      if (SUCCEEDED(hr))
+-        return so_layout->QueryInterface(IID_PPV_ARGS(ppGeometryShader));
+-    }
+-    ERR("CreateGeometryShaderWithStreamOutput: not supported, expect problem");
+-    return pipeline_cache_->AddGeometryShader(pShaderBytecode, BytecodeLength,
+-                                              ppGeometryShader);
++    // D3D11.3 §14.3。声明和是否光栅化是两个独立的选择。
++    if (!pShaderBytecode || BytecodeLength < 4 || BytecodeLength > UINT32_MAX ||
++        NumEntries > 512 || (NumEntries && !pSODeclaration) ||
++        NumStrides > 4 || (NumStrides && !pBufferStrides) ||
++        (RasterizedStream != D3D11_SO_NO_RASTERIZED_STREAM && RasterizedStream >= 4))
++      return E_INVALIDARG;
++    if (!NumEntries && !RasterizedStream)
++      return CreateGeometryShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppGeometryShader);
++    Com<IMTLD3D11StreamOutputLayout> layout;
++    HRESULT hr = pipeline_cache_->AddStreamOutputLayout(pShaderBytecode, BytecodeLength, NumEntries,
++        pSODeclaration, NumStrides, pBufferStrides, RasterizedStream, &layout);
++    if (FAILED(hr)) return hr;
++    if (!ppGeometryShader) return S_FALSE;
++    return layout->QueryInterface(IID_PPV_ARGS(ppGeometryShader));
+   }
+ 
+   HRESULT STDMETHODCALLTYPE
+@@ -967,6 +963,10 @@ public:
+     if (!ppQuery)
+       return S_FALSE;
+ 
++    if (SOQuery::accepts(pQueryDesc->Query)) {
++      *ppQuery = ref(new SOQuery(this, pQueryDesc));
++      return S_OK;
++    }
+     switch (pQueryDesc->Query) {
+     case D3D11_QUERY_EVENT:
+       *ppQuery = ref(new MTLD3D11EventQueryImpl<BOOL>(this, pQueryDesc));
+diff --git a/src/d3d11/d3d11_input_layout.cpp b/src/d3d11/d3d11_input_layout.cpp
+index 8c03b2b1..e0bb1e79 100644
+--- a/src/d3d11/d3d11_input_layout.cpp
++++ b/src/d3d11/d3d11_input_layout.cpp
+@@ -2,6 +2,7 @@
+ #include "d3d11_device_child.hpp"
+ #include "DXBCParser/DXBCUtils.h"
+ #include "d3d11_shader.hpp"
++#include "../d3d10/d3d10_shader.hpp"
+ #include "d3d11_state_object.hpp"
+ #include "dxmt_format.hpp"
+ #include "sha1/sha1_util.hpp"
+@@ -97,7 +98,8 @@ public:
+   MTLD3D11StreamOutputLayout(MTLD3D11Device *device,
+                              const MTL_STREAM_OUTPUT_DESC &desc)
+       : ManagedDeviceChild<IMTLD3D11StreamOutputLayout>(device), desc_(desc),
+-        null_gs(this) {
++        so_shader(this) {
++    so_shader.so_layout = this;
+     Sha1HashState h;
+     h.update(desc.Strides);
+     h.update(desc.RasterizedStream);
+@@ -124,8 +126,14 @@ public:
+       return S_OK;
+     }
+ 
++    // Learn ID3D10Device::CreateGeometryShaderWithStreamOutput。沿用 D3D10 的接口转接。
++    if (riid == __uuidof(ID3D10GeometryShader) || riid == __uuidof(ID3D10DeviceChild)) {
++      *ppvObject = ref(&d3d10_);
++      return S_OK;
++    }
++
+     if (riid == __uuidof(IMTLD3D11Shader)) {
+-      *ppvObject = ref(&null_gs);
++      *ppvObject = ref(&so_shader);
+       return S_OK;
+     }
+ 
+@@ -157,11 +165,11 @@ private:
+   MTL_STREAM_OUTPUT_DESC desc_;
+   Sha1Digest sha1_;
+ 
+-  class NullGeometryShader : public IMTLD3D11Shader {
+-    IUnknown *container;
++  class SOShader : public IMTLD3D11Shader {
++    MTLD3D11StreamOutputLayout *container;
+ 
+   public:
+-    NullGeometryShader(IUnknown *container) : container(container) {};
++    SOShader(MTLD3D11StreamOutputLayout *container) : container(container) {};
+ 
+     ULONG STDMETHODCALLTYPE AddRef() override { return container->AddRef(); }
+     ULONG STDMETHODCALLTYPE Release() override { return container->Release(); }
+@@ -169,10 +177,11 @@ private:
+       return container->QueryInterface(riid, ppvObject);
+     }
+ 
+-    virtual ManagedShader GetManagedShader() override { return nullptr; };
++    virtual ManagedShader GetManagedShader() override { return container->desc_.Geometry; };
+   };
+ 
+-  NullGeometryShader null_gs;
++  SOShader so_shader;
++  MTLD3D10GeometryShader d3d10_{this};
+ };
+ 
+ HRESULT ExtractMTLStreamOutputElements(
+@@ -183,70 +192,46 @@ HRESULT ExtractMTLStreamOutputElements(
+   using namespace microsoft;
+   std::array<uint32_t, 4> offsets = {{}};
+   uint32_t element_count = 0;
+-  CSignatureParser parser;
+-  HRESULT hr = DXBCGetOutputSignature(pShaderBytecode, &parser);
+-  if (FAILED(hr)) {
+-    return hr;
+-  }
+-  const D3D11_SIGNATURE_PARAMETER *pParameters;
+-  auto numParameters = parser.GetParameters(&pParameters);
+-  for (unsigned i = 0; i < NumEntries; i++) {
+-    auto entry = pEntries[i];
+-    if (entry.Stream != 0) {
+-      ERR("CreateEmulatedVertexStreamOutputShader: stream must be 0");
++  // D3D11.3 §14.1～3、Learn D3D11_SO_DECLARATION_ENTRY。
++  // 空洞可以长于四个分量，只记一项，偏移仍按整个空洞推进。
++  CSignatureParser5 parser;
++  if (FAILED(DXBCGetOutputSignature(pShaderBytecode, &parser)))
++    return E_INVALIDARG;
++  uint32_t owner[4] = {4,4,4,4}, used[4][32] = {}, components = 0;
++  for (unsigned i = 0; i < NumEntries; ++i) {
++    const auto &e = pEntries[i];
++    unsigned slot = e.OutputSlot, stream = e.Stream, n = e.ComponentCount;
++    if (slot >= 4 || stream >= 4 || stream >= parser.NumStreams() || !n ||
++        (owner[slot] != 4 && owner[slot] != stream) || offsets[slot] + 4*n > 512)
+       return E_INVALIDARG;
++    owner[slot] = stream;
++    uint32_t offset = offsets[slot];
++    offsets[slot] += 4*n;
++    if (!e.SemanticName) {
++      pStreamOut[element_count++] = {~0u, n, slot, offset, stream};
++      continue;
+     }
+-    if (entry.OutputSlot > 3) {
+-      ERR("CreateEmulatedVertexStreamOutputShader: invalid output slot ",
+-          entry.OutputSlot);
++    if (e.StartComponent + n > 4 || (components += n) > 128)
+       return E_INVALIDARG;
+-    }
+-    // FIXME: support more than 1 output slot
+-    if (entry.OutputSlot != 0) {
+-      ERR("CreateEmulatedVertexStreamOutputShader: only slot 0 supported");
++    auto sig = parser.Signature(stream);
++    if (!sig) return E_INVALIDARG;
++    const D3D11_SIGNATURE_PARAMETER *params;
++    auto count = sig->GetParameters(&params);
++    unsigned j = 0;
++    for (; j < count; ++j)
++      if (params[j].SemanticIndex == e.SemanticIndex && !strcasecmp(params[j].SemanticName, e.SemanticName))
++        break;
++    if (j == count || !params[j].Mask || params[j].Register >= 32)
+       return E_INVALIDARG;
+-    }
+-    if ((entry.ComponentCount - entry.StartComponent) < 0 ||
+-        (entry.ComponentCount + entry.StartComponent) > 4) {
+-      ERR("CreateEmulatedVertexStreamOutputShader: invalid components");
++    unsigned reg = params[j].Register, first = 0;
++    while (!(params[j].Mask & (1u << first))) ++first;
++    first += e.StartComponent;
++    unsigned mask = ((1u << n) - 1) << first;
++    if ((mask & params[j].Mask) != mask || (used[stream][reg] & mask))
+       return E_INVALIDARG;
+-    }
+-    if ((entry.ComponentCount - entry.StartComponent) == 0) {
+-      continue;
+-    }
+-    if (entry.SemanticName == nullptr) {
+-      // skip hole
+-      for (unsigned i = 0; i < entry.ComponentCount; i++) {
+-        auto offset = offsets[entry.OutputSlot];
+-        offsets[entry.OutputSlot] += sizeof(float);
+-        auto component = entry.StartComponent + i;
+-        pStreamOut[element_count++] = {.Register = 0xffffffff,
+-                                       .Component = component,
+-                                       .OutputSlot = entry.OutputSlot,
+-                                       .Offset = offset};
+-      }
+-      continue;
+-    }
+-    auto pDesc = std::find_if(
+-        pParameters, pParameters + numParameters,
+-        [&](const D3D11_SIGNATURE_PARAMETER &Ele) {
+-          return Ele.SemanticIndex == entry.SemanticIndex &&
+-                 strcasecmp(Ele.SemanticName, entry.SemanticName) == 0;
+-        });
+-    if (pDesc == pParameters + numParameters) {
+-      ERR("CreateEmulatedVertexStreamOutputShader: output parameter not found");
+-      return E_INVALIDARG;
+-    }
+-    auto reg_id = pDesc->Register;
+-    for (unsigned i = 0; i < entry.ComponentCount; i++) {
+-      auto offset = offsets[entry.OutputSlot];
+-      offsets[entry.OutputSlot] += sizeof(float);
+-      auto component = entry.StartComponent + i;
+-      pStreamOut[element_count++] = {.Register = reg_id,
+-                                     .Component = component,
+-                                     .OutputSlot = entry.OutputSlot,
+-                                     .Offset = offset};
+-    }
++    used[stream][reg] |= mask;
++    for (unsigned k = 0; k < n; ++k)
++      pStreamOut[element_count++] = {reg, first+k, slot, offset+4*k, stream};
+   }
+   *pNumElementsOut = element_count;
+   return S_OK;
+@@ -256,7 +241,6 @@ template <>
+ HRESULT StateObjectCache<MTL_STREAM_OUTPUT_DESC, IMTLD3D11StreamOutputLayout>::
+     CreateStateObject(const MTL_STREAM_OUTPUT_DESC *pSOLayoutDesc,
+                       IMTLD3D11StreamOutputLayout **ppSOLayout) {
+-  std::lock_guard<dxmt::mutex> lock(mutex_cache);
+   InitReturnPtr(ppSOLayout);
+ 
+   if (!pSOLayoutDesc)
+@@ -265,15 +249,17 @@ HRESULT StateObjectCache<MTL_STREAM_OUTPUT_DESC, IMTLD3D11StreamOutputLayout>::
+   if (!ppSOLayout)
+     return S_FALSE;
+ 
+-  if (cache.contains(*pSOLayoutDesc)) {
+-    cache.at(*pSOLayoutDesc)->QueryInterface(IID_PPV_ARGS(ppSOLayout));
+-    return S_OK;
++  // 缓存和设备同寿，放开锁再取公开引用。
++  IMTLD3D11StreamOutputLayout *layout;
++  {
++    std::lock_guard<dxmt::mutex> lock(mutex_cache);
++    auto it = cache.find(*pSOLayoutDesc);
++    if (it == cache.end())
++      it = cache.emplace(*pSOLayoutDesc, std::make_unique<MTLD3D11StreamOutputLayout>(
++          device, *pSOLayoutDesc)).first;
++    layout = it->second.get();
+   }
+-
+-  cache.emplace(*pSOLayoutDesc, std::make_unique<MTLD3D11StreamOutputLayout>(
+-                                    device, *pSOLayoutDesc));
+-  cache.at(*pSOLayoutDesc)->QueryInterface(IID_PPV_ARGS(ppSOLayout));
+-
++  *ppSOLayout = ref(layout);
+   return S_OK;
+ }
+ 
+diff --git a/src/d3d11/d3d11_input_layout.hpp b/src/d3d11/d3d11_input_layout.hpp
+index 421cb3ee..a38f7c95 100644
+--- a/src/d3d11/d3d11_input_layout.hpp
++++ b/src/d3d11/d3d11_input_layout.hpp
+@@ -4,6 +4,7 @@
+ #include "d3d11_device.hpp"
+ #include "sha1/sha1_util.hpp"
+ #include "util_hash.hpp"
++#include "d3d11_stream_output.hpp"
+ 
+ struct MTL_SHADER_INPUT_LAYOUT_ELEMENT_DESC {
+   uint32_t Index = 0xffffffff;
+@@ -16,6 +17,7 @@ struct MTL_SHADER_INPUT_LAYOUT_ELEMENT_DESC {
+ 
+ namespace dxmt {
+ class InputLayout;
++class Shader;
+ };
+ typedef dxmt::InputLayout *ManagedInputLayout;
+ 
+@@ -25,13 +27,6 @@ DEFINE_COM_INTERFACE("b56c6a99-80cf-4c7f-a756-9e9ceb38730f",
+   virtual ManagedInputLayout GetManagedInputLayout() = 0;
+ };
+ 
+-struct MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC {
+-  uint32_t Register;
+-  uint32_t Component;
+-  uint32_t OutputSlot;
+-  uint32_t Offset;
+-};
+-
+ DEFINE_COM_INTERFACE("fd58f76b-7c22-4605-b43c-28048c8b4a64",
+                      IMTLD3D11StreamOutputLayout)
+     : public ID3D11GeometryShader {
+@@ -69,6 +64,7 @@ HRESULT ExtractMTLStreamOutputElements(
+ using MTL_INPUT_LAYOUT_DESC = std::vector<MTL_SHADER_INPUT_LAYOUT_ELEMENT_DESC>;
+ 
+ struct MTL_STREAM_OUTPUT_DESC {
++  dxmt::Shader *Geometry = nullptr;
+   uint32_t RasterizedStream;
+   uint32_t Strides[4];
+   std::vector<MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC> Elements;
+@@ -101,6 +97,7 @@ template <> struct equal_to<MTL_INPUT_LAYOUT_DESC> {
+ template <> struct hash<MTL_STREAM_OUTPUT_DESC> {
+   size_t operator()(const MTL_STREAM_OUTPUT_DESC &v) const noexcept {
+     dxmt::HashState state;
++    state.add((size_t)v.Geometry);
+     state.add(v.RasterizedStream);
+     state.add(v.Strides[0]);
+     state.add(v.Strides[1]);
+@@ -119,7 +116,7 @@ template <> struct equal_to<MTL_STREAM_OUTPUT_DESC> {
+                   const MTL_STREAM_OUTPUT_DESC &y) const {
+     auto binsize =
+         x.Elements.size() * sizeof(MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC);
+-    return x.RasterizedStream == y.RasterizedStream && x.Strides[0] == y.Strides[0] && x.Strides[1] == y.Strides[1] &&
++    return x.Geometry == y.Geometry && x.RasterizedStream == y.RasterizedStream && x.Strides[0] == y.Strides[0] && x.Strides[1] == y.Strides[1] &&
+            x.Strides[2] == y.Strides[2] && x.Strides[3] == y.Strides[3] && x.Elements.size() == y.Elements.size() &&
+            (std::string_view({reinterpret_cast<const char *>(x.Elements.data()), binsize}) ==
+             std::string_view({reinterpret_cast<const char *>(y.Elements.data()), binsize}));
+diff --git a/src/d3d11/d3d11_pipeline.hpp b/src/d3d11/d3d11_pipeline.hpp
+index 1a9c4f46..850e700c 100644
+--- a/src/d3d11/d3d11_pipeline.hpp
++++ b/src/d3d11/d3d11_pipeline.hpp
+@@ -55,6 +55,7 @@ template <> struct hash<MTL_GRAPHICS_PIPELINE_DESC> {
+     state.add((size_t)v.HullShader);
+     state.add((size_t)v.DomainShader);
+     state.add((size_t)v.GeometryShader);
++    if (v.SOLayout) state.add((size_t)v.SOLayout);
+     state.add((size_t)v.InputLayout);
+     /* don't add blend */
+     // state.add((size_t)v.BlendState);
+@@ -124,7 +125,7 @@ template <> struct equal_to<MTL_GRAPHICS_PIPELINE_DESC> {
+     return (x.VertexShader == y.VertexShader) &&
+            (x.PixelShader == y.PixelShader) && (x.HullShader == y.HullShader) &&
+            (x.DomainShader == y.DomainShader) && 
+-           (x.GeometryShader == y.GeometryShader) &&
++           (x.GeometryShader == y.GeometryShader) && (x.SOLayout == y.SOLayout) &&
+            (x.InputLayout == y.InputLayout) &&
+            (x.DepthStencilFormat == y.DepthStencilFormat) &&
+            (x.TopologyClass == y.TopologyClass) &&
+diff --git a/src/d3d11/d3d11_pipeline_cache.cpp b/src/d3d11/d3d11_pipeline_cache.cpp
+index ec17d048..e740cd20 100644
+--- a/src/d3d11/d3d11_pipeline_cache.cpp
++++ b/src/d3d11/d3d11_pipeline_cache.cpp
+@@ -200,7 +200,6 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
+ 
+   StateObjectCache<MTL_STREAM_OUTPUT_DESC, IMTLD3D11StreamOutputLayout>
+       so_layouts;
+-  dxmt::mutex mutex_so_;
+ 
+   std::unordered_map<Sha1Digest, std::unique_ptr<CachedSM50Shader>> shaders_;
+   std::shared_mutex mutex_shares;
+@@ -229,7 +228,7 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
+     }
+     sm50_error_t err;
+     sm50_shader_t sm50;
+-    MTL_SHADER_REFLECTION reflection;
++    MTL_SHADER_REFLECTION reflection{};
+     if (SM50Initialize(pBytecode, BytecodeLength, &sm50, &reflection, &err)) {
+       ERR("Failed to initialize shader: ", SM50GetErrorMessageString(err));
+       SM50FreeError(err);
+@@ -347,25 +346,37 @@ class PipelineCache : public MTLD3D11PipelineCacheBase {
+   }
+ 
+   HRESULT
+-  AddStreamOutputLayout(const void *pShaderBytecode, UINT NumEntries,
++  AddStreamOutputLayout(const void *pShaderBytecode, UINT byteLength, UINT NumEntries,
+                         const D3D11_SO_DECLARATION_ENTRY *pEntries,
+                         UINT NumStrides, const UINT *pStrides,
+                         UINT RasterizedStream,
+                         IMTLD3D11StreamOutputLayout **ppSOLayout) override {
+-    std::lock_guard<dxmt::mutex> lock(mutex_so_);
++    auto shader = CreateShader(pShaderBytecode, byteLength);
++    if (!shader) return E_INVALIDARG;
++    const auto &info = shader->reflection();
++    if (!info.so_vertex && !info.so_max_vertices) return E_INVALIDARG;
++    if (info.so_vertex && (!NumEntries || (RasterizedStream && RasterizedStream != ~0u)))
++      return E_INVALIDARG;
+     std::vector<MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC> buffer(NumEntries * 4);
+     std::array<uint32_t, 4> strides = {{}};
+     uint32_t num_metal_so_elements;
+     if (FAILED(ExtractMTLStreamOutputElements(
+             device, pShaderBytecode, NumEntries, pEntries, buffer.data(),
+-            &num_metal_so_elements))) {
+-      return E_FAIL;
+-    }
++            &num_metal_so_elements)))
++      return E_INVALIDARG;
+     buffer.resize(num_metal_so_elements);
+-    for (unsigned i = 0; i < NumStrides; i++) {
++    // D3D11.3 §14.3。没另给步长时按声明紧排。
++    for (auto &e : buffer) {
++      if (info.so_vertex && e.Stream) return E_INVALIDARG;
++      strides[e.OutputSlot] = e.Offset + (e.Register == ~0u ? e.Component : 1) * 4;
++    }
++    for (unsigned i = 0; i < NumStrides; ++i) {
++      if ((pStrides[i] & 3) || pStrides[i] > 2048 || pStrides[i] < strides[i])
++        return E_INVALIDARG;
+       strides[i] = pStrides[i];
+     }
+     MTL_STREAM_OUTPUT_DESC desc;
++    desc.Geometry = info.so_vertex ? nullptr : shader;
+     memcpy(desc.Strides, strides.data(), sizeof(strides));
+     desc.Elements = std::move(buffer);
+     desc.RasterizedStream = RasterizedStream;
+diff --git a/src/d3d11/d3d11_pipeline_cache.hpp b/src/d3d11/d3d11_pipeline_cache.hpp
+index 5439520c..d4a2e996 100644
+--- a/src/d3d11/d3d11_pipeline_cache.hpp
++++ b/src/d3d11/d3d11_pipeline_cache.hpp
+@@ -19,7 +19,7 @@ public:
+       UINT NumElements, IMTLD3D11InputLayout **ppInputLayout
+   ) = 0;
+   virtual HRESULT AddStreamOutputLayout(
+-      const void *pShaderBytecode, UINT NumEntries, const D3D11_SO_DECLARATION_ENTRY *pEntries, UINT NumStrides,
++      const void *pShaderBytecode, UINT byteLength, UINT NumEntries, const D3D11_SO_DECLARATION_ENTRY *pEntries, UINT NumStrides,
+       const UINT *pStrides, UINT RasterizedStream, IMTLD3D11StreamOutputLayout **ppSOLayout
+   ) = 0;
+   virtual HRESULT AddBlendState(const D3D11_BLEND_DESC1 *pBlendDesc, IMTLD3D11BlendState **ppBlendState) = 0;
+diff --git a/src/d3d11/d3d11_pipeline_gs.cpp b/src/d3d11/d3d11_pipeline_gs.cpp
+index efa605e2..04e3725c 100644
+--- a/src/d3d11/d3d11_pipeline_gs.cpp
++++ b/src/d3d11/d3d11_pipeline_gs.cpp
+@@ -48,7 +48,7 @@ public:
+             pDesc->InputLayout, pDesc->GeometryShader,
+             pDesc->IndexBufferFormat, pDesc->GSStripTopology});
+     GeometryShader = pDesc->GeometryShader->get_shader(
+-      ShaderVariantGeometry{pDesc->VertexShader, pDesc->GSStripTopology});
++      ShaderVariantGeometry{pDesc->VertexShader, pDesc->GSStripTopology, pDesc->SOLayout});
+    
+     if (pDesc->PixelShader) {
+       PixelShader = pDesc->PixelShader->get_shader(ShaderVariantPixel{
+diff --git a/src/d3d11/d3d11_query.hpp b/src/d3d11/d3d11_query.hpp
+index 9b7f2c2c..31ae4873 100644
+--- a/src/d3d11/d3d11_query.hpp
++++ b/src/d3d11/d3d11_query.hpp
+@@ -2,6 +2,7 @@
+ #include "com/com_guid.hpp"
+ #include "d3d11_device_child.hpp"
+ #include "dxmt_occlusion_query.hpp"
++#include "d3d11_stream_output.hpp"
+ #include "log/log.hpp"
+ #include "../d3d10/d3d10_query.hpp"
+ 
+@@ -23,12 +24,18 @@ public:
+     *ppvObject = nullptr;
+ 
+     if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D11DeviceChild) ||
+-        riid == __uuidof(ID3D11Query)) {
++        riid == __uuidof(ID3D11Query) || riid == __uuidof(ID3D11Query1) ||
++        riid == __uuidof(ID3D11Asynchronous) ||
++        (riid == __uuidof(ID3D11Predicate) && (desc_.Query == D3D11_QUERY_SO_OVERFLOW_PREDICATE ||
++         (desc_.Query >= D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0 &&
++          desc_.Query <= D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3 &&
++          (desc_.Query - D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0) % 2 == 0)))) {
+       *ppvObject = ref(this);
+       return S_OK;
+     }
+ 
+-    if (riid == __uuidof(ID3D10DeviceChild) || riid == __uuidof(ID3D10Query)) {
++    if (riid == __uuidof(ID3D10DeviceChild) || riid == __uuidof(ID3D10Query) ||
++        (riid == __uuidof(ID3D10Predicate) && desc_.Query == D3D11_QUERY_SO_OVERFLOW_PREDICATE)) {
+       *ppvObject = ref(&d3d10_);
+       return S_OK;
+     }
+@@ -108,6 +115,51 @@ enum class QueryState {
+   Undefined,
+ };
+ 
++// D3D11.3 §20.4.9～10。普通统计就是流零，普通溢出谓词看全部流。
++// 每个查询留自己的起点，允许重叠、重启和重复取结果。
++class SOQuery final : public MTLD3DQueryBase<ID3D11Query1> {
++  SOCounts start{};
++  D3D11_QUERY_DATA_SO_STATISTICS stats{};
++  BOOL overflow = FALSE;
++  bool building = false;
++
++public:
++  using MTLD3DQueryBase::MTLD3DQueryBase;
++
++  static bool accepts(D3D11_QUERY q) {
++    return q >= D3D11_QUERY_SO_STATISTICS && q <= D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3;
++  }
++  UINT STDMETHODCALLTYPE GetDataSize() override {
++    return (desc_.Query - D3D11_QUERY_SO_STATISTICS) % 2 ? sizeof(BOOL) : sizeof(stats);
++  }
++  void begin(const SOCounts &current) {
++    start = current;
++    building = true;
++  }
++  void end(const SOCounts &current) {
++    if (!building) start = current;
++    building = false;
++    overflow = FALSE;
++    unsigned stream = desc_.Query < D3D11_QUERY_SO_STATISTICS_STREAM0 ?
++        0 : (desc_.Query - D3D11_QUERY_SO_STATISTICS_STREAM0) / 2;
++    for (unsigned i = 0; i < 4; ++i) {
++      auto written = current[i].written - start[i].written;
++      auto needed = current[i].needed - start[i].needed;
++      if (i == stream) stats = {written, needed};
++      if ((i == stream || desc_.Query == D3D11_QUERY_SO_OVERFLOW_PREDICATE) && written != needed)
++        overflow = TRUE;
++    }
++  }
++  HRESULT read(void *data) {
++    if (building) return S_FALSE;
++    if (data) {
++      if (GetDataSize() == sizeof(BOOL)) memcpy(data, &overflow, sizeof(overflow));
++      else memcpy(data, &stats, sizeof(stats));
++    }
++    return S_OK;
++  }
++};
++
+ enum class EventState {
+   Pending,
+   Signaled,
+diff --git a/src/d3d11/d3d11_shader.cpp b/src/d3d11/d3d11_shader.cpp
+index e11d16c7..4739492c 100644
+--- a/src/d3d11/d3d11_shader.cpp
++++ b/src/d3d11/d3d11_shader.cpp
+@@ -316,6 +316,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
+                     ShaderVariantVertexStreamOutput variant) {
+   Sha1HashState h;
+   h.update(getGlobalShaderFlag());
++  h.update(uint32_t(16)); // 0016 的暂存格式和原来的直写不兼容
+   h.update(((IMTLD3D11StreamOutputLayout *)variant.stream_output_layout_handle)->Digest());
+   if (variant.input_layout_handle)
+     h.update(variant.input_layout_handle->sha1());
+@@ -326,7 +327,8 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
+     SM50_SHADER_IA_INPUT_LAYOUT_DATA data_vertex_pulling;
+     data_so.type = SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT;
+     data_so.next = common;
+-    data_so.num_output_slots = 0;
++    data_so.rasterized_stream =
++        ((IMTLD3D11StreamOutputLayout *)variant.stream_output_layout_handle)->RasterizedStream();
+     data_so.num_elements =
+         ((IMTLD3D11StreamOutputLayout *)variant.stream_output_layout_handle)
+             ->GetStreamOutputElements(
+@@ -418,6 +420,7 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
+   h.update(getGlobalShaderFlag());
+   h.update(variant.vertex_shader_handle->sha1());
+   h.update(variant.strip_topology);
++  if (variant.layout) h.update(variant.layout->Digest());
+   auto variant_digest = h.final();
+   std::string func_name = "gs_" + shader->sha1().string().substr(0, 8) + "_" + variant_digest.string();
+   auto proc = [=](const char *func_name, SM50_SHADER_COMMON_DATA *common) -> sm50_bitcode_t  {
+@@ -425,6 +428,15 @@ CreateVariantShader(MTLD3D11Device *pDevice, ManagedShader shader,
+     geometry.type = SM50_SHADER_PSO_GEOMETRY_SHADER;
+     geometry.next = common;
+     geometry.strip_topology = variant.strip_topology;
++    SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA so{};
++    if (variant.layout) {
++      so.type = SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT;
++      so.next = common;
++      so.rasterized_stream = variant.layout->RasterizedStream();
++      so.num_elements = variant.layout->GetStreamOutputElements(
++          (MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC **)&so.elements, so.strides);
++      geometry.next = &so;
++    }
+ 
+     sm50_bitcode_t compile_result = nullptr;
+     sm50_error_t sm50_err = nullptr;
+diff --git a/src/d3d11/d3d11_shader.hpp b/src/d3d11/d3d11_shader.hpp
+index fd31bd92..db9cee17 100644
+--- a/src/d3d11/d3d11_shader.hpp
++++ b/src/d3d11/d3d11_shader.hpp
+@@ -23,6 +23,8 @@ typedef dxmt::Shader *ManagedShader;
+ 
+ DEFINE_COM_INTERFACE("e95ba1c7-e43f-49c3-a907-4ac669c9fb42", IMTLD3D11Shader)
+     : public IUnknown {
++  // 布局跟着 GS 的内部接口走，普通绘制不另查接口或缓存。
++  IMTLD3D11StreamOutputLayout *so_layout = nullptr;
+   virtual ManagedShader GetManagedShader() = 0;
+ };
+ 
+@@ -158,8 +160,9 @@ struct ShaderVariantGeometry {
+   using this_type = ShaderVariantGeometry;
+   ManagedShader vertex_shader_handle;
+   bool strip_topology;
++  IMTLD3D11StreamOutputLayout *layout = nullptr;
+   bool operator==(const this_type &rhs) const {
+-    return vertex_shader_handle == rhs.vertex_shader_handle &&
++    return layout == rhs.layout && vertex_shader_handle == rhs.vertex_shader_handle &&
+            strip_topology == rhs.strip_topology;
+   }
+ };
+diff --git a/src/d3d11/d3d11_stream_output.hpp b/src/d3d11/d3d11_stream_output.hpp
+new file mode 100644
+index 00000000..5e9fd741
+--- /dev/null
++++ b/src/d3d11/d3d11_stream_output.hpp
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#pragma once
++#include <cstdint>
++#include <cstring>
++#include <array>
++
++struct MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC {
++  uint32_t Register;
++  uint32_t Component;
++  uint32_t OutputSlot;
++  uint32_t Offset;
++  uint32_t Stream;
++};
++
++namespace dxmt {
++
++// D3D11.3 §14.4～6。计数按流，游标按资源。先核对所有槽，够一个图元再动笔。
++struct SOCount {
++  uint64_t written = 0, needed = 0;
++};
++using SOCounts = std::array<SOCount, 4>;
++
++struct SODestination {
++  uint8_t *bytes = nullptr;
++  uint32_t *filled = nullptr;
++  uint32_t size = 0;
++};
++
++struct SOCollector {
++  SOCounts &counts;
++  const MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC *elements;
++  uint32_t count;
++  const uint32_t *strides;
++  SODestination slots[4]{};
++  unsigned masks[4]{};
++
++  void prepare() {
++    for (unsigned i = 0; i < count; ++i)
++      masks[elements[i].Stream] |= 1u << elements[i].OutputSlot;
++  }
++
++  void write(unsigned stream, unsigned n, const uint32_t **vertices) {
++    auto mask = masks[stream];
++    if (!mask) return;
++    auto &total = counts[stream];
++    ++total.needed;
++    for (unsigned j = 0; j < 4; ++j) {
++      if (!(mask & (1u << j))) continue;
++      auto &slot = slots[j];
++      if (!slot.bytes || !slot.filled || *slot.filled > slot.size ||
++          slot.size - *slot.filled < n * strides[j]) return;
++    }
++    for (unsigned i = 0; i < count; ++i) {
++      auto &e = elements[i];
++      if (e.Stream != stream || e.Register == ~0u) continue;
++      auto &slot = slots[e.OutputSlot];
++      auto dst = slot.bytes + *slot.filled + e.Offset;
++      for (unsigned k = 0; k < n; ++k)
++        std::memcpy(dst + k * strides[e.OutputSlot], vertices[k] + i + 1, 4);
++    }
++    for (unsigned j = 0; j < 4; ++j)
++      if (mask & (1u << j)) *slots[j].filled += n * strides[j];
++    ++total.written;
++  }
++
++  // §8.10、§8.14、§13.5、§14。带保留首顶点，奇数三角形交换后两点。
++  // 多流只出点。单流每次 cut、换输入图元或实例都重起一条带。
++  struct Strip {
++    const uint32_t *prev[2]{};
++    unsigned length = 0;
++    void push(SOCollector &so, const uint32_t *v, unsigned width, bool strip) {
++      unsigned tag = v[0];
++      if (!(tag & 7) || (tag & 7) > 4) return;
++      if (tag & 8) length = 0;
++      if (++length >= width) {
++        const uint32_t *p[] = {v, v, v};
++        if (width == 2) p[0] = prev[1];
++        if (width == 3) {
++          p[0] = prev[0];
++          p[1 + (length % 2 == 0)] = prev[1];
++        }
++        so.write((tag & 7) - 1, width, p);
++        if (!strip) length = 0;
++      }
++      prev[0] = prev[1];
++      prev[1] = v;
++    }
++  };
++
++  void geometry(const uint32_t *records, unsigned size, unsigned width) {
++    Strip strip;
++    for (unsigned i = 0; i < size; ++i)
++      strip.push(*this, records + i * (1 + count), width, true);
++  }
++
++  // §8.12～15、§14。VS 可能按索引复用，按 IA 的输入次序展开，丢掉邻接点。
++  void vertex(const uint32_t *row, unsigned n, const uint32_t *indices, unsigned low,
++              unsigned width, bool strip, bool adjacent) {
++    Strip out;
++    const uint32_t *patch[32]{};
++    unsigned pos = 0;
++    for (unsigned i = 0; i < n; ++i) {
++      auto index = indices ? indices[i] : i;
++      if (index == ~0u) {
++        pos = out.length = 0;
++        continue;
++      }
++      auto v = row + (index - low) * (1 + count);
++      if (!v[0]) continue;
++      if (width > 3) {
++        patch[pos++] = v;
++        if (pos == width) {
++          write(0, width, patch);
++          pos = 0;
++        }
++      } else if (adjacent) {
++        unsigned group = width * 2;
++        if (strip && width == 2) {
++          if (++pos > 1 && i + 1 < n && (!indices || indices[i+1] != ~0u))
++            out.push(*this, v, 2, true);
++        } else {
++          patch[pos++] = v;
++          if (pos != group) continue;
++          if (width == 2) write(0, 2, patch + 1);
++          else {
++            if (!out.length) {
++              out.push(*this, patch[0], 3, true);
++              out.push(*this, patch[2], 3, true);
++            }
++            out.push(*this, patch[4], 3, strip);
++          }
++          pos = strip ? 4 : 0;
++        }
++      } else out.push(*this, v, width, strip);
++    }
++  }
++};
++
++} // namespace dxmt
+diff --git a/src/d3d11/stream_output_test.cpp b/src/d3d11/stream_output_test.cpp
+new file mode 100644
+index 00000000..8588ffb2
+--- /dev/null
++++ b/src/d3d11/stream_output_test.cpp
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++// D3D11.3 §8、§14。给写回段喂人工记录，不依赖显卡。
++#include <cstdio>
++#include <cstdint>
++#include "d3d11_stream_output.hpp"
++using namespace dxmt;
++#define CHECK(c) if (!(c)) { printf("失败 %d\n",__LINE__); return 1; }
++int main() {
++  uint32_t gs[]={9,0,1,1,1,2,1,3,1,4,9,50,1,51,1,52};
++  uint32_t expected[]={0,1,2,1,3,2,2,3,4,50,51,52};
++  uint32_t stride[]={4,8,0,0};
++  MTL_SHADER_STREAM_OUTPUT_ELEMENT_DESC e[]={{0,0,0,0,0},{~0u,1,0,4,0},{0,1,1,0,0},{0,2,0,8,0}};
++  uint32_t dest[40], dest2[40];
++  for(unsigned size=0;size<=64;size++) {
++    SOCounts totals{};
++    SOCollector s{totals,e,1,stride}; s.prepare();
++    uint32_t cursor=0;
++    memset(dest,0xcd,sizeof(dest));
++    s.slots[0]={(uint8_t*)dest,&cursor,size};
++    s.geometry(gs,8,3);
++    unsigned n=size<48 ? size/12 : 4;
++    CHECK(cursor==12*n && totals[0].written==n && totals[0].needed==4)
++    CHECK(memcmp(dest,expected,cursor)==0 && dest[cursor/4]==0xcdcdcdcd)
++  }
++  puts("几何带、重起、0～64 字节边界通过");
++  SOCounts totals{};
++  SOCollector s{totals,e,1,stride}; s.prepare();
++  uint32_t a=0,b=0;
++  s.slots[0]={(uint8_t*)dest,&a,sizeof(dest)};
++  gs[0]=1;
++  s.vertex(gs,5,nullptr,0,3,true,false);
++  CHECK(a==36 && !memcmp(dest,expected,a))
++  uint32_t idx[]={4,3,2,1,~0u,2,0};
++  s.vertex(gs,7,idx,0,2,true,false);
++  uint32_t lines[]={4,3,3,2,2,1,2,0};
++  CHECK(a==68 && !memcmp(dest+9,lines,32))
++  puts("顶点带、索引断带、续写通过");
++  uint32_t points[]={1,10,0,20,30, 1,11,0,21,31};
++  stride[0]=16; a=4; b=8;
++  memset(dest,0xcd,sizeof(dest)); memset(dest2,0xcd,sizeof(dest2));
++  SOCollector t{totals,e,4,stride}; t.prepare();
++  t.slots[0]={(uint8_t*)dest,&a,80}; t.slots[1]={(uint8_t*)dest2,&b,20};
++  t.geometry(points,2,1);
++  CHECK(a==20 && b==16 && dest[1]==10 && dest[2]==0xcdcdcdcd && dest[3]==30 && dest[4]==0xcdcdcdcd && dest[5]==0xcdcdcdcd && dest2[2]==20)
++  e[2].Stream=1;
++  points[5]=2;
++  SOCollector u{totals,e,4,stride}; u.prepare();
++  u.slots[0]=t.slots[0]; u.slots[1]=t.slots[1];
++  u.geometry(points,2,1);
++  CHECK(a==36 && b==16 && totals[1].needed==1 && !totals[1].written)
++  b=0;u.slots[0]={};u.geometry(points,2,1);
++  CHECK(a==36 && b==8 && dest2[0]==21 && totals[1].written==1)
++  puts("空洞、步长、短槽、空槽、独立溢出通过");
++}
+diff --git a/src/dxmt/dxmt_buffer.cpp b/src/dxmt/dxmt_buffer.cpp
+index 9a4139d7..2c0b5d7b 100644
+--- a/src/dxmt/dxmt_buffer.cpp
++++ b/src/dxmt/dxmt_buffer.cpp
+@@ -42,6 +42,9 @@ BufferAllocation::BufferAllocation(WMT::Device device, const WMTBufferInfo &info
+   }
+   fenceTrackers.resize(suballocation_count_);
+   if (flags_.test(BufferAllocationFlag::CpuPlaced)) {
++    // 32 位的流输出和暂存用页对齐的共享分配，逻辑长度仍由 Buffer 持有。
++    if (flags_.test(BufferAllocationFlag::StreamOutput))
++      info_.length = align(info_.length, uint64_t(DXMT_PAGE_SIZE));
+     placed_buffer = wsi::aligned_malloc(info_.length, DXMT_PAGE_SIZE);
+     info_.memory.set(placed_buffer);
+   }
+diff --git a/src/dxmt/dxmt_buffer.hpp b/src/dxmt/dxmt_buffer.hpp
+index 057e7679..4597c5b3 100644
+--- a/src/dxmt/dxmt_buffer.hpp
++++ b/src/dxmt/dxmt_buffer.hpp
+@@ -41,6 +41,7 @@ enum class BufferAllocationFlag : uint32_t {
+   SuballocateFromOnePage = 5,
+   CpuPlaced = 6,
+   AllocatedOnHeap = 7,
++  StreamOutput = 8,
+ };
+ 
+ struct BufferViewKey {
+@@ -173,6 +174,8 @@ private:
+ 
+ class Buffer {
+ public:
++  // D3D11.3 §14.4。解绑不丢掉已填字节数。
++  uint32_t so_filled = 0;
+   void incRef();
+   void decRef();
+ 
+diff --git a/src/dxmt/dxmt_context.cpp b/src/dxmt/dxmt_context.cpp
+index 7b29f1e4..ef3be286 100644
+--- a/src/dxmt/dxmt_context.cpp
++++ b/src/dxmt/dxmt_context.cpp
+@@ -119,51 +119,6 @@ ArgumentEncodingContext::encodeVertexBuffers(uint32_t slot_mask, uint64_t offset
+       cmd.type = WMTRenderCommandSetVertexBufferOffset;
+   }
+ }
+-struct SO_BUFFER_ENTRY {
+-  uint64_t buffer_handle;
+-  uint64_t counter_handle;
+-};
+-
+-template <>
+-void
+-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Ordinary>(uint64_t offset) {
+-
+-  SO_BUFFER_ENTRY *entries = getMappedArgumentBuffer<SO_BUFFER_ENTRY>(offset);
+-
+-  for (unsigned slot = 0; slot < kStreamOutputSlots; slot++) {
+-    auto &state = so_[slot];
+-    auto &buffer = state.buffer;
+-    if (!buffer.ptr()) {
+-      entries[slot].buffer_handle = 0;
+-      entries[slot].counter_handle = 0;
+-      continue;
+-    }
+-    auto [buffer_alloc, buffer_offset] = access<PipelineStage::Vertex>(buffer, state.offset, 0, ResourceAccess::Write);
+-    entries[slot].buffer_handle = buffer_alloc->gpuAddress() + buffer_offset + state.offset;
+-    entries[slot].counter_handle = 0; // TODO(stream-output): counter & buffer_filled_size
+-    makeResident<PipelineStage::Vertex, PipelineKind::Ordinary>(buffer.ptr(), false, true);
+-  };
+-  {
+-    auto &cmd = encodeRenderCommand<wmtcmd_render_setbufferoffset>();
+-    cmd.offset = getFinalArgumentBufferOffset(offset);
+-    cmd.index = SM50_BINDING_INDEX_STREAM_OUTPUT0;
+-    cmd.type = WMTRenderCommandSetVertexBufferOffset;
+-  }
+-
+-  currentRenderEncoder()->use_emulated_so = 1;
+-}
+-
+-template <>
+-void
+-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Tessellation>(uint64_t offset) {
+-  ERR("unimplemented stream output from tessellation pipeline");
+-}
+-template <>
+-void
+-ArgumentEncodingContext::encodeStreamOutputBuffers<PipelineKind::Geometry>(uint64_t offset) {
+-  ERR("unimplemented stream output from geometry pipeline");
+-}
+-
+ template void ArgumentEncodingContext::encodeConstantBuffers<PipelineStage::Vertex, PipelineKind::Ordinary>(
+     const MTL_SHADER_REFLECTION *reflection, const MTL_SM50_SHADER_ARGUMENT *constant_buffers,
+     uint64_t argument_buffer_offset
+@@ -971,8 +926,6 @@ ArgumentEncodingContext::flushCommands(WMT::CommandBuffer cmdbuf, uint64_t seqId
+       encoder.setVertexBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_VERTEX_BUFFER);
+       encoder.setVertexBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_CONSTANT_BUFFER);
+       encoder.setVertexBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_ARGUMENT_TABLE);
+-      if (data->use_emulated_so)
+-        encoder.setVertexBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_STREAM_OUTPUT0);
+       encoder.setFragmentBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_CONSTANT_BUFFER);
+       encoder.setFragmentBuffer(gpu_buffer_, 0, SM50_BINDING_INDEX_ARGUMENT_TABLE);
+       if (data->use_geometry || data->use_tessellation) {
+@@ -1404,7 +1357,6 @@ ArgumentEncodingContext::checkEncoderRelation(EncoderData *former, EncoderData *
+       }
+       r1->use_tessellation = r0->use_tessellation || r1->use_tessellation;
+       r1->use_geometry = r0->use_geometry || r1->use_geometry;
+-      r1->use_emulated_so = r0->use_emulated_so || r1->use_emulated_so;
+       std::move(
+         r1->gs_arg_marshal_tasks.begin(),
+         r1->gs_arg_marshal_tasks.end(),
+diff --git a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
+index eabe8722..84ed0e2e 100644
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -100,12 +100,6 @@ struct UnorderedAccessViewBinding {
+   BufferSlice slice;
+ };
+ 
+-struct StreamOutputBinding {
+-  Rc<Buffer> buffer;
+-  uint64_t offset;
+-  Rc<Buffer> counter;
+-};
+-
+ enum class EncoderType {
+   Null,
+   Render,
+@@ -207,7 +201,6 @@ struct RenderEncoderData : EncoderData {
+   bool use_visibility_result = 0;
+   bool use_tessellation = 0;
+   bool use_geometry = 0;
+-  bool use_emulated_so = 0;
+   TileBarrierPSOKey tile_barrier_pso_key = {};
+   WMT::RenderPipelineState last_pso = {};
+ };
+@@ -474,18 +467,6 @@ public:
+ 
+   template <PipelineStage stage> void bindOutputTexture(unsigned slot, Rc<Texture> &&texture, uint64_t viewId);
+ 
+-  void bindStreamOutputBuffer(unsigned slot, unsigned offset, Rc<Buffer> &&buffer, Rc<Buffer> &&counter) {
+-    auto &entry = so_[slot];
+-    entry.buffer = std::move(buffer);
+-    entry.offset = offset;
+-    entry.counter = std::move(counter);
+-  }
+-  
+-  void bindStreamOutputBufferOffset(unsigned slot, unsigned offset) {
+-    auto &entry = so_[slot];
+-    entry.offset = offset;
+-  }
+-
+   void
+   bindVertexBuffer(unsigned slot, unsigned offset, unsigned stride, Rc<Buffer> &&buffer) {
+     auto &entry = vbuf_[slot];
+@@ -534,7 +515,6 @@ public:
+       const MTL_SHADER_REFLECTION *reflection, const MTL_SM50_SHADER_ARGUMENT *arguments,
+       uint64_t argument_buffer_offset
+   );
+-  template <PipelineKind kind> void encodeStreamOutputBuffers(uint64_t offset);
+ 
+   void retainAllocation(Allocation* allocation);
+ 
+@@ -870,7 +850,6 @@ private:
+   std::array<UnorderedAccessViewBinding, kUAVBindings> om_uav_;
+   std::array<UnorderedAccessViewBinding, kUAVBindings> cs_uav_;
+ 
+-  std::array<StreamOutputBinding, kStreamOutputSlots> so_;
+ 
+   WMT::Reference<WMT::SamplerState> dummy_sampler_;
+   WMTSamplerInfo dummy_sampler_info_;
+diff --git a/src/winemetal/unix/winemetal_unix.c b/src/winemetal/unix/winemetal_unix.c
+index 1433b81d..c5db901c 100644
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -1929,7 +1929,7 @@ thunk32_SM50Initialize(void *args) {
+ struct SM50_SHADER_EMULATE_VERTEX_STREAM_OUTPUT_DATA32 {
+   uint32_t next;
+   enum SM50_SHADER_COMPILATION_ARGUMENT_TYPE type;
+-  uint32_t num_output_slots;
++  uint32_t rasterized_stream;
+   uint32_t num_elements;
+   uint32_t strides[4];
+   uint32_t elements;
+@@ -2015,7 +2015,7 @@ sm50_compilation_argument32_convert(
+       last_arg = (void *)data;
+       last_arg->next = NULL;
+       data->type = src->type;
+-      data->num_output_slots = src->num_output_slots;
++      data->rasterized_stream = src->rasterized_stream;
+       data->num_elements = src->num_elements;
+       data->strides[0] = src->strides[0];
+       data->strides[1] = src->strides[1];

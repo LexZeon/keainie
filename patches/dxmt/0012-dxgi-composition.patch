@@ -1,0 +1,258 @@
+From: Keainie contributors
+Subject: [PATCH] dxgi：在调用方的 D3D11 设备上建合成交换链，呈现时通知 dcomp
+
+原来的 CreateSwapChainForComposition 直接答 E_NOTIMPL。真 Windows 2025 的
+dcomp 题 swap 段，64×64 的链 Present 后屏幕和 PrintWindow 在 (17,24)
+都读到 0000ff，SetContent 前后 sc 都是 add 2 release 1。这里用 DXMT
+的内部引用保留最后一帧。两种位数的 dxgi.dll 已单独链接，本机没有 Metal，
+D3D11CreateDevice 答 80070057，未测实际画面和耗时。
+
+License: LGPL-2.1-or-later
+---
+--- /dev/null
++++ b/src/dxgi/composition.hpp
+@@ -0,0 +1,222 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：IDXGIFactory2::CreateSwapChainForComposition、IDXGISwapChain1、DXGI_SWAP_CHAIN_DESC1；
++ * dcomp/windows-2025.tsv 的 swap、tree。没有 HWND，生产者用自己的 D3D11 设备。 */
++#pragma once
++#include <d3d11.h>
++#include <memory>
++#include <array>
++
++namespace dxmt {
++
++class CompositionChain final : public MTLDXGIObject<IDXGISwapChain1> {
++  // dcomp 的 tree、swap：SetContent 后公开引用数不变。沿用 DXMT 的私有引用，
++  // 让最后一份已提交的画面也能读到链，应用最后一次 Release 仍答 0。
++  class Lease final : public ComObjectWithInitialRef<IUnknown> {
++    Com<CompositionChain, false> chain_;
++  public:
++    explicit Lease(CompositionChain *chain) : chain_(chain) {}
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) final {
++      if (!out) return E_POINTER;
++      *out = nullptr;
++      if (id != __uuidof(IUnknown)) return E_NOINTERFACE;
++      *out = static_cast<IUnknown *>(ref(this));
++      return S_OK;
++    }
++  };
++
++  struct Buffers {
++    DXGI_SWAP_CHAIN_DESC1 desc;
++    std::array<Com<ID3D11Texture2D>, DXGI_MAX_SWAP_CHAIN_BUFFERS> back;
++  };
++  using Front = std::shared_ptr<Com<ID3D11Texture2D>>;
++  Com<IDXGIFactory2> parent_;
++  Com<ID3D11Device> device_;
++  dxmt::mutex mutex_;
++  std::shared_ptr<Buffers> buffers_;
++  Front front_;
++  UINT count_ = 0;
++
++  HRESULT allocate(const DXGI_SWAP_CHAIN_DESC1 &desc, ID3D11Texture2D **out) {
++    D3D11_TEXTURE2D_DESC t = {};
++    t.Width = desc.Width;
++    t.Height = desc.Height;
++    t.Format = desc.Format;
++    t.MipLevels = t.ArraySize = t.SampleDesc.Count = 1;
++    t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    return device_->CreateTexture2D(&t, nullptr, out);
++  }
++
++  HRESULT replace(const DXGI_SWAP_CHAIN_DESC1 &desc, const std::shared_ptr<Buffers> &before) {
++    if (!desc.Width || !desc.Height || desc.Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
++        desc.Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc.SampleDesc.Count != 1 ||
++        desc.SampleDesc.Quality || desc.Stereo || desc.BufferCount < 2 || desc.BufferCount > DXGI_MAX_SWAP_CHAIN_BUFFERS ||
++        desc.Scaling != DXGI_SCALING_STRETCH || desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
++      return DXGI_ERROR_INVALID_CALL;
++    auto next = std::make_shared<Buffers>();
++    next->desc = desc;
++    for (UINT i = 0; i < desc.BufferCount; ++i) {
++      HRESULT hr = allocate(desc, &next->back[i]);
++      if (FAILED(hr)) return hr;
++    }
++    Front old;
++    {
++      std::lock_guard lock(mutex_);
++      if (buffers_ != before) return DXGI_ERROR_INVALID_CALL;
++      buffers_.swap(next);
++      front_.swap(old);
++    }
++    return S_OK;
++  }
++
++public:
++  CompositionChain(IDXGIFactory2 *parent, ID3D11Device *device) : parent_(parent), device_(device) {}
++
++  static HRESULT create(IDXGIFactory2 *parent, IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc,
++                        IDXGIOutput *restricted, IDXGISwapChain1 **out) {
++    if (!out) return DXGI_ERROR_INVALID_CALL;
++    *out = nullptr;
++    if (!device || !desc) return DXGI_ERROR_INVALID_CALL;
++    if (restricted) return DXGI_ERROR_UNSUPPORTED;
++    Com<ID3D11Device> gpu;
++    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&gpu)))) return DXGI_ERROR_UNSUPPORTED;
++    try {
++      auto chain = std::make_unique<CompositionChain>(parent, gpu.ptr());
++      HRESULT hr = chain->replace(*desc, {});
++      if (SUCCEEDED(hr)) *out = chain.release();
++      return hr;
++    } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
++  }
++
++  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) final {
++    if (!out) return E_POINTER;
++    *out = nullptr;
++    if (id != __uuidof(IUnknown) && id != __uuidof(IDXGIObject) && id != __uuidof(IDXGIDeviceSubObject) &&
++        id != __uuidof(IDXGISwapChain) && id != __uuidof(IDXGISwapChain1)) return E_NOINTERFACE;
++    *out = ref(this);
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetParent(REFIID id, void **out) final { return parent_->QueryInterface(id, out); }
++  HRESULT STDMETHODCALLTYPE GetDevice(REFIID id, void **out) final { return device_->QueryInterface(id, out); }
++  HRESULT STDMETHODCALLTYPE GetBuffer(UINT index, REFIID id, void **out) final {
++    if (!out) return E_POINTER;
++    *out = nullptr;
++    // 和 dcomp 的内部约定：取最后一次 Present 的 IDXGISurface。调用程序仍拿自己的后备缓冲。
++    static constexpr GUID frame = {0xc39214f5,0x160c,0x4f65,{0x9c,0x10,0x53,0xe9,0x32,0xf1,0xbf,0x50}};
++    static constexpr GUID lease = {0x4d9c1098,0x4722,0x4a86,{0xac,0x09,0x93,0xa3,0x36,0x4e,0x11,0x37}};
++    if (id == lease && !index) {
++      *out = static_cast<IUnknown *>(new (std::nothrow) Lease(this));
++      return *out ? S_OK : E_OUTOFMEMORY;
++    }
++    std::shared_ptr<Buffers> state;
++    Front front;
++    {
++      std::lock_guard lock(mutex_);
++      state = buffers_;
++      front = front_;
++    }
++    if (index >= state->desc.BufferCount) return DXGI_ERROR_INVALID_CALL;
++    if (id == frame && !index)
++      return front ? (*front)->QueryInterface(__uuidof(IDXGISurface),out) : S_FALSE;
++    return state->back[index]->QueryInterface(id,out);
++  }
++
++  HRESULT STDMETHODCALLTYPE Present(UINT interval, UINT flags) final {
++    if (interval > 4) return DXGI_ERROR_INVALID_CALL;
++    if (flags & DXGI_PRESENT_TEST) return S_OK;
++    std::shared_ptr<Buffers> state;
++    {
++      std::lock_guard lock(mutex_);
++      state = buffers_;
++    }
++    // 程序下一次绘制可以立即改后备缓冲，合成线程读的这一版必须独立。
++    Front next;
++    try { next = std::make_shared<Com<ID3D11Texture2D>>(); }
++    catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
++    HRESULT hr = allocate(state->desc, &*next);
++    if (FAILED(hr)) return hr;
++    Com<ID3D11DeviceContext> context;
++    device_->GetImmediateContext(&context);
++    context->CopyResource(next->ptr(),state->back[0].ptr());
++    context->Flush();
++    {
++      std::lock_guard lock(mutex_);
++      if (state != buffers_) return DXGI_ERROR_INVALID_CALL;
++      front_.swap(next);
++      ++count_;
++    }
++    HMODULE module;
++    if (GetModuleHandleExW(0,L"dcomp.dll",&module)) {
++      using Notify = void (WINAPI *)(IDXGISwapChain1 *);
++      auto notify = reinterpret_cast<Notify>(GetProcAddress(module,"__wine_dcomp_present"));
++      if (notify) notify(this);
++      FreeLibrary(module);
++    }
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *params) final {
++    if (params && (params->pScrollRect || params->DirtyRectsCount)) return DXGI_ERROR_UNSUPPORTED;
++    return Present(interval,flags);
++  }
++  HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1 *desc) final {
++    if (!desc) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *desc = buffers_->desc;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC *desc) final {
++    if (!desc) return DXGI_ERROR_INVALID_CALL;
++    DXGI_SWAP_CHAIN_DESC1 d;
++    GetDesc1(&d);
++    *desc = {};
++    desc->BufferDesc.Width = d.Width;
++    desc->BufferDesc.Height = d.Height;
++    desc->BufferDesc.Format = d.Format;
++    desc->SampleDesc = d.SampleDesc;
++    desc->BufferCount = d.BufferCount;
++    desc->BufferUsage = d.BufferUsage;
++    desc->Windowed = TRUE;
++    desc->SwapEffect = d.SwapEffect;
++    desc->Flags = d.Flags;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags) final {
++    std::shared_ptr<Buffers> state;
++    {
++      std::lock_guard lock(mutex_);
++      state = buffers_;
++    }
++    auto desc = state->desc;
++    if (count) desc.BufferCount = count;
++    desc.Width = w;
++    desc.Height = h;
++    if (fmt != DXGI_FORMAT_UNKNOWN) desc.Format = fmt;
++    desc.Flags = flags;
++    try { return replace(desc,state); }
++    catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
++  }
++  HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT *count) final {
++    if (!count) return DXGI_ERROR_INVALID_CALL;
++    std::lock_guard lock(mutex_);
++    *count = count_;
++    return S_OK;
++  }
++  BOOL STDMETHODCALLTYPE IsTemporaryMonoSupported() final { return FALSE; }
++  HRESULT STDMETHODCALLTYPE GetHwnd(HWND *) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput **) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC *) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput *) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *full, IDXGIOutput **output) final {
++    if (full) *full = FALSE;
++    if (output) *output = nullptr;
++    return S_OK;
++  }
++  HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *) final { return DXGI_ERROR_INVALID_CALL; }
++  HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS *) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION) final { return DXGI_ERROR_UNSUPPORTED; }
++  HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *) final { return DXGI_ERROR_UNSUPPORTED; }
++};
++} // namespace dxmt
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -9,6 +9,7 @@
+ #include "wsi_window.hpp"
+ #include "Metal.hpp"
+ #include <new>
++#include "composition.hpp"
+ 
+ namespace dxmt {
+ 
+@@ -176,10 +177,7 @@
+   HRESULT STDMETHODCALLTYPE CreateSwapChainForComposition(
+       IUnknown *pDevice, const DXGI_SWAP_CHAIN_DESC1 *pDesc,
+       IDXGIOutput *pRestrictToOutput, IDXGISwapChain1 **ppSwapChain) final {
+-    InitReturnPtr(ppSwapChain);
+-
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++    return CompositionChain::create(this, pDevice, pDesc, pRestrictToOutput, ppSwapChain);
+   }
+ 
+   HRESULT STDMETHODCALLTYPE EnumAdapters(UINT Adapter,
