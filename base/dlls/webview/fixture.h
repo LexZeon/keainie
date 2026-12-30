@@ -57,10 +57,11 @@ static int fixture(Obj *w,Packet *p)
         return start && SUCCEEDED(later(w,NULL,NULL,S_OK,NULL,start));
     }
     case SupplyResponse: {
-        LPCWSTR raw=next(next(p->text)),body=next(raw);
-        if (p->value!=201 || wcscmp(p->text,L"Created") || !wcsstr(raw,L"X-Result: yes") || wcscmp(body,L"610062")) return 0;
+        LPCWSTR raw=next(next(p->text));
+        if (p->value!=201 || wcscmp(p->text,L"Created") || !wcsstr(raw,L"X-Result: yes") ||
+            p->left!=3 || memcmp(next(next(raw)),"a\0b",3)) return 0;
         int n;
-        Packet *reply=packet(ResponseReceived,t,201,w->text[3],L"POST\nCreated",raw,body,&n);
+        Packet *reply=packet(ResponseReceived,t,201,w->text[3],L"POST\nCreated",raw,L"610062",&n);
         if (!reply || FAILED(later(w,NULL,NULL,S_OK,NULL,reply))) return 0;
         notice(w,Downloading,111,0,L"https://127.0.0.1/save",L"save",NULL);
         // ADR 0366：交付前临时名换了文件、写到一半取消、已有同名文件、空下载。

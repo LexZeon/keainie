@@ -6,7 +6,7 @@
 //! 照文档「MONITORINFOEXW」：主显示器的 dwFlags 是 MONITORINFOF_PRIMARY，szDevice 是 `\\.\DISPLAY` 加从 1 数的号。
 //! 显示器的句柄是我们定的：主显示器是 [`FIRST`]，往后一个加一（真 Windows 的句柄也是一个小数，程序只能拿来比、拿来问）。
 
-use crate::metrics::Rect;
+use crate::metrics::{coord, Rect};
 use crate::paint::{intersect, is_empty};
 
 pub const MONITOR_DEFAULTTONULL: u32 = 0;
@@ -109,7 +109,7 @@ pub fn restored(monitors: &[Monitor], r: Rect) -> Rect {
         let size = i64::from(end) - i64::from(start);
         let (a, b) = (i64::from(low), i64::from(high) - size);
         let pos = i64::from(start).clamp(a.min(b), a.max(b));
-        (pos as i32, (pos + size) as i32)
+        (coord(pos), coord(pos + size))
     };
     let (left, right) = axis(screen.left, screen.right, m.work.left, m.work.right);
     let (top, bottom) = axis(screen.top, screen.bottom, m.work.top, m.work.bottom);
@@ -119,20 +119,12 @@ pub fn restored(monitors: &[Monitor], r: Rect) -> Rect {
 /// EnumDisplayMonitors 回调哪几个、各交什么矩形（文档「EnumDisplayMonitors」，ADR 0291）：主显示器先，再照次序别的；
 /// 每个显示器的整块挪到 `origin` 为原点的坐标（给了 DC 的是 DC 左上角在屏幕上的位置，不给是 0,0），和 `limit` 交，
 /// 交不上的不回调。答（第几个，矩形）
-/// 窗口位置加视口偏移可以超出 LONG。原点先保留宽值，只在取交集时把边限到 RECT 能表示的范围。
-pub fn enumerate(monitors: &[Monitor], origin: (i64, i64), limit: Rect) -> Vec<(usize, Rect)> {
-    let relative = |v: i32, o| i64::from(v).saturating_sub(o).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+pub fn enumerate(monitors: &[Monitor], origin: (i32, i32), limit: Rect) -> Vec<(usize, Rect)> {
     monitors
         .iter()
         .enumerate()
         .filter_map(|(i, m)| {
-            let area = Rect {
-                left: relative(m.area.left, origin.0),
-                top: relative(m.area.top, origin.1),
-                right: relative(m.area.right, origin.0),
-                bottom: relative(m.area.bottom, origin.1),
-            };
-            let r = intersect(&area, &limit);
+            let r = intersect(&m.area.seen_from(origin.0, origin.1), &limit);
             (!is_empty(&r)).then_some((i, r))
         })
         .collect()
@@ -361,17 +353,16 @@ mod tests {
     fn monitor_clips_at_coordinate_limits() {
         let areas = [rect(0, 0, 1000, 800), rect(-800, 200, 0, 800), rect(400, -1200, 2000, 0)];
         let monitors = areas.map(|area| Monitor { area, work: area });
-        let (lo, hi) = (i64::from(i32::MIN), i64::from(i32::MAX));
-        let positions = [lo - 50, lo, lo + 10, -1, 0, 1, hi - 10, hi, hi + 50];
+        let positions = [i32::MIN, i32::MIN + 10, -1, 0, 1, i32::MAX - 10, i32::MAX];
         for x in positions {
             for y in positions {
                 for limit in [EVERYWHERE, rect(-5, -5, 5, 5), rect(0, 0, 0, 10)] {
                     let mut expected = Vec::new();
                     for (i, a) in areas.iter().enumerate() {
-                        let left = (i64::from(a.left) - x).max(i64::from(limit.left));
-                        let top = (i64::from(a.top) - y).max(i64::from(limit.top));
-                        let right = (i64::from(a.right) - x).min(i64::from(limit.right));
-                        let bottom = (i64::from(a.bottom) - y).min(i64::from(limit.bottom));
+                        let left = (i64::from(a.left) - i64::from(x)).max(i64::from(limit.left));
+                        let top = (i64::from(a.top) - i64::from(y)).max(i64::from(limit.top));
+                        let right = (i64::from(a.right) - i64::from(x)).min(i64::from(limit.right));
+                        let bottom = (i64::from(a.bottom) - i64::from(y)).min(i64::from(limit.bottom));
                         if left < right && top < bottom {
                             expected.push((i, rect(left as i32, top as i32, right as i32, bottom as i32)));
                         }

@@ -22,4 +22,4 @@ NtSetInformationFile/eof_mapped_shrink_back、alloc_mapped_shrink 和 eof_sectio
 ## 限制
 
 同进程和同表两次打开已测。进程槽或映射记录用尽、文件号不稳定的盘、不同管理目录、旧进程和 Mac 软件仍有空当。
-普通写入、追加和按名字覆盖不在本次协议内。按名字覆盖的返回值留给[真机题](../research/questions-for-windows.md#self-d-093b200)。
+普通写入、追加不在本次协议内。按名字覆盖后来照[真机答案](../research/questions-for-windows.md#self-d-093b200)接进了同一把锁：还映射着的答 C0000243，不清空。

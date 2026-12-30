@@ -56,8 +56,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 右键松开：告诉自己要右键菜单，坐标换成屏幕的
             WM_RBUTTONUP => {
                 let (x, y) = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
-                if let Some((left, top)) = self.client_origin(full) {
-                    let _ = self.send(hwnd, WM_CONTEXTMENU, full, low_high(x + left, y + top));
+                if let Some(origin) = self.client_origin(full) {
+                    let (x, y) = base_nt::metrics::plus((x, y), origin);
+                    let _ = self.send(hwnd, WM_CONTEXTMENU, full, low_high(x, y));
                 }
             }
             // 文档「WM_NCRBUTTONUP」「WM_CONTEXTMENU」：标题栏右键，程序可以接走菜单。

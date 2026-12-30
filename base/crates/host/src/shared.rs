@@ -1043,6 +1043,11 @@ impl Shared {
         self.with_table_lock(|held| !held || self.find(id, kind).0.is_some_and(|e| self.alive_others(e, mine)))
     }
 
+    /// 不拿表锁先看一眼（[`Shared::find`]）：没有这一项的多半不用再问。只当提示，说有的再用 [`Shared::others_have`] 核实
+    pub(crate) fn seems_to_have(&self, id: (u64, u64), kind: Kind) -> bool {
+        self.find(id, kind).0.is_some()
+    }
+
     /// 在表锁里：`entry` 上除了 `mine` 还有没有还在的进程的位。槽锁没人拿着的位擦掉，空了就收拾
     fn alive_others(&self, entry: usize, mine: Option<usize>) -> bool {
         let mut alive = false;

@@ -1,0 +1,4 @@
+view=1 monitor=0 dpi=96,96 rect=0,0,1024,768 info=1
+view=2 monitor=0 dpi=96,96 rect=0,0,1024,768 info=1
+view=3 monitor=0 dpi=96,96 rect=0,0,1024,768 info=1
+view=4 monitor=0 dpi=96,96 rect=0,0,1024,768 info=1

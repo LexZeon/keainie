@@ -9,6 +9,7 @@
 use super::bitmap::Target;
 use super::*;
 use base_nt::layered::{over, Layer, Update};
+use base_nt::metrics::{less, plus};
 use base_nt::window::{WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_VISIBLE};
 
 /// 桌面：不是这个程序的窗口的地方，截图里涂成这样
@@ -121,9 +122,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if i64::from(width) * i64::from(height) > MOST_PIXELS {
             return fail(ERROR_NOT_ENOUGH_MEMORY);
         }
-        let (dx, dy) = (left.saturating_sub(window.left), top.saturating_sub(window.top));
-        let place = Rect { left, top, right: left.saturating_add(width), bottom: top.saturating_add(height) };
-        let (wider, taller) = (width - window.width(), height - window.height());
+        let (dx, dy) = window.local((left, top));
+        let place = Rect::sized(left, top, width, height);
+        let (wider, taller) = less((width, height), (window.width(), window.height()));
         self.windows.with(u64::from(hwnd), |w| {
             w.window = place;
             w.client = offset(&client, dx, dy);
@@ -144,7 +145,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 true => intersect(&rect_from(&dirty), &whole),
                 false => whole,
             };
-            self.take_picture(hwnd, &update, (width, height), dirty, target, (ox + sx, oy + sy), bounds);
+            self.take_picture(hwnd, &update, (width, height), dirty, target, plus((ox, oy), (sx, sy)), bounds);
         } else {
             self.resize_picture(hwnd);
         }
@@ -174,7 +175,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         // 来源里真有的那块；别处是透明的
         let from = intersect(&offset(&dirty, x, y), &bounds);
-        let there = if is_empty(&from) { from } else { offset(&from, -x, -y) };
+        let there = if is_empty(&from) { from } else { from.seen_from(x, y) };
         let pixels = if is_empty(&from) { Vec::new() } else { self.pixels_in(target, from) };
         let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
         let canvas = canvases.entry(hwnd).or_default();
@@ -202,7 +203,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 画面是程序交来的窗口改了大小：露出来的是透明的，改小了再改大，原来那块还在（`Window/layered_shrunk`、`layered_back_again`）。
     /// 程序不会再画，换好的这张要由改大小的人交给 Mac（[`Self::present_picture`]）
     pub(in crate::calls) fn resize_picture(&self, hwnd: u32) {
-        let Some((true, window)) = self.windows.with(u64::from(hwnd), |w| (w.layer.is_updated(), w.window)) else {
+        let Some((true, window)) = self.windows.with(u64::from(hwnd), |w| (w.layer.is_updated(), w.canvas())) else {
             return;
         };
         let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
@@ -356,7 +357,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (x, y) = self.window_point(top, (x, y));
             let mut pixel = None;
             self.with_canvas(top, |s| {
-                let (x, y) = (x - area.left, y - area.top);
+                let (x, y) = area.local((x, y));
                 if x >= 0 && y >= 0 && x < s.width && y < s.height {
                     pixel = s.pixels.get((y * s.width + x) as usize).copied();
                 }
@@ -462,7 +463,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let whole = Rect { left: 0, top: 0, right: surface.width, bottom: surface.height };
                 let part = intersect(&canvas, &base_nt::paint::offset(&whole, canvas.left, canvas.top));
                 rows(out, area, part, |line, x, y| {
-                    let at = ((y - canvas.top) * surface.width + x - canvas.left) as usize;
+                    let (x, y) = canvas.local((x, y));
+                    let at = (y * surface.width + x) as usize;
                     let from = surface.pixels.get(at..).unwrap_or_default();
                     line.iter_mut().zip(from).for_each(|(to, pixel)| *to = pixel | 0xff00_0000);
                 });
@@ -472,7 +474,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let seen = intersect(&rect, &area);
             for y in seen.top..seen.bottom {
                 for x in seen.left..seen.right {
-                    if let Some(color) = color(x - rect.left, y - rect.top) {
+                    let (inner_x, inner_y) = rect.local((x, y));
+                    if let Some(color) = color(inner_x, inner_y) {
                         let at = &mut out[(y - area.top) as usize * width + (x - area.left) as usize];
                         *at = if look.is_plain() { color | 0xff00_0000 } else { lay_over(color, *at) };
                     }
@@ -483,7 +486,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let size = (canvas.width(), canvas.height());
         if !plain && !look.layer.is_updated() {
             put(window, &|x, y| {
-                let (x, y) = (x + window.left, y + window.top);
+                let (x, y) = plus((x, y), (window.left, window.top));
                 let inside = x >= canvas.left && x < canvas.right && y >= canvas.top && y < canvas.bottom;
                 // 边框不在画面里，不归玻璃管：只乘整扇的透明度
                 (!inside).then(|| look.shown(FRAME | 0xff00_0000, (-1, -1), (0, 0)))

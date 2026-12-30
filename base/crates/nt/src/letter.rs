@@ -120,6 +120,9 @@ struct Inside {
     bare: Vec<Vec<u32>>,
     /// 请它摆的一批窗口里已经没了的（[`Letter::forget_window`]）
     gone: Vec<u32>,
+    /// 参数指着的内容是替别的进程备的：开始做了的，窗口过程返回以前要留着，发的人先走了（ReplyMessage、等过了时间）也一样
+    /// （xlate.c）。备的人看还有没有别人拿着它
+    lent: Option<Arc<()>>,
 }
 
 impl Inside {
@@ -147,7 +150,7 @@ impl Letter {
         how: How,
         from: u64,
     ) -> Letter {
-        let inside = Inside { state: State::Waiting, promised: None, bare: Vec::new(), gone: Vec::new() };
+        let inside = Inside { state: State::Waiting, promised: None, bare: Vec::new(), gone: Vec::new(), lent: None };
         Letter {
             hwnd,
             message,
@@ -178,6 +181,16 @@ impl Letter {
         let mut step = Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, whole.from);
         step.inside.get_mut().unwrap_or_else(PoisonError::into_inner).state = State::Handling;
         Letter { last_of: last.then(|| whole.clone()), begun: AtomicBool::new(true), ..step }
+    }
+
+    /// 参数指着的内容是替别的进程备的，记在 `lent` 上
+    pub fn lend(&mut self, lent: Option<Arc<()>>) {
+        self.inside.get_mut().unwrap_or_else(PoisonError::into_inner).lent = lent;
+    }
+
+    /// 窗口过程返回了：替别的进程备的内容不用再留。本来就没有的答 false
+    pub fn give_back(&self) -> bool {
+        self.inside().lent.take().is_some()
     }
 
     /// 从这里起，这件事不管后面怎么样都答 `answer`：最后一条消息先答了、线程没了，发的人拿到的都是它。真 Windows 上做这件事的
@@ -243,6 +256,10 @@ impl Letter {
         let end = end(&inside);
         if end != State::GivenUp {
             self.over.store(true, Ordering::Relaxed);
+        }
+        // 还没开始做就完了的，对面不会再看内容：它忙着的时候，信可能在队列里堆很久（busyask.c）
+        if inside.state == State::Waiting {
+            inside.lent = None;
         }
         let open = matches!(inside.state, State::Waiting | State::Handling);
         if open {
@@ -323,6 +340,31 @@ mod tests {
         assert_eq!(l.outcome(), Outcome::Lost);
         let l = letter(How::Wait);
         assert!(!l.forget_window(2) && l.forget_window(1));
+    }
+
+    /// 替别的进程备的内容（busyask.c、xlate.c）：没开始做就不等了的当场放掉；开始做了的，先答了、不等了都留着，窗口过程返回才放
+    #[test]
+    fn lent_content_is_kept_only_while_the_procedure_runs() {
+        let lent = Arc::new(());
+        let lending = || {
+            let mut l = letter(How::Wait);
+            l.lend(Some(lent.clone()));
+            l
+        };
+        for end in [Letter::give_up, |l: &Letter| _ = l.lose()] {
+            let l = lending();
+            end(&l);
+            assert_eq!(Arc::strong_count(&lent), 1);
+            assert!(!l.start() && !l.give_back());
+        }
+        for end in [Letter::give_up, |l: &Letter| _ = l.answer((5, Vec::new()))] {
+            let l = lending();
+            assert!(l.start());
+            end(&l);
+            assert_eq!(Arc::strong_count(&lent), 2);
+            assert!(l.give_back() && !l.give_back());
+            assert_eq!(Arc::strong_count(&lent), 1);
+        }
     }
 
     /// 做一件事发的几条消息各答各的（真 Windows 的 `Window/thr_reply_moving`、`thr_reply_moved`）：前面的答了整件事还没答，最后一条答了才答，

@@ -1,0 +1,9 @@
+MenuEdge/1/work	dpi=96 rect=0,0,1024,720
+MenuEdge/1/plain	flags=0 at=512,360 rect=512,360,632,419 item=515,363,629,385
+MenuEdge/1/fit	flags=0 at=512,661 rect=512,661,632,720 item=515,664,629,686
+MenuEdge/1/short	flags=0 at=512,662 rect=512,603,632,662 item=515,606,629,628
+MenuEdge/1/center	flags=14 at=512,360 rect=452,331,572,390 item=455,334,569,356
+MenuEdge/1/middle-fit	flags=10 at=512,690 rect=512,661,632,720 item=515,664,629,686
+MenuEdge/1/middle-short	flags=10 at=512,691 rect=512,661,632,720 item=515,664,629,686
+MenuEdge/1/bottom	flags=20 at=512,1 rect=512,0,632,59 item=515,3,629,25
+MenuEdge/1/corner	flags=28 at=1,1 rect=0,0,120,59 item=3,3,117,25

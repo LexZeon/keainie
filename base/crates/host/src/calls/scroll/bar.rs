@@ -305,7 +305,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if style & WS_TABSTOP != 0 {
                     self.focus(full);
                 }
-                self.press_bar(which, x + left, y + top);
+                self.press_bar(which, left.saturating_add(x), top.saturating_add(y));
                 return 0;
             }
             base_nt::keyboard::WM_KEYDOWN | base_nt::keyboard::WM_KEYUP => {
@@ -386,10 +386,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (left, top) = match style & (SBS_NEAR | SBS_FAR) {
             0 => return,
             SBS_NEAR => (r.left, r.top),
-            _ => (r.right - across, r.bottom - down),
+            _ => (r.right.saturating_sub(across), r.bottom.saturating_sub(down)),
         };
-        let (x, y) = self.client_origin(u64::from(parent)).unwrap_or((0, 0));
-        self.place(hwnd, 0, left - x, top - y, across, down, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        let (x, y) = base_nt::metrics::less((left, top), self.client_origin(u64::from(parent)).unwrap_or((0, 0)));
+        self.place(hwnd, 0, x, y, across, down, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
     }
 
     /// 画滚动条控件：父窗口对 WM_CTLCOLORSCROLLBAR 答了自己的画刷的，槽用它的颜色（文档「WM_CTLCOLORSCROLLBAR」）
@@ -415,7 +415,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.visible(u64::from(hwnd)) {
             return;
         }
-        let r = offset(&client, -window.left, -window.top);
+        let r = client.seen_from(window.left, window.top);
         let track = if ask {
             let color = self.ask_control_color(hwnd, WM_CTLCOLORSCROLLBAR).unwrap_or(TRACK);
             if self.windows.full(hwnd.into()).is_none() {
@@ -431,8 +431,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 右下角的几道斜点
             for i in 0..3 {
                 for j in 0..=i {
-                    let (x, y) = (r.right - 4 - 4 * j, r.bottom - 4 - 4 * (2 - i));
-                    out.push((Rect { left: x, top: y, right: x + 2, bottom: y + 2 }, ARROW_OFF));
+                    let dot = Rect::sized(-4 - 4 * j, -4 - 4 * (2 - i), 2, 2);
+                    out.push((dot.moved(r.right, r.bottom), ARROW_OFF));
                 }
             }
         } else {
@@ -474,7 +474,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn press_bar(&self, which: Which, x: i32, y: i32) {
         let me = Self::thread_id();
         let Some((r, bar)) = self.bar_rect(which).zip(self.bar_of(which)) else { return };
-        let along = |r: &Rect, x: i32, y: i32| if which.vertical { y - r.top } else { x - r.left };
+        let along = |r: &Rect, x: i32, y: i32| if which.vertical { r.local((x, y)).1 } else { r.local((x, y)).0 };
         let layout = bar.layout(if which.vertical { r.height() } else { r.width() });
         let Some(part) = layout.part(along(&r, x, y)) else { return };
         if !bar.usable(part) || self.live().held.contains_key(&me) {
@@ -537,7 +537,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if part == Part::Thumb {
                 let near = near_bar(&now, which.vertical, at.0, at.1);
-                let moved = if near { along(&now, at.0, at.1) - along(&r, x, y) } else { 0 };
+                let moved = if near { along(&now, at.0, at.1).saturating_sub(along(&r, x, y)) } else { 0 };
                 let pos = if near { bar.dragged(&layout, moved) } else { bar.pos };
                 if pos != sent {
                     sent = pos;
@@ -712,7 +712,7 @@ fn layout_part(bar: &Bar, length: i32, at: i32) -> Option<Part> {
 fn near_bar(r: &Rect, vertical: bool, x: i32, y: i32) -> bool {
     let (along, across) = (2 * ACROSS, 8 * ACROSS);
     let (dx, dy) = if vertical { (across, along) } else { (along, across) };
-    in_rect(&Rect { left: r.left - dx, top: r.top - dy, right: r.right + dx, bottom: r.bottom + dy }, x, y)
+    in_rect(&r.grown(dx, dy), x, y)
 }
 
 fn pos_info(pos: i32) -> Info {
@@ -739,11 +739,9 @@ pub(super) fn pieces(bar: &Bar, r: Rect, vertical: bool, held: Option<&Held>) ->
     let layout = bar.layout(length);
     let pressed = held.filter(|h| h.inside).map(|h| h.part);
     let strip = |from: i32, to: i32, inset: i32| {
-        if vertical {
-            Rect { left: r.left + inset, top: r.top + from, right: r.right - inset, bottom: r.top + to }
-        } else {
-            Rect { left: r.left + from, top: r.top + inset, right: r.left + to, bottom: r.bottom - inset }
-        }
+        let (left, top, right, bottom) =
+            if vertical { (inset, from, across - inset, to) } else { (from, inset, to, across - inset) };
+        Rect { left, top, right, bottom }.moved(r.left, r.top)
     };
     if layout.shows_thumb() && bar.disabled & ESB_DISABLE_BOTH != ESB_DISABLE_BOTH {
         let (start, end) = held.and_then(|h| h.thumb).map(|t| t.pixels).unwrap_or((layout.start, layout.end));
@@ -760,11 +758,8 @@ pub(super) fn pieces(bar: &Bar, r: Rect, vertical: bool, held: Option<&Held>) ->
         } else {
             ARROW
         };
-        let (cx, cy) = if vertical {
-            (r.left + across / 2, r.top + end + arrow / 2)
-        } else {
-            (r.left + end + arrow / 2, r.top + across / 2)
-        };
+        let middle = end + arrow / 2;
+        let (cx, cy) = if vertical { (across / 2, middle) } else { (middle, across / 2) };
         for row in 0..4 {
             let half = if part == Part::Back { row } else { 3 - row };
             let piece = if vertical {
@@ -772,7 +767,7 @@ pub(super) fn pieces(bar: &Bar, r: Rect, vertical: bool, held: Option<&Held>) ->
             } else {
                 Rect { left: cx - 2 + row, top: cy - half, right: cx - 1 + row, bottom: cy + half + 1 }
             };
-            out.push((piece, color));
+            out.push((piece.moved(r.left, r.top), color));
         }
     }
     out

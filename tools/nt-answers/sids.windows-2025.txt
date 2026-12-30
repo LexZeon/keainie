@@ -1,0 +1,67 @@
+sid DA 1337 0  sd 1337
+sid DU 1337 0  sd 1337
+sid DG 1337 0  sd 1337
+sid DC 1337 0  sd 1337
+sid DD 1337 0  sd 1337
+sid EA 1337 0  sd 1337
+sid CA 1337 0  sd 1337
+sid PA 1337 0  sd 1337
+sid SA 1337 0  sd 1337
+sid RO 1337 0  sd 1337
+sid RS 1337 0  sd 1337
+sid LA 0 5 -500 sd 0
+sid LG 0 5 -501 sd 0
+sid AP 1337 0  sd 1337
+sid CN 1337 0  sd 1337
+sid KA 1337 0  sd 1337
+sid EK 1337 0  sd 1337
+sid CY 0 2 S-1-5-32-569 sd 0
+sid ER 0 2 S-1-5-32-573 sd 0
+sid RM 0 2 S-1-5-32-580 sd 0
+sid MU 0 2 S-1-5-32-558 sd 0
+sid LU 0 2 S-1-5-32-559 sd 0
+sid IS 0 2 S-1-5-32-568 sd 0
+sid HA 0 2 S-1-5-32-578 sd 0
+sid AA 0 2 S-1-5-32-579 sd 0
+sid OW 0 1 S-1-3-4 sd 0
+sid UD 0 6 S-1-5-84-0-0-0-0-0 sd 0
+sid SS 0 1 S-1-18-2 sd 0
+sid AS 0 1 S-1-18-1 sd 0
+sid RA 0 2 S-1-5-32-575 sd 0
+sid ES 0 2 S-1-5-32-576 sd 0
+sid MS 0 2 S-1-5-32-577 sd 0
+sid AC 0 2 S-1-15-2-1 sd 0
+sid ED 0 1 S-1-5-9 sd 0
+sid NO 0 2 S-1-5-32-556 sd 0
+sid PU 0 2 S-1-5-32-547 sd 0
+sid PO 0 2 S-1-5-32-550 sd 0
+sid SO 0 2 S-1-5-32-549 sd 0
+sid AO 0 2 S-1-5-32-548 sd 0
+sid BO 0 2 S-1-5-32-551 sd 0
+sid RE 0 2 S-1-5-32-552 sd 0
+sid RU 0 2 S-1-5-32-554 sd 0
+sid RD 0 2 S-1-5-32-555 sd 0
+sid HI 0 1 S-1-16-12288 sd 0
+sid SI 0 1 S-1-16-16384 sd 0
+sid ME 0 1 S-1-16-8192 sd 0
+sid LW 0 1 S-1-16-4096 sd 0
+sid MP 0 1 S-1-16-8448 sd 0
+sid WR 0 1 S-1-5-33 sd 0
+sid CD 0 2 S-1-5-32-574 sd 0
+sid IU 0 1 S-1-5-4 sd 0
+sid NU 0 1 S-1-5-2 sd 0
+sid SU 0 1 S-1-5-6 sd 0
+sid SY 0 1 S-1-5-18 sd 0
+sid LS 0 1 S-1-5-19 sd 0
+sid NS 0 1 S-1-5-20 sd 0
+sid RC 0 1 S-1-5-12 sd 0
+sid WD 0 1 S-1-1-0 sd 0
+sid AN 0 1 S-1-5-7 sd 0
+sid AU 0 1 S-1-5-11 sd 0
+sid BA 0 2 S-1-5-32-544 sd 0
+sid BG 0 2 S-1-5-32-546 sd 0
+sid BU 0 2 S-1-5-32-545 sd 0
+sid CO 0 1 S-1-3-0 sd 0
+sid CG 0 1 S-1-3-1 sd 0
+sid PS 0 1 S-1-5-10 sd 0
+sid ZZ 1337 0  sd 1337

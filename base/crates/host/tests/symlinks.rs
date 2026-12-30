@@ -1931,16 +1931,18 @@ fn files_edges_normal_overwrite_needs_readable_attributes() -> std::io::Result<(
     Ok(())
 }
 
-/// 文档「File Streams」：冒号后面是流，不能把同名的 Mac 文件当成流读写、删掉或换掉。
+/// 文档「File Streams」、ADR 0402：冒号后面是流，建在文件自己身上。同名的 Mac 文件不当成流读写、删掉或换掉。
 #[test]
 fn files_edges_streams_are_not_mac_siblings() {
     let drive = Drive::new("stream-names");
     let other = "f.txt:notes";
     std::fs::write(drive.root.join(other), "neighbour").unwrap();
-    let result = drive.create(other, READ_WRITE, 5, NOT_FOLDER);
-    assert_eq!(drive.is(other), "=neighbour");
-    assert!(result.is_err());
     assert!(drive.open(other, READ, THERE).is_err());
+    let (stream, information) = drive.create(other, READ_WRITE, 5, NOT_FOLDER).unwrap();
+    // FILE_CREATED
+    assert_eq!((information, drive.is(other).as_str()), (2, "=neighbour"));
+    drive.close(stream);
+    drive.close(drive.open(other, READ, THERE).unwrap());
     assert_ne!(drive.rename("g.txt", other, ITSELF, true), 0);
     assert_ne!(drive.hard_link("g.txt", other, ITSELF, true), 0);
     for class in [10, 11, 65, 72] {
@@ -1950,7 +1952,8 @@ fn files_edges_streams_are_not_mac_siblings() {
         target.extend(other.encode_utf16().flat_map(u16::to_le_bytes));
         assert_ne!(drive.change("g.txt", DELETE, ITSELF, class, &target), 0);
     }
-    assert_ne!(drive.change(other, DELETE, ITSELF, 13, &[1]), 0);
+    assert_eq!(drive.change(other, DELETE, ITSELF, 13, &[1]), 0);
+    assert!(drive.open(other, READ, THERE).is_err());
     assert_eq!(drive.is(other), "=neighbour");
     assert_eq!(drive.is("f.txt"), "=target");
     assert_eq!(drive.is("g.txt"), "=second!");
@@ -2018,7 +2021,7 @@ fn names_with_a_colon_can_be_used_as_listed() {
     assert_eq!((refused, drive.is("q").as_str()), (Vec::new(), "没有"));
 }
 
-/// 文档「File Streams」：只读打开 ::$DATA 要读到同一个文件，不能被旁边恰好叫这个名字的文件截走。
+/// 文档「File Streams」：::$DATA 就是文件自己（ads.c 的 default_write），不能被旁边恰好叫这个名字的文件截走。
 #[test]
 fn files_edges_default_stream_uses_the_original() {
     let drive = Drive::new("stream-open");
@@ -2033,9 +2036,10 @@ fn files_edges_default_stream_uses_the_original() {
     drive.close(original);
     assert!(drive.open("..::$DATA", READ, THERE).is_err());
     assert!(drive.open("d::$DATA", READ, THERE).is_err());
-    assert!(drive.create(stream, READ_WRITE, 5, NOT_FOLDER).is_err());
-    assert_eq!(drive.is(stream), "=neighbour");
     assert_eq!(drive.is("f.txt"), "=target");
+    drive.close(drive.create(stream, READ_WRITE, 5, NOT_FOLDER).unwrap().0);
+    assert_eq!(drive.is(stream), "=neighbour");
+    assert_eq!(drive.is("f.txt"), "=");
 }
 
 /// q_share.h 的 NtOpenFile/share_dir_*，Server 2022、2025 两种位数相同。
@@ -2329,10 +2333,10 @@ fn standard_link_counts_pending_names() {
     assert_eq!(drive.is("b"), "=new");
 }
 
-/// 只准同步、只准读内容的句柄也答（真 Windows 的 LinkCount/sync、data）；文件夹待删的、链接本身还没问过，不猜。
+/// 只准同步、只准读内容的句柄也答（真 Windows 的 LinkCount/sync、data）；链接本身也答（infoaccess.c）。文件夹待删的没问过，不猜。
 /// 跟到目标的查目标（Symbolic Link Effects on File Systems Functions）
 #[test]
-fn standard_link_needs_no_access_and_skips_unverified_cases() {
+fn standard_link_needs_no_access_and_answers_links() {
     let drive = Drive::new("standard-link-skip");
     drive.also("f.txt", "other");
     for access in [SYNCHRONIZE, SYNCHRONIZE | 1] {
@@ -2340,9 +2344,9 @@ fn standard_link_needs_no_access_and_skips_unverified_cases() {
         standard_link(&drive, handle, 12, Ok((2, false)));
         drive.close(handle);
     }
-    for name in ["lf", "ld"] {
+    for (name, folder) in [("lf", false), ("ld", true)] {
         let handle = drive.open(name, READ, ITSELF).unwrap();
-        standard_link(&drive, handle, 12, Err(0xc000_0002));
+        standard_link(&drive, handle, 12, Ok((1, folder)));
         drive.close(handle);
     }
     std::fs::create_dir(drive.root.join("empty")).unwrap();
@@ -2403,13 +2407,20 @@ fn remote_device_follows_the_open_file() {
     }
 }
 
-/// 同第 54 类，没问过的权限和链接本身留给真机。
+/// infoaccess.c 的第 51 类：链接本身也答，没有读属性权限的拒绝。
 #[test]
-fn remote_device_skips_unverified_cases() {
+fn remote_device_wants_read_attributes() {
     let drive = Drive::new("remote-skip");
-    for (name, access, options) in [("lf", READ, ITSELF), ("ld", READ, ITSELF), ("f.txt", SYNCHRONIZE, THERE)] {
+    let denied = Err(0xc000_0022);
+    for (name, access, options, want) in [
+        ("lf", READ, ITSELF, Ok(false)),
+        ("ld", READ, ITSELF, Ok(false)),
+        ("f.txt", SYNCHRONIZE, THERE, denied),
+        ("f.txt", SYNCHRONIZE | 1, THERE, denied),
+        ("lf", SYNCHRONIZE, ITSELF, denied),
+    ] {
         let handle = drive.open(name, access, options).unwrap();
-        remote_device(&drive, handle, 1, Err(0xc000_0002));
+        remote_device(&drive, handle, 1, want);
         drive.close(handle);
     }
 }

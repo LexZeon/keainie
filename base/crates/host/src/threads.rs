@@ -59,7 +59,7 @@ fn wait_for(thread: &Thread, line: UnixStream, first: Option<&Body>) {
         let still = match EXIT.load(Ordering::SeqCst) {
             0 => first.is_none_or(|first| send(&one.line, &first.0, None).is_ok()),
             code => {
-                say_over(one.line.as_raw_fd(), (code - 1) as u32, base_nt::tuning::PROCESS.look());
+                say_over(one.line.as_raw_fd(), (code - 1) as u32);
                 false
             }
         };

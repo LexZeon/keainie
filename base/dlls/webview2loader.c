@@ -26,6 +26,7 @@ typedef struct Job {
     Handler *handler;
     Obj *result;
     HRESULT status;
+    BOOL plain; // 完成处理器只收 HRESULT 一个参数，32 位多压一个就退错栈
     Packet *notice;
     WCHAR *text;
 } Job;
@@ -36,7 +37,7 @@ typedef struct Host {
 } Host;
 typedef struct Filter {
     struct Filter *next;
-    int context;
+    int context, kinds;
     WCHAR pattern[];
 } Filter;
 struct Obj {
@@ -67,6 +68,11 @@ struct Obj {
     Obj *owner, *operation;
     unsigned waiting;
     double expires;
+    double raster, monitor;     // Controller3
+    BOOL detect;
+    struct Paper *paper;        // PrintSettings
+    Packet *part;               // 网页那边一片一片来的整包
+    Obj *peer, *home;           // 环境里各视图的链、配置文件所在的环境，都不计引用
 };
 
 static const void *const tables[Kinds];
@@ -74,7 +80,12 @@ static BOOL supports(enum Kind,REFIID);
 static LRESULT CALLBACK pump(HWND,UINT,WPARAM,LPARAM);
 static void receive(Obj*,Packet*);
 HR Ctl_Close(Obj*);
+HR Ctl_NotifyParentWindowPositionChanged(Obj*);
 static ULONG WINAPI release(Obj*);
+static HRESULT create_view(Obj*,HWND,LPCWSTR,BOOL,Handler*);
+static void track_scale(Obj*);
+static Obj *find_profile(Obj*,LPCWSTR,BOOL);
+static WCHAR *store_key(Obj*,Obj*);
 static ULONG WINAPI retain(Obj *o) { return InterlockedIncrement(&o->refs); }
 HR query(Obj *o,REFIID iid,void **p)
 {
@@ -160,6 +171,9 @@ static ULONG WINAPI release(Obj *o)
         return release(o);
     }
     clear(o);
+    if (o->kind==Web && o->env)
+        for (Obj **at=&o->env->peer;*at;at=&(*at)->peer) if (*at==o) { *at=o->peer; break; }
+    if (o->kind==Env) for (unsigned i=0;i<o->count;i++) o->items[i]->home=NULL;
     if (o->env) release(o->env);
     if (o->kind==Ctl && o->web) release(o->web);
     if (o->settings) release(o->settings);
@@ -174,7 +188,7 @@ static ULONG WINAPI release(Obj *o)
     if (o->response) release(o->response);
     if (o->content) IStream_Release(o->content);
     while (o->filters) { Filter *f=o->filters; o->filters=f->next; free(f); }
-    free(o->items); free(o);
+    free(o->paper); free(o->part); free(o->items); free(o);
     return 0;
 }
 
@@ -208,13 +222,26 @@ static HRESULT later(Obj *o,Handler *h,Obj *result,HRESULT status,LPCWSTR text,P
     return S_OK;
 }
 
+static HRESULT later_status(Obj *o,Handler *h,HRESULT status)
+{
+    HRESULT hr=later(o,h,NULL,status,NULL,NULL);
+    if (SUCCEEDED(hr)) o->last->plain=TRUE;
+    return hr;
+}
+
 enum Event {
     NavigationStarting, ContentLoading, SourceChanged, HistoryChanged, NavigationCompleted,
     DocumentTitleChanged, WebMessageReceived, NewWindowRequested, WindowCloseRequested,
     WebResourceRequested, PermissionRequested, DownloadStarting, AcceleratorKeyPressed, ZoomFactorChanged,
     GotFocus, LostFocus, MoveFocusRequested, DOMContentLoaded, ContainsFullScreenElementChanged,
     ProcessFailed, ScriptDialogOpening, ServerCertificateErrorDetected, ScriptResult, CookieResult, PreviewResult,
-    PdfResult, DownloadResult, ContextMenuRequested, WebResourceResponseReceived, StateChanged, BytesReceivedChanged
+    PdfResult, DownloadResult, ContextMenuRequested, WebResourceResponseReceived, StateChanged, BytesReceivedChanged,
+    ScriptAnswer, ClearResult, RasterizationScaleChanged, FrameNavigationStarting,
+    // 下面这些能登记、能撤，还没有触发的时候，见 docs/research/webmore.md
+    FrameNavigationCompleted, FrameCreated, ClientCertificateRequested, BasicAuthenticationRequested, IsMutedChanged,
+    IsDocumentPlayingAudioChanged, StatusBarTextChanged, IsDefaultDownloadDialogOpenChanged, FaviconChanged,
+    LaunchingExternalUriScheme, NotificationReceived, SaveAsUIShowing, NewBrowserVersionAvailable,
+    BrowserProcessExited, ProcessInfosChanged, Deleted
 };
 static HRESULT subscribe(Obj *o,unsigned kind,Handler *h,Token *token)
 {
@@ -266,6 +293,24 @@ EVENT(Ctl,LostFocus)
 EVENT(Ctl,MoveFocusRequested)
 EVENT(Web,DOMContentLoaded)
 EVENT(Web,ContainsFullScreenElementChanged)
+EVENT(Ctl,RasterizationScaleChanged)
+EVENT(Web,FrameNavigationStarting)
+EVENT(Web,FrameNavigationCompleted)
+EVENT(Web,FrameCreated)
+EVENT(Web,ClientCertificateRequested)
+EVENT(Web,BasicAuthenticationRequested)
+EVENT(Web,IsMutedChanged)
+EVENT(Web,IsDocumentPlayingAudioChanged)
+EVENT(Web,StatusBarTextChanged)
+EVENT(Web,IsDefaultDownloadDialogOpenChanged)
+EVENT(Web,FaviconChanged)
+EVENT(Web,LaunchingExternalUriScheme)
+EVENT(Web,NotificationReceived)
+EVENT(Web,SaveAsUIShowing)
+EVENT(Env,NewBrowserVersionAvailable)
+EVENT(Env,BrowserProcessExited)
+EVENT(Env,ProcessInfosChanged)
+EVENT(Profile,Deleted)
 
 // Invoke 里能撤掉自己、别的处理器或关闭整个控件。每次重找下一位。
 static void fire(Obj *o,unsigned what,Obj *args)
@@ -283,31 +328,53 @@ static void fire(Obj *o,unsigned what,Obj *args)
     release(o);
 }
 
-static Packet *packet(unsigned op,unsigned tag,unsigned value,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d,int *size)
+// room 是字符串后面另外留给正文的地方。
+static Packet *packet_with(unsigned op,unsigned tag,unsigned value,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d,size_t room,int *size)
 {
     LPCWSTR fields[]={a,b,c,d};
-    size_t n=sizeof(Packet);
+    size_t n=sizeof(Packet)+room+room%2;
     for (int i=0;i<4;i++) {
         n+=2*(1+(fields[i]?wcslen(fields[i]):0));
-        if (n>WV_LIMIT) return NULL;
+        if (n>WV_MOST) return NULL;
     }
-    Packet *p=calloc(1,n);
+    Packet *p=malloc(n);
     if (!p) return NULL;
+    memset(p,0,sizeof(*p));
+    if (room%2) ((BYTE*)p)[n-1]=0;
+    p->left=(int)room;
     p->op=op; p->tag=tag; p->value=value;
     WCHAR *s=p->text;
     for (int i=0;i<4;i++) {
-        if (fields[i]) wcscpy(s,fields[i]);
+        wcscpy(s,fields[i]?fields[i]:L"");
         s+=wcslen(s)+1;
     }
     *size=(int)n;
     return p;
+}
+static Packet *packet(unsigned op,unsigned tag,unsigned value,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d,int *size)
+{
+    return packet_with(op,tag,value,a,b,c,d,0,size);
 }
 static LPCWSTR next(LPCWSTR p) { return p+wcslen(p)+1; }
 static int exchange_packet(Packet *p,int size,Packet *answer)
 {
     HDC dc=GetDC(NULL);
     if (!dc) return 0;
-    int n=ExtEscape(dc,WV_ESCAPE,size,(LPCSTR)p,answer?WV_REPLY:0,(LPSTR)answer);
+    int n=0;
+    if (size<=WV_LIMIT) n=ExtEscape(dc,WV_ESCAPE,size,(LPCSTR)p,answer?WV_REPLY:0,(LPSTR)answer);
+    else {
+        // 大包切开送，最后一片到了才办，答话也在最后一片上。
+        enum { Step=1024*1024 };
+        Packet *part=malloc(sizeof(Packet)+Step);
+        for (int at=0;part && at<size;at+=Step) {
+            int now=size-at<Step?size-at:Step;
+            *part=(Packet){.op=Piece,.view=p->view,.tag=size,.value=at};
+            memcpy(part->text,(BYTE*)p+at,now);
+            n=ExtEscape(dc,WV_ESCAPE,sizeof(Packet)+now,(LPCSTR)part,answer?WV_REPLY:0,(LPSTR)answer);
+            if (n<=0) break;
+        }
+        free(part);
+    }
     ReleaseDC(NULL,dc);
     return n;
 }
@@ -319,30 +386,43 @@ static BOOL use_fixture(void)
     return GetEnvironmentVariableW(L"KEAINIE_WEBVIEW_FAKE",test,2)==1 && test[0]==L'1';
 }
 #endif
-static HRESULT send_fields(Obj *w,unsigned op,unsigned tag,unsigned value,double expires,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d)
+static HRESULT send_packet(Obj *w,Packet *p,int size)
 {
-    CHECK(w);
-    int size;
-    Packet *p=packet(op,tag,value,a,b,c,d,&size);
-    if (!p) return E_OUTOFMEMORY;
-    p->view=w->view; p->flags=w->settings->flags;
-    if (op==SetCookie) p->expires=expires;
-    if (op==Layout) {
-        Obj *o=w->ctl;
-        p->tag=(UINT_PTR)o->parent;
-        p->left=o->bounds.left; p->top=o->bounds.top; p->right=o->bounds.right; p->bottom=o->bounds.bottom;
-        p->zoom=o->zoom;
-        memcpy(&p->alpha,&o->color,4);
-    }
     int result;
+    p->view=w->view;
 #ifdef WEBVIEW_FIXTURE
     if (w->fake) result=fixture(w,p);
     else
 #endif
     result=exchange_packet(p,size,NULL);
     free(p);
-    if (result>0 && (op==Url || op==Html || op==SendRequest)) w->navigated=TRUE;
     return result>0 ? S_OK : E_FAIL;
+}
+static HRESULT send_fields(Obj *w,unsigned op,unsigned tag,unsigned value,double expires,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d)
+{
+    CHECK(w);
+    int size;
+    Packet *p=packet(op,tag,value,a,b,c,d,&size);
+    if (!p) return E_OUTOFMEMORY;
+    if (op==OpenView) {
+        // 开的时候就要定下来的：消息窗口，网页有了事往那里投；放声音要不要先点一下。
+        p->tag=(UINT_PTR)w->window;
+        if (w->env->flags) p->flags=FlagAutoplay;
+    } p->flags|=w->settings->flags;
+    if (op==SetCookie || op==ClearData) p->expires=expires;
+    if (op==Layout) {
+        Obj *o=w->ctl;
+        p->tag=(UINT_PTR)o->parent;
+        // Controller3.BoundsMode：按缩放比算的那种，Bounds 乘上缩放比才是窗口像素。
+        double k=o->status?o->raster:1;
+        p->left=(int)lround(o->bounds.left*k); p->top=(int)lround(o->bounds.top*k);
+        p->right=(int)lround(o->bounds.right*k); p->bottom=(int)lround(o->bounds.bottom*k);
+        p->zoom=o->zoom*o->raster/o->monitor;
+        memcpy(&p->alpha,&o->color,4);
+    }
+    HRESULT hr=send_packet(w,p,size);
+    if (SUCCEEDED(hr) && (op==Url || op==Html || op==SendRequest)) w->navigated=TRUE;
+    return hr;
 }
 static HRESULT send4(Obj *w,unsigned op,unsigned tag,unsigned value,LPCWSTR a,LPCWSTR b,LPCWSTR c,LPCWSTR d)
 {
@@ -351,6 +431,36 @@ static HRESULT send4(Obj *w,unsigned op,unsigned tag,unsigned value,LPCWSTR a,LP
 static HRESULT command(Obj *w,unsigned op,unsigned tag,unsigned value,LPCWSTR s)
 {
     return send4(w,op,tag,value,s,NULL,NULL,NULL);
+}
+// 取一件网页那边的事。整包超过一次能带的，一片一片收齐了再办。没有了答 FALSE。
+static BOOL poll_event(Obj *o,Packet *p)
+{
+    Packet ask={.op=Poll,.view=o->view};
+    int n=exchange_packet(&ask,sizeof(ask),p);
+    if (n<(int)sizeof(*p) || n>WV_REPLY) return FALSE;
+    if (p->op==Part) {
+        n-=sizeof(*p);
+        if (!p->value) {
+            free(o->part);
+            o->part=p->tag<=WV_MOST?malloc(p->tag):NULL;
+        }
+        if (!o->part || p->value>p->tag || (unsigned)n>p->tag-p->value) return TRUE;
+        memcpy((BYTE*)o->part+p->value,p->text,n);
+        if (p->value+n<p->tag) return TRUE;
+        n=p->tag; p=o->part; o->part=NULL;
+    }
+    BOOL own=n>WV_REPLY;
+    if (p->op==PreviewData || p->op==PdfData || p->op==DownloadData) {
+        if (p->value==n-sizeof(*p)) receive(o,p);
+    } else if (!(n%2)) {
+        size_t at=0,all=(n-sizeof(*p))/2;
+        unsigned ends=0;
+        while (at<all && ends<4) ends+=!p->text[at++];
+        // 正文的长度是包里自己写的，超出实收的不认。
+        if (ends==4 && (p->op!=Asked || (p->left>=0 && (size_t)p->left<=2*(all-at)))) receive(o,p);
+    }
+    if (own) free(p);
+    return TRUE;
 }
 static LRESULT CALLBACK pump(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
@@ -362,35 +472,31 @@ static LRESULT CALLBACK pump(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         Job *j=o->first;
         if (!(o->first=j->next)) o->last=NULL;
         if (j->notice) receive(o,j->notice);
+        else if (j->plain) j->handler->v->preview(j->handler,j->status);
         else if (j->handler) j->handler->v->complete(j->handler,j->status,j->text?(const void*)j->text:
             j->result && j->result->kind==ReplyView?(const void*)j->result->content:j->result);
         drop_job(j);
         if (o->kind==Env) release(o);
-    } else if (o->kind==Web && !o->fake) {
-        Packet poll={.op=Poll,.view=o->view};
+    }
+    BOOL more=o->first!=NULL;
+    if (!more && o->kind==Web && !o->fake) {
+        // 一次取空，网页一口气要几百样东西时不用一件等一轮。取够一批让程序的别的消息先走。
         Packet *p=malloc(WV_REPLY);
-        if (p) {
-            int n=exchange_packet(&poll,sizeof(poll),p);
-            if (n>=(int)sizeof(*p) && n<=WV_REPLY) {
-                if (p->op==PreviewData || p->op==PdfData || p->op==DownloadData) {
-                    if (p->value==n-sizeof(*p)) receive(o,p);
-                } else if (!(n%2)) {
-                    unsigned ends=0;
-                    for (size_t i=0;i<(n-sizeof(*p))/2 && ends<4;i++) ends+=!p->text[i];
-                    if (ends==4) receive(o,p);
-                }
-            }
-            free(p);
-        }
+        int left=64;
+        while (p && !o->closed && !o->first && left && poll_event(o,p)) left--;
+        free(p);
+        more=o->first || !left;
+        if (msg==WM_TIMER && o->ctl && !o->closed) track_scale(o->ctl);
     }
     o->busy=FALSE;
-    if (o->first) PostMessageW(hwnd,WM_APP,0,0);
+    if (more) PostMessageW(hwnd,WM_APP,0,0);
     release(o);
     return 0;
 }
 
 // SDK「FaultingModuleVersion」的例子，同 system_keys.rs。没有固定版本目录。
 static const WCHAR version[]=L"128.0.2739.42";
+static const WCHAR agent[]=L"" WV_AGENT;
 // SDK CreateCoreWebView2EnvironmentWithOptions：环境变量覆盖参数。固定版目录不能在
 // \Edge\Application\ 下面。其他非空目录也不能假冒成已经找到了运行时。
 static HRESULT runtime_folder(LPCWSTR dir)
@@ -445,36 +551,42 @@ API CompareBrowserVersions(LPCWSTR a,LPCWSTR b,int *out)
     for (int i=0;i<4;i++) if (x[i]!=y[i]) RETURN_VALUE(out,x[i]>y[i]?1:-1);
     RETURN_VALUE(out,0);
 }
-// SDK EnvironmentOptions：Language 同时影响浏览器界面和请求头。WebKit 没有等价的逐视图
-// 选项。AdditionalBrowserArguments 只认文档明确忽略的 --user-data-dir，不转交命令行。
-static BOOL ignored_args(LPCWSTR s)
+// SDK EnvironmentOptions.AdditionalBrowserArguments：是给 Chromium 的开关，认不得的照文档跳过。
+// 只有代理不能装没看见：程序要流量走它那条路，照直连就是漏出去。
+// 放声音不用先点一下的那条，WKWebViewConfiguration.mediaTypesRequiringUserActionForPlayback 做得到。
+static BOOL refused_args(LPCWSTR s,BOOL *autoplay)
 {
-    if (!s || !*s) return TRUE;
-    const WCHAR prefix[]=L"--user-data-dir=";
-    size_t n=wcslen(prefix);
-    return !wcsncmp(s,prefix,n) && s[n] && !wcspbrk(s+n,L" \t\r\n\"");
+    static const WCHAR play[]=L"--autoplay-policy=no-user-gesture-required";
+    for (;s && *s;) {
+        s+=wcsspn(s,L" \t");
+        size_t word=wcscspn(s,L" \t");
+        if (word==wcslen(play) && !_wcsnicmp(s,play,word)) *autoplay=TRUE;
+        if (!_wcsnicmp(s,L"--proxy-server",14) || !_wcsnicmp(s,L"--proxy-pac-url",15)) return TRUE;
+        for (BOOL quoted=FALSE;*s && (quoted || !wcschr(L" \t",*s));s++) if (*s=='"') quoted=!quoted;
+    }
+    return FALSE;
 }
-static HRESULT read_options(Obj *options)
+// Language、单点登录、TargetCompatibleBrowserVersion 都收下。WebKit 没有逐视图的语言，也不碰系统账号。
+// 微软《Versioning》：SDK 比运行时新是常事，程序靠 QueryInterface 分辨，所以要的版本更高不算错。
+static HRESULT read_options(Obj *options,BOOL *autoplay)
 {
     WCHAR args[32768];
     DWORD n=GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",args,32768);
-    if (n>=32768 || (n && !ignored_args(args))) return E_NOTIMPL;
+    if (n>=32768 || (n && refused_args(args,autoplay))) return E_NOTIMPL;
     if (!options) return S_OK;
     const OptionsArgTable *v=options->v;
-    LPWSTR lang=NULL,extra=NULL,target=NULL;
-    BOOL sso=FALSE;
-    HRESULT hr=v->get_Language(options,&lang);
-    if (SUCCEEDED(hr)) hr=v->get_AdditionalBrowserArguments(options,&extra);
+    LPWSTR extra=NULL,target=NULL;
+    HRESULT hr=v->get_AdditionalBrowserArguments(options,&extra);
     if (SUCCEEDED(hr)) hr=v->get_TargetCompatibleBrowserVersion(options,&target);
-    if (SUCCEEDED(hr)) hr=v->get_AllowSingleSignOnUsingOSPrimaryAccount(options,&sso);
     int diff=0;
-    if (SUCCEEDED(hr) && ((lang && *lang) || !ignored_args(extra) || sso ||
-        (target && *target && (FAILED(CompareBrowserVersions(target,version,&diff)) || diff>0)))) hr=E_NOTIMPL;
-    CoTaskMemFree(lang); CoTaskMemFree(extra); CoTaskMemFree(target);
+    if (SUCCEEDED(hr) && refused_args(extra,autoplay)) hr=E_NOTIMPL;
+    if (SUCCEEDED(hr) && target && *target) hr=CompareBrowserVersions(target,version,&diff);
+    CoTaskMemFree(extra); CoTaskMemFree(target);
     return hr;
 }
 API CreateCoreWebView2EnvironmentWithOptions(LPCWSTR dir,LPCWSTR folder,Obj *options,Handler *h)
 {
+    BOOL autoplay=FALSE;
     APTTYPE apt; APTTYPEQUALIFIER why;
     HRESULT hr=CoGetApartmentType(&apt,&why);
     if (FAILED(hr)) return hr;
@@ -482,7 +594,7 @@ API CreateCoreWebView2EnvironmentWithOptions(LPCWSTR dir,LPCWSTR folder,Obj *opt
     if (!h) return E_POINTER;
     hr=runtime_folder(dir);
     if (FAILED(hr)) return hr;
-    hr=read_options(options);
+    hr=read_options(options,&autoplay);
     if (SUCCEEDED(hr)) hr=check_runtime(TRUE);
     if (FAILED(hr)) return hr;
     WCHAR path[32768];
@@ -496,7 +608,7 @@ API CreateCoreWebView2EnvironmentWithOptions(LPCWSTR dir,LPCWSTR folder,Obj *opt
     }
     Obj *o=make(Env);
     if (!o) return E_OUTOFMEMORY;
-    o->text[0]=_wcsdup(path);
+    o->text[0]=_wcsdup(path); o->flags=autoplay;
     hr=o->text[0] && window(o) ? later(o,h,o,S_OK,NULL,NULL) : E_FAIL;
     release(o);
     return hr;
@@ -506,7 +618,7 @@ API CreateCoreWebView2Environment(Handler *h)
     return CreateCoreWebView2EnvironmentWithOptions(NULL,NULL,NULL,h);
 }
 HR Env_get_BrowserVersionString(Obj *o,LPWSTR *p) { CHECK(o); return copy(version,p); }
-HR Env_CreateCoreWebView2Controller(Obj *env,HWND parent,Handler *h)
+static HRESULT create_view(Obj *env,HWND parent,LPCWSTR name,BOOL secret,Handler *h)
 {
     CHECK(env);
     if (!h || !IsWindow(parent)) return E_INVALIDARG;
@@ -514,22 +626,30 @@ HR Env_CreateCoreWebView2Controller(Obj *env,HWND parent,Handler *h)
     if (!o || !w) { free(o); free(w); return E_OUTOFMEMORY; }
     o->web=w; o->zoom=o->default_zoom=1; o->visible=TRUE; o->parent=parent;
     o->color=(Color){255,255,255,255};
+    // Controller3：缩放比默认跟着屏幕走。
+    o->monitor=GetDpiForWindow(parent)/96.;
+    if (o->monitor<=0) o->monitor=1;
+    o->raster=o->monitor; o->detect=TRUE;
     w->ctl=o; w->env=env; retain(env);
     w->settings=make(Settings); w->cookies=make(Cookies);
     // SDK Profile：同一环境的默认配置由各控制器共用。
-    if (!env->profile) env->profile=make(Profile);
-    if (env->profile) { w->profile=env->profile; retain(w->profile); }
+    w->profile=find_profile(env,name,secret);
+    if (w->profile) retain(w->profile);
     w->text[0]=_wcsdup(L"about:blank");
     HRESULT hr=E_OUTOFMEMORY;
     if (w->settings && w->cookies && w->profile && w->text[0] && window(w)) {
         static LONG views;
         w->view=InterlockedIncrement(&views);
-        w->settings->flags=127; w->settings->web=w; w->cookies->web=w;
+        w->settings->flags=DefaultFlags; w->settings->web=w; w->cookies->web=w;
 #ifdef WEBVIEW_FIXTURE
         w->fake=use_fixture();
 #endif
-        hr=command(w,OpenView,0,(UINT_PTR)parent,env->text[0]);
-        if (SUCCEEDED(hr) && !w->fake && !SetTimer(w->window,1,16,NULL)) hr=E_FAIL;
+        WCHAR *key=store_key(env,w->profile);
+        hr=key?command(w,OpenView,0,(UINT_PTR)parent,key):E_OUTOFMEMORY;
+        free(key);
+        if (SUCCEEDED(hr)) { w->peer=env->peer; env->peer=w; }
+        if (SUCCEEDED(hr) && w->profile->status) command(w,SetScheme,0,w->profile->status,NULL);
+        if (SUCCEEDED(hr) && !w->fake && !SetTimer(w->window,1,50,NULL)) hr=E_FAIL;
     }
     HRESULT queued=later(env,h,SUCCEEDED(hr)?o:NULL,hr,NULL,NULL);
     release(o);
@@ -607,7 +727,14 @@ HR Ctl_SetBoundsAndZoomFactor(Obj *o,RECT r,double z)
 }
 HR Ctl_put_Bounds(Obj *o,RECT r) { return layout(o,r,o->zoom); }
 HR Ctl_put_ZoomFactor(Obj *o,double z) { return Ctl_SetBoundsAndZoomFactor(o,o->bounds,z); }
-HR Ctl_MoveFocus(Obj *o,int reason) { CHECK(o); return reason>=0 && reason<=2?command(o->web,Focus,0,reason,NULL):E_INVALIDARG; }
+// 文档只说参数。窗口没有在屏幕上时抢不到焦点，那是没有事情可做，不是失败：控件一初始化就会调它。
+HR Ctl_MoveFocus(Obj *o,int reason)
+{
+    CHECK(o);
+    if (reason<0 || reason>2) return E_INVALIDARG;
+    command(o->web,Focus,0,reason,NULL);
+    return S_OK;
+}
 #include "webview/actions.h"
 #define WEBVIEW_TABLES
 #include "webview/abi.h"

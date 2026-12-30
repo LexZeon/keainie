@@ -1,0 +1,14 @@
+Adsfat/fat32_made	0
+Adsfat/fat32_flags	streams=0 reparse=0 links=0
+Adsfat/fat32_open	create=123 always=123 open=123 default=123 fresh=123 left=0 delete=123 attributes=123
+Adsfat/fat32_list	no(87)
+Adsfat/fat32_copy	0
+Adsfat/fat32_copied	no(87)
+Adsfat/fat32_links	file=1 folder=1 junction=1 hard=1 left=000
+Adsfat/exfat_made	0
+Adsfat/exfat_flags	streams=0 reparse=0 links=0
+Adsfat/exfat_open	create=123 always=123 open=123 default=123 fresh=123 left=0 delete=123 attributes=123
+Adsfat/exfat_list	no(87)
+Adsfat/exfat_copy	0
+Adsfat/exfat_copied	no(87)
+Adsfat/exfat_links	file=1 folder=1 junction=1 hard=1 left=000

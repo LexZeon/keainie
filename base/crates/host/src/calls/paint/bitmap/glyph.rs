@@ -300,15 +300,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(if self.memory.write(a.get(2), &bytes[..n]) { n as u32 } else { 0 })
     }
 
-    /// `NtGdiGetFontData(DC, 表, 从第几个字节, 放的地方, 要几个)`（文档「GetFontData」）：表是 0 的是整个字体文件；
+    /// `NtGdiGetFontData(DC, 表, 从第几个字节, 放的地方, 要几个)`（文档「GetFontData」）：表是 0 的是整个字体文件，
+    /// 字体集里的从选中的那一套开头给；'ttcf' 是整个字体集，单个的字体没有（`ttcdata.c`）。
     /// 不给地方或要 0 个答还剩几个；没有这张表、起点过了头、认不得的 DC 答 GDI_ERROR
     pub(crate) fn font_data(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(text::GDI_ERROR) };
         let Some(chosen) = self.font_of(&dc) else { return Status(text::GDI_ERROR) };
         let tag = (a.get(1) as u32).to_le_bytes();
         let wanted = if a.get(3) == 0 { 0 } else { a.get(4) as u32 };
-        if tag == [0; 4] {
-            return Status(self.whole_font_data(&chosen.main, a.get(2) as u32, wanted, a.get(3)));
+        if tag == [0; 4] || &tag == b"ttcf" {
+            let Some((size, read, face)) = chosen.main.file() else { return Status(text::GDI_ERROR) };
+            let start = if tag == [0; 4] { Some(face.unwrap_or(0)) } else { face.map(|_| 0) };
+            let Some(start) = start else { return Status(text::GDI_ERROR) };
+            return Status(self.whole_font_data((size, &read), start, a.get(2) as u32, wanted, a.get(3)));
         }
         let Some(data) = chosen.main.table(&tag) else { return Status(text::GDI_ERROR) };
         match text::font_data(&data, a.get(2) as u32, wanted) {
@@ -318,11 +322,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// [`Self::font_data`] 要整个文件的：只读要的那一段，一次一兆
-    fn whole_font_data(&self, picked: &crate::fonts::Picked, offset: u32, wanted: u32, to: u64) -> u32 {
-        let Some((size, read)) = picked.file() else { return text::GDI_ERROR };
-        match text::font_data_part(size, offset, wanted) {
-            Ok(count) if self.copy_font(&read, offset.into(), count.into(), to) => count,
+    /// [`Self::font_data`] 要整个文件的：从第 `start` 个字节算起，只读要的那一段，一次一兆
+    fn whole_font_data(
+        &self,
+        (size, read): (u64, &crate::fonts::Read),
+        start: u32,
+        offset: u32,
+        wanted: u32,
+        to: u64,
+    ) -> u32 {
+        match text::font_data_part(size.saturating_sub(start.into()), offset, wanted) {
+            Ok(count) if self.copy_font(read, u64::from(start) + u64::from(offset), count.into(), to) => count,
             Ok(_) => text::GDI_ERROR,
             Err(answer) => answer,
         }

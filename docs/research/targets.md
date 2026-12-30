@@ -100,6 +100,16 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 
 ## 测量记录
 
+### 十四款没碰过的软件（2026-12-30，v5-112 那份底座，无窗口）
+
+随手挑的，每款另走一种框架，挑的时候不知道会不会成。**9 / 14 开得了、平常的事做得成**：dnSpyEx、KeePass、Trilium Notes、Umi-OCR、Shotcut、Aegisub、JabRef、Luanti（每秒 60 帧）、DDNet（118 帧）。
+不行的五款：ILSpy、SourceGit 窗口空白（合成器的虚拟表面），Readest、Tiny RDM、DevToys 走不过 WebView2。根和下载地址在 [fourteen-apps.md](fourteen-apps.md)。三个根都修了：五款都开得到主界面（DevToys 停在要点同意的条款框），合成一棵树以后还没重扫。
+
+### 又二十款没碰过的软件（2026-12-30，无窗口）
+
+**14 / 20 开得了**：PowerShell、NAPS2、小熊猫 C++、TuxGuitar、ArcCreate（这五款有明显做错的），QuickLook（慢）、Janice、Thonny、Gaphor、Pixelorama、AutoHotkey、Krokiet、WinMerge、Double Commander。
+不行的六款：VNote（共享贴图）、Butterfly（着色器编译器）、PhotoDemon（VB6 运行库）、MusicPlayer2（要另装 VC 运行库，也不说）、DevWinUI Gallery（等待完成包）、NanaZip（系统 XAML）。逐条见 [twenty-apps.md](twenty-apps.md)。
+
 每次一段：版本、来源、摘要核没核、哪条路、到了几档、卡在哪。
 
 ### 2026-12-18：7-Zip 26.06、Notepad++ 8.9.9.1、Everything 1.4.1.1032（ADR 0305）

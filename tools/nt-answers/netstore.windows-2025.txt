@@ -1,0 +1,9 @@
+Cookie/set	1,1,1
+Cookie/http	e=0 plain=1 secure=0 hidden=0
+Cookie/https	e=0 plain=1 secure=1 hidden=0
+Cookie/all	e=0 plain=1 secure=1 hidden=1
+Cache/size	e=122 enough=1
+Cache/short	bad=0
+Cache/read	size=6 same=1 first=1
+Cache/again	absolute=1 relative=0 unlock=1
+Cache/delete	ok=1 found=0

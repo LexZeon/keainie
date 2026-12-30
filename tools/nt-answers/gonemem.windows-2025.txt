@@ -1,0 +1,31 @@
+Gone/size_0 0 122 wrote=0 cb=0
+Gone/size_1 0 122 wrote=0 cb=0
+Gone/size_2 1 0 wrote=1 cb=1
+Gone/size_3 1 0 wrote=1 cb=1
+Gone/size_4 1 0 wrote=1 cb=1
+Gone/size_5 1 0 wrote=2 cb=2
+Gone/size_6 1 0 wrote=3 cb=0
+Gone/held_live_memory 1 0 cb=2 peak=64M now=64M page=64M peakpage=64M private=64M same=1 faults=1
+Gone/held_live_io 1 0 wrote=1,1 read=1,1
+Gone/held_live_times 1 0 ended=0 used=1
+Gone/held_live_handles 1 0 some
+Gone/held_gone_memory 1 0 cb=2 peak=64M now=K page=K peakpage=64M private=K same=1 faults=1
+Gone/held_gone_io 1 0 wrote=1,1 read=1,1
+Gone/held_gone_times 1 0 ended=1 used=1
+Gone/held_gone_handles 1 0 0
+Gone/freed_live_memory 1 0 cb=2 peak=64M now=M page=K peakpage=64M private=K same=1 faults=1
+Gone/freed_live_io 1 0 wrote=1,1 read=1,1
+Gone/freed_live_times 1 0 ended=0 used=1
+Gone/freed_live_handles 1 0 some
+Gone/freed_gone_memory 1 0 cb=2 peak=64M now=K page=K peakpage=64M private=K same=1 faults=1
+Gone/freed_gone_io 1 0 wrote=1,1 read=1,1
+Gone/freed_gone_times 1 0 ended=1 used=1
+Gone/freed_gone_handles 1 0 0
+Gone/killed_live_memory 1 0 cb=2 peak=64M now=64M page=64M peakpage=64M private=64M same=1 faults=1
+Gone/killed_live_io 1 0 wrote=1,1 read=1,1
+Gone/killed_live_times 1 0 ended=0 used=1
+Gone/killed_live_handles 1 0 some
+Gone/killed_gone_memory 1 0 cb=2 peak=64M now=K page=K peakpage=64M private=K same=1 faults=1
+Gone/killed_gone_io 1 0 wrote=1,1 read=1,1
+Gone/killed_gone_times 1 0 ended=1 used=1
+Gone/killed_gone_handles 1 0 0

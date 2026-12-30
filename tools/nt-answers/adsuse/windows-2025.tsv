@@ -1,0 +1,55 @@
+Adsuse/copy_in_new	0 [::$DATA=4 :in:$DATA=9 :s:$DATA=6 :t:$DATA=3](38) "copied in" "main"
+Adsuse/copy_in_over	0 [::$DATA=4 :in:$DATA=9 :s:$DATA=9 :t:$DATA=3](38) "copied in" "main"
+Adsuse/copy_in_exists	80 [::$DATA=4 :in:$DATA=9 :s:$DATA=9 :t:$DATA=3](38)
+Adsuse/copy_in_no_file	0 [::$DATA=0 :s:$DATA=9](38) "copied in"
+Adsuse/copy_in_with_streams	87 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38) no(2) "main"
+Adsuse/copy_into_own_stream	87 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38) "main"
+Adsuse/copy_in_default	0 [::$DATA=9 :p:$DATA=10](38) "copied in"
+Adsuse/copy_from_default	0 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38) "main"
+Adsuse/copy_over_streams	0 [::$DATA=4](38)
+Adsuse/copy_busy_source	32 [no(2)]
+Adsuse/copy_busy_target	0 [::$DATA=4 :s:$DATA=6](38) "bare"
+Adsuse/copy_open_target	0 [::$DATA=4 :s:$DATA=6](38) "bare" [::$DATA=4](38)
+Adsuse/copy_busy_same	32 [::$DATA=4 :s:$DATA=6](38) "bare"
+Adsuse/copy_own	0 [::$DATA=4 :own:$DATA=4](38) "bare"
+Adsuse/copy_in_attributes	0 20 time=0 [::$DATA=4 :in:$DATA=4 :s:$DATA=6 :t:$DATA=3](38) "bare"
+Adsuse/overlapped_read	0 4 ream
+Adsuse/overlapped_write	0 4 "streZZZZ"
+Adsuse/overlapped_end	38
+Adsuse/overlapped_append	0 "streZZZZ+"
+Adsuse/apc	0
+Adsuse/apc_done	0 9
+Adsuse/port	0 3 7 str
+Adsuse/same_index	1
+Adsuse/same_id	0 1
+Adsuse/final	\ff:s
+Adsuse/set_time	0 0
+Adsuse/set_attributes	0 2
+Adsuse/reopen	0 stream
+Adsuse/below_stream	c000000d c000000d 00000000 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38)
+Adsuse/duplicate	eam
+Adsuse/main_replaced	0 0 6 0 [::$DATA=5](38)
+Adsuse/main_replaced_listed	[::$DATA=5 :s:$DATA=6](38) again=no(5) [::$DATA=5](38)
+Adsuse/read_only_later	0 "ROream" 0 "RO"
+Adsuse/read_only_look	"RO" always=5 there=0 attributes=0 remove=0
+Adsuse/read_only_delete	5 on_close=5 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38)
+Adsuse/read_only_open_0	5
+Adsuse/read_only_open_1	5
+Adsuse/read_only_open_2	0
+Adsuse/read_only_open_3	0
+Adsuse/read_only_open_4	87
+Adsuse/read_only_open_5	5
+Adsuse/read_only_while_deleting	[::$DATA=4 :t:$DATA=3](38)
+Adsuse/system_file	5
+Adsuse/born_read_only	0 21 "born"
+Adsuse/born_hidden	0 22
+Adsuse/always_on_hidden	0 22
+Adsuse/born_on_close	0 [::$DATA=0](38)
+Adsuse/folder_pieces	"abcbcdcdedef" at=12 dc de de
+Adsuse/big	350000 350000
+Adsuse/link_with_stream	0 420 "target" back=0 20 [::$DATA=0 :s:$DATA=6](38) "stream"
+Adsuse/folder_link_with_stream	0 430 back=0 30 [:s:$DATA=9](38) "on folder"
+Adsuse/replace_with_read_only	5 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38) "main"
+Adsuse/replace_stream_open	0 [::$DATA=3 :s:$DATA=6 :t:$DATA=3](38) "new"
+Adsuse/replace_stream_busy	32 [::$DATA=4 :s:$DATA=6 :t:$DATA=3](38) "main"
+Adsuse/cleaned	0

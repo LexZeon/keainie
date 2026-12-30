@@ -1,0 +1,4 @@
+SV/writing_0_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_1_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_3_MoveFileEx	5 wrote=1 doc=later new=new
+SV/writing_7_MoveFileEx	5 wrote=1 doc=later new=new

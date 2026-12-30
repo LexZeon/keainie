@@ -246,9 +246,9 @@ static HRESULT WINAPI event(Handler *h,Obj *sender,Obj *e)
     if (h==&key) {
         UINT vk;
         INT bits=7; KeyStatus keys={{1,2,3,4,5,6}};
-        HR_EQ(CALL(Key,e,get_KeyEventLParam,&bits),E_NOTIMPL); EQ(bits,0);
-        HR_EQ(CALL(Key,e,get_PhysicalKeyStatus,&keys),E_NOTIMPL);
-        for (int i=0;i<6;i++) EQ(keys.fields[i],0);
+        // 重复次数总是 1，扫描码照键盘布局换，两边是同一份。
+        OK(CALL(Key,e,get_KeyEventLParam,&bits)); EQ(bits&0xffff,1);
+        OK(CALL(Key,e,get_PhysicalKeyStatus,&keys)); EQ(keys.fields[0],1); EQ(keys.fields[1],(bits>>16)&0xff);
         PTR_EQ(sender,ctl); EQ(extras,0); OK(CALL(Key,e,get_VirtualKey,&vk)); EQ(vk,65);
         OK(CALL(Key,e,put_Handled,TRUE)); extras++; return S_OK;
     }
@@ -542,49 +542,36 @@ static void more(void)
 {
     BOOL flag=TRUE;
     Token t={99};
-    // COM 输出参数约定。第二档的 31 槽逐个调用，两个键盘槽在按键事件中查。
+    // 第二档以前全答 E_NOTIMPL，照抄 SDK 例子的程序一登记就退出（ADR 0403）。值和行为在 webview-set.c 里核。
     int before=refs;
     Obj *settings=NULL,*profile=NULL;
     OK(CALL(Web,web,get_Settings,&settings)); OK(CALL(Web,web,get_Profile,&profile));
-#define UNAVAILABLE(type,obj,method,...) HR_EQ(CALL(type,obj,method,##__VA_ARGS__),E_NOTIMPL)
-#define UNSUPPORTED_BOOL(type,obj,name) do { flag=TRUE; \
-    UNAVAILABLE(type,obj,get_##name,&flag); EQ(flag,FALSE); } while (0)
-#define UNSUPPORTED_EVENT(name) do { t.value=99; \
-    UNAVAILABLE(Web,web,add_##name,&made,&t); EQ(t.value,0); \
-    UNAVAILABLE(Web,web,remove_##name,t); } while (0)
-    UNSUPPORTED_BOOL(Settings,settings,IsBuiltInErrorPageEnabled);
-    UNAVAILABLE(Settings,settings,put_IsBuiltInErrorPageEnabled,FALSE);
-    UNSUPPORTED_BOOL(Settings,settings,IsStatusBarEnabled);
-    UNAVAILABLE(Settings,settings,put_IsStatusBarEnabled,FALSE);
-    UNSUPPORTED_EVENT(StatusBarTextChanged);
-    WCHAR *text=(WCHAR*)1;
-    UNAVAILABLE(Web,web,get_StatusBarText,&text); PTR_EQ(text,NULL);
-    UNSUPPORTED_EVENT(BasicAuthenticationRequested);
-    UNSUPPORTED_EVENT(FrameNavigationStarting);
-    UNSUPPORTED_EVENT(FrameNavigationCompleted);
-    UNSUPPORTED_EVENT(FrameCreated);
+#define VALUE(type,obj,name,want) do { flag=2; OK(CALL(type,obj,get_##name,&flag)); EQ(flag,want); } while (0)
+#define REGISTER(name) do { t.value=0; OK(CALL(Web,web,add_##name,&made,&t)); REQUIRE(t.value); \
+    OK(CALL(Web,web,remove_##name,t)); } while (0)
+    VALUE(Settings,settings,IsBuiltInErrorPageEnabled,TRUE);
+    OK(CALL(Settings,settings,put_IsBuiltInErrorPageEnabled,FALSE));
+    VALUE(Settings,settings,IsBuiltInErrorPageEnabled,FALSE);
+    OK(CALL(Settings,settings,put_IsBuiltInErrorPageEnabled,TRUE));
+    VALUE(Settings,settings,IsStatusBarEnabled,TRUE);
+    OK(CALL(Settings,settings,put_IsStatusBarEnabled,FALSE));
+    REGISTER(StatusBarTextChanged); REGISTER(BasicAuthenticationRequested);
+    REGISTER(FrameNavigationStarting); REGISTER(FrameNavigationCompleted); REGISTER(FrameCreated);
+    REGISTER(IsMutedChanged); REGISTER(IsDocumentPlayingAudioChanged);
     int scheme=99;
-    UNAVAILABLE(Profile,profile,get_PreferredColorScheme,&scheme); EQ(scheme,0);
-    UNAVAILABLE(Profile,profile,put_PreferredColorScheme,1);
-    UNSUPPORTED_BOOL(Web,web,IsMuted);
+    OK(CALL(Profile,profile,get_PreferredColorScheme,&scheme)); EQ(scheme,0);
+    VALUE(Web,web,IsMuted,FALSE);
     HR_EQ(CALL(Web,web,get_IsMuted,NULL),E_POINTER);
-    UNAVAILABLE(Web,web,put_IsMuted,TRUE);
-    UNSUPPORTED_EVENT(IsMutedChanged);
-    UNSUPPORTED_BOOL(Web,web,IsDocumentPlayingAudio);
-    UNSUPPORTED_EVENT(IsDocumentPlayingAudioChanged);
+    // 静不了音就照实说，不能说静了还在响。
+    HR_EQ(CALL(Web,web,put_IsMuted,TRUE),E_NOTIMPL);
     UINT32 pid=99;
-    UNAVAILABLE(Web,web,get_BrowserProcessId,&pid); EQ(pid,0);
-    UNAVAILABLE(Web,web,TrySuspend,&made);
-    UNAVAILABLE(Web,web,Resume);
-    UNSUPPORTED_BOOL(Web,web,IsSuspended);
-    text=(WCHAR*)1;
-    UNAVAILABLE(Profile,profile,get_ProfilePath,&text); PTR_EQ(text,NULL);
+    OK(CALL(Web,web,get_BrowserProcessId,&pid)); EQ(pid,0);
+    VALUE(Web,web,IsSuspended,FALSE);
     CALL(Settings,settings,Release); CALL(Profile,profile,Release);
     EQ(before,refs);
-#undef UNSUPPORTED_EVENT
-#undef UNSUPPORTED_BOOL
-#undef UNAVAILABLE
-    puts("fake tier 2 HRESULT 31");
+#undef REGISTER
+#undef VALUE
+    puts("fake tier 2 works");
     menu.v=receipt.v=stateChanged.v=progress.v=draftProgress.v=finished.v=&events;
     readbackBody.v=&bodyTable; pdf.v=&pdfTable;
     OK(CALL(Web,web,add_ContextMenuRequested,&menu,&t));
@@ -702,11 +689,10 @@ int main(int argc,char **argv)
     REQUIRE(parent);
     HR_EQ(options(L"C:\\Edge\\Application\\123",NULL,NULL,&made),HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
     Obj supplied={&opts};
-    language=L"zh-CN"; arguments=L"";
+    language=L""; arguments=L"--proxy-server=127.0.0.1:9";
     HR_EQ(options(NULL,NULL,&supplied,&made),E_NOTIMPL);
-    language=L""; arguments=L"--ignore-certificate-errors";
-    HR_EQ(options(NULL,NULL,&supplied,&made),E_NOTIMPL);
-    arguments=L"--user-data-dir=ignored";
+    // 认不得的开关跳过；放松证书的这个也只是跳过，坏证书照拦（webview-site.c 有题）。
+    language=L"zh-CN"; arguments=L"--ignore-certificate-errors --user-data-dir=ignored";
     OK(options(NULL,L"C:\\profile",&supplied,&made)); EQ(phase,0); wait_for(&phase,1);
     OK(CALL(Env,env,get_BrowserVersionString,&value)); TEXT_EQ(value,L"128.0.2739.42");
     CoTaskMemFree(value);
@@ -719,7 +705,7 @@ int main(int argc,char **argv)
     HANDLE worker=CreateThread(NULL,0,other,NULL,0,NULL); DWORD result;
     REQUIRE(worker); EQ(WaitForSingleObject(worker,4000),WAIT_OBJECT_0); REQUIRE(GetExitCodeThread(worker,&result)); EQ(result,0);
     CloseHandle(worker);
-    HR_EQ(CALL(Web,web,OpenDevToolsWindow),E_NOTIMPL);
+    OK(CALL(Web,web,OpenDevToolsWindow));
     HWND child=CreateWindowExW(0,L"STATIC",L"",WS_CHILD,40,30,375,250,parent,NULL,NULL,NULL),owner=NULL;
     REQUIRE(child);
     if (!fake) {
@@ -809,7 +795,7 @@ int main(int argc,char **argv)
         OK(CALL(Deferred,downloadWait,Complete)); CALL(Deferred,downloadWait,Release);
         puts("fake key popup permission download close-request");
     }
-    else BAD(CALL(Ctl,ctl,MoveFocus,0)); // 离屏没有能接焦点的 NSWindow。
+    else OK(CALL(Ctl,ctl,MoveFocus,0)); // 离屏没有能接焦点的 NSWindow，没有事做，不算失败。
     OK(CALL(Ctl,ctl,remove_GotFocus,gotToken)); OK(CALL(Ctl,ctl,remove_LostFocus,lostToken));
     OK(CALL(Ctl,ctl,remove_MoveFocusRequested,moveToken));
     OK(CALL(Web,web,remove_ContainsFullScreenElementChanged,fullToken));

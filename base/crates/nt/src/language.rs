@@ -124,11 +124,10 @@ const LANGUAGES: &[(&str, &str, u16)] = &[
     ("kk", "KZ", 0x043f),
 ];
 
-/// `tag`（文档「BCP 47」那种，`-` 或 `_` 隔开：语言、文字、地区，后两样可以没有）的语言号；没列的语言答 None。
-/// 中文先看文字：「zh-Hant-CN」是繁体，但「zh-Hant-HK」照香港
-pub fn language_id(tag: &str) -> Option<u16> {
+/// `tag` 里的语言、文字、地区
+fn parts(tag: &str) -> (&str, Option<&str>, Option<&str>) {
     let mut parts = tag.split(['-', '_']);
-    let language = parts.next()?;
+    let language = parts.next().unwrap_or_default();
     // BCP 47 §2.1：扩展语言可在文字前，地区只能是两个字母或三位数字。
     // 到扩展（u 等）或私用段（x）就停，不能把 u-ca-gregory 的 ca 当加拿大。
     let mut script = None;
@@ -144,6 +143,22 @@ pub fn language_id(tag: &str) -> Option<u16> {
             _ => break,
         }
     }
+    (language, script, region)
+}
+
+/// 没有自己语言号的英语地区叫什么（英文界面、地区中国的「en-CN」）：真 Windows 上这种用户的地区就是这个名字，
+/// 国家、货币照地区的，编号是 LOCALE_CUSTOM_DEFAULT（`tools/nt-answers/userlocale.c`）。
+/// 别的语言不这么答：只认语言号的程序看见这个编号会当英语，在美国用中文的人还是要号码是中文的
+pub fn name_without_id(tag: &str) -> Option<String> {
+    let (language, _, Some(region)) = parts(tag) else { return None };
+    let listed = LANGUAGES.iter().any(|l| l.0 == "en" && l.1.eq_ignore_ascii_case(region));
+    (language.eq_ignore_ascii_case("en") && !listed).then(|| format!("en-{}", region.to_ascii_uppercase()))
+}
+
+/// `tag`（文档「BCP 47」那种，`-` 或 `_` 隔开：语言、文字、地区，后两样可以没有）的语言号；没列的语言答 None。
+/// 中文先看文字：「zh-Hant-CN」是繁体，但「zh-Hant-HK」照香港
+pub fn language_id(tag: &str) -> Option<u16> {
+    let (language, script, region) = parts(tag);
     let first = LANGUAGES.iter().position(|(l, ..)| l.eq_ignore_ascii_case(language))?;
     let (name, _, default) = LANGUAGES[first];
     let find = |part: &str| {
@@ -186,6 +201,21 @@ mod tests {
             assert_eq!(language_id(tag), Some(id), "{tag}");
         }
         assert_eq!(language_id("tlh"), None);
+        for (tag, name) in [
+            ("en-CN", Some("en-CN")),
+            ("en_cn", Some("en-CN")),
+            ("en-Latn-CN-u-ca-gregory", Some("en-CN")),
+            ("en-150", Some("en-150")),
+            ("en-US", None),
+            ("en-029", None),
+            ("en", None),
+            ("en-u-ca-gregory", None),
+            ("zh-Hans-US", None),
+            ("de-CN", None),
+            ("tlh-CN", None),
+        ] {
+            assert_eq!(name_without_id(tag).as_deref(), name, "{tag}");
+        }
         assert_eq!(language_id(""), None);
     }
 }

@@ -16,6 +16,9 @@ shift 3
 case ${SMALL_JOBS:-8} in [1-8]) ;; *) echo "SMALL_JOBS 应为 1 到 8" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work" && work=$(cd "$work" && pwd) || exit 2
+# 同一行登两遍的，两份同名同时跑，会互相删家、盖掉程序，时好时坏。先查，不跑
+twice=$(grep -v '^#' "$here/small.txt" | awk -F'\t' 'NF { k = $1 "\t" $2 "\t" $4 "\t" $5; if (n[k]++ == 1) print k }')
+[ -z "$twice" ] || { printf '题单里登了两遍：\n%s\n' "$twice" >&2; exit 2; }
 ntdll="$runtime/lib/wine/x86_64-windows/ntdll.dll"
 # ADR 0320：这个变量优先于 KEAINIE_HOME，不能让题或收尾碰到外面的环境。
 unset KEAINIE_BASE_HOME
@@ -43,7 +46,7 @@ done
 one() { # 源文件 答案 底 库 可选的单个参数
     local answer="$here/$2" args=()
     local name libraries home same compiler=x86_64-w64-mingw32-gcc lang=en-US screen=
-    name=$(printf '%s' "${1%.c}" | tr / -)
+    name=${1%.cpp} name=$(printf '%s' "${name%.c}" | tr / -)
     if [ "$4" = - ]; then libraries=(); else read -ra libraries <<< "$4"; fi
     case ${libraries[0]:-} in lang=*) lang=${libraries[0]#lang=} name+=-$lang libraries=("${libraries[@]:1}") ;; esac
     # 答案里写着桌面多大的题：screen=1024x768 给一块一样大的屏
@@ -57,6 +60,7 @@ one() { # 源文件 答案 底 库 可选的单个参数
     case $name:$2 in *-32:*) ;; *-32.*) name+=-to-32 ;; esac # 64 位的另拿 32 位的答案比一遍，也是同时跑
     # 另带参数的题与原题并行，程序、环境和输出都要分开。参数来自清单，不从答案中取。
     if [ -n "$5" ]; then args=("$5"); name+="-$5"; fi
+    case $1 in *.cpp) compiler=${compiler%gcc}g++ ;; esac
     if ! "$compiler" -O1 -static -o "$work/$name.exe" "$here/$1" ${libraries[@]+"${libraries[@]}"} 2> "$work/$name.build"; then
         printf '%s\t编不过\t%s\n' "$1" "$3"
         return
@@ -85,6 +89,9 @@ one() { # 源文件 答案 底 库 可选的单个参数
     (
         cd "$home" || exit 1
         export KEAINIE_BASE_LANG="$lang" KEAINIE_HOME="$home"
+        # 删进回收站、交给 Mac 打开的题只动自己的替身夹，绝不碰真废纸篓、不弹访达（不开窗口时底座自己也拒绝，这里是第二层）
+        export KEAINIE_BASE_TRASH_TEST="$home.trash" KEAINIE_BASE_OPEN_TEST=1
+        mkdir -p "$home.trash"
         if [ -n "$screen" ]; then export KEAINIE_BASE_TEST_DISPLAYS="$screen"; else unset KEAINIE_BASE_TEST_DISPLAYS; fi
         timeout --foreground -k 5 "${SMALL_SECONDS:-75}" "$base" --ntdll-start "$ntdll" "$work/$name.exe" ${args[@]+"${args[@]}"} < /dev/null > "$work/$name.raw" 2> "$work/$name.err"
         result=$?
@@ -135,7 +142,7 @@ one() { # 源文件 答案 底 库 可选的单个参数
             END {exit ok != 1}
         ' "$work/$name.txt" || same=0
     fi
-    rm -rf "${home:?}"
+    rm -rf "${home:?}" "${home:?}.trash"
     printf '%s\t%s\t%s\n' "$1" "$same" "$3"
 }
 

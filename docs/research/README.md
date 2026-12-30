@@ -9,7 +9,17 @@
 
 **还要问真 Windows 的**：[questions-for-windows.md](questions-for-windows.md)（按「多少软件会碰到 × 会不会改实现」排，2026-12-29 打成一包问了四十题，答案在 `tools/nt-answers`）。
 
+**2026-12 底那一大批的原文**：[backlog-2026-12.md](backlog-2026-12.md)（六十条，改了什么、量出多少、还有哪些没核对）。
+
 ## 在做的
+
+[连着快打字丢字母](fast-typing.md)　Luanti 丢的那个字母不是底座也不是台子丢的，是 SDL2 停收文字时把排着的一起扔了。加一道题看着，两种位数各 8 行和真 Windows 一样。
+
+[地区名和各地区的格式](locales.md)　名单上没有的 `sr-SP`、`en-CN` 照真 Windows 认，59 个常用地区的日期、数字、货币逐项对过，英文界面、地区中国的用户不再被当成美国。3383→4260 / 4307 行，691→3826 / 3891 行。
+
+[作业对象能查的各类](job-classes.md)　能用哪几个处理器（第 14 类）和另外十七类照真 Windows 答，JDK 不再每数一次处理器就打一行警告。两种位数各 154 行，5、11→150。
+
+[坐标给到 32 位的边上（B180）](farpos.md)　窗口、滚动条、裁剪、画图给极值不再中止，照真 Windows 夹或绕。随机题 24 段 0→24，层叠平铺 457 行全对。
 
 [最大化跨屏再最小化（B187）](iconic-monitor.md)　普通位置和最大化位置分开记。两种位数各 162 组，查错屏和还原回错屏各 90→0。
 
@@ -507,6 +517,7 @@
 
 c 线第三批与 b 线合并复测　共用注册表短答规则，核对两边的测试。
 [Direct2D 内建特效第三轮（B192）](d2dfx.md)　十组超差、默认阴影、各向异性采样、溶解、亮度和属性边界题。
+[Direct2D 内建特效剩下的缺口（B266）](d2dfx-rest.md)　大半径模糊、方向模糊、照片类特效的公式、快慢和没解出来的两种。
 
 [改名前先移开目标，半路换了父目录（B141）](rename-aside.md)　两条改名路径，32 组换目录时序和核对开销。
 [动画光标没播到的帧（B186）](cursor-frames.md)　三帧按 2、0、2 播放，销毁后还在的位图从 3 张降到 0 张。
@@ -749,6 +760,8 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 
 [系统合成器（B160）](composition.md)　队列和可视树已有实测，控制器两种位数各 17/17，画布和显卡读回还有缺口。
 
+[Avalonia 的窗口和自带 Vulkan 装载器的程序](dcomp-avalonia.md)　SourceGit、ILSpy 画得出、不再占满一个核；DDNet 走上 Vulkan。背后画刷和合成时钟没做。
+
 ## 没成的、先不用的
 
 | 试了什么 | 结果 | 记录 |
@@ -810,6 +823,8 @@ B175　[下载和 PDF](webview-files.md)用写入句柄交付或取消，待验�
 | powershell.exe 是空壳怎么办 | 自己写一个，把命令原样转给装着的 PowerShell 7；没装时说清楚 | [powershell.md](powershell.md) |
 | 再扫一批没试过的软件，按根归类 | 二十四款头一遍 16 款开得了，挡着的多半是几类共同的缺口 | [sweep2.md](sweep2.md)、[sweep4.md](sweep4.md) |
 | 短链：把游戏到硬件之间闲着的性能放出来 | 草案第二版：每层三句（闲在哪、谁挡住了、怎么放出来）用已有数字填了；性能地图、收益上限的假设和停止条件写好了，底座另有 frame-cost.md 的分项实测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md)、[ADR 0142](../adr/0142-short-chain-releases-idle-performance.md) |
+| 十四款没碰过的软件在底座上怎么样 | 九款能用；五款不行，落在三个根上：合成器的虚拟表面（Avalonia）、WebView2 的三道坎（Tauri、Wails、Blazor）、没见过的地区名 | [fourteen-apps.md](fourteen-apps.md) |
+| 又二十款没碰过的软件在底座上怎么样 | 十四款开得了，六款不行；十一条根都有重现和真答案。最值得先修：64 位程序直接读 `gs:[68]` 的错误号没铺（Unity 的 Mono 问文件在不在一律答在）、着色器编译器两处、Direct3D 11 共享贴图 | [twenty-apps.md](twenty-apps.md) |
 | 新底座的第一个真游戏靶子 | 读了 7 个开源游戏的源码和发布页（图形接口、许可证、联网、声音手柄），推荐先 Crisp Game Lib 的 SDL3 版、再 DOOM Retro + Freedoom；没下载、没跑，等用户点头 | [real-game-targets.md](real-game-targets.md) |
 | Wine 中文输入 | 能打中文，按键不漏；很多程序的候选窗口会跑到屏幕左上角，原因查清，试过 0011，首次组字位置仍不对，未纳入发布补丁 | [ime.md](ime.md) |
 | 整套对比 k6 和原生 ARM64 的 Mach9 | 测完了：图形平均 0.82 倍（64 位 0.57，32 位 1.19），x87 快 44 倍，冷启动快一倍多；当时保留 k6，先查清 64 位慢在哪 | [mach9-compare.md](mach9-compare.md) |

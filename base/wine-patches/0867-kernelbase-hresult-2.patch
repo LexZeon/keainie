@@ -1,0 +1,4176 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 图形、图像、剪贴板、计划任务、密钥、下载、媒体的 HRESULT 也有字
+
+程序报错时拿 FormatMessage 问这些号（C++ 的 _com_error、.NET 的异常、游戏的报错框都这样），以前答没有，
+只剩一串十六进制数。哪些号真 Windows 有字，问过：tools/nt-answers/sysmessage/hresults.c；补的 376 个都在里头。
+名称和含义据公开文档「DXGI_ERROR」「Direct2D Error Codes」「Windows Imaging Component Error Codes」「COM Error Codes」
+「Task Scheduler Error and Success Constants」「Media Foundation Error Codes」。中英文都是自己写的短句，不抄原文，
+其他语言由 wmc 沿用英文。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/winerror.mc
++++ b/dlls/kernelbase/winerror.mc
+@@ -24,7 +24,14 @@
+                Storage=0x3
+                Itf=0x4
+                Component=0x8
+-               Security=0x9)
++               Security=0x9
++               Internet=0xc
++               Media=0xd
++               Dxgi=0x87a
++               Direct3D11=0x87c
++               Direct3D12=0x87e
++               Imaging=0x898
++               Direct2D=0x899)
+ 
+ MessageId=0
+ SymbolicName=ERROR_SUCCESS
+@@ -18395,4 +18402,2636 @@
+ SymbolicName=CERT_E_INVALID_NAME
+ Language=ENU
+ Certificate name constraints violated.
++.
++MessageId=0x8016
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_BUFFERTOOSMALL
++Language=ENU
++The type library buffer is too short.
++.
++MessageId=0x8018
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_INVDATAREAD
++Language=ENU
++The type library is damaged or in an old layout.
++.
++MessageId=0x8019
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_UNSUPFORMAT
++Language=ENU
++This type library format cannot be read.
++.
++MessageId=0x801c
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_REGISTRYACCESS
++Language=ENU
++The type library registry keys could not be reached.
++.
++MessageId=0x801d
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_LIBNOTREGISTERED
++Language=ENU
++No type library is registered under this identifier.
++.
++MessageId=0x8027
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_UNDEFINEDTYPE
++Language=ENU
++The type refers to something undefined.
++.
++MessageId=0x8028
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_QUALIFIEDNAMEDISALLOWED
++Language=ENU
++A qualified name cannot be used here.
++.
++MessageId=0x8029
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_INVALIDSTATE
++Language=ENU
++The type library is not in a usable state.
++.
++MessageId=0x802a
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_WRONGTYPEKIND
++Language=ENU
++This kind of type does not fit the request.
++.
++MessageId=0x802b
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_ELEMENTNOTFOUND
++Language=ENU
++The type library has no such element.
++.
++MessageId=0x802c
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_AMBIGUOUSNAME
++Language=ENU
++The name matches more than one element.
++.
++MessageId=0x802d
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_NAMECONFLICT
++Language=ENU
++The type library already uses this name.
++.
++MessageId=0x802e
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_UNKNOWNLCID
++Language=ENU
++The type library has no such language.
++.
++MessageId=0x802f
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_DLLFUNCTIONNOTFOUND
++Language=ENU
++The DLL does not export the described function.
++.
++MessageId=0x88bd
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_BADMODULEKIND
++Language=ENU
++The module kind is wrong for this call.
++.
++MessageId=0x88c5
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_SIZETOOBIG
++Language=ENU
++The type is larger than the limit.
++.
++MessageId=0x88c6
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_DUPLICATEID
++Language=ENU
++Two members share one identifier.
++.
++MessageId=0x88cf
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_INVALIDID
++Language=ENU
++The member identifier is not usable.
++.
++MessageId=0x8ca0
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_TYPEMISMATCH
++Language=ENU
++The types do not agree.
++.
++MessageId=0x8ca1
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_OUTOFBOUNDS
++Language=ENU
++The index lies outside the type library.
++.
++MessageId=0x8ca2
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_IOERROR
++Language=ENU
++Reading or writing the type library failed.
++.
++MessageId=0x8ca3
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_CANTCREATETMPFILE
++Language=ENU
++No temporary file could be made for the type library.
++.
++MessageId=0x9c4a
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_CANTLOADLIBRARY
++Language=ENU
++The type library or DLL failed to load.
++.
++MessageId=0x9c83
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_INCONSISTENTPROPFUNCS
++Language=ENU
++The property accessors contradict each other.
++.
++MessageId=0x9c84
++Severity=CoError
++Facility=Dispatch
++SymbolicName=TYPE_E_CIRCULARTYPE
++Language=ENU
++The type depends on itself.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_ADVF
++Language=ENU
++The advise flags are not usable.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_ADVISENOTSUPPORTED
++Language=ENU
++The object does not send change notices.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_NOCONNECTION
++Language=ENU
++There is no such notice connection.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_NOTRUNNING
++Language=ENU
++The object must be running for this.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_NOCACHE
++Language=ENU
++There is no cached view.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_BLANK
++Language=ENU
++The object is empty.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_CLASSDIFF
++Language=ENU
++The source is now a different class.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_CANT_GETMONIKER
++Language=ENU
++The source moniker is not available.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_CANT_BINDTOSOURCE
++Language=ENU
++The linked source could not be opened.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_STATIC
++Language=ENU
++A static object cannot do this.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_PROMPTSAVECANCELLED
++Language=ENU
++The user declined to save.
++.
++MessageId=0xd
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_INVALIDRECT
++Language=ENU
++The rectangle is not usable.
++.
++MessageId=0xf
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_INVALIDHWND
++Language=ENU
++The window handle is not usable.
++.
++MessageId=0x10
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_NOT_INPLACEACTIVE
++Language=ENU
++The object is not active in place.
++.
++MessageId=0x11
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_CANTCONVERT
++Language=ENU
++The data cannot be converted.
++.
++MessageId=0x12
++Severity=CoError
++Facility=Itf
++SymbolicName=OLE_E_NOSTORAGE
++Language=ENU
++The object has not been given storage.
++.
++MessageId=0x64
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_FORMATETC
++Language=ENU
++The requested data layout is not offered.
++.
++MessageId=0x65
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_DVTARGETDEVICE
++Language=ENU
++The target device description is wrong.
++.
++MessageId=0x66
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_STGMEDIUM
++Language=ENU
++The storage medium is not usable.
++.
++MessageId=0x68
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_LINDEX
++Language=ENU
++The piece index is not usable.
++.
++MessageId=0x69
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_TYMED
++Language=ENU
++This way of passing data is not offered.
++.
++MessageId=0x6a
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_CLIPFORMAT
++Language=ENU
++The data is not in this clipboard format.
++.
++MessageId=0x6b
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_DVASPECT
++Language=ENU
++This view of the data is not offered.
++.
++MessageId=0x6d
++Severity=CoError
++Facility=Itf
++SymbolicName=DV_E_NOIVIEWOBJECT
++Language=ENU
++The object cannot draw itself.
++.
++MessageId=0x100
++Severity=CoError
++Facility=Itf
++SymbolicName=DRAGDROP_E_FIRST
++Language=ENU
++The window was not accepting drops.
++.
++MessageId=0x101
++Severity=CoError
++Facility=Itf
++SymbolicName=DRAGDROP_E_ALREADYREGISTERED
++Language=ENU
++The window already accepts drops.
++.
++MessageId=0x102
++Severity=CoError
++Facility=Itf
++SymbolicName=DRAGDROP_E_INVALIDHWND
++Language=ENU
++The drop window handle is not usable.
++.
++MessageId=0x103
++Severity=CoError
++Facility=Itf
++SymbolicName=DRAGDROP_E_CONCURRENT_DRAG_ATTEMPTED
++Language=ENU
++A drag is already in progress.
++.
++MessageId=0x140
++Severity=CoError
++Facility=Itf
++SymbolicName=VIEW_E_FIRST
++Language=ENU
++The view could not be drawn.
++.
++MessageId=0x180
++Severity=CoError
++Facility=Itf
++SymbolicName=OLEOBJ_E_FIRST
++Language=ENU
++The object has no verbs.
++.
++MessageId=0x181
++Severity=CoError
++Facility=Itf
++SymbolicName=OLEOBJ_E_INVALIDVERB
++Language=ENU
++The object does not know this verb.
++.
++MessageId=0x1a1
++Severity=CoError
++Facility=Itf
++SymbolicName=INPLACE_E_NOTOOLSPACE
++Language=ENU
++There is no room for the object's toolbars.
++.
++MessageId=0x1d0
++Severity=CoError
++Facility=Itf
++SymbolicName=CLIPBRD_E_FIRST
++Language=ENU
++The clipboard could not be opened.
++.
++MessageId=0x1d1
++Severity=CoError
++Facility=Itf
++SymbolicName=CLIPBRD_E_CANT_EMPTY
++Language=ENU
++The clipboard could not be cleared.
++.
++MessageId=0x1d2
++Severity=CoError
++Facility=Itf
++SymbolicName=CLIPBRD_E_CANT_SET
++Language=ENU
++The clipboard did not take the data.
++.
++MessageId=0x1d3
++Severity=CoError
++Facility=Itf
++SymbolicName=CLIPBRD_E_BAD_DATA
++Language=ENU
++The clipboard data is damaged.
++.
++MessageId=0x1d4
++Severity=CoError
++Facility=Itf
++SymbolicName=CLIPBRD_E_CANT_CLOSE
++Language=ENU
++The clipboard could not be closed.
++.
++MessageId=0x1e1
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_EXCEEDEDDEADLINE
++Language=ENU
++Finding the object took too long.
++.
++MessageId=0x1e2
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NEEDGENERIC
++Language=ENU
++A more general moniker is needed.
++.
++MessageId=0x1e3
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_UNAVAILABLE
++Language=ENU
++The object cannot be reached now.
++.
++MessageId=0x1e4
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_SYNTAX
++Language=ENU
++The object name is not written correctly.
++.
++MessageId=0x1e5
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOOBJECT
++Language=ENU
++The name does not lead to an object.
++.
++MessageId=0x1e6
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_INVALIDEXTENSION
++Language=ENU
++The file extension is not recognized.
++.
++MessageId=0x1e7
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_INTERMEDIATEINTERFACENOTSUPPORTED
++Language=ENU
++An intermediate object lacks an interface.
++.
++MessageId=0x1e8
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOTBINDABLE
++Language=ENU
++The moniker cannot be bound.
++.
++MessageId=0x1e9
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOTBOUND
++Language=ENU
++The moniker is not bound yet.
++.
++MessageId=0x1ea
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_CANTOPENFILE
++Language=ENU
++The moniker's file could not be opened.
++.
++MessageId=0x1eb
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_MUSTBOTHERUSER
++Language=ENU
++The user has to respond first.
++.
++MessageId=0x1ec
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOINVERSE
++Language=ENU
++The moniker has no inverse.
++.
++MessageId=0x1ed
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOSTORAGE
++Language=ENU
++The moniker does not refer to storage.
++.
++MessageId=0x1ee
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_NOPREFIX
++Language=ENU
++The monikers share no beginning.
++.
++MessageId=0x1ef
++Severity=CoError
++Facility=Itf
++SymbolicName=MK_E_ENUMERATION_FAILED
++Language=ENU
++The moniker could not be listed.
++.
++MessageId=0x1309
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TRIGGER_NOT_FOUND
++Language=ENU
++The task has no such trigger.
++.
++MessageId=0x130a
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TASK_NOT_READY
++Language=ENU
++The task is missing something it needs to run.
++.
++MessageId=0x130b
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TASK_NOT_RUNNING
++Language=ENU
++No instance of the task is running.
++.
++MessageId=0x130c
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_SERVICE_NOT_INSTALLED
++Language=ENU
++Task scheduling is not installed.
++.
++MessageId=0x130d
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_CANNOT_OPEN_TASK
++Language=ENU
++The task could not be opened.
++.
++MessageId=0x130e
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_INVALID_TASK
++Language=ENU
++This is not a usable task.
++.
++MessageId=0x130f
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_ACCOUNT_INFORMATION_NOT_SET
++Language=ENU
++The task has no account details.
++.
++MessageId=0x1310
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_ACCOUNT_NAME_NOT_FOUND
++Language=ENU
++The task's account does not exist.
++.
++MessageId=0x1311
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_ACCOUNT_DBASE_CORRUPT
++Language=ENU
++The task account records are damaged.
++.
++MessageId=0x1313
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_UNKNOWN_OBJECT_VERSION
++Language=ENU
++The task comes from an unknown version.
++.
++MessageId=0x1314
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_UNSUPPORTED_ACCOUNT_OPTION
++Language=ENU
++This account choice does not suit the task.
++.
++MessageId=0x1315
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_SERVICE_NOT_RUNNING
++Language=ENU
++The task scheduling service is stopped.
++.
++MessageId=0x1316
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_UNEXPECTEDNODE
++Language=ENU
++The task XML has an element out of place.
++.
++MessageId=0x1317
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_NAMESPACE
++Language=ENU
++The task XML uses the wrong namespace.
++.
++MessageId=0x1318
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_INVALIDVALUE
++Language=ENU
++The task XML has a value that is not allowed.
++.
++MessageId=0x1319
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_MISSINGNODE
++Language=ENU
++The task XML lacks a required part.
++.
++MessageId=0x131a
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_MALFORMEDXML
++Language=ENU
++The task XML is not well formed.
++.
++MessageId=0x131d
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TOO_MANY_NODES
++Language=ENU
++The task XML holds too many of one element.
++.
++MessageId=0x131e
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_PAST_END_BOUNDARY
++Language=ENU
++The trigger has already expired.
++.
++MessageId=0x131f
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_ALREADY_RUNNING
++Language=ENU
++The task is running already.
++.
++MessageId=0x1320
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_USER_NOT_LOGGED_ON
++Language=ENU
++The task needs its user to be signed in.
++.
++MessageId=0x1321
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_INVALID_TASK_HASH
++Language=ENU
++The task file was altered.
++.
++MessageId=0x1322
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_SERVICE_NOT_AVAILABLE
++Language=ENU
++The task scheduling service cannot be reached.
++.
++MessageId=0x1323
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_SERVICE_TOO_BUSY
++Language=ENU
++The task scheduling service is overloaded.
++.
++MessageId=0x1324
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TASK_ATTEMPTED
++Language=ENU
++The task was started but did not run.
++.
++MessageId=0x1326
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TASK_DISABLED
++Language=ENU
++The task is turned off.
++.
++MessageId=0x1327
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_TASK_NOT_V1_COMPAT
++Language=ENU
++The task cannot be shown in the old format.
++.
++MessageId=0x1328
++Severity=CoError
++Facility=Itf
++SymbolicName=SCHED_E_START_ON_DEMAND
++Language=ENU
++The task may not be started by hand.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_UID
++Language=ENU
++The key container identifier is wrong.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_HASH
++Language=ENU
++The hash is not usable.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_KEY
++Language=ENU
++The key is not usable.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_LEN
++Language=ENU
++The length does not suit this operation.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_DATA
++Language=ENU
++The data is not usable.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_SIGNATURE
++Language=ENU
++The signature does not match.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_VER
++Language=ENU
++The provider version does not fit.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_ALGID
++Language=ENU
++This algorithm is not offered.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_FLAGS
++Language=ENU
++The flags do not suit this call.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_TYPE
++Language=ENU
++The type is not usable here.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_KEY_STATE
++Language=ENU
++The key does not allow this in its present state.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_HASH_STATE
++Language=ENU
++The hash does not allow this in its present state.
++.
++MessageId=0xd
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_NO_KEY
++Language=ENU
++There is no such key.
++.
++MessageId=0xe
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_NO_MEMORY
++Language=ENU
++Cryptography ran out of memory.
++.
++MessageId=0xf
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_EXISTS
++Language=ENU
++The key object exists already.
++.
++MessageId=0x10
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PERM
++Language=ENU
++The key does not permit this.
++.
++MessageId=0x11
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_NOT_FOUND
++Language=ENU
++The key object was not found.
++.
++MessageId=0x12
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_DOUBLE_ENCRYPT
++Language=ENU
++The data is encrypted already.
++.
++MessageId=0x13
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_PROVIDER
++Language=ENU
++The provider named is not usable.
++.
++MessageId=0x14
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_PROV_TYPE
++Language=ENU
++The provider type is not usable.
++.
++MessageId=0x15
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_PUBLIC_KEY
++Language=ENU
++The provider's public key is not usable.
++.
++MessageId=0x16
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_KEYSET
++Language=ENU
++The key container is absent or cannot be opened.
++.
++MessageId=0x17
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PROV_TYPE_NOT_DEF
++Language=ENU
++This provider type is not registered.
++.
++MessageId=0x18
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PROV_TYPE_ENTRY_BAD
++Language=ENU
++The provider type registration is damaged.
++.
++MessageId=0x19
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_KEYSET_NOT_DEF
++Language=ENU
++The key container is not registered.
++.
++MessageId=0x1a
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_KEYSET_ENTRY_BAD
++Language=ENU
++The key container registration is damaged.
++.
++MessageId=0x1b
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PROV_TYPE_NO_MATCH
++Language=ENU
++The provider is registered under another type.
++.
++MessageId=0x1c
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_SIGNATURE_FILE_BAD
++Language=ENU
++The provider's signature file is damaged.
++.
++MessageId=0x1d
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PROVIDER_DLL_FAIL
++Language=ENU
++The provider DLL did not start.
++.
++MessageId=0x1e
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PROV_DLL_NOT_FOUND
++Language=ENU
++The provider DLL is missing.
++.
++MessageId=0x1f
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BAD_KEYSET_PARAM
++Language=ENU
++The key container parameter is wrong.
++.
++MessageId=0x20
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_FAIL
++Language=ENU
++Cryptography hit an internal fault.
++.
++MessageId=0x21
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_SYS_ERR
++Language=ENU
++A system call inside cryptography failed.
++.
++MessageId=0x22
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_SILENT_CONTEXT
++Language=ENU
++The key needs to ask the user, but prompts are off.
++.
++MessageId=0x23
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_TOKEN_KEYSET_STORAGE_FULL
++Language=ENU
++The token has no room for another key.
++.
++MessageId=0x24
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_TEMPORARY_PROFILE
++Language=ENU
++A temporary user profile cannot hold keys.
++.
++MessageId=0x25
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_FIXEDPARAMETER
++Language=ENU
++This parameter cannot be changed.
++.
++MessageId=0x26
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_INVALID_HANDLE
++Language=ENU
++The cryptographic handle is not usable.
++.
++MessageId=0x27
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_INVALID_PARAMETER
++Language=ENU
++A cryptographic argument is wrong.
++.
++MessageId=0x28
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BUFFER_TOO_SMALL
++Language=ENU
++The cryptographic output buffer is too short.
++.
++MessageId=0x29
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_NOT_SUPPORTED
++Language=ENU
++The provider does not offer this operation.
++.
++MessageId=0x2a
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_NO_MORE_ITEMS
++Language=ENU
++The list has no further entries.
++.
++MessageId=0x2b
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_BUFFERS_OVERLAP
++Language=ENU
++The input and output buffers overlap.
++.
++MessageId=0x2c
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_DECRYPTION_FAILURE
++Language=ENU
++The data could not be decrypted.
++.
++MessageId=0x2d
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_INTERNAL_ERROR
++Language=ENU
++The provider hit an internal fault.
++.
++MessageId=0x2e
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_UI_REQUIRED
++Language=ENU
++The key must be confirmed by the user.
++.
++MessageId=0x2f
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_HMAC_NOT_SUPPORTED
++Language=ENU
++The provider does not offer HMAC.
++.
++MessageId=0x30
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_DEVICE_NOT_READY
++Language=ENU
++The key device is not ready.
++.
++MessageId=0x32
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_VALIDATION_FAILED
++Language=ENU
++The key could not be validated.
++.
++MessageId=0x33
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_INCORRECT_PASSWORD
++Language=ENU
++The key password is wrong.
++.
++MessageId=0x34
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_ENCRYPTION_FAILURE
++Language=ENU
++The data could not be encrypted.
++.
++MessageId=0x35
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_DEVICE_NOT_FOUND
++Language=ENU
++The key device was not found.
++.
++MessageId=0x36
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_USER_CANCELLED
++Language=ENU
++The user cancelled the key prompt.
++.
++MessageId=0x37
++Severity=CoError
++Facility=Security
++SymbolicName=NTE_PASSWORD_CHANGE_REQUIRED
++Language=ENU
++The key password must be changed.
++.
++MessageId=0x1001
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_MSG_ERROR
++Language=ENU
++A cryptographic message operation failed.
++.
++MessageId=0x1002
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_UNKNOWN_ALGO
++Language=ENU
++The message uses an unknown algorithm.
++.
++MessageId=0x1003
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_OID_FORMAT
++Language=ENU
++The object identifier is not written correctly.
++.
++MessageId=0x1004
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_MSG_TYPE
++Language=ENU
++This message type is not usable here.
++.
++MessageId=0x1005
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_UNEXPECTED_ENCODING
++Language=ENU
++The message encoding was not expected.
++.
++MessageId=0x1006
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_AUTH_ATTR_MISSING
++Language=ENU
++A signed attribute is missing.
++.
++MessageId=0x1007
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_HASH_VALUE
++Language=ENU
++The message hash does not match.
++.
++MessageId=0x1008
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_INDEX
++Language=ENU
++The message index is out of range.
++.
++MessageId=0x1009
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ALREADY_DECRYPTED
++Language=ENU
++The message is decrypted already.
++.
++MessageId=0x100a
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NOT_DECRYPTED
++Language=ENU
++The message is still encrypted.
++.
++MessageId=0x100b
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_RECIPIENT_NOT_FOUND
++Language=ENU
++The message was not meant for this recipient.
++.
++MessageId=0x100c
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_CONTROL_TYPE
++Language=ENU
++The message control type is wrong.
++.
++MessageId=0x100e
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_SIGNER_NOT_FOUND
++Language=ENU
++The signer could not be found.
++.
++MessageId=0x100f
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ATTRIBUTES_MISSING
++Language=ENU
++The message lacks the requested attributes.
++.
++MessageId=0x1010
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_STREAM_MSG_NOT_READY
++Language=ENU
++The streamed message is not ready yet.
++.
++MessageId=0x1011
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_STREAM_INSUFFICIENT_DATA
++Language=ENU
++The streamed message is incomplete.
++.
++MessageId=0x2001
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_BAD_LEN
++Language=ENU
++The output length is not usable.
++.
++MessageId=0x2002
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_BAD_ENCODE
++Language=ENU
++The content could not be encoded or decoded.
++.
++MessageId=0x2003
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_FILE_ERROR
++Language=ENU
++The certificate file could not be read or written.
++.
++MessageId=0x2006
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_PROVIDER
++Language=ENU
++The certificate names no key provider.
++.
++MessageId=0x2007
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_SELF_SIGNED
++Language=ENU
++The certificate signs itself.
++.
++MessageId=0x2008
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_DELETED_PREV
++Language=ENU
++The previous certificate context was removed.
++.
++MessageId=0x2009
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_MATCH
++Language=ENU
++No object fits the search.
++.
++MessageId=0x200a
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_UNEXPECTED_MSG_TYPE
++Language=ENU
++This is a different type of cryptographic message.
++.
++MessageId=0x200b
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_KEY_PROPERTY
++Language=ENU
++The certificate has no private key attached.
++.
++MessageId=0x200c
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_DECRYPT_CERT
++Language=ENU
++No certificate here can decrypt the message.
++.
++MessageId=0x200d
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_BAD_MSG
++Language=ENU
++The cryptographic message is malformed.
++.
++MessageId=0x200e
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_SIGNER
++Language=ENU
++The message has no signer at that position.
++.
++MessageId=0x2020
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_NUMERIC_STRING
++Language=ENU
++The text holds a character other than a digit or space.
++.
++MessageId=0x2021
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_PRINTABLE_STRING
++Language=ENU
++The text holds a character that is not printable.
++.
++MessageId=0x2022
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_IA5_STRING
++Language=ENU
++The text goes beyond 7-bit characters.
++.
++MessageId=0x2023
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_INVALID_X500_STRING
++Language=ENU
++The distinguished name is not written correctly.
++.
++MessageId=0x2024
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NOT_CHAR_STRING
++Language=ENU
++This name value is not text.
++.
++MessageId=0x2025
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_FILERESIZED
++Language=ENU
++The signed file changed size.
++.
++MessageId=0x2026
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_SECURITY_SETTINGS
++Language=ENU
++Security settings prevent the operation.
++.
++MessageId=0x3100
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_ERROR
++Language=ENU
++The certificate encoding is faulty.
++.
++MessageId=0x3102
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_EOD
++Language=ENU
++The encoded data ends too early.
++.
++MessageId=0x3103
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_CORRUPT
++Language=ENU
++The encoded data is damaged.
++.
++MessageId=0x3104
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_LARGE
++Language=ENU
++The encoded value is too large.
++.
++MessageId=0x3106
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_MEMORY
++Language=ENU
++Encoding ran out of memory.
++.
++MessageId=0x310b
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_ASN1_BADTAG
++Language=ENU
++The encoded data has an unexpected tag.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_INVALID_URL
++Language=ENU
++The address is not valid.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_NO_SESSION
++Language=ENU
++No Internet session could be started.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_CANNOT_CONNECT
++Language=ENU
++The server did not accept the connection.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_RESOURCE_NOT_FOUND
++Language=ENU
++The server or proxy was not found.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_OBJECT_NOT_FOUND
++Language=ENU
++The requested object was not found online.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_DATA_NOT_AVAILABLE
++Language=ENU
++No data came back from the address.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_DOWNLOAD_FAILURE
++Language=ENU
++The download failed.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_AUTHENTICATION_REQUIRED
++Language=ENU
++The server wants the user to sign in.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_NO_VALID_MEDIA
++Language=ENU
++The content is not of a suitable type.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_CONNECTION_TIMEOUT
++Language=ENU
++The connection took too long.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_INVALID_REQUEST
++Language=ENU
++The request sent was not valid.
++.
++MessageId=0xd
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_UNKNOWN_PROTOCOL
++Language=ENU
++No handler exists for this protocol.
++.
++MessageId=0xe
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_SECURITY_PROBLEM
++Language=ENU
++The connection has a security problem.
++.
++MessageId=0xf
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_CANNOT_LOAD_DATA
++Language=ENU
++The data could not be loaded.
++.
++MessageId=0x10
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_CANNOT_INSTANTIATE_OBJECT
++Language=ENU
++The object for this content could not be made.
++.
++MessageId=0x14
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_REDIRECT_FAILED
++Language=ENU
++The redirection failed.
++.
++MessageId=0x15
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_REDIRECT_TO_DIR
++Language=ENU
++The redirection leads to a folder.
++.
++MessageId=0x19
++Severity=CoError
++Facility=Internet
++SymbolicName=INET_E_INVALID_CERTIFICATE
++Language=ENU
++The server certificate is not valid.
++.
++MessageId=0x1
++Severity=Success
++Facility=Dxgi
++SymbolicName=DXGI_STATUS_OCCLUDED
++Language=ENU
++The window is covered, so nothing was shown.
++.
++MessageId=0x2
++Severity=Success
++Facility=Dxgi
++SymbolicName=DXGI_STATUS_CLIPPED
++Language=ENU
++Part of the picture was cut off.
++.
++MessageId=0x5
++Severity=Success
++Facility=Dxgi
++SymbolicName=DXGI_STATUS_NO_DESKTOP_ACCESS
++Language=ENU
++The desktop cannot be drawn to now.
++.
++MessageId=0x7
++Severity=Success
++Facility=Dxgi
++SymbolicName=DXGI_STATUS_MODE_CHANGED
++Language=ENU
++The display mode has changed.
++.
++MessageId=0x8
++Severity=Success
++Facility=Dxgi
++SymbolicName=DXGI_STATUS_MODE_CHANGE_IN_PROGRESS
++Language=ENU
++The display mode is changing.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_NOT_FOUND
++Language=ENU
++The graphics object was not found.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_MORE_DATA
++Language=ENU
++The graphics buffer cannot hold all the data.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_UNSUPPORTED
++Language=ENU
++The graphics device or driver lacks this feature.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_DEVICE_REMOVED
++Language=ENU
++The graphics device is gone. The program has to create it again.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_DEVICE_HUNG
++Language=ENU
++The graphics device stopped responding to the commands it was given.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_DEVICE_RESET
++Language=ENU
++The graphics device was reset after a faulty command.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_WAS_STILL_DRAWING
++Language=ENU
++The graphics device is still busy drawing.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_FRAME_STATISTICS_DISJOINT
++Language=ENU
++Frame statistics were interrupted.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_GRAPHICS_VIDPN_SOURCE_IN_USE
++Language=ENU
++Another program holds the display output.
++.
++MessageId=0x20
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_DRIVER_INTERNAL_ERROR
++Language=ENU
++The graphics driver hit an internal fault.
++.
++MessageId=0x21
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_NONEXCLUSIVE
++Language=ENU
++The resource is not available for exclusive use.
++.
++MessageId=0x23
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_REMOTE_CLIENT_DISCONNECTED
++Language=ENU
++The remote display was disconnected.
++.
++MessageId=0x24
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_REMOTE_OUTOFMEMORY
++Language=ENU
++The remote display ran out of memory.
++.
++MessageId=0x25
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_MODE_CHANGE_IN_PROGRESS
++Language=ENU
++The display mode change has not finished.
++.
++MessageId=0x26
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_ACCESS_LOST
++Language=ENU
++Access to the desktop picture was lost.
++.
++MessageId=0x27
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_WAIT_TIMEOUT
++Language=ENU
++No new frame arrived in time.
++.
++MessageId=0x28
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_SESSION_DISCONNECTED
++Language=ENU
++The session is disconnected from the screen.
++.
++MessageId=0x29
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_RESTRICT_TO_OUTPUT_STALE
++Language=ENU
++The restricted output is no longer connected.
++.
++MessageId=0x2a
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_CANNOT_PROTECT_CONTENT
++Language=ENU
++The picture cannot be protected.
++.
++MessageId=0x2b
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_ACCESS_DENIED
++Language=ENU
++Access to the shared graphics resource was refused.
++.
++MessageId=0x2c
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_NAME_ALREADY_EXISTS
++Language=ENU
++A shared graphics resource already has this name.
++.
++MessageId=0x2d
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_SDK_COMPONENT_MISSING
++Language=ENU
++A graphics development component is not installed.
++.
++MessageId=0x2e
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_NOT_CURRENT
++Language=ENU
++The graphics factory is out of date.
++.
++MessageId=0x30
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_HW_PROTECTION_OUTOFMEMORY
++Language=ENU
++Protected graphics memory is used up.
++.
++MessageId=0x33
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_CACHE_CORRUPT
++Language=ENU
++The shader cache is damaged.
++.
++MessageId=0x34
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_CACHE_FULL
++Language=ENU
++The shader cache is full.
++.
++MessageId=0x35
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_CACHE_HASH_COLLISION
++Language=ENU
++Two shader cache entries collide.
++.
++MessageId=0x36
++Severity=CoError
++Facility=Dxgi
++SymbolicName=DXGI_ERROR_ALREADY_EXISTS
++Language=ENU
++The graphics item exists already.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Direct3D11
++SymbolicName=D3D11_ERROR_TOO_MANY_UNIQUE_STATE_OBJECTS
++Language=ENU
++Too many different state objects were created.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Direct3D11
++SymbolicName=D3D11_ERROR_FILE_NOT_FOUND
++Language=ENU
++The Direct3D file was not found.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Direct3D11
++SymbolicName=D3D11_ERROR_TOO_MANY_UNIQUE_VIEW_OBJECTS
++Language=ENU
++Too many different view objects were created.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Direct3D11
++SymbolicName=D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD
++Language=ENU
++The first map on a deferred context must discard.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Direct3D12
++SymbolicName=D3D12_ERROR_ADAPTER_NOT_FOUND
++Language=ENU
++The cached pipeline came from another graphics device.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Direct3D12
++SymbolicName=D3D12_ERROR_DRIVER_VERSION_MISMATCH
++Language=ENU
++The cached pipeline came from another driver version.
++.
++MessageId=0x2f04
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_WRONGSTATE
++Language=ENU
++The image codec is not ready for this.
++.
++MessageId=0x2f05
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_VALUEOUTOFRANGE
++Language=ENU
++The image value is out of range.
++.
++MessageId=0x2f07
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNKNOWNIMAGEFORMAT
++Language=ENU
++The image format is not recognized.
++.
++MessageId=0x2f0b
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNSUPPORTEDVERSION
++Language=ENU
++This version of the image library does not fit.
++.
++MessageId=0x2f0c
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_NOTINITIALIZED
++Language=ENU
++The image component was not set up.
++.
++MessageId=0x2f0d
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_ALREADYLOCKED
++Language=ENU
++The bitmap is locked already.
++.
++MessageId=0x2f40
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_PROPERTYNOTFOUND
++Language=ENU
++The image has no such property.
++.
++MessageId=0x2f41
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_PROPERTYNOTSUPPORTED
++Language=ENU
++The codec does not offer this property.
++.
++MessageId=0x2f42
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_PROPERTYSIZE
++Language=ENU
++The image property has the wrong size.
++.
++MessageId=0x2f43
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_CODECPRESENT
++Language=ENU
++This image codec is present already.
++.
++MessageId=0x2f44
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_CODECNOTHUMBNAIL
++Language=ENU
++The image has no thumbnail.
++.
++MessageId=0x2f45
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_PALETTEUNAVAILABLE
++Language=ENU
++The image has no palette.
++.
++MessageId=0x2f46
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_CODECTOOMANYSCANLINES
++Language=ENU
++More rows were written than the image has.
++.
++MessageId=0x2f48
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_INTERNALERROR
++Language=ENU
++The image component hit an internal fault.
++.
++MessageId=0x2f49
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_SOURCERECTDOESNOTMATCHDIMENSIONS
++Language=ENU
++The rectangle goes beyond the image.
++.
++MessageId=0x2f50
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_COMPONENTNOTFOUND
++Language=ENU
++The image component was not found.
++.
++MessageId=0x2f51
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_IMAGESIZEOUTOFRANGE
++Language=ENU
++The image dimensions are not supported.
++.
++MessageId=0x2f52
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_TOOMUCHMETADATA
++Language=ENU
++The image carries too much metadata.
++.
++MessageId=0x2f60
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_BADIMAGE
++Language=ENU
++The image is damaged.
++.
++MessageId=0x2f61
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_BADHEADER
++Language=ENU
++The image header is damaged.
++.
++MessageId=0x2f62
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_FRAMEMISSING
++Language=ENU
++The image frame is missing.
++.
++MessageId=0x2f63
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_BADMETADATAHEADER
++Language=ENU
++The image metadata header is damaged.
++.
++MessageId=0x2f70
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_BADSTREAMDATA
++Language=ENU
++The image data stream is damaged.
++.
++MessageId=0x2f71
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_STREAMWRITE
++Language=ENU
++The image could not be written.
++.
++MessageId=0x2f72
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_STREAMREAD
++Language=ENU
++The image could not be read.
++.
++MessageId=0x2f73
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_STREAMNOTAVAILABLE
++Language=ENU
++There is no image data stream.
++.
++MessageId=0x2f80
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT
++Language=ENU
++The pixel format is not supported.
++.
++MessageId=0x2f81
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNSUPPORTEDOPERATION
++Language=ENU
++The image component does not offer this operation.
++.
++MessageId=0x2f8a
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_INVALIDREGISTRATION
++Language=ENU
++The image component is registered wrongly.
++.
++MessageId=0x2f8b
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_COMPONENTINITIALIZEFAILURE
++Language=ENU
++The image component did not start.
++.
++MessageId=0x2f8c
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_INSUFFICIENTBUFFER
++Language=ENU
++The image buffer is too short.
++.
++MessageId=0x2f8d
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_DUPLICATEMETADATAPRESENT
++Language=ENU
++The image holds the same metadata twice.
++.
++MessageId=0x2f8e
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_PROPERTYUNEXPECTEDTYPE
++Language=ENU
++The image property is of another type.
++.
++MessageId=0x2f8f
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNEXPECTEDSIZE
++Language=ENU
++The image data has an unexpected size.
++.
++MessageId=0x2f90
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_INVALIDQUERYREQUEST
++Language=ENU
++The metadata query is not valid.
++.
++MessageId=0x2f91
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_UNEXPECTEDMETADATATYPE
++Language=ENU
++The metadata is of another type.
++.
++MessageId=0x2f92
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_REQUESTONLYVALIDATMETADATAROOT
++Language=ENU
++This query works only from the metadata root.
++.
++MessageId=0x2f93
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_INVALIDQUERYCHARACTER
++Language=ENU
++The metadata query holds a wrong character.
++.
++MessageId=0x2f94
++Severity=CoError
++Facility=Imaging
++SymbolicName=WINCODEC_ERR_WIN32ERROR
++Language=ENU
++The image component received a system error.
++.
++MessageId=0x5000
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_FILEFORMAT
++Language=ENU
++The font file is not usable.
++.
++MessageId=0x5001
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_UNEXPECTED
++Language=ENU
++The text component hit an internal fault.
++.
++MessageId=0x5002
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_NOFONT
++Language=ENU
++The font does not exist.
++.
++MessageId=0x5003
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_FILENOTFOUND
++Language=ENU
++The font file was not found.
++.
++MessageId=0x5004
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_FILEACCESS
++Language=ENU
++The font file could not be opened.
++.
++MessageId=0x5005
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_FONTCOLLECTIONOBSOLETE
++Language=ENU
++The font list changed. It must be fetched again.
++.
++MessageId=0x5006
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_ALREADYREGISTERED
++Language=ENU
++The font loader is registered already.
++.
++MessageId=0x5007
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_CACHEFORMAT
++Language=ENU
++The font cache is in an unknown layout.
++.
++MessageId=0x5008
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_CACHEVERSION
++Language=ENU
++The font cache comes from another version.
++.
++MessageId=0x5009
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_UNSUPPORTEDOPERATION
++Language=ENU
++The font does not support this operation.
++.
++MessageId=0x500a
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_TEXTRENDERERINCOMPATIBLE
++Language=ENU
++The text renderer does not fit this layout.
++.
++MessageId=0x500b
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_FLOWDIRECTIONCONFLICTS
++Language=ENU
++The reading and flow directions conflict.
++.
++MessageId=0x500c
++Severity=CoError
++Facility=Imaging
++SymbolicName=DWRITE_E_NOCOLOR
++Language=ENU
++The font has no color glyphs here.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_WRONG_STATE
++Language=ENU
++The drawing object is not in the right state.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_NOT_INITIALIZED
++Language=ENU
++The drawing object was not set up.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_UNSUPPORTED_OPERATION
++Language=ENU
++The drawing component does not offer this operation.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_SCREEN_ACCESS_DENIED
++Language=ENU
++The screen cannot be drawn to now.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_DISPLAY_STATE_INVALID
++Language=ENU
++The display state cannot be read.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_ZERO_VECTOR
++Language=ENU
++A direction of zero length was given.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INTERNAL_ERROR
++Language=ENU
++The drawing component hit an internal fault. The object must be released.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_DISPLAY_FORMAT_NOT_SUPPORTED
++Language=ENU
++The display format is not supported for drawing.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INVALID_CALL
++Language=ENU
++The drawing call was used wrongly.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_NO_HARDWARE_DEVICE
++Language=ENU
++No hardware drawing device is available.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_RECREATE_TARGET
++Language=ENU
++The drawing target is lost and must be created again.
++.
++MessageId=0xd
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_TOO_MANY_SHADER_ELEMENTS
++Language=ENU
++The drawing shader is too complex.
++.
++MessageId=0xe
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_SHADER_COMPILE_FAILED
++Language=ENU
++The drawing shader did not compile.
++.
++MessageId=0xf
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_MAX_TEXTURE_SIZE_EXCEEDED
++Language=ENU
++The picture is larger than the largest texture.
++.
++MessageId=0x10
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_UNSUPPORTED_VERSION
++Language=ENU
++This Direct2D version is not supported.
++.
++MessageId=0x11
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_BAD_NUMBER
++Language=ENU
++A number given for drawing is not usable.
++.
++MessageId=0x12
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_WRONG_FACTORY
++Language=ENU
++The drawing objects come from different factories.
++.
++MessageId=0x13
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_LAYER_ALREADY_IN_USE
++Language=ENU
++The drawing layer is in use already.
++.
++MessageId=0x14
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_POP_CALL_DID_NOT_MATCH_PUSH
++Language=ENU
++The drawing state was popped in the wrong way.
++.
++MessageId=0x15
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_WRONG_RESOURCE_DOMAIN
++Language=ENU
++The drawing resource belongs to another target.
++.
++MessageId=0x16
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_PUSH_POP_UNBALANCED
++Language=ENU
++Pushed and popped drawing states do not balance.
++.
++MessageId=0x17
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_RENDER_TARGET_HAS_LAYER_OR_CLIPRECT
++Language=ENU
++The target still has a layer or clip in effect.
++.
++MessageId=0x18
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INCOMPATIBLE_BRUSH_TYPES
++Language=ENU
++The brush does not suit this drawing call.
++.
++MessageId=0x19
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_WIN32_ERROR
++Language=ENU
++A system error occurred while drawing.
++.
++MessageId=0x1a
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_TARGET_NOT_GDI_COMPATIBLE
++Language=ENU
++The drawing target does not work with GDI.
++.
++MessageId=0x1d
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_EXCEEDS_MAX_BITMAP_SIZE
++Language=ENU
++The bitmap is larger than the device allows.
++.
++MessageId=0x1e
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INVALID_GRAPH_CONFIGURATION
++Language=ENU
++The effects are connected wrongly.
++.
++MessageId=0x20
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_CYCLIC_GRAPH
++Language=ENU
++The effects form a loop.
++.
++MessageId=0x21
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_BITMAP_CANNOT_DRAW
++Language=ENU
++The bitmap may not be drawn.
++.
++MessageId=0x22
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_OUTSTANDING_BITMAP_REFERENCES
++Language=ENU
++The bitmap is still referenced elsewhere.
++.
++MessageId=0x23
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_ORIGINAL_TARGET_NOT_BOUND
++Language=ENU
++The first drawing target is not bound.
++.
++MessageId=0x24
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INVALID_TARGET
++Language=ENU
++The image cannot serve as a drawing target.
++.
++MessageId=0x25
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_BITMAP_BOUND_AS_TARGET
++Language=ENU
++The bitmap is bound as the target already.
++.
++MessageId=0x26
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INSUFFICIENT_DEVICE_CAPABILITIES
++Language=ENU
++The device lacks a needed drawing feature.
++.
++MessageId=0x27
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INTERMEDIATE_TOO_LARGE
++Language=ENU
++An intermediate picture is too large.
++.
++MessageId=0x28
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_EFFECT_IS_NOT_REGISTERED
++Language=ENU
++The effect is not registered.
++.
++MessageId=0x29
++Severity=CoError
++Facility=Direct2D
++SymbolicName=D2DERR_INVALID_PROPERTY
++Language=ENU
++The effect has no such property.
++.
++MessageId=0x36b0
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_PLATFORM_NOT_INITIALIZED
++Language=ENU
++The media platform was not started.
++.
++MessageId=0x36b1
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_BUFFERTOOSMALL
++Language=ENU
++The media buffer is too short.
++.
++MessageId=0x36b2
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDREQUEST
++Language=ENU
++The media component cannot take this request now.
++.
++MessageId=0x36b3
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDSTREAMNUMBER
++Language=ENU
++There is no such media stream.
++.
++MessageId=0x36b4
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDMEDIATYPE
++Language=ENU
++The media type is not usable.
++.
++MessageId=0x36b5
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NOTACCEPTING
++Language=ENU
++The media component accepts no more input now.
++.
++MessageId=0x36b6
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NOT_INITIALIZED
++Language=ENU
++The media component was not set up.
++.
++MessageId=0x36b9
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NO_MORE_TYPES
++Language=ENU
++There are no further media types.
++.
++MessageId=0x36ba
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNSUPPORTED_SERVICE
++Language=ENU
++The media component lacks this service.
++.
++MessageId=0x36bb
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNEXPECTED
++Language=ENU
++The media component hit an unexpected fault.
++.
++MessageId=0x36bc
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDNAME
++Language=ENU
++The media name is not usable.
++.
++MessageId=0x36bd
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDTYPE
++Language=ENU
++The media value is of another type.
++.
++MessageId=0x36be
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALID_FILE_FORMAT
++Language=ENU
++The media file is damaged or of another format.
++.
++MessageId=0x36bf
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALIDINDEX
++Language=ENU
++The media index is out of range.
++.
++MessageId=0x36c0
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALID_TIMESTAMP
++Language=ENU
++The media time stamp is not usable.
++.
++MessageId=0x36c3
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNSUPPORTED_SCHEME
++Language=ENU
++No media component opens this kind of address.
++.
++MessageId=0x36c4
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNSUPPORTED_BYTESTREAM_TYPE
++Language=ENU
++No media component reads this kind of file.
++.
++MessageId=0x36c5
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNSUPPORTED_TIME_FORMAT
++Language=ENU
++The media time format is not supported.
++.
++MessageId=0x36cb
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALID_STREAM_DATA
++Language=ENU
++The media stream data is damaged.
++.
++MessageId=0x36d0
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_UNSUPPORTED_RATE
++Language=ENU
++This playback speed is not supported.
++.
++MessageId=0x36d2
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_REVERSE_UNSUPPORTED
++Language=ENU
++Playing backwards is not supported.
++.
++MessageId=0x36d5
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NOT_FOUND
++Language=ENU
++The media item was not found.
++.
++MessageId=0x36d6
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NOT_AVAILABLE
++Language=ENU
++The media item is not available.
++.
++MessageId=0x36d7
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_NO_CLOCK
++Language=ENU
++The media presentation has no clock.
++.
++MessageId=0x36e5
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_INVALID_POSITION
++Language=ENU
++The media position is not usable.
++.
++MessageId=0x36e6
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_ATTRIBUTENOTFOUND
++Language=ENU
++The media attribute was not found.
++.
++MessageId=0x36ed
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_OPERATION_CANCELLED
++Language=ENU
++The media operation was cancelled.
++.
++MessageId=0x36ee
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_BYTESTREAM_NOT_SEEKABLE
++Language=ENU
++The media stream cannot jump to a position.
++.
++MessageId=0x36f0
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_CANNOT_PARSE_BYTESTREAM
++Language=ENU
++The media stream could not be understood.
++.
++MessageId=0x36fa
++Severity=Error
++Facility=Media
++SymbolicName=MF_E_CANNOT_CREATE_SINK
++Language=ENU
++The media output could not be created.
+ .
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -31105,3 +31105,1507 @@
+ #: dlls/kernelbase/winerror.mc
+ msgid "Certificate name constraints violated.\n"
+ msgstr "证书名称违反限制。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library buffer is too short.\n"
++msgstr "类型库的缓冲区不够大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library is damaged or in an old layout.\n"
++msgstr "类型库已损坏，或是旧的格式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This type library format cannot be read.\n"
++msgstr "读不了这种格式的类型库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library registry keys could not be reached.\n"
++msgstr "访问不了类型库的注册表项。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No type library is registered under this identifier.\n"
++msgstr "这个标识没有登记过类型库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type refers to something undefined.\n"
++msgstr "类型引用了没有定义的内容。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A qualified name cannot be used here.\n"
++msgstr "这里不能用带限定的名称。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library is not in a usable state.\n"
++msgstr "类型库现在的状态不能这样用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This kind of type does not fit the request.\n"
++msgstr "类型的种类不符合要求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library has no such element.\n"
++msgstr "类型库里没有这一项。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The name matches more than one element.\n"
++msgstr "这个名称对应不止一项。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library already uses this name.\n"
++msgstr "类型库里已经用了这个名称。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library has no such language.\n"
++msgstr "类型库没有这种语言。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The DLL does not export the described function.\n"
++msgstr "DLL 里没有类型库所说的函数。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The module kind is wrong for this call.\n"
++msgstr "模块的种类不适合这个调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type is larger than the limit.\n"
++msgstr "类型的大小超过了上限。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Two members share one identifier.\n"
++msgstr "两个成员用了同一个标识。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The member identifier is not usable.\n"
++msgstr "成员标识无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The types do not agree.\n"
++msgstr "类型对不上。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The index lies outside the type library.\n"
++msgstr "索引超出了类型库的范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Reading or writing the type library failed.\n"
++msgstr "读写类型库失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No temporary file could be made for the type library.\n"
++msgstr "建不了类型库要用的临时文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type library or DLL failed to load.\n"
++msgstr "载入类型库或 DLL 失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The property accessors contradict each other.\n"
++msgstr "属性的读写函数互相矛盾。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type depends on itself.\n"
++msgstr "类型绕了一圈引用到自己。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The advise flags are not usable.\n"
++msgstr "通知标志无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object does not send change notices.\n"
++msgstr "对象不支持变更通知。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no such notice connection.\n"
++msgstr "没有这个通知连接。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object must be running for this.\n"
++msgstr "对象要先运行才能这样做。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no cached view.\n"
++msgstr "没有缓存的视图。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object is empty.\n"
++msgstr "对象是空的。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The source is now a different class.\n"
++msgstr "来源的类已经变了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The source moniker is not available.\n"
++msgstr "得不到来源的名字对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The linked source could not be opened.\n"
++msgstr "打不开链接的来源。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A static object cannot do this.\n"
++msgstr "静态对象做不了这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The user declined to save.\n"
++msgstr "用户取消了保存。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The rectangle is not usable.\n"
++msgstr "矩形无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The window handle is not usable.\n"
++msgstr "窗口句柄无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object is not active in place.\n"
++msgstr "对象没有就地激活。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data cannot be converted.\n"
++msgstr "数据转换不了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object has not been given storage.\n"
++msgstr "还没有给对象分配存储。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The requested data layout is not offered.\n"
++msgstr "要的数据描述不受支持。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The target device description is wrong.\n"
++msgstr "目标设备的描述无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The storage medium is not usable.\n"
++msgstr "存放数据的介质无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The piece index is not usable.\n"
++msgstr "分片的索引无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This way of passing data is not offered.\n"
++msgstr "不支持用这种方式交数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data is not in this clipboard format.\n"
++msgstr "没有这种剪贴板格式的数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This view of the data is not offered.\n"
++msgstr "不支持数据的这种外观。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object cannot draw itself.\n"
++msgstr "对象不会画自己。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The window was not accepting drops.\n"
++msgstr "窗口没有登记过接收拖放。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The window already accepts drops.\n"
++msgstr "窗口已经登记过接收拖放。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drop window handle is not usable.\n"
++msgstr "拖放用的窗口句柄无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A drag is already in progress.\n"
++msgstr "已经有一个拖动在进行。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The view could not be drawn.\n"
++msgstr "视图画不出来。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object has no verbs.\n"
++msgstr "对象没有可用的动作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object does not know this verb.\n"
++msgstr "对象没有这个动作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no room for the object's toolbars.\n"
++msgstr "没有地方放对象的工具栏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The clipboard could not be opened.\n"
++msgstr "打不开剪贴板。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The clipboard could not be cleared.\n"
++msgstr "清不空剪贴板。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The clipboard did not take the data.\n"
++msgstr "数据放不进剪贴板。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The clipboard data is damaged.\n"
++msgstr "剪贴板里的数据有问题。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The clipboard could not be closed.\n"
++msgstr "关不上剪贴板。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Finding the object took too long.\n"
++msgstr "找对象超过了时限。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A more general moniker is needed.\n"
++msgstr "要用更通用的名字对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object cannot be reached now.\n"
++msgstr "现在拿不到这个对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object name is not written correctly.\n"
++msgstr "对象名称的写法不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The name does not lead to an object.\n"
++msgstr "按这个名称找不到对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The file extension is not recognized.\n"
++msgstr "不认得这个文件扩展名。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "An intermediate object lacks an interface.\n"
++msgstr "中间的对象缺少接口。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker cannot be bound.\n"
++msgstr "这个名字对象绑定不了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker is not bound yet.\n"
++msgstr "名字对象还没有绑定。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker's file could not be opened.\n"
++msgstr "打不开名字对象指的文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The user has to respond first.\n"
++msgstr "要先由用户作出回应。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker has no inverse.\n"
++msgstr "名字对象没有反向的写法。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker does not refer to storage.\n"
++msgstr "名字对象指的不是存储。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The monikers share no beginning.\n"
++msgstr "两个名字对象没有共同的开头。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The moniker could not be listed.\n"
++msgstr "列举名字对象失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task has no such trigger.\n"
++msgstr "任务没有这个触发器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task is missing something it needs to run.\n"
++msgstr "任务还缺少运行所需的设置。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No instance of the task is running.\n"
++msgstr "任务没有在运行。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Task scheduling is not installed.\n"
++msgstr "没有安装任务计划服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task could not be opened.\n"
++msgstr "打不开这个任务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This is not a usable task.\n"
++msgstr "任务对象无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task has no account details.\n"
++msgstr "任务没有设置运行账号。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task's account does not exist.\n"
++msgstr "任务的运行账号不存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task account records are damaged.\n"
++msgstr "任务的账号记录已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task comes from an unknown version.\n"
++msgstr "任务是不认得的版本。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This account choice does not suit the task.\n"
++msgstr "任务不支持这样设置账号。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task scheduling service is stopped.\n"
++msgstr "任务计划服务没有运行。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML has an element out of place.\n"
++msgstr "任务的 XML 里有不该出现的元素。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML uses the wrong namespace.\n"
++msgstr "任务的 XML 命名空间不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML has a value that is not allowed.\n"
++msgstr "任务的 XML 里有不允许的值。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML lacks a required part.\n"
++msgstr "任务的 XML 缺少必需的部分。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML is not well formed.\n"
++msgstr "任务的 XML 写得不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task XML holds too many of one element.\n"
++msgstr "任务的 XML 里同一种元素太多。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The trigger has already expired.\n"
++msgstr "触发器已经过了结束时间。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task is running already.\n"
++msgstr "任务已经在运行。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task needs its user to be signed in.\n"
++msgstr "任务要等用户登录后才能运行。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task file was altered.\n"
++msgstr "任务文件被改动过。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task scheduling service cannot be reached.\n"
++msgstr "联系不上任务计划服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task scheduling service is overloaded.\n"
++msgstr "任务计划服务太忙。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task was started but did not run.\n"
++msgstr "任务启动过，但没有运行起来。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task is turned off.\n"
++msgstr "任务已被停用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task cannot be shown in the old format.\n"
++msgstr "任务用了旧格式没有的功能。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The task may not be started by hand.\n"
++msgstr "任务不允许手动启动。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key container identifier is wrong.\n"
++msgstr "密钥容器的标识不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The hash is not usable.\n"
++msgstr "哈希无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key is not usable.\n"
++msgstr "密钥无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The length does not suit this operation.\n"
++msgstr "长度不符合要求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data is not usable.\n"
++msgstr "数据无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The signature does not match.\n"
++msgstr "签名不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider version does not fit.\n"
++msgstr "提供程序的版本不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This algorithm is not offered.\n"
++msgstr "不支持这种算法。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The flags do not suit this call.\n"
++msgstr "标志不适合这个调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The type is not usable here.\n"
++msgstr "类型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key does not allow this in its present state.\n"
++msgstr "密钥现在的状态不能这样用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The hash does not allow this in its present state.\n"
++msgstr "哈希现在的状态不能这样用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no such key.\n"
++msgstr "没有这个密钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cryptography ran out of memory.\n"
++msgstr "加密服务内存不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key object exists already.\n"
++msgstr "密钥对象已经存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key does not permit this.\n"
++msgstr "没有权限这样使用密钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key object was not found.\n"
++msgstr "找不到密钥对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data is encrypted already.\n"
++msgstr "数据已经加过密。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider named is not usable.\n"
++msgstr "指定的提供程序无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider type is not usable.\n"
++msgstr "提供程序的类型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider's public key is not usable.\n"
++msgstr "提供程序的公钥无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key container is absent or cannot be opened.\n"
++msgstr "密钥容器不存在，或者打不开。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This provider type is not registered.\n"
++msgstr "没有登记过这种提供程序类型。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider type registration is damaged.\n"
++msgstr "提供程序类型的登记有问题。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key container is not registered.\n"
++msgstr "密钥容器没有登记。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key container registration is damaged.\n"
++msgstr "密钥容器的登记有问题。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider is registered under another type.\n"
++msgstr "提供程序登记的是另一种类型。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider's signature file is damaged.\n"
++msgstr "提供程序的签名文件已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider DLL did not start.\n"
++msgstr "提供程序的 DLL 初始化失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider DLL is missing.\n"
++msgstr "找不到提供程序的 DLL。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key container parameter is wrong.\n"
++msgstr "密钥容器的参数不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cryptography hit an internal fault.\n"
++msgstr "加密服务内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A system call inside cryptography failed.\n"
++msgstr "加密服务调用系统时出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key needs to ask the user, but prompts are off.\n"
++msgstr "密钥要询问用户，但这次不允许弹出提示。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The token has no room for another key.\n"
++msgstr "令牌里放不下更多密钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A temporary user profile cannot hold keys.\n"
++msgstr "临时的用户配置文件不能存放密钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This parameter cannot be changed.\n"
++msgstr "这个参数不能改。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The cryptographic handle is not usable.\n"
++msgstr "加密句柄无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A cryptographic argument is wrong.\n"
++msgstr "加密参数不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The cryptographic output buffer is too short.\n"
++msgstr "加密的输出缓冲区不够大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider does not offer this operation.\n"
++msgstr "提供程序不支持这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The list has no further entries.\n"
++msgstr "列表里没有更多项目。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The input and output buffers overlap.\n"
++msgstr "输入和输出缓冲区有重叠。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data could not be decrypted.\n"
++msgstr "数据解密失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider hit an internal fault.\n"
++msgstr "提供程序内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key must be confirmed by the user.\n"
++msgstr "密钥要由用户确认。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The provider does not offer HMAC.\n"
++msgstr "提供程序不支持 HMAC。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key device is not ready.\n"
++msgstr "密钥设备还没有就绪。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key could not be validated.\n"
++msgstr "密钥没有通过验证。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key password is wrong.\n"
++msgstr "密钥的密码不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data could not be encrypted.\n"
++msgstr "数据加密失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key device was not found.\n"
++msgstr "找不到密钥设备。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The user cancelled the key prompt.\n"
++msgstr "用户取消了密钥的提示。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The key password must be changed.\n"
++msgstr "密钥的密码需要更换。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A cryptographic message operation failed.\n"
++msgstr "处理加密消息失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message uses an unknown algorithm.\n"
++msgstr "消息用了不认得的算法。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object identifier is not written correctly.\n"
++msgstr "对象标识符的写法不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This message type is not usable here.\n"
++msgstr "消息的类型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message encoding was not expected.\n"
++msgstr "消息的编码不是预期的那种。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A signed attribute is missing.\n"
++msgstr "缺少签过名的属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message hash does not match.\n"
++msgstr "消息的哈希对不上。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message index is out of range.\n"
++msgstr "消息的索引超出范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message is decrypted already.\n"
++msgstr "消息已经解过密。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message is still encrypted.\n"
++msgstr "消息还没有解密。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message was not meant for this recipient.\n"
++msgstr "消息的收件人里没有这一位。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message control type is wrong.\n"
++msgstr "消息的控制类型不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The signer could not be found.\n"
++msgstr "找不到签名者。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message lacks the requested attributes.\n"
++msgstr "消息没有所要的属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The streamed message is not ready yet.\n"
++msgstr "分段的消息还没有准备好。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The streamed message is incomplete.\n"
++msgstr "分段的消息还不完整。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The output length is not usable.\n"
++msgstr "输出的长度不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The content could not be encoded or decoded.\n"
++msgstr "编码或解码时出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The certificate file could not be read or written.\n"
++msgstr "读写证书文件出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The certificate names no key provider.\n"
++msgstr "证书没有指定密钥提供程序。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The certificate signs itself.\n"
++msgstr "证书是自签名的。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The previous certificate context was removed.\n"
++msgstr "前一个证书已被删除。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No object fits the search.\n"
++msgstr "没有符合条件的对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This is a different type of cryptographic message.\n"
++msgstr "加密消息不是所要的类型。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The certificate has no private key attached.\n"
++msgstr "证书没有附带私钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No certificate here can decrypt the message.\n"
++msgstr "没有能解开这份消息的证书。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The cryptographic message is malformed.\n"
++msgstr "加密消息的格式不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The message has no signer at that position.\n"
++msgstr "消息在这个位置没有签名者。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The text holds a character other than a digit or space.\n"
++msgstr "文字里有数字和空格以外的字符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The text holds a character that is not printable.\n"
++msgstr "文字里有不可打印的字符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The text goes beyond 7-bit characters.\n"
++msgstr "文字里有超出七位的字符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The distinguished name is not written correctly.\n"
++msgstr "专有名称的写法不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This name value is not text.\n"
++msgstr "名称的这个值不是文字。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The signed file changed size.\n"
++msgstr "签名文件的大小变了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security settings prevent the operation.\n"
++msgstr "安全设置不允许这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The certificate encoding is faulty.\n"
++msgstr "证书编码出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The encoded data ends too early.\n"
++msgstr "编码的数据提前结束。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The encoded data is damaged.\n"
++msgstr "编码的数据已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The encoded value is too large.\n"
++msgstr "编码的值太大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Encoding ran out of memory.\n"
++msgstr "编码时内存不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The encoded data has an unexpected tag.\n"
++msgstr "编码的数据里有不该出现的标记。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The address is not valid.\n"
++msgstr "网址无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No Internet session could be started.\n"
++msgstr "建立不了网络会话。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The server did not accept the connection.\n"
++msgstr "连接不上服务器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The server or proxy was not found.\n"
++msgstr "找不到服务器或代理。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The requested object was not found online.\n"
++msgstr "找不到所要的网络内容。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No data came back from the address.\n"
++msgstr "这个网址没有返回数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The download failed.\n"
++msgstr "下载失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The server wants the user to sign in.\n"
++msgstr "服务器要求先登录。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The content is not of a suitable type.\n"
++msgstr "内容的类型不合适。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The connection took too long.\n"
++msgstr "连接超时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The request sent was not valid.\n"
++msgstr "发出的请求无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No handler exists for this protocol.\n"
++msgstr "没有能处理这种协议的程序。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The connection has a security problem.\n"
++msgstr "连接有安全问题。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The data could not be loaded.\n"
++msgstr "载入不了数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The object for this content could not be made.\n"
++msgstr "建不了处理这份内容的对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The redirection failed.\n"
++msgstr "重定向失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The redirection leads to a folder.\n"
++msgstr "重定向指向的是文件夹。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The server certificate is not valid.\n"
++msgstr "服务器的证书无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The window is covered, so nothing was shown.\n"
++msgstr "窗口被遮住，画面没有显示出来。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Part of the picture was cut off.\n"
++msgstr "画面有一部分被裁掉了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The desktop cannot be drawn to now.\n"
++msgstr "现在不能在桌面上画图。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The display mode has changed.\n"
++msgstr "显示模式已经改变。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The display mode is changing.\n"
++msgstr "正在切换显示模式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics object was not found.\n"
++msgstr "找不到所要的图形对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics buffer cannot hold all the data.\n"
++msgstr "图形缓冲区放不下全部数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics device or driver lacks this feature.\n"
++msgstr "图形设备或驱动不支持这项功能。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics device is gone. The program has to create it again.\n"
++msgstr "图形设备已经不在了，程序要重新创建设备。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics device stopped responding to the commands it was given.\n"
++msgstr "图形设备执行命令时没有反应了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics device was reset after a faulty command.\n"
++msgstr "图形设备因为命令有误被重置。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics device is still busy drawing.\n"
++msgstr "图形设备还没有画完。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Frame statistics were interrupted.\n"
++msgstr "帧统计中断过，数据不连续。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Another program holds the display output.\n"
++msgstr "显示输出正被别的程序独占。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics driver hit an internal fault.\n"
++msgstr "图形驱动内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The resource is not available for exclusive use.\n"
++msgstr "资源不能独占使用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The remote display was disconnected.\n"
++msgstr "远程显示已断开。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The remote display ran out of memory.\n"
++msgstr "远程显示内存不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The display mode change has not finished.\n"
++msgstr "显示模式还没有切换完。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Access to the desktop picture was lost.\n"
++msgstr "桌面画面的访问已经失效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No new frame arrived in time.\n"
++msgstr "等不到新的一帧。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The session is disconnected from the screen.\n"
++msgstr "会话已经和屏幕断开。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The restricted output is no longer connected.\n"
++msgstr "限定的那台显示器已经不在了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The picture cannot be protected.\n"
++msgstr "画面内容保护不了。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Access to the shared graphics resource was refused.\n"
++msgstr "不允许访问共享的图形资源。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A shared graphics resource already has this name.\n"
++msgstr "已经有同名的共享图形资源。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A graphics development component is not installed.\n"
++msgstr "没有安装图形开发组件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics factory is out of date.\n"
++msgstr "图形工厂对象已经过时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Protected graphics memory is used up.\n"
++msgstr "受保护的显存已用完。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The shader cache is damaged.\n"
++msgstr "着色器缓存已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The shader cache is full.\n"
++msgstr "着色器缓存已满。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Two shader cache entries collide.\n"
++msgstr "着色器缓存里有两项冲突。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The graphics item exists already.\n"
++msgstr "图形对象已经存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Too many different state objects were created.\n"
++msgstr "创建的状态对象种类太多。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The Direct3D file was not found.\n"
++msgstr "找不到 Direct3D 要的文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Too many different view objects were created.\n"
++msgstr "创建的视图对象种类太多。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The first map on a deferred context must discard.\n"
++msgstr "延迟上下文第一次映射时要丢弃旧内容。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The cached pipeline came from another graphics device.\n"
++msgstr "缓存的管线来自另一个图形设备。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The cached pipeline came from another driver version.\n"
++msgstr "缓存的管线来自另一个驱动版本。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image codec is not ready for this.\n"
++msgstr "图像编解码器的状态不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image value is out of range.\n"
++msgstr "图像的数值超出范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image format is not recognized.\n"
++msgstr "不认得这种图像格式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This version of the image library does not fit.\n"
++msgstr "图像组件的版本不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component was not set up.\n"
++msgstr "图像组件还没有初始化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The bitmap is locked already.\n"
++msgstr "位图已经锁定。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image has no such property.\n"
++msgstr "图像没有这个属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The codec does not offer this property.\n"
++msgstr "编解码器不支持这个属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image property has the wrong size.\n"
++msgstr "图像属性的大小不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This image codec is present already.\n"
++msgstr "这个图像编解码器已经存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image has no thumbnail.\n"
++msgstr "图像没有缩略图。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image has no palette.\n"
++msgstr "图像没有调色板。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "More rows were written than the image has.\n"
++msgstr "写入的行数超过了图像的高度。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component hit an internal fault.\n"
++msgstr "图像组件内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The rectangle goes beyond the image.\n"
++msgstr "矩形和图像的尺寸对不上。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component was not found.\n"
++msgstr "找不到图像组件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image dimensions are not supported.\n"
++msgstr "不支持这样的图像尺寸。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image carries too much metadata.\n"
++msgstr "图像的附加信息太多。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image is damaged.\n"
++msgstr "图像已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image header is damaged.\n"
++msgstr "图像的文件头已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image frame is missing.\n"
++msgstr "图像缺少这一帧。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image metadata header is damaged.\n"
++msgstr "图像附加信息的开头已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image data stream is damaged.\n"
++msgstr "图像的数据流已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image could not be written.\n"
++msgstr "写入图像失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image could not be read.\n"
++msgstr "读取图像失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no image data stream.\n"
++msgstr "没有图像的数据流。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The pixel format is not supported.\n"
++msgstr "不支持这种像素格式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component does not offer this operation.\n"
++msgstr "图像组件不支持这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component is registered wrongly.\n"
++msgstr "图像组件的登记不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component did not start.\n"
++msgstr "图像组件初始化失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image buffer is too short.\n"
++msgstr "图像的缓冲区不够大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image holds the same metadata twice.\n"
++msgstr "图像里有重复的附加信息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image property is of another type.\n"
++msgstr "图像属性的类型不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image data has an unexpected size.\n"
++msgstr "图像数据的大小不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The metadata query is not valid.\n"
++msgstr "附加信息的查询写法不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The metadata is of another type.\n"
++msgstr "附加信息的类型不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This query works only from the metadata root.\n"
++msgstr "这个查询只能从附加信息的最上层开始。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The metadata query holds a wrong character.\n"
++msgstr "附加信息的查询里有不对的字符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image component received a system error.\n"
++msgstr "图像组件遇到系统错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font file is not usable.\n"
++msgstr "字体文件无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The text component hit an internal fault.\n"
++msgstr "文字组件内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font does not exist.\n"
++msgstr "没有这个字体。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font file was not found.\n"
++msgstr "找不到字体文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font file could not be opened.\n"
++msgstr "打不开字体文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font list changed. It must be fetched again.\n"
++msgstr "字体列表已经变了，要重新获取。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font loader is registered already.\n"
++msgstr "字体载入器已经登记过。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font cache is in an unknown layout.\n"
++msgstr "字体缓存的格式不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font cache comes from another version.\n"
++msgstr "字体缓存的版本不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font does not support this operation.\n"
++msgstr "字体不支持这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The text renderer does not fit this layout.\n"
++msgstr "文字渲染器和排版不匹配。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The reading and flow directions conflict.\n"
++msgstr "阅读方向和排列方向冲突。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The font has no color glyphs here.\n"
++msgstr "这里没有彩色字形。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing object is not in the right state.\n"
++msgstr "绘图对象现在的状态不能这样用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing object was not set up.\n"
++msgstr "绘图对象还没有初始化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing component does not offer this operation.\n"
++msgstr "绘图组件不支持这个操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The screen cannot be drawn to now.\n"
++msgstr "现在不能在屏幕上画图。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The display state cannot be read.\n"
++msgstr "得不到显示的状态。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A direction of zero length was given.\n"
++msgstr "给了一个长度为零的方向。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing component hit an internal fault. The object must be released.\n"
++msgstr "绘图组件内部出错，要释放这个对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The display format is not supported for drawing.\n"
++msgstr "不支持在这种显示格式上画图。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing call was used wrongly.\n"
++msgstr "绘图调用的用法不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No hardware drawing device is available.\n"
++msgstr "没有可用的硬件绘图设备。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing target is lost and must be created again.\n"
++msgstr "绘图目标已经失效，要重新创建。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing shader is too complex.\n"
++msgstr "绘图着色器太复杂。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing shader did not compile.\n"
++msgstr "绘图着色器编译失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The picture is larger than the largest texture.\n"
++msgstr "图片超过了纹理的最大尺寸。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This Direct2D version is not supported.\n"
++msgstr "不支持这个版本的 Direct2D。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A number given for drawing is not usable.\n"
++msgstr "绘图用的数值无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing objects come from different factories.\n"
++msgstr "绘图对象来自不同的工厂。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing layer is in use already.\n"
++msgstr "绘图图层已经在使用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing state was popped in the wrong way.\n"
++msgstr "绘图状态的弹出和压入不对应。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing resource belongs to another target.\n"
++msgstr "绘图资源属于另一个目标。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Pushed and popped drawing states do not balance.\n"
++msgstr "压入和弹出的绘图状态数目不等。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The target still has a layer or clip in effect.\n"
++msgstr "绘图目标上还有图层或裁剪没有撤掉。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The brush does not suit this drawing call.\n"
++msgstr "画刷不适合这个绘图调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "A system error occurred while drawing.\n"
++msgstr "画图时遇到系统错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The drawing target does not work with GDI.\n"
++msgstr "绘图目标不能和 GDI 一起用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The bitmap is larger than the device allows.\n"
++msgstr "位图超过了设备允许的尺寸。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The effects are connected wrongly.\n"
++msgstr "特效的连接方式不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The effects form a loop.\n"
++msgstr "特效连成了一圈。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The bitmap may not be drawn.\n"
++msgstr "这张位图不允许拿来画。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The bitmap is still referenced elsewhere.\n"
++msgstr "位图还有别的地方在用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The first drawing target is not bound.\n"
++msgstr "原来的绘图目标没有绑定。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The image cannot serve as a drawing target.\n"
++msgstr "这张图像不能当绘图目标。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The bitmap is bound as the target already.\n"
++msgstr "位图已经绑定为绘图目标。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The device lacks a needed drawing feature.\n"
++msgstr "设备缺少所需的绘图功能。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "An intermediate picture is too large.\n"
++msgstr "中间结果的图太大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The effect is not registered.\n"
++msgstr "特效没有登记。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The effect has no such property.\n"
++msgstr "特效没有这个属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media platform was not started.\n"
++msgstr "媒体平台还没有启动。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media buffer is too short.\n"
++msgstr "媒体缓冲区不够大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media component cannot take this request now.\n"
++msgstr "媒体组件现在不接受这个请求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There is no such media stream.\n"
++msgstr "没有这个媒体流。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media type is not usable.\n"
++msgstr "媒体类型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media component accepts no more input now.\n"
++msgstr "媒体组件现在不接收更多输入。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media component was not set up.\n"
++msgstr "媒体组件还没有初始化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "There are no further media types.\n"
++msgstr "没有更多媒体类型。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media component lacks this service.\n"
++msgstr "媒体组件没有这项服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media component hit an unexpected fault.\n"
++msgstr "媒体组件意外出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media name is not usable.\n"
++msgstr "媒体的名称无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media value is of another type.\n"
++msgstr "媒体数值的类型不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media file is damaged or of another format.\n"
++msgstr "媒体文件已损坏，或者格式不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media index is out of range.\n"
++msgstr "媒体的索引超出范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media time stamp is not usable.\n"
++msgstr "媒体的时间戳无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No media component opens this kind of address.\n"
++msgstr "没有能打开这种地址的媒体组件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No media component reads this kind of file.\n"
++msgstr "没有能读这种文件的媒体组件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media time format is not supported.\n"
++msgstr "不支持这种媒体时间格式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media stream data is damaged.\n"
++msgstr "媒体流的数据已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "This playback speed is not supported.\n"
++msgstr "不支持这种播放速度。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Playing backwards is not supported.\n"
++msgstr "不支持倒放。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media item was not found.\n"
++msgstr "找不到媒体对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media item is not available.\n"
++msgstr "媒体对象不可用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media presentation has no clock.\n"
++msgstr "媒体没有时钟。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media position is not usable.\n"
++msgstr "媒体的位置无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media attribute was not found.\n"
++msgstr "找不到媒体的属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media operation was cancelled.\n"
++msgstr "媒体操作已取消。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media stream cannot jump to a position.\n"
++msgstr "媒体流不能跳转位置。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media stream could not be understood.\n"
++msgstr "看不懂这个媒体流。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "The media output could not be created.\n"
++msgstr "建不了媒体的输出。\n"

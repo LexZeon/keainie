@@ -1,0 +1,8 @@
+Task/triggers	1
+Task/actions	1 cmd=1 trigger=1
+Task/list	1
+Task/daily	3 enabled=0
+Task/enum	clone=1 args=1
+Task/disabled	1 state=1
+Task/hidden	0/1
+Task/after	0

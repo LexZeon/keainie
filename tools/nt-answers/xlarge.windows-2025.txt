@@ -1,0 +1,23 @@
+XL/copy_0	1 e=777 got=0 timeout=1,1 e=777
+XL/copy_1	1 e=777 got=1 timeout=1,1 e=777
+XL/copy_3ffff	1 e=777 got=3ffff timeout=1,1 e=777
+XL/copy_40000	1 e=777 got=40000 timeout=1,1 e=777
+XL/copy_40001	1 e=777 got=40001 timeout=1,1 e=777
+XL/copy_100000	1 e=777 got=100000 timeout=1,1 e=777
+XL/copy_1000000	1 e=777 got=1000000 timeout=1,1 e=777
+XL/copy_4000000	1 e=777 got=4000000 timeout=1,1 e=777
+XL/copy_null	1 e=777
+XL/copy_bad	0 e=777
+XL/set_7ffe	1 e=777 got=7ffe
+XL/get_7ffe	7ffd e=777 got=7ffe good=7ffd end=0 next=23
+XL/set_7fff	1 e=777 got=7fff
+XL/get_7fff	7ffe e=777 got=7fff good=7ffe end=0 next=23
+XL/set_8000	1 e=777 got=8000
+XL/get_8000	7fff e=777 got=8000 good=7fff end=0 next=23
+XL/set_10000	1 e=777 got=10000
+XL/get_10000	ffff e=777 got=10000 good=ffff end=0 next=23
+XL/set_20000	1 e=777 got=20000
+XL/get_20000	1ffff e=777 got=20000 good=1ffff end=0 next=23
+XL/set_100000	1 e=777 got=100000
+XL/get_100000	fffff e=777 got=100000 good=fffff end=0 next=23
+XL/child_exit	0

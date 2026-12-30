@@ -1,0 +1,2 @@
+SV/moved_early	move=0 cover=5 wrote=5 doc=later bak=later new=new retry=0 doc=new bak=later dir\doc=next
+SV/moved_named	move=0 cover=5 wrote=5 doc=later bak=later new=new retry=0 doc=new bak=later dir\doc=next

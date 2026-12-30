@@ -1,0 +1,13 @@
+XT/reply_0	readable=1 good=100000
+XT/sent_reply_0	5 e=777
+XT/late_copy_1	readable=1 good=100000
+XT/sent_late_0	0 0 e=1460
+XT/late_text_2	writable=1
+XT/sent_text_0	0 0 e=1460 text=0
+XT/reply_3	readable=1 good=100000
+XT/sent_reply_1	5 e=777
+XT/late_copy_4	readable=1 good=100000
+XT/sent_late_1	0 0 e=1460
+XT/late_text_5	writable=1
+XT/sent_text_1	0 0 e=1460 text=0
+XT/child_exit	0

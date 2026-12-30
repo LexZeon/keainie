@@ -1,0 +1,1308 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：Compositor 往后几版的接口，提交能当节拍器
+
+程序拿 Windows.UI.Composition 画普通桌面窗口（Avalonia、WinUI 一类）要的这几样以前没有，Avalonia 只好退到
+DirectComposition，那条路拿 WaitForCommitCompletion 当节拍器；真 Windows 上没有新提交它也立刻回（dcompdraw 的
+time 段），退过去就空转、占满一个核。补上以后走平常那条，SourceGit 停着不动占 4.5% 的一个核。
+- ICompositor5.RequestCommitAsync：画完、等到下一次刷新，在建合成器的线程取消息时回调（comprt 的 beat 段）。
+  画面没变过时按每秒六十下来，有改动照屏幕的刷新率。
+- 效果工厂和效果画刷（effect.c）、背后画刷、窗口背后画刷、壁纸画刷；颜色和明暗两种混合的编号和 Direct2D 对调。
+- 圆角矩形几何和几何裁剪、跟着上一级的大小和位置、CreateDrawingSurface2、CompositionEffectSourceParameter。
+- 看不见的子树不画。画到一半出错就换新画布，免得压着的图层让往后每帧都失败。
+没做：背后画刷取底下的内容（现在当透明）；窗口背后和壁纸画刷给一片实色，不取桌面。
+依据：Learn 上述各类的页面、Direct2D「Built-in Effects」；真答案 comprt、d2dblend。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = user32 gdi32 combase ole32 d3d11 d2d1 dxguid uuid
++IMPORTS   = user32 gdi32 advapi32 combase ole32 dwmapi d3d11 d2d1 dxguid uuid
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+@@ -11,4 +11,5 @@
+ 	surface.c \
+ 	visual.c \
+ 	render.c \
++	effect.c \
+ 	version.rc
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -164,8 +164,14 @@
+         scene_unlock();
+         for (i = 0; i < count; ++i)
+         {
+-            struct drawing *drawing = scene_evaluate(frames[i].plan, now);
+-            HRESULT result = drawing ? paint_target(frames[i].target, drawing) : E_FAIL;
++            struct drawing *drawing;
++            RECT size = {0};
++            HRESULT result;
++            GetClientRect(frames[i].target->hwnd,&size);
++            frames[i].plan->width = size.right;
++            frames[i].plan->height = size.bottom;
++            drawing = scene_evaluate(frames[i].plan, now);
++            result = drawing ? paint_target(frames[i].target, drawing) : E_FAIL;
+             if (FAILED(result)) hr = result;
+             else if (drawing && drawing->animated) animated = TRUE;
+             free(drawing);
+--- /dev/null
++++ b/dlls/dcomp/effect.c
+@@ -0,0 +1,261 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn：Compositor.CreateEffectFactory、Composition effects、IGraphicsEffectD2D1Interop，
++ * 各效果的属性次序和类型见 Learn 的 Direct2D「Built-in Effects」。答案见 comprt/windows-2025.txt。
++ * 建工厂时把程序的效果整个抄成一份不变的配方，画的时候照配方搭 Direct2D 的效果。 */
++#include "private.h"
++#include "activation.h"
++#include "winstring.h"
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Graphics_Effects
++#include "windows.graphics.effects.h"
++#include "initguid.h"
++#include "d2d1effects.h"
++#include "effect.h"
++WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
++
++DEFINE_GUID(IID_effect_interop,0x2fc57384,0xa068,0x44d7,0xa3,0x31,0x30,0x98,0x2f,0xcf,0x71,0x77);
++DEFINE_GUID(IID_effect_parameter,0x858ab13a,0x3292,0x4e4e,0xb3,0xbb,0x2b,0x6c,0x65,0x44,0xa6,0xee);
++DEFINE_GUID(CLSID_opacity,0x811d79a4,0xde28,0x4454,0x80,0x94,0xc6,0x46,0x85,0xf8,0xbd,0x4c);
++
++struct interop { const struct interop_table *v; };
++struct interop_table
++{
++    IUnknownVtbl base;
++    HRESULT (WINAPI *id)(struct interop *, GUID *);
++    HRESULT (WINAPI *mapping)(struct interop *, const WCHAR *, UINT *, int *);
++    HRESULT (WINAPI *props)(struct interop *, UINT *);
++    HRESULT (WINAPI *prop)(struct interop *, UINT, IPropertyValue **);
++    HRESULT (WINAPI *source)(struct interop *, UINT, IGraphicsEffectSource **);
++    HRESULT (WINAPI *sources)(struct interop *, UINT *);
++};
++
++/* f 浮点，e 枚举，b 真假，数字是几个浮点，M 是 5×4 的矩阵。少给、类型不对都答参数不对。 */
++static const struct { const GUID *id; const char *types; } known[] =
++{
++    {&CLSID_D2D1GaussianBlur,"fee"}, {&CLSID_D2D1Saturation,"f"}, {&CLSID_opacity,"f"},
++    {&CLSID_D2D1Flood,"4"}, {&CLSID_D2D1Blend,"e"}, {&CLSID_D2D1Composite,"e"}, {&CLSID_D2D1Border,"ee"},
++    {&CLSID_D2D1ColorMatrix,"Meb"}, {&CLSID_D2D1ArithmeticComposite,"4b"},
++    {&CLSID_D2D12DAffineTransform,"ee6f"}, {&CLSID_D2D1HueRotation,"f"},
++};
++
++struct value { D2D1_PROPERTY_TYPE type; UINT32 size; union { float f[20]; UINT32 n; } data; };
++struct step { GUID id; UINT props, inputs; int input[RECIPE_INPUTS]; struct value value[4]; };
++struct recipe
++{
++    IUnknown iface;
++    LONG refs;
++    UINT count, params;
++    HSTRING names[RECIPE_INPUTS];
++    struct step steps[RECIPE_STEPS];
++};
++
++static ULONG WINAPI recipe_add(IUnknown *i) { return InterlockedIncrement(&((struct recipe *)i)->refs); }
++static ULONG WINAPI recipe_drop(IUnknown *i)
++{
++    struct recipe *r = (struct recipe *)i;
++    ULONG refs = InterlockedDecrement(&r->refs);
++    UINT k;
++    if (refs) return refs;
++    for (k = 0; k < r->params; ++k) WindowsDeleteString(r->names[k]);
++    free(r);
++    return 0;
++}
++static HRESULT WINAPI recipe_qi(IUnknown *i, REFIID id, void **out) { *out = NULL; return E_NOINTERFACE; }
++static const IUnknownVtbl recipe_table = {METHODS(recipe)};
++
++int recipe_find(const struct recipe *r, HSTRING name)
++{
++    INT32 order;
++    UINT k;
++    for (k = 0; k < r->params; ++k)
++        if (SUCCEEDED(WindowsCompareStringOrdinal(r->names[k],name,&order)) && !order) return k;
++    return -1;
++}
++UINT recipe_params(const struct recipe *r) { return r->params; }
++
++static HRESULT read_value(IPropertyValue *v, char type, struct value *out)
++{
++    static const struct { char type; D2D1_PROPERTY_TYPE d2d; UINT32 floats; } vectors[] =
++    {
++        {'4',D2D1_PROPERTY_TYPE_VECTOR4,4}, {'6',D2D1_PROPERTY_TYPE_MATRIX_3X2,6}, {'M',D2D1_PROPERTY_TYPE_MATRIX_5X4,20}
++    };
++    PropertyType kind;
++    boolean yes;
++    HRESULT hr;
++    UINT32 n, k;
++    float *f;
++    if (FAILED(hr = IPropertyValue_get_Type(v,&kind))) return hr;
++    out->size = 4;
++    switch (type)
++    {
++    case 'f':
++        out->type = D2D1_PROPERTY_TYPE_FLOAT;
++        return kind == PropertyType_Single ? IPropertyValue_GetSingle(v,out->data.f) : E_INVALIDARG;
++    case 'e':
++        out->type = D2D1_PROPERTY_TYPE_ENUM;
++        return kind == PropertyType_UInt32 ? IPropertyValue_GetUInt32(v,&out->data.n) : E_INVALIDARG;
++    case 'b':
++        out->type = D2D1_PROPERTY_TYPE_BOOL;
++        if (kind != PropertyType_Boolean) return E_INVALIDARG;
++        hr = IPropertyValue_GetBoolean(v,&yes);
++        out->data.n = yes;
++        return hr;
++    }
++    if (kind != PropertyType_SingleArray) return E_INVALIDARG;
++    if (FAILED(hr = IPropertyValue_GetSingleArray(v,&n,&f))) return hr;
++    for (k = 0; vectors[k].type != type; ++k) {}
++    out->type = vectors[k].d2d;
++    out->size = n*sizeof(float);
++    if (n == vectors[k].floats) memcpy(out->data.f,f,out->size);
++    else hr = E_INVALIDARG;
++    CoTaskMemFree(f);
++    return hr;
++}
++
++/* 来源是另一个效果，或者一个有名字、等 SetSourceParameter 交画刷的空位。同名的是同一个。 */
++static HRESULT add_step(struct recipe *r, IUnknown *effect, int *index);
++static HRESULT add_input(struct recipe *r, IGraphicsEffectSource *source, int *index)
++{
++    struct { IInspectableVtbl base; HRESULT (WINAPI *name)(IInspectable *, HSTRING *); } **param;
++    HSTRING name;
++    HRESULT hr;
++    if (FAILED(IGraphicsEffectSource_QueryInterface(source,&IID_effect_parameter,(void **)&param)))
++        return add_step(r,(IUnknown *)source,index);
++    hr = (*param)->name((IInspectable *)param,&name);
++    IInspectable_Release((IInspectable *)param);
++    if (FAILED(hr)) return hr;
++    if ((*index = recipe_find(r,name)) >= 0) WindowsDeleteString(name);
++    else if (r->params == RECIPE_INPUTS) { WindowsDeleteString(name); return E_INVALIDARG; }
++    else r->names[*index = r->params++] = name;
++    *index = ~*index;
++    return S_OK;
++}
++
++static HRESULT add_step(struct recipe *r, IUnknown *effect, int *index)
++{
++    struct interop *i;
++    struct step *s;
++    HRESULT hr;
++    UINT k, n;
++    if (!effect || r->count == RECIPE_STEPS) return E_INVALIDARG;
++    if (FAILED(IUnknown_QueryInterface(effect,&IID_effect_interop,(void **)&i))) return E_INVALIDARG;
++    s = &r->steps[*index = r->count++];
++    if (FAILED(hr = i->v->id(i,&s->id))) goto done;
++    hr = E_INVALIDARG;
++    for (k = 0; k < ARRAY_SIZE(known) && !IsEqualGUID(known[k].id,&s->id); ++k) {}
++    if (k == ARRAY_SIZE(known)) { FIXME("还没认这种效果 %s\n",debugstr_guid(&s->id)); goto done; }
++    s->props = strlen(known[k].types);
++    if (FAILED(i->v->props(i,&n)) || n != s->props) goto done;
++    for (n = 0; n < s->props; ++n)
++    {
++        IPropertyValue *v = NULL;
++        if (FAILED(hr = i->v->prop(i,n,&v))) goto done;
++        if (!v) { hr = E_INVALIDARG; goto done; }
++        hr = read_value(v,known[k].types[n],&s->value[n]);
++        IPropertyValue_Release(v);
++        if (FAILED(hr)) goto done;
++    }
++    /* comprt「按颜色混合」「按明暗混合」和 d2dblend 的 22、23：同一个编号，合成器和 Direct2D 正好对调。 */
++    if (IsEqualGUID(&s->id,&CLSID_D2D1Blend) &&
++            (s->value[0].data.n == D2D1_BLEND_MODE_COLOR || s->value[0].data.n == D2D1_BLEND_MODE_LUMINOSITY))
++        s->value[0].data.n ^= D2D1_BLEND_MODE_COLOR ^ D2D1_BLEND_MODE_LUMINOSITY;
++    if (FAILED(hr = i->v->sources(i,&s->inputs))) goto done;
++    if (s->inputs > RECIPE_INPUTS) { hr = E_INVALIDARG; goto done; }
++    for (n = 0; n < s->inputs; ++n)
++    {
++        IGraphicsEffectSource *source = NULL;
++        if (FAILED(hr = i->v->source(i,n,&source))) goto done;
++        if (!source) { hr = E_INVALIDARG; goto done; }
++        hr = add_input(r,source,&s->input[n]);
++        IGraphicsEffectSource_Release(source);
++        if (FAILED(hr)) goto done;
++    }
++done:
++    IUnknown_Release((IUnknown *)i);
++    return hr;
++}
++
++HRESULT recipe_new(IUnknown *effect, struct recipe **out)
++{
++    struct recipe *r = calloc(1,sizeof(*r));
++    HRESULT hr;
++    int root;
++    if (!r) return E_OUTOFMEMORY;
++    r->iface.lpVtbl = &recipe_table;
++    r->refs = 1;
++    if (FAILED(hr = add_step(r,effect,&root))) { recipe_drop(&r->iface); return hr; }
++    *out = r;
++    return S_OK;
++}
++
++/* Learn「Directional blur effect」：横一遍竖一遍，和一遍高斯模糊是同一个核。
++ * Direct2D 的高斯模糊眼下只认几种标准差，亚克力常用的 30 不在里面。 */
++static HRESULT blur(ID2D1DeviceContext *dc, float sigma, ID2D1Effect **across, ID2D1Effect **down)
++{
++    ID2D1Effect **pass[2] = {across,down};
++    UINT32 hard = D2D1_BORDER_MODE_HARD, balanced = D2D1_DIRECTIONALBLUR_OPTIMIZATION_BALANCED;
++    ID2D1Image *image;
++    HRESULT hr;
++    UINT i;
++    sigma = max(.1f,min(sigma,30));
++    for (i = 0; i < 2; ++i)
++    {
++        float angle = i*90.f;
++        if (FAILED(hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D1DirectionalBlur,pass[i]))) return hr;
++        if (FAILED(hr = ID2D1Effect_SetValue(*pass[i],0,D2D1_PROPERTY_TYPE_FLOAT,(const BYTE *)&sigma,4))) return hr;
++        if (FAILED(hr = ID2D1Effect_SetValue(*pass[i],1,D2D1_PROPERTY_TYPE_FLOAT,(const BYTE *)&angle,4))) return hr;
++        if (FAILED(hr = ID2D1Effect_SetValue(*pass[i],2,D2D1_PROPERTY_TYPE_ENUM,(const BYTE *)&balanced,4))) return hr;
++        if (FAILED(hr = ID2D1Effect_SetValue(*pass[i],3,D2D1_PROPERTY_TYPE_ENUM,(const BYTE *)&hard,4))) return hr;
++    }
++    ID2D1Effect_GetOutput(*across,&image);
++    ID2D1Effect_SetInput(*down,0,image,TRUE);
++    ID2D1Image_Release(image);
++    return S_OK;
++}
++
++/* sources 是各个来源的图像，次序照配方里的名字。只在画的那一刻搭起来，画完就还。 */
++HRESULT recipe_output(struct recipe *r, ID2D1DeviceContext *dc, ID2D1Image **sources, ID2D1Image **out)
++{
++    ID2D1Effect *effects[RECIPE_STEPS] = {0}, *first[RECIPE_STEPS] = {0};
++    HRESULT hr = S_OK;
++    UINT k, n;
++    *out = NULL;
++    for (k = 0; k < r->count && SUCCEEDED(hr); ++k)
++    {
++        const struct step *s = &r->steps[k];
++        if (IsEqualGUID(&s->id,&CLSID_D2D1GaussianBlur))
++        {
++            hr = blur(dc,s->value[0].data.f[0],&first[k],&effects[k]);
++            continue;
++        }
++        if (FAILED(hr = ID2D1DeviceContext_CreateEffect(dc,&s->id,&effects[k]))) break;
++        for (n = 0; n < s->props && SUCCEEDED(hr); ++n)
++            hr = ID2D1Effect_SetValue(effects[k],n,s->value[n].type,(const BYTE *)&s->value[n].data,s->value[n].size);
++        if (SUCCEEDED(hr) && s->inputs != ID2D1Effect_GetInputCount(effects[k]))
++            hr = ID2D1Effect_SetInputCount(effects[k],s->inputs);
++    }
++    for (k = 0; k < r->count && SUCCEEDED(hr); ++k) for (n = 0; n < r->steps[k].inputs; ++n)
++    {
++        ID2D1Effect *into = first[k] ? first[k] : effects[k];
++        int from = r->steps[k].input[n];
++        ID2D1Image *image;
++        if (from < 0) ID2D1Effect_SetInput(into,n,sources[~from],TRUE);
++        else
++        {
++            ID2D1Effect_GetOutput(effects[from],&image);
++            ID2D1Effect_SetInput(into,n,image,TRUE);
++            if (image) ID2D1Image_Release(image);
++        }
++    }
++    if (SUCCEEDED(hr))
++    {
++        ID2D1Effect_GetOutput(effects[0],out);
++        if (!*out) hr = E_FAIL;
++    }
++    for (k = 0; k < r->count; ++k)
++    {
++        if (effects[k]) ID2D1Effect_Release(effects[k]);
++        if (first[k]) ID2D1Effect_Release(first[k]);
++    }
++    return hr;
++}
+--- /dev/null
++++ b/dlls/dcomp/effect.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * 效果画刷的配方，说明见 effect.c。配方开头是 IUnknown，和贴图一样挂在 struct image 上。 */
++#ifndef DCOMP_EFFECT_H
++#define DCOMP_EFFECT_H
++#define RECIPE_INPUTS 8
++#define RECIPE_STEPS 32
++struct recipe;
++HRESULT recipe_new(IUnknown *effect, struct recipe **out);
++int recipe_find(const struct recipe *r, HSTRING name);
++UINT recipe_params(const struct recipe *r);
++HRESULT recipe_output(struct recipe *r, ID2D1DeviceContext *dc, ID2D1Image **sources, ID2D1Image **out);
++#endif
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -24,7 +24,7 @@
+     ID3D11Device *gpu;
+     ID2D1Device *d2d;
+     HANDLE complete;
+-    UINT64 submitted, completed;
++    UINT64 submitted, completed, beat;
+     DWORD painting;
+     HRESULT result;
+     BOOL dirty;
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -5,6 +5,8 @@
+ #include <float.h>
+ #include "initguid.h"
+ #include "d2d1effects.h"
++#include "winstring.h"
++#include "effect.h"
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+ static HRESULT output_chain(struct target *t, IDXGIDevice *dx, UINT w, UINT h)
+@@ -321,12 +323,96 @@
+             command->nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_INTERPOLATION_MODE_LINEAR,NULL,NULL);
+     IDXGISurface_Release(src);
+     ID2D1Bitmap1_Release(bitmap);
++    return hr;
++}
++
++/* Learn：CompositionEffectBrush。来源换成图像：纯色是一片颜色，贴图照它自己画刷的伸缩摆好。
++ * 有一个来源没有画面（背后画刷取的是底下的内容，这里还读不到）就整个不画，露出底下的，
++ * 和 comprt 的「没给来源的模糊」一样。 */
++static HRESULT source_image(ID2D1DeviceContext *dc, ID3D11Device *gpu, const struct paint *c,
++        const struct fill *size, ID2D1Image **out)
++{
++    ID2D1Effect *effect, *crop;
++    ID2D1Image *image;
++    ID2D1Bitmap1 *bitmap;
++    IDXGISurface *surface;
++    D2D1_BITMAP_PROPERTIES1 props = {{0,D2D1_ALPHA_MODE_PREMULTIPLIED},96,96};
++    HRESULT hr;
++    *out = NULL;
++    if (c->fill.solid)
++    {
++        unsigned int a = c->fill.argb;
++        float color[4] = {((a>>16)&255)/255.f,((a>>8)&255)/255.f,(a&255)/255.f,(a>>24)/255.f};
++        if (FAILED(hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D1Flood,&effect))) return hr;
++        hr = ID2D1Effect_SetValue(effect,D2D1_FLOOD_PROP_COLOR,D2D1_PROPERTY_TYPE_VECTOR4,(const BYTE *)color,sizeof(color));
++        /* 裁到视觉的大小：没有边的一片颜色，模糊这类要看四周的效果算不了。 */
++        if (SUCCEEDED(hr)) hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D1Crop,&crop);
++        if (SUCCEEDED(hr))
++        {
++            float rect[4] = {0,0,size->width,size->height};
++            hr = ID2D1Effect_SetValue(crop,D2D1_CROP_PROP_RECT,D2D1_PROPERTY_TYPE_VECTOR4,(const BYTE *)rect,sizeof(rect));
++            ID2D1Effect_GetOutput(effect,&image);
++            ID2D1Effect_SetInput(crop,0,image,TRUE);
++            ID2D1Image_Release(image);
++            ID2D1Effect_Release(effect);
++            effect = crop;
++        }
++    }
++    else
++    {
++        struct fill fill = c->fill;
++        DXGI_SURFACE_DESC desc;
++        float b[4], m[6] = {0};
++        if (!c->image || c->image->swap || c->image->hwnd || c->fill.effect) return S_FALSE;
++        if (FAILED(hr = IUnknown_QueryInterface((IUnknown *)c->image->data,&IID_IDXGISurface,(void **)&surface))) return hr;
++        if (c->image->opaque) props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
++        if (SUCCEEDED(hr = IDXGISurface_GetDesc(surface,&desc))) hr = texture_bitmap(dc,gpu,surface,&props,&bitmap);
++        IDXGISurface_Release(surface);
++        if (FAILED(hr)) return hr;
++        fill.width = size->width;
++        fill.height = size->height;
++        if (!scene_bitmap_rect(&fill,desc.Width,desc.Height,b)) hr = E_INVALIDARG;
++        else if (SUCCEEDED(hr = ID2D1DeviceContext_CreateEffect(dc,&CLSID_D2D12DAffineTransform,&effect)))
++        {
++            m[0] = (b[2]-b[0])/desc.Width;
++            m[3] = (b[3]-b[1])/desc.Height;
++            m[4] = b[0];
++            m[5] = b[1];
++            ID2D1Effect_SetInput(effect,0,(ID2D1Image *)bitmap,TRUE);
++            hr = ID2D1Effect_SetValue(effect,D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
++                    D2D1_PROPERTY_TYPE_MATRIX_3X2,(const BYTE *)m,sizeof(m));
++        }
++        ID2D1Bitmap1_Release(bitmap);
++        if (FAILED(hr)) return hr;
++    }
++    if (SUCCEEDED(hr)) ID2D1Effect_GetOutput(effect,out);
++    ID2D1Effect_Release(effect);
++    return SUCCEEDED(hr) && !*out ? E_FAIL : hr;
++}
++
++static HRESULT draw_effect(ID2D1DeviceContext *dc, ID3D11Device *gpu, const struct paint *c)
++{
++    struct recipe *recipe = c->image->data;
++    ID2D1Image *sources[RECIPE_INPUTS] = {0}, *output;
++    D2D1_RECT_F clip = {0,0,c->fill.width,c->fill.height};
++    UINT i, count = recipe_params(recipe);
++    HRESULT hr = S_OK;
++    if (c->perspective) return S_OK;
++    for (i = 0; i < count && hr == S_OK; ++i) hr = source_image(dc,gpu,c+1+i,&c->fill,&sources[i]);
++    if (hr == S_OK && SUCCEEDED(hr = recipe_output(recipe,dc,sources,&output)))
++    {
++        ID2D1DeviceContext_PushAxisAlignedClip(dc,&clip,D2D1_ANTIALIAS_MODE_ALIASED);
++        ID2D1DeviceContext_DrawImage(dc,output,NULL,NULL,D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_SOURCE_OVER);
++        ID2D1DeviceContext_PopAxisAlignedClip(dc);
++        ID2D1Image_Release(output);
++    }
++    for (i = 0; i < count; ++i) if (sources[i]) ID2D1Image_Release(sources[i]);
+     return hr;
+ }
+ 
+ static HRESULT draw(ID2D1DeviceContext *dc, ID3D11Device *gpu, struct drawing *drawing)
+ {
+-    unsigned int depth = 0, i;
++    unsigned int depth = 0, hidden = 0, i;
+     BOOL pushed[SCENE_DEPTH];
+     HRESULT hr = S_OK;
+     ID2D1DeviceContext_Clear(dc,NULL);
+@@ -334,6 +420,14 @@
+     {
+         const struct paint *c = &drawing->commands[i];
+         D2D1_MATRIX_3X2_F transform;
++        if (c->input) continue;
++        /* 看不见的整棵跳过：程序常把模糊、底色都建好，再用 IsVisible 挑一个。 */
++        if (hidden || (!c->leave && !c->opacity))
++        {
++            if (c->leave) --hidden;
++            else ++hidden;
++            continue;
++        }
+         if (c->leave)
+         {
+             if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
+@@ -376,7 +470,9 @@
+             ID2D1SolidColorBrush_Release(brush);
+             if (FAILED(hr)) break;
+         }
+-        if (c->image && FAILED(hr = draw_image(dc,gpu,c))) break;
++        if (c->fill.effect && c->image) hr = draw_effect(dc,gpu,c);
++        else if (c->image) hr = draw_image(dc,gpu,c);
++        if (FAILED(hr)) break;
+     }
+     while (depth) if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
+     return hr;
+@@ -411,7 +507,7 @@
+     if (gpu) ID3D11Device_AddRef(gpu);
+     else for (i = 0; i < drawing->count; ++i)
+     {
+-        if (!drawing->commands[i].image) continue;
++        if (!drawing->commands[i].image || drawing->commands[i].fill.effect) continue;
+         image_gpu(drawing->commands[i].image,&source);
+         if (!source) continue;
+         if (source == t->renderer)
+@@ -499,6 +595,12 @@
+     if (SUCCEEDED(hr)) hr = end;
+     ID2D1DeviceContext_SetTarget(dc,NULL);
+     if (SUCCEEDED(hr)) hr = IDXGISwapChain1_Present(t->output,0,0);
++    else
++    {
++        /* 半路出错时图层还压着没弹，留着用下一帧也画不成。 */
++        ID2D1DeviceContext_Release(t->canvas);
++        t->canvas = NULL;
++    }
+ done:
+     IDXGIDevice_Release(dx);
+     if (FAILED(hr)) WARN("合成失败 %#lx。\n",hr);
+--- a/dlls/dcomp/scene.c
++++ b/dlls/dcomp/scene.c
+@@ -313,18 +313,23 @@
+         }
+         op->values = n->values;
+         op->nearest = n->nearest;
+-        if (kind == DRAW && n->content)
++        if (kind == DRAW)
+         {
+-            struct node *brush = n->content;
+-            if (brush->kind == SOLID || brush->kind == BITMAP_BRUSH)
++            op->extent = n->extent;
++            op->extent.width = n->fill.width;
++            op->extent.height = n->fill.height;
++        }
++        if ((kind == DRAW && n->content) || kind == SOURCE)
++        {
++            struct node *brush = kind == SOURCE ? n : n->content;
++            if (brush->kind == SOLID || brush->kind == BITMAP_BRUSH || brush->kind == MIX)
+             {
+-                if (n->fill.width <= 0 || n->fill.height <= 0) return 1;
++                op->brush = 1;
+                 op->fill = brush->fill;
+-                op->fill.width = n->fill.width;
+-                op->fill.height = n->fill.height;
+                 op->fill.solid = brush->kind == SOLID;
++                op->fill.effect = brush->kind == MIX;
+                 op->nearest = brush->nearest;
+-                brush = brush->content;
++                if (brush->kind != MIX) brush = brush->content;
+             }
+             if (brush) op->image = image_keep(brush->image);
+         }
+@@ -352,14 +357,13 @@
+     /* Learn：InsetClip 的右、下相对各自视觉的大小，共用裁剪时也不能改写原值。 */
+     if (n->clip && n->clip->kind == INSET)
+     {
+-        float *v;
+-        if (!append(p, n->clip, CLIP, now)) return 0;
+-        v = p->ops[p->count-1].values.f;
+-        v[2] = fmaxf(v[0], n->fill.width - v[2]);
+-        v[3] = fmaxf(v[1], n->fill.height - v[3]);
++        if (!append(p, n->clip, INSET, now)) return 0;
+     }
+     else if (!flatten(p, n->clip, now, depth+1)) return 0;
+     if (!append(p, n, DRAW, now)) return 0;
++    if (n->content && n->content->kind == MIX)
++        for (i = 0; i < n->content->count; ++i)
++            if (!append(p, n->content->elements[i], SOURCE, now)) return 0;
+     for (child = n->first; child; child = child->next)
+         if (!flatten(p, child, now, depth+1)) return 0;
+     return append(p, NULL, LEAVE, now);
+@@ -485,11 +489,14 @@
+ {
+     struct drawing *d;
+     struct paint item = {.opacity = 1};
+-    float stack[SCENE_DEPTH+1][16], v[16];
+-    unsigned int i, j, depth = 0;
++    float stack[SCENE_DEPTH+1][16], extent[SCENE_DEPTH+1][2], v[16];
++    unsigned int i, j, k, depth = 0;
++    int inset = 0;
+     if (!p || !isfinite(now) || p->count > SCENE_LIMIT) return NULL;
+     if (!(d = calloc(1, sizeof(*d) + p->count * sizeof(*d->commands)))) return NULL;
+     memcpy(stack[0],unit,sizeof(unit));
++    extent[0][0] = p->width;
++    extent[0][1] = p->height;
+     memcpy(item.world,unit,sizeof(unit));
+     for (i = 0; i < p->count; ++i)
+     {
+@@ -504,11 +511,27 @@
+         {
+         case EFFECT: item.opacity = fmaxf(0, fminf(1, v[0])); break;
+         case CLIP:
++        case INSET:
+             item.clipped = 1;
++            inset = op->kind == INSET;
+             memcpy(item.clip, v, sizeof(item.clip));
+             break;
++        case SOURCE:
++            d->commands[d->count].fill = op->fill;
++            d->commands[d->count].image = op->image;
++            d->commands[d->count++].input = 1;
++            break;
+         case DRAW:
+             if (depth == SCENE_DEPTH) goto fail;
++            for (j = 0; j < 2; ++j)
++            {
++                const struct extent *e = &op->extent;
++                float more = e->size[j]*extent[depth][j], move = e->offset[j]*extent[depth][j]-e->anchor[j]*more;
++                extent[depth+1][j] = (j ? e->height : e->width) + more;
++                if (move) for (k = 0; k < 16; k += 4) item.world[k+j] += item.world[k+3]*move;
++                if (inset) item.clip[2+j] = fmaxf(item.clip[j],extent[depth+1][j]-item.clip[2+j]);
++            }
++            inset = 0;
+             multiply(item.world,stack[depth]);
+             for (j = 0; j < 16; ++j) if (!isfinite(item.world[j])) goto fail;
+             memcpy(stack[++depth],item.world,sizeof(unit));
+@@ -519,6 +542,12 @@
+             item.fill = op->fill;
+             item.image = op->image;
+             item.nearest = op->nearest;
++            if (op->brush)
++            {
++                item.fill.width = extent[depth][0];
++                item.fill.height = extent[depth][1];
++                if (!(item.fill.width > 0 && item.fill.height > 0)) { item.fill = (struct fill){0}; item.image = NULL; }
++            }
+             d->commands[d->count++] = item;
+             item = (struct paint){.opacity = 1};
+             memcpy(item.world,unit,sizeof(unit));
+--- a/dlls/dcomp/scene.h
++++ b/dlls/dcomp/scene.h
+@@ -12,7 +12,7 @@
+ {
+     VISUAL, SURFACE, VIRTUAL_SURFACE, SWAP, CLIP, EFFECT, MOTION,
+     TRANSLATE, SCALE, ROTATE, SKEW, MATRIX, GROUP,
+-    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET, ORIENT
++    TRANSLATE3, SCALE3, ROTATE3, MATRIX3, GROUP3, DRAW, LEAVE, SOLID, BITMAP_BRUSH, INSET, ORIENT, MIX, SOURCE
+ };
+ enum segment_kind { CUBIC, SINE, REPEAT, END_VALUE, BEZIER };
+ struct segment { enum segment_kind kind; double start, duration; float c[6]; };
+@@ -38,13 +38,18 @@
+     float width, height, x, y;
+     unsigned int argb;
+     int solid, stretch;
++    int effect; /* 图像是一份效果配方（effect.c），后面跟着的 SOURCE 是它的各个来源。 */
+ };
++/* Learn：Visual.RelativeSizeAdjustment、RelativeOffsetAdjustment。按上一级这时的大小算，根按窗口。
++ * 自己的大小在 fill 里，锚点只补上跟着上一级变的那一截，本来的那份已经算进平移。 */
++struct extent { float width, height, offset[2], size[2], anchor[2]; };
+ struct node
+ {
+     enum kind kind;
+     unsigned int refs;
+     void *owner; /* WinRT 父子关系的弱反查，只在树锁内用。 */
+     struct fill fill;
++    struct extent extent;
+     struct node *parent, *first, *last, *prev, *next;
+     struct node *content, *transform, *effect, *clip;
+     struct node **elements;
+@@ -60,11 +65,13 @@
+     enum kind kind;
+     struct values values;
+     struct image *image;
+-    int nearest;
++    int nearest, brush;
++    struct extent extent;
+ };
+ struct plan
+ {
+     unsigned int refs, count, capacity;
++    float width, height; /* 窗口这时的大小，画之前填。 */
+     struct operation *ops;
+ };
+ struct paint
+@@ -73,7 +80,7 @@
+     float world[16];
+     int perspective;
+     float matrix[6], clip[12], opacity;
+-    int clipped, leave, nearest;
++    int clipped, leave, input, nearest;
+     struct image *image;
+ };
+ struct drawing
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -16,6 +16,9 @@
+ #define WIDL_using_Windows_Graphics_Effects
+ #include "windows.ui.composition.interop.h"
+ #include "windows.system.h"
++#include "dwmapi.h"
++#include "winreg.h"
++#include "effect.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ 
+@@ -54,7 +57,7 @@
+     BOOL linked;
+     LONG refs;
+     unsigned int count;
+-    struct part parts[8];
++    struct part parts[12];
+     const WCHAR *name;
+     struct rt *compositor, *link, *clip, *collection;
+     struct rt *properties, *active_draw;
+@@ -98,6 +101,12 @@
+     UINT64 serial;
+     UINT32 action_id, readers;
+     BOOL assigned, first_dirty, committed;
++    BOOL paced, arrived;
++    Vector3 more_offset;
++    Vector2 more_size;
++    float trim[3];
++    struct recipe *recipe;
++    struct rt *sources[RECIPE_INPUTS];
+ };
+ 
+ static struct rt *owner(void *iface) { return ((struct part *)iface)->owner; }
+@@ -190,6 +199,7 @@
+ };
+ 
+ static DWORD WINAPI wait_previous(void *param);
++static DWORD WINAPI wait_refresh(void *param);
+ static void complete_action(struct rt *a, HRESULT hr);
+ 
+ static ULONG WINAPI job_add(IDispatcherQueueHandler *i)
+@@ -224,8 +234,10 @@
+      * 在创建线程排过这一轮后交给工作线程，绘制等待不占消息泵。 */
+     if (job->action)
+     {
++        BOOL paced = job->action->paced;
+         retain(job->action);
+-        if (!QueueUserWorkItem(wait_previous,job->action,WT_EXECUTEDEFAULT))
++        if (job->action->arrived) complete_action(job->action,job->action->result);
++        else if (!QueueUserWorkItem(paced ? wait_refresh : wait_previous,job->action,WT_EXECUTEDEFAULT))
+         {
+             complete_action(job->action,E_OUTOFMEMORY);
+         }
+@@ -299,6 +311,7 @@
+ 
+ static ULONG drop(struct rt *o)
+ {
++    unsigned int i;
+     ULONG refs;
+     if (!o) return 0;
+     scene_lock();
+@@ -330,6 +343,8 @@
+     free_entries(o->entries);
+     weak_drop(o->weak);
+     WindowsDeleteString(o->text);
++    if (o->recipe) IUnknown_Release((IUnknown *)o->recipe);
++    for (i = 0; i < ARRAY_SIZE(o->sources); ++i) drop(o->sources[i]);
+     drop(o->expressions[0]);
+     drop(o->expressions[1]);
+     drop(o->properties);
+@@ -635,6 +650,8 @@
+     n->values.f[1] = o->offset.Y-o->anchor.Y*o->size.Y;
+     n->effect->values.f[0] = o->visible ? o->opacity : 0;
+     n->values.f[2] = o->offset.Z;
++    n->extent = (struct extent){0,0,{o->more_offset.X,o->more_offset.Y},{o->more_size.X,o->more_size.Y},
++            {o->anchor.X,o->anchor.Y}};
+     memcpy(scale->values.f,&o->scale,sizeof(o->scale));
+     memcpy(orient->values.f,&o->orientation,sizeof(o->orientation));
+     memcpy(rotate->values.f+1,&o->axis,sizeof(o->axis));
+@@ -713,6 +730,30 @@
+     BOTH(visible),BOTH(offset),BOTH(opacity),BOTH(orientation),parent_get,BOTH(radians),BOTH(angle),
+     BOTH(axis),BOTH(scale),BOTH(size),BOTH(matrix)
+ };
++
++/* Learn：Visual.RelativeSizeAdjustment、RelativeOffsetAdjustment。槽号见题 comprt.cpp。 */
++static const IID visual2_iid = {0x3052b611,0x56c3,0x4c3e,{0x8b,0xf3,0xf6,0xe1,0xad,0x47,0x3f,0x06}};
++INSPECT(visual2,IInspectable)
++static HRESULT WINAPI space_get(IInspectable *i, IVisual **out)
++{ if (!out) return E_POINTER; *out = NULL; return S_OK; }
++static HRESULT WINAPI space_put(IInspectable *i, IVisual *v) { if (v) MISSING(ParentForTransform); return S_OK; }
++#define ADJUST(field,t) \
++GET(field##_get,IInspectable,t,field) \
++static HRESULT WINAPI field##_put(IInspectable *i, t v) \
++{ struct rt *o = owner(i); if (!finite_vector(&v,sizeof(v))) return E_INVALIDARG; \
++  scene_lock(); o->field = v; layout(o); scene_unlock(); return changed(o); }
++ADJUST(more_offset,Vector3)
++ADJUST(more_size,Vector2)
++static const struct
++{
++    IInspectableVtbl base;
++    HRESULT (WINAPI *get_space)(IInspectable *, IVisual **);
++    HRESULT (WINAPI *put_space)(IInspectable *, IVisual *);
++    HRESULT (WINAPI *get_offset)(IInspectable *, Vector3 *);
++    HRESULT (WINAPI *put_offset)(IInspectable *, Vector3);
++    HRESULT (WINAPI *get_size)(IInspectable *, Vector2 *);
++    HRESULT (WINAPI *put_size)(IInspectable *, Vector2);
++} visual2_table = {{BASE(visual2)},BOTH(space),BOTH(more_offset),BOTH(more_size)};
+ 
+ INSPECT(collection,IVisualCollection)
+ static HRESULT WINAPI count(IVisualCollection *i, INT32 *out)
+@@ -821,6 +862,7 @@
+     if (sprite) EXPOSE(o,ISpriteVisual,sprite);
+     EXPOSE(o,IContainerVisual,container);
+     EXPOSE(o,IVisual,visual);
++    expose(o,&visual2_iid,&visual2_table);
+     return finish(o,out);
+ }
+ static HRESULT WINAPI new_container(ICompositor *i, IContainerVisual **out)
+@@ -1059,6 +1101,24 @@
+ static const ICompositionGraphicsDeviceVtbl graphics_table =
+ { BASE(graphics),create_drawing,watch_device,unwatch_device };
+ 
++/* Learn：CompositionGraphicsDevice.CreateDrawingSurface2，大小是整数。 */
++static const IID graphics2_iid = {0x0fb8bdf6,0xc0f0,0x4bcc,{0x9f,0xb8,0x08,0x49,0x82,0x49,0x0d,0x7d}};
++INSPECT(graphics2,IInspectable)
++static HRESULT WINAPI create_drawing2(IInspectable *i, SIZE pixels, DirectXPixelFormat format,
++        DirectXAlphaMode alpha, ICompositionDrawingSurface **out)
++{
++    return create_drawing((ICompositionGraphicsDevice *)owner(i)->parts,(Size){pixels.cx,pixels.cy},format,alpha,out);
++}
++static HRESULT WINAPI create_virtual(IInspectable *i, SIZE pixels, DirectXPixelFormat format,
++        DirectXAlphaMode alpha, IInspectable **out)
++{ if (out) *out = NULL; MISSING(CreateVirtualDrawingSurface); }
++static const struct
++{
++    IInspectableVtbl base;
++    HRESULT (WINAPI *drawing)(IInspectable *, SIZE, DirectXPixelFormat, DirectXAlphaMode, ICompositionDrawingSurface **);
++    HRESULT (WINAPI *virtual)(IInspectable *, SIZE, DirectXPixelFormat, DirectXAlphaMode, IInspectable **);
++} graphics2_table = {{BASE(graphics2)},create_drawing2,create_virtual};
++
+ /* Learn：ICompositionGraphicsDeviceInterop，编号见 surface 中的 device。 */
+ static const IID graphics_iid = {0xa116ff71,0xf8bf,0x4c8a,{0x9c,0x98,0x70,0x77,0x9a,0x32,0xa9,0xc8}};
+ struct graphics_interop
+@@ -1158,6 +1218,7 @@
+     hr = new_backend(v,&o->link);
+     if (FAILED(hr)) { drop(o); return hr; }
+     EXPOSE(o,ICompositionGraphicsDevice,graphics);
++    expose(o,&graphics2_iid,&graphics2_table);
+     expose(o,&graphics_iid,&rendering_table);
+     return finish(o,(void **)out);
+ }
+@@ -1172,8 +1233,64 @@
+ STUB(CreateVector2KeyFrameAnimation,IVector2KeyFrameAnimation)
+ STUB(CreateVector3KeyFrameAnimation,IVector3KeyFrameAnimation)
+ STUB(CreateVector4KeyFrameAnimation,IVector4KeyFrameAnimation)
++/* Learn：CompositionEffectBrush.SetSourceParameter、CompositionEffectFactory。comprt 的 objects 段：
++ * 没有的名字答参数不对，来源可以换、可以清空，读回来是同一个。 */
++INSPECT(mixed,ICompositionEffectBrush)
++static HRESULT WINAPI source_get(ICompositionEffectBrush *i, HSTRING name, ICompositionBrush **out)
++{
++    struct rt *o = owner(i);
++    int k;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if ((k = recipe_find(o->recipe,name)) < 0) return E_INVALIDARG;
++    return get_link(&o->sources[k],&IID_ICompositionBrush,(void **)out);
++}
++static HRESULT WINAPI source_put(ICompositionEffectBrush *i, HSTRING name, ICompositionBrush *brush)
++{
++    struct rt *o = owner(i);
++    int k = recipe_find(o->recipe,name);
++    if (k < 0) return E_INVALIDARG;
++    return set_link(o,brush,&brush_table,&o->sources[k],&o->node->elements[k]);
++}
++static const ICompositionEffectBrushVtbl mixed_table = {BASE(mixed),source_get,source_put};
++
++INSPECT(recipe,ICompositionEffectFactory)
++static HRESULT WINAPI effect_brush(ICompositionEffectFactory *i, ICompositionEffectBrush **out)
++{
++    struct rt *f = owner(i), *o;
++    UINT count = recipe_params(f->recipe);
++    struct node *n;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(f->compositor,L"Windows.UI.Composition.CompositionEffectBrush"))) return E_OUTOFMEMORY;
++    if (!(n = o->node = node_new(MIX)) || !(n->image = calloc(1,sizeof(*n->image)))
++            || !(n->elements = calloc(max(count,1),sizeof(*n->elements)))) { drop(o); return E_OUTOFMEMORY; }
++    n->count = count;
++    n->image->refs = 1;
++    n->image->data = o->recipe = f->recipe;
++    IUnknown_AddRef((IUnknown *)f->recipe);
++    IUnknown_AddRef((IUnknown *)f->recipe);
++    EXPOSE(o,ICompositionEffectBrush,mixed);
++    EXPOSE(o,ICompositionBrush,brush);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI effect_error(ICompositionEffectFactory *i, HRESULT *out)
++{ if (!out) return E_POINTER; *out = S_OK; return S_OK; }
++static HRESULT WINAPI effect_status(ICompositionEffectFactory *i, CompositionEffectFactoryLoadStatus *out)
++{ if (!out) return E_POINTER; *out = CompositionEffectFactoryLoadStatus_Success; return S_OK; }
++static const ICompositionEffectFactoryVtbl recipe_table = {BASE(recipe),effect_brush,effect_error,effect_status};
++
+ static HRESULT WINAPI effects(ICompositor *i, IGraphicsEffect *e, ICompositionEffectFactory **out)
+-{ if (out) *out = NULL; MISSING(CreateEffectFactory); }
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionEffectFactory"))) return E_OUTOFMEMORY;
++    if (FAILED(hr = recipe_new((IUnknown *)e,&o->recipe))) { drop(o); return hr; }
++    EXPOSE(o,ICompositionEffectFactory,recipe);
++    return finish(o,(void **)out);
++}
+ static HRESULT WINAPI effects_with(ICompositor *i, IGraphicsEffect *e, __FIIterable_1_HSTRING *props,
+         ICompositionEffectFactory **out)
+ { if (out) *out = NULL; MISSING(CreateEffectFactoryWithProperties); }
+@@ -1815,8 +1932,201 @@
+     new_linear,new_properties,stub_CreateQuaternionKeyFrameAnimation,
+     new_keys,batch,new_sprite,empty_bitmap,surface_brush,stub_CreateTargetForCurrentView,
+     stub_CreateVector2KeyFrameAnimation,stub_CreateVector3KeyFrameAnimation,stub_CreateVector4KeyFrameAnimation,commit_batch
++};
++
++/* 往后几版 Compositor。编号和槽号见题 comprt.cpp，没做的方法参数个数也要对，32 位的栈由被调的一方还。 */
++static const IID compositor2_iid = {0x735081dc,0x5e24,0x45da,{0xa3,0x8f,0xe3,0x2c,0xc3,0x49,0xa9,0xa0}};
++static const IID compositor3_iid = {0xc9dd8ef0,0x6eb1,0x4e3c,{0xa6,0x58,0x67,0x5d,0x9c,0x64,0xd4,0xab}};
++static const IID compositor5_iid = {0x48ea31ad,0x7fcd,0x4076,{0xa7,0x9c,0x90,0xcc,0x4b,0x85,0x2c,0x9b}};
++static const IID compositor6_iid = {0x7a38b2bd,0xcec8,0x4eeb,{0x83,0x0f,0xd8,0xd0,0x7a,0xed,0xeb,0xc3}};
++static const IID wallpaper_iid = {0x0d8fb190,0xf122,0x5b8d,{0x9f,0xdd,0x54,0x3b,0x0d,0x8e,0xb7,0xf3}};
++static const IID backdrop_iid = {0xc5acae58,0x3898,0x499e,{0x8d,0x7f,0x22,0x4e,0x91,0x28,0x6a,0x5d}};
++static const IID geometry_iid = {0xe985217c,0x6a17,0x4207,{0xab,0xd8,0x5f,0xd3,0xdd,0x61,0x2a,0x9d}};
++static const IID rounded_iid = {0x8770c822,0x1d50,0x4b8b,{0xb0,0x13,0x7c,0x9a,0x0e,0x46,0x93,0x5f}};
++static const IID shape_iid = {0xc840b581,0x81c9,0x4444,{0xa2,0xc1,0xcc,0xae,0xce,0x3a,0x50,0xe5}};
++typedef HRESULT (WINAPI *make_one)(IInspectable *, IInspectable **);
++typedef HRESULT (WINAPI *make_from)(IInspectable *, UINT_PTR, IInspectable **);
++static HRESULT WINAPI no_object(IInspectable *i, IInspectable **out)
++{ if (out) *out = NULL; MISSING(CompositorObject); }
++static HRESULT WINAPI no_object_from(IInspectable *i, UINT_PTR from, IInspectable **out)
++{ if (out) *out = NULL; MISSING(CompositorObjectFrom); }
++
++/* Learn：CreateBackdropBrush 取同一棵树里在它底下的内容，单独用等于没盖东西，所以不画。
++ * CreateHostBackdropBrush 和壁纸画刷取窗口背后的。这里没有模糊过的桌面可取，照 Windows 关掉
++ * 透明效果时那样给一片实色（Learn「Mica」「Acrylic」的 fallback），跟着系统的深浅。
++ * 不能什么都不画：程序按有底色来配字，露出桌面字就看不清。 */
++INSPECT(backdrop,IInspectable)
++static const IInspectableVtbl backdrop_table = {BASE(backdrop)};
++static HRESULT make_backdrop(IInspectable *i, BOOL host, IInspectable **out)
++{
++    static const WCHAR theme[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
++    DWORD light = 1, size = sizeof(light);
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionBackdropBrush"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(host ? SOLID : MIX))) { drop(o); return E_OUTOFMEMORY; }
++    if (host)
++    {
++        RegGetValueW(HKEY_CURRENT_USER,theme,L"AppsUseLightTheme",RRF_RT_REG_DWORD,NULL,&light,&size);
++        o->node->fill.argb = light ? 0xfff3f3f3 : 0xff202020;
++    }
++    expose(o,&backdrop_iid,&backdrop_table);
++    EXPOSE(o,ICompositionBrush,brush);
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI below_brush(IInspectable *i, IInspectable **out) { return make_backdrop(i,FALSE,out); }
++static HRESULT WINAPI host_brush(IInspectable *i, IInspectable **out) { return make_backdrop(i,TRUE,out); }
++
++INSPECT(second,IInspectable)
++static const struct { IInspectableVtbl base; make_one make[12]; make_from steps; } second_table =
++{ {BASE(second)},{no_object,no_object,below_brush,no_object,no_object,no_object,no_object,no_object,
++    no_object,no_object,no_object,no_object},no_object_from };
++INSPECT(third,IInspectable)
++static const struct { IInspectableVtbl base; make_one host; } third_table = {{BASE(third)},host_brush};
++INSPECT(wallpaper,IInspectable)
++static const struct { IInspectableVtbl base; make_one make; } wallpaper_table = {{BASE(wallpaper)},host_brush};
++
++/* Learn：CompositionRoundedRectangleGeometry、CompositionGeometricClip。comprt 的 window 段：
++ * 挂上以后再改几何，已经挂着的裁剪跟着变，所以裁剪只引用几何的节点，不抄数。 */
++static void outline(struct rt *o)
++{
++    float *v = o->node->values.f;
++    float x = fmaxf(0,fminf(o->point1.X,o->size.X/2)), y = fmaxf(0,fminf(o->point1.Y,o->size.Y/2));
++    unsigned int k;
++    v[0] = o->point2.X;
++    v[1] = o->point2.Y;
++    v[2] = v[0]+o->size.X;
++    v[3] = v[1]+o->size.Y;
++    for (k = 4; k < 12; k += 2) { v[k] = x; v[k+1] = y; }
++}
++INSPECT(rounded,IInspectable)
++#define OUTLINE(name,field) \
++GET(name##_get,IInspectable,Vector2,field) \
++static HRESULT WINAPI name##_put(IInspectable *i, Vector2 v) \
++{ struct rt *o = owner(i); if (!finite_vector(&v,sizeof(v))) return E_INVALIDARG; \
++  scene_lock(); o->field = v; outline(o); scene_unlock(); return changed(o); }
++OUTLINE(radius,point1)
++OUTLINE(place,point2)
++OUTLINE(span,size)
++typedef HRESULT (WINAPI *get_pair)(IInspectable *, Vector2 *);
++typedef HRESULT (WINAPI *put_pair)(IInspectable *, Vector2);
++static const struct
++{ IInspectableVtbl base; get_pair get1; put_pair put1; get_pair get2; put_pair put2; get_pair get3; put_pair put3; }
++rounded_table = {{BASE(rounded)},BOTH(radius),BOTH(place),BOTH(span)};
++/* 掐头去尾只影响描边，裁剪用不着，只记下来。 */
++INSPECT(geometry,IInspectable)
++NUMBER(finish_trim,IInspectable,trim[0])
++NUMBER(shift_trim,IInspectable,trim[1])
++NUMBER(start_trim,IInspectable,trim[2])
++typedef HRESULT (WINAPI *get_float)(IInspectable *, float *);
++typedef HRESULT (WINAPI *put_float)(IInspectable *, float);
++static const struct
++{ IInspectableVtbl base; get_float get1; put_float put1; get_float get2; put_float put2; get_float get3; put_float put3; }
++geometry_table = {{BASE(geometry)},BOTH(finish_trim),BOTH(shift_trim),BOTH(start_trim)};
++static HRESULT WINAPI new_rounded(IInspectable *i, IInspectable **out)
++{
++    struct rt *o;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionRoundedRectangleGeometry"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(CLIP))) { drop(o); return E_OUTOFMEMORY; }
++    o->trim[0] = 1;
++    expose(o,&rounded_iid,&rounded_table);
++    expose(o,&geometry_iid,&geometry_table);
++    return finish(o,(void **)out);
++}
++
++INSPECT(shape,IInspectable)
++static HRESULT WINAPI shape_get(IInspectable *i, IInspectable **out)
++{ return get_link(&owner(i)->link,&geometry_iid,(void **)out); }
++static HRESULT WINAPI shape_put(IInspectable *i, IInspectable *geometry)
++{
++    struct rt *o = owner(i);
++    return set_link(o,geometry,&geometry_table,&o->link,&o->node->elements[0]);
++}
++static const struct
++{ IInspectableVtbl base; make_one get; HRESULT (WINAPI *put)(IInspectable *, IInspectable *); }
++shape_table = {{BASE(shape)},BOTH(shape)};
++static HRESULT WINAPI shape_clip_with(IInspectable *i, UINT_PTR geometry, IInspectable **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(owner(i),L"Windows.UI.Composition.CompositionGeometricClip"))) return E_OUTOFMEMORY;
++    if (!(o->node = node_new(GROUP)) || !(o->node->elements = calloc(1,sizeof(*o->node->elements))))
++    { drop(o); return E_OUTOFMEMORY; }
++    o->node->count = 1;
++    expose(o,&shape_iid,&shape_table);
++    EXPOSE(o,ICompositionClip,clip);
++    if (geometry && FAILED(hr = shape_put((IInspectable *)o->parts,(IInspectable *)geometry))) { drop(o); return hr; }
++    return finish(o,(void **)out);
++}
++static HRESULT WINAPI shape_clip(IInspectable *i, IInspectable **out) { return shape_clip_with(i,0,out); }
++INSPECT(sixth,IInspectable)
++static const struct { IInspectableVtbl base; make_one clip; make_from with; } sixth_table =
++{{BASE(sixth)},shape_clip,shape_clip_with};
++
++INSPECT(fifth,IInspectable)
++static HRESULT WINAPI comment_get(IInspectable *i, HSTRING *out)
++{
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    scene_lock();
++    hr = WindowsDuplicateString(owner(i)->text,out);
++    scene_unlock();
++    return hr;
++}
++static HRESULT WINAPI comment_put(IInspectable *i, HSTRING s)
++{ return put_expression((IExpressionAnimation *)i,s); }
++static HRESULT WINAPI rate_get(IInspectable *i, float *out) { if (!out) return E_POINTER; *out = 1; return S_OK; }
++static HRESULT WINAPI rate_put(IInspectable *i, float v) { if (v != 1) MISSING(GlobalPlaybackRate); return S_OK; }
++static HRESULT WINAPI request_commit(IInspectable *i, IAsyncAction **out);
++static const struct
++{
++    IInspectableVtbl base;
++    HRESULT (WINAPI *get_comment)(IInspectable *, HSTRING *);
++    HRESULT (WINAPI *put_comment)(IInspectable *, HSTRING);
++    get_float get_rate;
++    put_float put_rate;
++    make_one before[7]; /* 三种弹簧、容器形状、椭圆、直线、路径 */
++    make_from path;
++    make_one middle[5]; /* 路径动画、矩形、圆角矩形、形状视觉、精灵形状 */
++    make_from sprite;
++    make_one box;
++    HRESULT (WINAPI *request)(IInspectable *, IAsyncAction **);
++} fifth_table =
++{
++    {BASE(fifth)},BOTH(comment),BOTH(rate),{no_object,no_object,no_object,no_object,no_object,no_object,no_object},
++    no_object_from,{no_object,no_object,new_rounded,no_object,no_object},no_object_from,no_object,request_commit
+ };
+ 
++/* Learn：CompositionEffectSourceParameter(String)。 */
++static const IID parameter_iid = {0x858ab13a,0x3292,0x4e4e,{0xb3,0xbb,0x2b,0x6c,0x65,0x44,0xa6,0xee}};
++static const IID parameters_iid = {0xb3d9f276,0xaba3,0x4724,{0xac,0xf3,0xd0,0x39,0x74,0x64,0xdb,0x1c}};
++static const WCHAR parameter_class[] = L"Windows.UI.Composition.CompositionEffectSourceParameter";
++INSPECT(source,IGraphicsEffectSource)
++static const IGraphicsEffectSourceVtbl source_table = {BASE(source)};
++INSPECT(slot,IInspectable)
++static const struct { IInspectableVtbl base; HRESULT (WINAPI *name)(IInspectable *, HSTRING *); } slot_table =
++{{BASE(slot)},comment_get};
++INSPECT(slots,IInspectable)
++static HRESULT WINAPI new_slot(IInspectable *i, UINT_PTR name, IInspectable **out)
++{
++    struct rt *o;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(o = create_rt(NULL,parameter_class))) return E_OUTOFMEMORY;
++    if (FAILED(hr = WindowsDuplicateString((HSTRING)name,&o->text))) { drop(o); return hr; }
++    expose(o,&parameter_iid,&slot_table);
++    EXPOSE(o,IGraphicsEffectSource,source);
++    *out = (IInspectable *)o->parts;
++    return S_OK;
++}
++static const struct { IInspectableVtbl base; make_from make; } slots_table = {{BASE(slots)},new_slot};
++
+ static const WCHAR compositor_class[] = L"Windows.UI.Composition.Compositor";
+ static HRESULT controller_create(struct rt **out);
+ static const WCHAR controller_class[] = L"Windows.UI.Composition.Core.CompositorController";
+@@ -1844,6 +2154,11 @@
+     EXPOSE(o,ICompositorInterop,interop);
+     expose(o,&desktop_iid,&desktop_table);
+     EXPOSE(o,IClosable,closable);
++    expose(o,&compositor2_iid,&second_table);
++    expose(o,&compositor3_iid,&third_table);
++    expose(o,&compositor5_iid,&fifth_table);
++    expose(o,&compositor6_iid,&sixth_table);
++    expose(o,&wallpaper_iid,&wallpaper_table);
+     *out = o;
+     return S_OK;
+ }
+@@ -1856,6 +2171,7 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (owner(i)->name == expression_class) MISSING(ExpressionAnimation);
++    if (owner(i)->name == parameter_class) return E_NOTIMPL; /* 只有带名字的构造。 */
+     hr = owner(i)->name == controller_class ? controller_create(&o) : new_compositor(&o);
+     if (FAILED(hr)) return hr;
+     *out = (IInspectable *)o->parts;
+@@ -1877,9 +2193,12 @@
+         name = expression_class;
+     else if (length == ARRAY_SIZE(controller_class)-1 && !memcmp(text,controller_class,length*sizeof(WCHAR)))
+         name = controller_class;
++    else if (length == ARRAY_SIZE(parameter_class)-1 && !memcmp(text,parameter_class,length*sizeof(WCHAR)))
++        name = parameter_class;
+     else return CLASS_E_CLASSNOTAVAILABLE;
+     if (!(o = create_rt(NULL,name))) return E_OUTOFMEMORY;
+     EXPOSE(o,IActivationFactory,factory);
++    if (name == parameter_class) expose(o,&parameters_iid,&slots_table);
+     *out = (IActivationFactory *)o->parts;
+     return S_OK;
+ }
+@@ -2024,13 +2343,18 @@
+     struct rt *a = owner(i);
+     scene_lock();
+     if (a->closed) { scene_unlock(); return E_ILLEGAL_METHOD_CALL; }
+-    if (a->status == Started) a->result = E_ABORT;
++    if (a->status == Started)
++    {
++        a->result = E_ABORT;
++        if (a->paced) a->status = Canceled;
++    }
+     scene_unlock();
+     return S_OK;
+ }
+ static HRESULT WINAPI close_action(IAsyncInfo *i)
+ {
+     struct rt *a = owner(i);
++    if (a->paced) return S_OK; /* 关掉以后照样问得到状态。 */
+     scene_lock();
+     if (a->status == Started) { scene_unlock(); return E_ILLEGAL_STATE_CHANGE; }
+     a->closed = TRUE;
+@@ -2049,14 +2373,14 @@
+     scene_lock();
+     state = a->status;
+     if (a->closed) hr = E_ILLEGAL_METHOD_CALL;
+-    else if (a->assigned) hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    else if (a->assigned) hr = a->paced ? E_ILLEGAL_METHOD_CALL : E_ILLEGAL_DELEGATE_ASSIGNMENT;
+     else
+     {
+         a->assigned = TRUE;
+         if (state == Started) a->completion = v;
+     }
+     scene_unlock();
+-    if (SUCCEEDED(hr) && state != Started) IAsyncActionCompletedHandler_Invoke(v,i,state);
++    if (SUCCEEDED(hr) && state != Started && !(a->paced && state == Canceled)) IAsyncActionCompletedHandler_Invoke(v,i,state);
+     if (FAILED(hr) || state != Started) IAsyncActionCompletedHandler_Release(v);
+     return hr;
+ }
+@@ -2086,7 +2410,8 @@
+     struct rt *a = owner(i);
+     HRESULT hr;
+     scene_lock();
+-    hr = a->closed || a->status == Started ? E_ILLEGAL_METHOD_CALL : a->result;
++    /* comprt 的 beat 段：RequestCommitAsync 的操作没完时取结果也答成功。 */
++    hr = a->closed || (a->status == Started && !a->paced) ? E_ILLEGAL_METHOD_CALL : a->result;
+     scene_unlock();
+     return hr;
+ }
+@@ -2103,8 +2428,9 @@
+         a->result = hr;
+         a->status = FAILED(hr) ? Error : Completed;
+     }
+-    handler = a->completion;
+-    a->completion = NULL;
++    /* comprt 的 beat 段：RequestCommitAsync 的操作完了还取得回回调，取消了就不再叫。 */
++    handler = a->paced && a->status == Canceled ? NULL : a->completion;
++    if (!a->paced) a->completion = NULL;
+     /* 调用期间也保留一份读者引用，和 get_Completed 一起由最后离开的那一方归还。 */
+     if (handler) ++a->readers;
+     scene_unlock();
+@@ -2112,7 +2438,7 @@
+     {
+         IAsyncActionCompletedHandler_Invoke(handler,(IAsyncAction *)a->parts,a->status);
+         scene_lock();
+-        release = !--a->readers;
++        release = !--a->readers && !a->completion;
+         scene_unlock();
+         if (release) IAsyncActionCompletedHandler_Release(handler);
+     }
+@@ -2126,41 +2452,91 @@
+     return 0;
+ }
+ 
+-static HRESULT controller_ensure(struct rt *o, IAsyncAction **out)
++static HRESULT new_action(struct rt *c, BOOL paced, struct rt **out)
+ {
+     static LONG next_id;
+     struct rt *a;
+-    if (!out) return E_POINTER;
+-    *out = NULL;
+     if (!(a = create_rt(NULL,L"Windows.Foundation.IAsyncAction"))) return E_OUTOFMEMORY;
+     EXPOSE(a,IAsyncAction,action);
+     EXPOSE(a,IAsyncInfo,info);
+-    a->action_id = InterlockedIncrement(&next_id);
+-    a->device = o->compositor->device;
++    a->paced = paced;
++    if (!paced) a->action_id = InterlockedIncrement(&next_id);
++    a->device = c->device;
+     IDCompositionDevice_AddRef(a->device);
++    a->queue = c->queue;
++    IDispatcherQueue_AddRef(a->queue);
++    *out = a;
++    return S_OK;
++}
++
++static HRESULT enqueue_action(struct rt *a)
++{
++    struct dispatch *job = calloc(1,sizeof(*job));
++    boolean accepted = FALSE;
++    HRESULT hr;
++    if (!job) return E_OUTOFMEMORY;
++    job->iface.lpVtbl = &job_table;
++    job->refs = 1;
++    job->action = a;
++    retain(a);
++    hr = IDispatcherQueue_TryEnqueue(a->queue,&job->iface,&accepted);
++    job_drop(&job->iface);
++    return FAILED(hr) ? hr : accepted ? S_OK : RO_E_CLOSED;
++}
++
++static HRESULT controller_ensure(struct rt *o, IAsyncAction **out)
++{
++    struct rt *a;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (FAILED(hr = new_action(o->compositor,FALSE,&a))) return hr;
+     scene_lock();
+     if (o->closed) { scene_unlock(); drop(a); return RO_E_CLOSED; }
+     a->serial = ((struct device *)a->device)->submitted;
+     scene_unlock();
+     /* controller.txt：无前次提交，等五秒仍为 Started。没有工作项，也不占线程。 */
+-    if (a->serial)
+-    {
+-        struct dispatch *job = calloc(1,sizeof(*job));
+-        boolean accepted = FALSE;
+-        HRESULT hr;
+-        if (!job) { drop(a); return E_OUTOFMEMORY; }
+-        job->iface.lpVtbl = &job_table;
+-        job->refs = 1;
+-        job->action = a;
+-        retain(a);
+-        hr = IDispatcherQueue_TryEnqueue(o->compositor->queue,&job->iface,&accepted);
+-        job_drop(&job->iface);
+-        if (FAILED(hr) || !accepted) { drop(a); return FAILED(hr) ? hr : RO_E_CLOSED; }
+-    }
++    if (a->serial && FAILED(hr = enqueue_action(a))) { drop(a); return hr; }
+     *out = (IAsyncAction *)a->parts;
+     return S_OK;
+ }
+ 
++/* Learn：Compositor.RequestCommitAsync。comprt 的 beat 段：什么都没改也要等到下一次刷新才完，
++ * 每回 16 毫秒，在建合成器的线程取消息时回调。程序拿它当画面的节拍器，立刻答完就空转。
++ * 已改的东西早排在同一条队列前面，轮到这一项时都提交过了，再等画完、等刷新。 */
++static HRESULT WINAPI request_commit(IInspectable *i, IAsyncAction **out)
++{
++    struct rt *c = owner(i), *a;
++    HRESULT hr;
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (c->closed) return RO_E_CLOSED;
++    if (FAILED(hr = new_action(c,TRUE,&a))) return hr;
++    if (FAILED(hr = enqueue_action(a))) { drop(a); return hr; }
++    *out = (IAsyncAction *)a->parts;
++    return S_OK;
++}
++
++static DWORD WINAPI wait_refresh(void *param)
++{
++    struct rt *a = param;
++    struct device *d = (struct device *)a->device;
++    BOOL idle;
++    IDCompositionDevice_WaitForCommitCompletion(a->device);
++    scene_lock();
++    idle = d->beat == d->submitted;
++    d->beat = d->submitted;
++    scene_unlock();
++    /* 画面没变过就按每秒六十下来，和 comprt 量到的一样：程序闲着时也一直要，
++     * 跟着 280 赫兹的屏幕一路叫醒它，SourceGit 停着不动要占 8.5% 的一个核。有改动照屏幕的刷新来。 */
++    if (idle) Sleep(12);
++    DwmFlush();
++    a->arrived = TRUE;
++    if (FAILED(enqueue_action(a))) complete_action(a,S_OK);
++    else drop(a);
++    return 0;
++}
++
+ /* wincomp/abi.txt：IInspectable 以后依次是第 6 到 10 槽。 */
+ INSPECT(control,IInspectable)
+ static HRESULT WINAPI associated(IInspectable *i, ICompositor **out)
+--- a/dlls/dcomp/winrt.rgs
++++ b/dlls/dcomp/winrt.rgs
+@@ -14,6 +14,12 @@
+                         val 'Threading' = d '0'
+                         val 'TrustLevel' = d '0'
+                     }
++                    ForceRemove 'Windows.UI.Composition.CompositionEffectSourceParameter'
++                    {
++                        val 'DllPath' = s '%MODULE%'
++                        val 'Threading' = d '0'
++                        val 'TrustLevel' = d '0'
++                    }
+                     ForceRemove 'Windows.UI.Composition.Core.CompositorController'
+                     {
+                         val 'DllPath' = s '%MODULE%'

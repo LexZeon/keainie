@@ -1,0 +1,142 @@
+tile_none_0	0 0 0 0 0
+tile_none_1	0 0 0 0 0
+cascade_none	0 0
+large_0	c=20000,20000 ok=1 seen=1 near=123456
+large_1	c=65535,65535 ok=1 seen=1
+large_2	c=65535,40 ok=1 seen=1 near=123456
+large_3	c=40,65535 ok=1 seen=1 near=123456
+ellipse_0	3 0,0,69999,39 size=656
+round_0	3 0,0,69999,39 size=144
+ellipse_1	3 0,0,39,69999 size=752
+round_1	3 0,0,39,69999 size=144
+ellipse_2	3 -300000,-300000,299999,299999 size=5625136
+round_2	3 -300000,-300000,299999,299999 size=144
+ellipse_3	3 194,0,134217532,19 size=336
+round_3	3 0,0,134217726,19 size=144
+ellipse_4	-1 9,9,9,9 size=0
+round_4	-1 9,9,9,9 size=0
+ellipse_5	2 -134217728,1,134217726,18 size=48
+round_5	2 -134217728,0,134217726,19 size=48
+ellipse_6	-1 9,9,9,9 size=0
+round_6	-1 9,9,9,9 size=0
+ellipse_7	-1 9,9,9,9 size=0
+round_7	-1 9,9,9,9 size=0
+ellipse_8	-1 9,9,9,9 size=0
+round_8	-1 9,9,9,9 size=0
+ellipse_9	-1 9,9,9,9 size=0
+round_9	-1 9,9,9,9 size=0
+ellipse_10	-1 9,9,9,9 size=0
+round_10	-1 9,9,9,9 size=0
+ellipse_11	-1 9,9,9,9 size=0
+round_11	-1 9,9,9,9 size=0
+ellipse_12	-1 9,9,9,9 size=0
+round_12	-1 9,9,9,9 size=0
+ellipse_13	-1 9,9,9,9 size=0
+round_13	-1 9,9,9,9 size=0
+ellipse_14	-1 9,9,9,9 size=0
+round_14	-1 9,9,9,9 size=0
+ellipse_15	-1 9,9,9,9 size=0
+round_15	-1 9,9,9,9 size=0
+ellipse_16	-1 9,9,9,9 size=0
+round_16	-1 9,9,9,9 size=0
+ellipse_17	-1 9,9,9,9 size=0
+round_17	-1 9,9,9,9 size=0
+tall_20	3 0,3,19,1048575 size=624
+tall_round_20	3 0,0,19,1048575 size=144
+wide_20	3 3,0,1048572,19 size=336
+disc_20	3 -1048576,-1048576,1048575,1048575 size=19663376
+tall_21	3 0,6,19,2097151 size=624
+tall_round_21	3 0,0,19,2097151 size=144
+wide_21	3 6,0,2097145,19 size=336
+disc_21	3 -2097152,-2097152,2097151,2097151 size=39329008
+tall_22	3 0,6,19,4194303 size=624
+tall_round_22	3 0,0,19,4194303 size=144
+wide_22	3 6,0,4194297,19 size=336
+disc_22	3 -4194304,-4194304,4194303,4194303 size=78651408
+tall_23	3 0,12,19,8388607 size=624
+tall_round_23	3 0,0,19,8388607 size=144
+wide_23	3 12,0,8388595,19 size=336
+disc_23	-1 9,9,9,9 size=0
+tall_24	-1 9,9,9,9 size=0
+tall_round_24	3 0,0,19,16777215 size=144
+wide_24	3 55,0,16777160,19 size=336
+disc_24	-1 9,9,9,9 size=0
+tall_25	-1 9,9,9,9 size=0
+tall_round_25	3 0,0,19,33554431 size=144
+wide_25	3 109,0,33554322,19 size=336
+tall_26	-1 9,9,9,9 size=0
+tall_round_26	3 0,0,19,67108863 size=144
+wide_26	3 97,0,67108766,19 size=336
+tall_round_100	3 0,0,19,107374181 size=144
+tall_round_101	3 0,0,19,107374182 size=144
+tall_round_102	-1 9,9,9,9 size=0
+corner_w_0	3 0,0,59,39 size=176
+corner_h_0	3 0,0,59,39 size=208
+corner_both_0	3 0,0,59,39 size=496
+corner_w_1	3 0,0,59,39 size=112
+corner_h_1	3 0,0,59,39 size=112
+corner_both_1	3 0,0,59,39 size=112
+corner_w_2	2 0,0,59,39 size=48
+corner_h_2	2 0,0,59,39 size=48
+corner_both_2	2 0,0,59,39 size=48
+corner_w_3	3 0,0,59,39 size=80
+corner_h_3	3 0,0,59,39 size=80
+corner_both_3	3 0,0,59,39 size=80
+corner_w_4	3 0,0,59,39 size=176
+corner_h_4	3 0,0,59,39 size=208
+corner_both_4	3 0,0,59,39 size=496
+corner_w_5	3 0,0,59,39 size=176
+corner_h_5	3 0,0,59,39 size=208
+corner_both_5	3 0,0,59,39 size=496
+corner_w_6	3 0,0,59,39 size=176
+corner_h_6	3 0,0,59,39 size=208
+corner_both_6	3 0,0,59,39 size=496
+frame_w_0	0 0
+frame_h_0	0 0
+ellipse_x_0	1 220
+rectangle_y_0	1 266
+patblt_w_0	1 30
+patblt_x_0	1 0
+font_0	1 0 h=0 a=0 d=0 ave=0 size=-9,-9
+frame_w_1	1 936
+frame_h_1	0 0
+ellipse_x_1	1 0
+rectangle_y_1	1 266
+patblt_w_1	1 30
+patblt_x_1	1 240
+font_1	1 0 h=0 a=0 d=0 ave=0 size=-9,-9
+frame_w_2	1 312
+frame_h_2	0 0
+ellipse_x_2	1 238
+rectangle_y_2	1 266
+patblt_w_2	1 30
+patblt_x_2	1 240
+font_2	1 1 h=6 a=5 d=1 ave=2 size=6,6
+frame_w_3	0 0
+frame_h_3	0 0
+ellipse_x_3	1 220
+rectangle_y_3	1 266
+patblt_w_3	1 0
+patblt_x_3	1 240
+font_3	1 1 h=18 a=15 d=3 ave=7 size=18,18
+frame_w_4	1 936
+frame_h_4	0 0
+ellipse_x_4	1 0
+rectangle_y_4	1 140
+patblt_w_4	1 210
+patblt_x_4	1 240
+font_4	1 0 h=0 a=0 d=0 ave=0 size=-9,-9
+frame_w_5	0 0
+frame_h_5	0 0
+ellipse_x_5	1 0
+rectangle_y_5	1 140
+patblt_w_5	1 210
+patblt_x_5	1 240
+font_5	1 0 h=0 a=0 d=0 ave=0 size=-9,-9
+frame_w_6	1 120
+frame_h_6	0 0
+ellipse_x_6	1 234
+rectangle_y_6	1 140
+patblt_w_6	1 30
+patblt_x_6	1 240
+font_6	1 0 h=0 a=0 d=0 ave=0 size=-9,-9

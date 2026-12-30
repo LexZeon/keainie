@@ -75,7 +75,14 @@ int main(void)
             || !one("dialog", plain, thick | WS_DLGFRAME, move)
             || !one("popup_thick", plain, WS_POPUP | WS_THICKFRAME, move)
             || !one("popup", plain, WS_POPUP, move)
-            || !one("add_thick", WS_CAPTION, WS_THICKFRAME, move)) return 1;
+            || !one("add_thick", WS_CAPTION, WS_THICKFRAME, move)
+            || !one("thick_none", WS_POPUP | WS_THICKFRAME, WS_POPUP, move)
+            || !one("thick_border", WS_POPUP | WS_THICKFRAME, WS_POPUP | WS_BORDER, move)
+            || !one("caption_none", WS_CAPTION, WS_POPUP, move)
+            || !one("caption_border", WS_CAPTION, WS_BORDER, move)
+            || !one("dialog_none", WS_POPUP | WS_DLGFRAME, WS_POPUP, move)
+            || !one("none_thick", WS_POPUP, WS_POPUP | WS_THICKFRAME, move)
+            || !one("none_caption", WS_POPUP, WS_POPUP | WS_CAPTION, move)) return 1;
     }
     return 0;
 }

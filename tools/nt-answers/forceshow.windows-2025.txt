@@ -1,0 +1,15 @@
+FS/nothing now=000 then=110
+FS/hide now=000 then=110
+FS/show now=100 then=100
+FS/showna now=100 then=100
+FS/shownoactivate now=100 then=100
+FS/restore now=100 then=100
+FS/normal now=100 then=100
+FS/max now=101 then=101
+FS/min now=110 then=110
+FS/place_show now=100 then=100
+FS/place_hide now=000 then=110
+FS/place_move now=000 then=110
+FS/show_hide now=000 then=110
+FS/placement now=100 then=100
+FS/style now=100 then=100

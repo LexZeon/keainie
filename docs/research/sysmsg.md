@@ -12,7 +12,8 @@
 
 ## 12 月 28 日复查
 
-MS-ERREF 说明错误的含义，没有保证 FROM_SYSTEM 能查到这个号。合并复查撤下 0600 新加的 270 个 HRESULT、对应翻译和设施声明。
+MS-ERREF 说明错误的含义，没有保证 FROM_SYSTEM 能查到这个号。合并复查撤下 0600 新加的 270 个 HRESULT、对应翻译和设施声明。后来问到了（tools/nt-answers/askpack/messages.c）：270 个在真 Windows 上都有字，2026-12-30 用补丁 0860 全数收回。
+哪些 HRESULT 有字也问全了（tools/nt-answers/sysmessage/hresults.c，三千二百来个）：补丁 0867 照它补了图形、图像、文字、剪贴板、类型库、计划任务、密钥和证书、下载、媒体里常碰到的 376 个，还有两千五百来个没写，多是可信平台、磁盘加密、设备管理这类。
 原有 5 个高号和 FACILITY_WIN32 低位处理保留。等[两种位数的真机题](questions-for-windows.md#sysmsgb201)有结果后逐号决定。
 下面是 12 月 27 日的原始记录，含撤下的部分。复查命令仍适用。
 

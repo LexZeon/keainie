@@ -59,10 +59,16 @@ static int sizes(SC_HANDLE h, BOOL ansi)
     memset(&out, 0x5a, sizeof(out));
     for (i = 0; i <= bytes; i++)
     {
+        memset(&out, 0x5a, sizeof(out));
         BOOL ok = ansi ? test_ansi(h, SERVICE_STATE_ALL, i ? out.a : NULL, i, &needed, &n)
                        : test_wide(h, SERVICE_STATE_ALL, i ? out.w : NULL, i, &needed, &n);
         if (i == bytes) CHECK(ok && n == 2 && out.b[bytes] == 0x5a);
-        else CHECK(!ok && GetLastError() == ERROR_MORE_DATA && needed == bytes && !n && out.b[0] == 0x5a);
+        else
+        {
+            CHECK(!ok && GetLastError() == ERROR_MORE_DATA && needed == bytes && !n);
+            /* 答失败的也先把给的那段清零（svcenum.c 的 touched），紧挨着的下一个字节不碰 */
+            CHECK(out.b[i] == 0x5a && (!i || (!out.b[0] && !out.b[i-1])));
+        }
     }
     if (ansi)
     {

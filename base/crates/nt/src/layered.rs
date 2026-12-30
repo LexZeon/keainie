@@ -208,9 +208,16 @@ pub struct Glass {
     sheet: bool,
     /// 要模糊背后的：整扇都照像素的透明度，区域只管哪里模糊（`blur_region_below`）。模糊本身没做，看得见背后、是清楚的
     blur: bool,
+    /// 没有自己的画面（文档「Extended Window Styles」的 WS_EX_NOREDIRECTIONBITMAP）：只看得见交换链和合成的内容，
+    /// 别处是背后的窗口（tools/nt-answers/comprt 的 window 段）
+    bare: bool,
 }
 
 impl Glass {
+    pub fn bared(self, bare: bool) -> Glass {
+        Glass { bare, ..self }
+    }
+
     /// DwmExtendFrameIntoClientArea：一次全换掉
     pub fn extended(self, edges: [i32; 4]) -> Glass {
         Glass { edges: edges.map(|e| e.max(0)), sheet: edges.iter().any(|e| *e < 0), ..self }
@@ -222,7 +229,7 @@ impl Glass {
     }
 
     fn is_none(&self) -> bool {
-        !self.sheet && !self.blur && self.edges == [0; 4]
+        !self.sheet && !self.blur && !self.bare && self.edges == [0; 4]
     }
 
     /// `width`×`height` 的画面里 (`x`, `y`) 是不是玻璃
@@ -255,7 +262,9 @@ pub struct Look {
 impl Look {
     pub fn of(layer: Layer, glass: Glass, style: u32) -> Look {
         use crate::window::{WS_CAPTION, WS_THICKFRAME};
-        Look { layer, glass, framed: style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION, shape: None }
+        let framed = style & WS_THICKFRAME != 0 || style & WS_CAPTION == WS_CAPTION;
+        // 有边框的没画到的地方，后面是系统画的底，不是背后的窗口
+        Look { layer, glass: Glass { bare: glass.bare && !framed, ..glass }, framed, shape: None }
     }
 
     pub fn shaped(self, shape: Option<std::sync::Arc<crate::region::Region>>) -> Look {
@@ -289,6 +298,9 @@ impl Look {
 
     /// `size` 大的画面里 `at` 那一点的像素上屏时是什么（0xAARRGGBB，颜色乘过透明度；整扇的透明度、形状不算在里面）
     pub fn cut(&self, pixel: u32, at: (i32, i32), size: (i32, i32)) -> u32 {
+        if self.glass.bare {
+            return 0;
+        }
         let cut = self.layer.cut(pixel);
         // 分层窗口当透明的那种颜色照样透明；程序整张交来的画面不归玻璃管
         if cut == 0 || self.layer.is_updated() || self.glass.is_none() || !self.glass.covers(at, size) {
@@ -532,6 +544,10 @@ mod tests {
         }
         let top = none.extended([0, 0, 10, 0]);
         assert_eq!(through(plain, top, WS_CAPTION | WS_THICKFRAME, 25), SOLID, "framed_top_below");
+        // comprt：WS_EX_NOREDIRECTIONBITMAP 的窗口自己画的不算，露出背后；有边框的不管
+        let bare = none.bared(true);
+        assert_eq!(popup(bare, 5), ["604020"; 10].join(" "));
+        assert_eq!(through(plain, bare, WS_POPUP | WS_CAPTION, 5), SOLID);
         // 分层的再乘整扇的透明度
         let half = Layer::created(true).set(0, 128, LWA_ALPHA).unwrap();
         let want = "604020 604020 483058 30A010 D4B89C 614121 483018 9C2814 E0C0A0 5B3A19";

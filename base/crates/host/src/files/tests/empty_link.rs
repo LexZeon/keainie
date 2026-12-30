@@ -190,7 +190,7 @@ fn protected_before_rename() -> io::Result<()> {
             }
             let how = Open { access: FILE_WRITE_DATA, keeps_position: true, want: Want::File, share: 0, mode: 0x20 };
             CHANGE.set(Some(Change::Protect(bits)));
-            let result = open_existing_with(&found, how, true, false, true, None).map(|file| file.is_some());
+            let result = open_existing_with(&found, how, true, false, Some(PLAIN), None).map(|file| file.is_some());
             assert!(CHANGE.take().is_none());
             if result != Err(Status::ACCESS_DENIED) || !link.is_symlink() {
                 wrong.push((relative, bits, result, link.is_symlink()));

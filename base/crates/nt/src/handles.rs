@@ -263,6 +263,14 @@ impl<T: Clone> Handles<T> {
         entry.map(|e| e.opened.clone()).ok_or(Status::INVALID_HANDLE)
     }
 
+    /// 指着 `matches` 说是的对象的句柄，从此指着 `new`；号码、权限、标志都照旧。旧的对象放了锁再丢（关它会叫宿主的代码）
+    pub fn replace(&self, matches: impl Fn(&T) -> bool, new: &T) {
+        let mut old = Vec::new();
+        for entry in self.lock().entries.iter_mut().flatten().filter(|e| matches(&e.opened.object)) {
+            old.push(std::mem::replace(&mut entry.opened.object, new.clone()));
+        }
+    }
+
     /// 这个进程里有几个句柄指着 `matches` 说是的对象。
     pub fn count(&self, matches: impl Fn(&T) -> bool) -> u32 {
         self.lock().entries.iter().flatten().filter(|e| matches(&e.opened.object)).count() as u32

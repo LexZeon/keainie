@@ -1,0 +1,36 @@
+DelSink/bin/plain	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 keep=1
+DelSink/bin/busy	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/80270027/0 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=1 left=010 keep=1
+DelSink/bin/readonly	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 keep=1
+DelSink/bin/missing	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/80070002/0 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=1 left=000 keep=1
+DelSink/bin/dir-empty	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/bin/dir	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/bin/dir-busy	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/80270028/0 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=1 left=010 in=111 keep=1
+DelSink/bin/dir-deep	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/bin/dir-link	 pre:a/282 post:a/282/270008/1 pre:b/282 post:b/282/270008/1 pre:c/282 post:c/282/270008/1 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/gone/plain	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 keep=1
+DelSink/gone/busy	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/80270027/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=1 left=010 keep=1
+DelSink/gone/readonly	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 keep=1
+DelSink/gone/missing	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/80070002/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=1 left=000 keep=1
+DelSink/gone/dir-empty	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/gone/dir	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270003/0 pre:b\1/2 post:b\1/1002/270008/0 pre:b\2/2 post:b\2/1002/270008/0 pre:b\3/2 post:b\3/1002/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/gone/dir-busy	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270003/0 pre:b\1/2 post:b\1/1002/270008/0 pre:b\2/2 post:b\2/1002/80270027/0 pre:b\3/2 post:b\3/1002/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=1 left=010 in=010 keep=1
+DelSink/gone/dir-deep	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270003/0 pre:b\1/2 post:b\1/1002/270008/0 pre:b\2/2 post:b\2/1002/270008/0 pre:b\3/2 post:b\3/1002/270008/0 pre:b\s/2 post:b\s/1002/270003/0 pre:b\s\4/2 post:b\s\4/1002/270008/0 pre:b\s\5/2 post:b\s\5/1002/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/gone/dir-link	 pre:a/202 post:a/202/270008/0 pre:b/202 post:b/202/270003/0 pre:b\1/2 post:b\1/1002/270008/0 pre:b\2/2 post:b\2/1002/270008/0 pre:b\2l/2 post:b\2l/1002/270008/0 pre:b\3/2 post:b\3/1002/270008/0 pre:c/202 post:c/202/270008/0 finish/0 => 0 aborted=0 left=000 in=000 keep=1
+DelSink/old-bin/plain	0 aborted=0 left=000 keep=1
+DelSink/old-bin/busy	20 aborted=0 left=011 keep=1
+DelSink/old-bin/readonly	0 aborted=0 left=000 keep=1
+DelSink/old-bin/missing	2 aborted=0 left=101 keep=1
+DelSink/old-bin/dir-empty	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-bin/dir	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-bin/dir-busy	7c aborted=0 left=011 in=111 keep=1
+DelSink/old-bin/dir-deep	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-bin/dir-link	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-gone/plain	0 aborted=0 left=000 keep=1
+DelSink/old-gone/busy	20 aborted=0 left=011 keep=1
+DelSink/old-gone/readonly	0 aborted=0 left=000 keep=1
+DelSink/old-gone/missing	2 aborted=0 left=101 keep=1
+DelSink/old-gone/dir-empty	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-gone/dir	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-gone/dir-busy	20 aborted=0 left=011 in=011 keep=1
+DelSink/old-gone/dir-deep	0 aborted=0 left=000 in=000 keep=1
+DelSink/old-gone/dir-link	0 aborted=0 left=000 in=000 keep=1

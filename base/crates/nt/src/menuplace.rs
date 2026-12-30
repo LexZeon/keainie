@@ -2,7 +2,7 @@
 //! 弹出菜单摆在哪、比屏幕高的怎么滚。照真 Windows 2025 的 `Window/menutall_*`（`tools/nt-answers/w_menutall.h`）。
 //! 屏幕都是菜单所在的那一台，不是几台合起来的。
 
-use crate::metrics::Rect;
+use crate::metrics::{coord, Rect};
 
 /// 窗口四边各多宽
 pub const EDGE: i32 = 3;
@@ -24,8 +24,9 @@ pub type Span = (i32, i32);
 /// 窗口多高、放不下时看得见的那一段多高：内容（高 `content`）加两边不超过 `most` 的放得下；不然两头各留一个箭头，
 /// 中间是从头数放得下的整项（`menutall_max_446` 正好、`_445` 少两项，`_uneven` 有分隔线的）
 pub fn fit(items: &[Span], content: i32, most: i32) -> (i32, Option<i32>) {
-    if content + 2 * EDGE <= most {
-        return (content + 2 * EDGE, None);
+    let whole = content.saturating_add(2 * EDGE);
+    if whole <= most {
+        return (whole, None);
     }
     let ends = 2 * (EDGE + ARROW);
     let room = items.iter().map(|i| i.1).filter(|&bottom| bottom <= most - ends).max().unwrap_or(0);
@@ -64,7 +65,7 @@ pub fn reveal(items: &[Span], room: i32, at: i32, item: Span) -> i32 {
     if item.0 < at {
         return item.0;
     }
-    if item.1 <= at + room {
+    if item.1 <= at.saturating_add(room) {
         return at;
     }
     items.iter().map(|i| i.0).filter(|&top| item.1 - top <= room).min().unwrap_or(item.0).min(item.0)
@@ -103,7 +104,6 @@ fn sideways(right: i64, left: i64, width: i32, screen: Rect) -> i64 {
 fn at(left: i64, top: Option<i64>, (w, h): (i32, i32), within: Rect) -> Rect {
     let left = left.min(i64::from(within.right) - i64::from(w)).max(i64::from(within.left));
     let top = top.unwrap_or_else(|| (i64::from(within.bottom) - i64::from(h)).max(i64::from(within.top)));
-    let coord = |n: i64| n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     Rect { left: coord(left), top: coord(top), right: coord(left + i64::from(w)), bottom: coord(top + i64::from(h)) }
 }
 

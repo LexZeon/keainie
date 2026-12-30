@@ -1,0 +1,26 @@
+答 == x
+答 CreateProcess 1 error 0
+答 CheckRemoteDebuggerPresent 1
+答 create process: file 1 process 1 thread 1 start 1 base set
+答   read target 1 write int3 1 flush 1
+答 first load dll: file 1 base 1
+答 create thread (before first breakpoint)
+答 exception 80000003 first 1 at target 0 context 1
+答   child: IsDebuggerPresent 1
+答 debug string unicode 0 length 17: hello from child
+答 debug string unicode 0 length 11: wide hello
+答 exception 80000003 first 1 at target 1 context 1 rip-at 1 ecx 20 set 1
+答 exception 80000004 first 1 at target 0 context 1 moved 1
+答 exception 80000004 first 1 at target 0 context 1 moved 1
+答 exception 80000004 first 1 at target 0 context 1 moved 1
+答   child: target 201
+答 create thread
+答 exit thread 7
+答 unload dll
+答 exception e0001234 first 1 at target 0 context 1
+答 exit thread 5
+答 exit process 5
+答 dlls loaded at least 3: 1
+答 DebugActiveProcess 1 error 0
+答   first event 1 code 3
+答   KillOnExit 1 stop 1

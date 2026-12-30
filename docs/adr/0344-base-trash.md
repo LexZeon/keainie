@@ -30,6 +30,9 @@
    只有这一次点「是」并复核文件身份和属性后才准直删。先前同意回收不算。无窗口、FOF_NOCONFIRMATION（即使又带 FOF_WANTNUKEWARNING）、
    FOF_NOERRORUI、答复丢失、名字过长或相对路径都不代答。不能继续就答 0x75 并置中止位。COM 回收取消暂答 HRESULT_FROM_WIN32(ERROR_CANCELLED)，
    GetAnyOperationsAborted 答真。失败停在这一项，前面已经回收的留在废纸篓。
+   （2026-12-30 改，补丁 0805）说得出缘故的失败照真 Windows 答，不再报成取消。有人开着、文件夹里有东西开着、已经不在了这三种，
+   IFileOperation 记下这一项、接着做后面的，整批答成功、只置中止位。SHFileOperationW 停在那一项，答 0x20、0x7c、2。
+   没有废纸篓可放的照上面不变。真答案在 [delsink.c](../../tools/nt-answers/delsink.c)。
 4. [SHEmptyRecycleBin](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shemptyrecyclebinw) 的 A、W 两版一律直接答 E_ACCESSDENIED。
    回收站的外壳文件夹也不清除、不还原。真实废纸篓里还有其他程序的文件，不扫描、不把名字交给 Windows 程序。
    [SHQueryRecycleBin](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shqueryrecyclebinw) 和文件夹枚举只在能列完整测试目录时答。

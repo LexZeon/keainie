@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 
 use crate::hint::{Look, Size};
+use crate::metrics::{less, plus};
 use crate::outline::{self, Fit, Matrix, Reach};
 use crate::standin::{self, Measures};
 
@@ -230,6 +231,8 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 pub struct Directory {
     /// 字体集里第几个（单个字体的 0）
     pub place: u16,
+    /// 字体集里的，这一套从文件第几个字节起；单个字体的 `None`
+    pub start: Option<u32>,
     pub tables: Vec<([u8; 4], u32, u32)>,
 }
 
@@ -248,7 +251,8 @@ impl Directory {
 /// 读不全、不是字体文件答空的
 pub fn directories(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Vec<Directory> {
     let Some(head) = read(0, 12) else { return Vec::new() };
-    let starts: Vec<u32> = if head.get(..4) == Some(b"ttcf") {
+    let set = head.get(..4) == Some(b"ttcf");
+    let starts: Vec<u32> = if set {
         let count = u32_at(&head, 8).unwrap_or(0).min(256) as usize;
         let Some(offsets) = read(12, count * 4) else { return Vec::new() };
         (0..count).filter_map(|i| u32_at(&offsets, i * 4)).collect()
@@ -270,7 +274,7 @@ pub fn directories(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Vec<D
                 Some(([r[0], r[1], r[2], r[3]], u32_at(r, 8)?, u32_at(r, 12)?))
             })
             .collect();
-        out.push(Directory { place, tables });
+        out.push(Directory { place, start: set.then_some(start), tables });
     }
     out
 }
@@ -345,6 +349,33 @@ pub fn naming(name: &[u8], os2: Option<&[u8]>, head: Option<&[u8]>) -> Option<Na
     let italic = os2.and_then(|o| u16_at(o, 62)).map(|s| s & 1 != 0).unwrap_or(false)
         || head.and_then(|h| u16_at(h, 44)).unwrap_or(0) & 2 != 0;
     Some(Naming { families, typographic, family, postscript: name_string(name, 6).unwrap_or_default(), weight, italic })
+}
+
+/// 苹果自带的字体，cmap 的目录里常常只登 Unicode 平台（0），真 Windows 自带的都登了微软平台（3，`cmapdir.c`）。自己解析字表的程序
+/// 有的只认后者，有的不认平台 0 的编码 4（Qt 5 的 `QFontEngine::getCMap`），于是当成点阵字体，字全成了方框。
+/// 没有微软平台的，把 Unicode 平台那几栏改登成微软的：格式 4 是编码 1，格式 12 是编码 10。答改好的开头一段（和原来一样长，
+/// 后面的子表不动）；本来就有的、没什么可改的答 `None`。
+pub fn microsoft_cmap(cmap: &[u8]) -> Option<Vec<u8>> {
+    let count = usize::from(u16_at(cmap, 2)?);
+    let head = cmap.get(..4 + count * 8)?;
+    let mut rows: Vec<[u8; 8]> = head[4..].as_chunks().0.to_vec();
+    if rows.iter().any(|row| row[..2] == [0, 3]) {
+        return None;
+    }
+    for (format, encoding) in [(4, 1), (12, 10)] {
+        // 几栏都能改的取编码最大的一栏，别的留着
+        let fits = |row: &&mut [u8; 8]| {
+            let at = u32::from_be_bytes([row[4], row[5], row[6], row[7]]) as usize;
+            row[..2] == [0, 0] && u16_at(cmap, at) == Some(format)
+        };
+        if let Some(row) = rows.iter_mut().rfind(fits) {
+            row[..4].copy_from_slice(&[0, 3, 0, encoding]);
+        }
+    }
+    // OpenType「cmap」：目录照平台、编码从小到大排
+    rows.sort();
+    let new = [&head[..4], rows.as_flattened()].concat();
+    (new != head).then_some(new)
 }
 
 /// cmap 表里挑出来的一张：字（Unicode）→ 字形号
@@ -1174,24 +1205,24 @@ pub fn text_metrics(sized: &Sized) -> [u8; TEXTMETRIC_SIZE] {
 pub fn place(align: u32, (x, y): (i32, i32), width: i32, ascent: i32, height: i32) -> (i32, i32) {
     let left = match align & TA_CENTER {
         // 单数宽的往左多半个（Window/text_extra 的 center_odd）
-        TA_CENTER => x - (width - width / 2),
-        TA_RIGHT => x - width,
-        _ => x,
+        TA_CENTER => width - width / 2,
+        TA_RIGHT => width,
+        _ => 0,
     };
-    let top = match align & TA_BASELINE {
-        TA_BASELINE => y - ascent,
-        TA_BOTTOM => y - height,
-        _ => y,
+    let up = match align & TA_BASELINE {
+        TA_BASELINE => ascent,
+        TA_BOTTOM => height,
+        _ => 0,
     };
-    (left, top)
+    less((x, y), (left, up))
 }
 
 /// TA_UPDATECP 画完以后的当前位置：靠左的往右挪一串字宽，靠右的往左挪，居中的不动
 pub fn advance_position(align: u32, (x, y): (i32, i32), width: i32) -> (i32, i32) {
     match align & TA_CENTER {
         TA_CENTER => (x, y),
-        TA_RIGHT => (x - width, y),
-        _ => (x + width, y),
+        TA_RIGHT => less((x, y), (width, 0)),
+        _ => plus((x, y), (width, 0)),
     }
 }
 
@@ -1530,7 +1561,7 @@ impl Listed {
 }
 
 /// GetFontData 从一张表（或整个文件）`data` 第 `offset` 个字节起取 `wanted` 个：`wanted` 是 0（或不给地方）答还剩多少、不拷；
-/// 给了答拷了几个（剩的不够就拷剩的）。起点在末尾以后答 GDI_ERROR（真 Windows 的 `Window/glyph_font_data`）
+/// 给了答拷了几个（剩的不够就拷剩的）。起点到了末尾就答 GDI_ERROR（真 Windows 的 `Window/glyph_font_data`、`ttcdata.c`）
 pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
     let taken = font_data_part(data.len() as u64, offset, wanted)?;
     Ok(&data[offset as usize..][..taken as usize])
@@ -1538,7 +1569,7 @@ pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
 
 /// [`font_data`] 只问大小、不拿内容：一共 `size` 个字节的，从 `offset` 起拷几个
 pub fn font_data_part(size: u64, offset: u32, wanted: u32) -> Result<u32, u32> {
-    let left = size.checked_sub(offset.into()).ok_or(GDI_ERROR)?;
+    let left = size.checked_sub(offset.into()).filter(|&left| left != 0).ok_or(GDI_ERROR)?;
     // 答的是 32 位的，最大的那个是「不成」
     let left = u32::try_from(left).unwrap_or(GDI_ERROR).min(GDI_ERROR - 1);
     if wanted == 0 {
@@ -1889,7 +1920,44 @@ mod tests {
         assert_eq!(read(&src, 16), [1000, 12, -4, 0]);
     }
 
-    /// GetFontData：要多少、拷一部分、拷剩下的、起点在末尾以后
+    /// 目录里只登 Unicode 平台的改登微软平台：格式 4 是编码 1，格式 12 是编码 10；偏移、长度不变，别的栏不动
+    #[test]
+    fn unicode_rows_are_listed_for_microsoft() {
+        // 每栏：平台、编码、子表的格式。子表只写格式，一张四个字节
+        let table = |rows: &[(u16, u16, u16)]| {
+            let mut b = [[0, 0], (rows.len() as u16).to_be_bytes()].concat();
+            for (i, &(platform, encoding, _)) in rows.iter().enumerate() {
+                let at = (4 + rows.len() * 8 + i * 4) as u32;
+                b.extend([&platform.to_be_bytes()[..], &encoding.to_be_bytes(), &at.to_be_bytes()].concat());
+            }
+            b.extend(rows.iter().flat_map(|row| [row.2.to_be_bytes(), [0, 0]].concat()));
+            b
+        };
+        let after = |rows: &[(u16, u16, u16)]| {
+            let old = table(rows);
+            let new = microsoft_cmap(&old)?;
+            assert_eq!(new.len(), 4 + rows.len() * 8, "只换目录");
+            assert_eq!(new[..4], old[..4]);
+            let listed = |row: &[u8]| {
+                let at = u32_at(row, 4).unwrap() as usize;
+                (u16_at(row, 0).unwrap(), u16_at(row, 2).unwrap(), u16_at(&old, at).unwrap())
+            };
+            Some(new[4..].chunks(8).map(listed).collect::<Vec<_>>())
+        };
+        assert_eq!(after(&[(0, 4, 12)]), Some(vec![(3, 10, 12)]), "苹果的表情字体");
+        assert_eq!(after(&[(0, 3, 4), (1, 0, 6)]), Some(vec![(1, 0, 6), (3, 1, 4)]), "照平台从小到大排");
+        assert_eq!(after(&[(0, 1, 4), (0, 3, 4), (0, 4, 12)]), Some(vec![(0, 1, 4), (3, 1, 4), (3, 10, 12)]));
+        assert_eq!(after(&[(0, 3, 4), (3, 1, 4)]), None, "本来就有的不动");
+        assert_eq!(after(&[(0, 3, 4), (3, 0, 4)]), None, "符号字体也算有");
+        assert_eq!(after(&[(0, 4, 13), (0, 5, 14), (1, 0, 0)]), None, "别的格式没有对应的编码");
+        // 说有两栏、只来了一栏的，子表在外头的，空的
+        let whole = table(&[(0, 3, 4), (0, 4, 12)]);
+        assert_eq!(microsoft_cmap(&whole[..12]), None);
+        assert_eq!(microsoft_cmap(&whole[..20]), None);
+        assert_eq!(microsoft_cmap(&[]), None);
+    }
+
+    /// GetFontData：要多少、拷一部分、拷剩下的、起点到了末尾
     #[test]
     fn font_data_takes_what_is_left() {
         let data = [1u8, 2, 3, 4, 5];
@@ -1897,7 +1965,9 @@ mod tests {
         assert_eq!(font_data(&data, 2, 0), Err(3));
         assert_eq!(font_data(&data, 1, 2), Ok(&data[1..3]));
         assert_eq!(font_data(&data, 3, 10), Ok(&data[3..]));
-        assert_eq!(font_data(&data, 5, 1), Ok(&data[5..]));
+        assert_eq!(font_data(&data, 4, 0), Err(1));
+        assert_eq!(font_data(&data, 5, 1), Err(GDI_ERROR));
+        assert_eq!(font_data(&data, 5, 0), Err(GDI_ERROR));
         assert_eq!(font_data(&data, 6, 1), Err(GDI_ERROR));
         assert_eq!(font_data_part(200_000_000, 0, 0), Err(200_000_000));
         assert_eq!(font_data_part(200_000_000, 199_999_996, 12), Ok(4));

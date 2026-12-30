@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// 随程序带一份运行时的加载器从这里认版本（go-webview2 的 find_dll.go）。版本同 webview2loader.c，说明写清是谁做的。
+#include <windows.h>
+1 VERSIONINFO
+FILEVERSION 128,0,2739,42
+PRODUCTVERSION 128,0,2739,42
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "LexZeon"
+            VALUE "FileDescription", "Keainie web view (WebKit)"
+            VALUE "FileVersion", "128.0.2739.42"
+            VALUE "ProductName", "Keainie"
+            VALUE "ProductVersion", "128.0.2739.42"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

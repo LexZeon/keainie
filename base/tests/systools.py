@@ -479,7 +479,7 @@ def suite(args, arch, home):
             run("tar", "-xf", r"C:\long.tar", "-C", r"C:\extract")
             assert (c / "extract" / deep).read_bytes() == b"form"
         (c / "extract" / deep).unlink()
-    # 建不出的链接跳过，前后的文件照解，答 1。跳过的链接名底下再有文件，也只落在解包目录里。
+    # 链接真建，指到外面的也照建，经过它的不往里放、报名字答 1，前后的文件照解（nt-answers/tarlinks.c）。解两遍，第二遍名字上都有东西。
     for form in (tarfile.PAX_FORMAT, tarfile.GNU_FORMAT):
         with tarfile.open(c / "long.tar", "w", format=form) as archive:
             for name, target in (("first", ""), ("hard", "first"), ("link", "../" * 40 + "escape"), ("link/last", "")):
@@ -489,9 +489,11 @@ def suite(args, arch, home):
                     member.linkname = target
                 archive.addfile(member)
         assert run("tar", "-tf", r"C:\long.tar").split() == [b"first", b"hard", b"link", b"link/last"]
-        run("tar", "-xf", r"C:\long.tar", "-C", r"C:\extract", code=1)
-        assert (c / "extract/first").exists() and (c / "extract/link/last").exists()
-        assert not (c / "extract/hard").exists() and not (c / "escape").exists()
+        for _ in range(2):
+            run("tar", "-xf", r"C:\long.tar", "-C", r"C:\extract", code=1)
+            assert (c / "extract/first").samefile(c / "extract/hard") and (c / "extract/link").is_symlink()
+            assert not (c / "extract/link").exists() and not (c / "escape").exists()
+            assert not [left for left in (c / "extract").iterdir() if left.name.startswith((".keainie", "link.", "hard."))]
     # 重名的是指向外面的链接时，换掉链接本身，外面的文件不动。
     outside = home / "outside"
     outside.write_bytes(b"keep")

@@ -12,6 +12,7 @@ fn main() -> Result<(), String> {
             end_of_file: 8,
             allocation: 4096,
             attributes: 0x20,
+            tag: 0,
             id: i,
         })
         .collect();
@@ -67,6 +68,7 @@ fn boundary() -> Result<(), String> {
                 end_of_file: 0,
                 allocation: 0,
                 attributes: 0,
+                tag: 0,
                 id,
             })
             .collect();

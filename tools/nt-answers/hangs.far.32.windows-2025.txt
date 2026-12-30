@@ -1,0 +1,6 @@
+hung slow=1 live=0
+abort=0 out=0 error=5b4 ms=500
+enable ms=3375 disabled=1
+destroy=1 ms=15 child=1
+awake child=0 destroy=3 cancel=1
+END

@@ -239,25 +239,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .with(hwnd, |w| (w.style, w.window, w.client, bars_fit(w.style, w.ex_style, menu, w.window)))?;
         let screen = base_nt::metrics::Screen::FALLBACK;
         let (wide, high) = (base_nt::metrics::system_metric(2, &screen), base_nt::metrics::system_metric(3, &screen));
-        let c = offset(&client, -window.left, -window.top);
+        let c = client.seen_from(window.left, window.top);
         let vertical = (style & WS_VSCROLL != 0 && fit[0]).then_some(Rect {
             left: c.right,
             top: c.top,
-            right: c.right + wide,
+            right: c.right.saturating_add(wide),
             bottom: c.bottom,
         });
         let horizontal = (style & WS_HSCROLL != 0 && fit[1]).then_some(Rect {
             left: c.left,
             top: c.bottom,
             right: c.right,
-            bottom: c.bottom + high,
+            bottom: c.bottom.saturating_add(high),
         });
-        let corner = (vertical.is_some() && horizontal.is_some()).then_some(Rect {
-            left: c.right,
-            top: c.bottom,
-            right: c.right + wide,
-            bottom: c.bottom + high,
-        });
+        let corner = (vertical.is_some() && horizontal.is_some()).then_some(Rect::sized(c.right, c.bottom, wide, high));
         Some([horizontal, vertical, corner])
     }
 
@@ -275,11 +270,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if length <= 2 * arrow {
             return;
         }
-        let track = if vertical {
-            Rect { top: r.top + arrow, bottom: r.bottom - arrow, ..r }
-        } else {
-            Rect { left: r.left + arrow, right: r.right - arrow, ..r }
-        };
+        let track = if vertical { r.grown(0, -arrow) } else { r.grown(-arrow, 0) };
         let Some(part) = self.frame_part(hwnd, 1).combine(&Region::rect(track), RGN_AND) else { return };
         if part.is_empty() {
             return;

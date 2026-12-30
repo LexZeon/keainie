@@ -1,0 +1,69 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：内建特效的属性越界，枚举拒掉，数字夹到范围里
+
+依据：Learn 各效果页写的取值范围，真 Windows d2dtune2/range 的 48 行。
+枚举超出字段答 E_INVALIDARG、旧值不动；数字照收，读回来是夹过的值。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect.c
++++ b/dlls/d2d1/effect.c
+@@ -1495,6 +1495,44 @@
+ {
+     return d2d_effect_property_get_value(properties, prop, D2D1_PROPERTY_TYPE_UINT32,
+             (BYTE *)value, sizeof(*value));
++}
++
++/* d2dtune2/range：内建特效的枚举超出字段就拒掉，数字夹到 Learn 各页写的范围，读回来也是夹过的。
++ * value 是 prop 的四个字节，写回夹过的值。 */
++static HRESULT builtin_range(const struct d2d_effect *effect, const struct d2d_effect_property *prop, UINT32 *value)
++{
++    static const struct { enum effect_kind kind; unsigned int first, last; float low, high; } ranges[] =
++    {
++        {FX_GaussianBlur,0,0,0,250}, {FX_Shadow,0,0,0,250}, {FX_DirectionalBlur,0,0,0,250},
++        {FX_2DAffineTransform,3,3,0,1}, {FX_Contrast,0,0,-1,1}, {FX_Sepia,0,0,0,1}, {FX_Sharpen,0,0,0,10},
++        {FX_Emboss,0,0,0,10}, {FX_Emboss,1,1,0,360}, {FX_EdgeDetection,0,0,0,1}, {FX_EdgeDetection,1,1,0,10},
++        {FX_Posterize,0,2,2,16}, {FX_Vignette,1,2,0,1}, {FX_TemperatureTint,0,1,-1,1},
++        {FX_HighlightsShadows,0,2,-1,1}, {FX_HighlightsShadows,4,4,0,10}, {FX_Straighten,0,0,-45,45},
++        {FX_Exposure,0,0,-2,2}, {FX_Saturation,0,0,0,2}, {FX_Opacity,0,0,0,1}, {FX_Morphology,1,2,1,100},
++        {FX_ChromaKey,1,1,0,1}, {FX_Turbulence,3,3,1,15}, {FX_CrossFade,0,0,0,1},
++    };
++    unsigned int i;
++    float f;
++    if (prop->type == D2D1_PROPERTY_TYPE_ENUM && prop->subproperties)
++    {
++        const struct d2d_effect_property *fields = d2d_effect_properties_get_property_by_index(prop->subproperties,
++                D2D1_SUBPROPERTY_FIELDS);
++        /* D2D1_ALPHA_MODE 的头一个字段是 1。 */
++        unsigned int first = !wcscmp(prop->name,L"AlphaMode");
++        return fields && fields->subproperties && *value-first >= fields->subproperties->count ? E_INVALIDARG : S_OK;
++    }
++    for (i = 0; i < ARRAY_SIZE(ranges); ++i)
++        if (ranges[i].kind == effect->kind && prop->index >= ranges[i].first && prop->index <= ranges[i].last) break;
++    if (i == ARRAY_SIZE(ranges)) return S_OK;
++    if (prop->type == D2D1_PROPERTY_TYPE_UINT32)
++        *value = max(ranges[i].low,min(ranges[i].high,*value));
++    else if (prop->type == D2D1_PROPERTY_TYPE_FLOAT)
++    {
++        memcpy(&f,value,sizeof(f));
++        f = max(ranges[i].low,min(ranges[i].high,f));
++        memcpy(value,&f,sizeof(f));
++    }
++    return S_OK;
+ }
+ 
+ static HRESULT d2d_effect_property_set_value(struct d2d_effect_properties *properties,
+@@ -1555,6 +1593,14 @@
+         if (next) IUnknown_AddRef(next);
+         memcpy(properties->data.ptr + prop->data.offset, &next, sizeof(next));
+         if (old) IUnknown_Release(old);
++    }
++    else if (effect->builtin && prop->index < 0x80000000 && size == sizeof(UINT32))
++    {
++        UINT32 bits;
++        HRESULT hr;
++        memcpy(&bits, value, sizeof(bits));
++        if (FAILED(hr = builtin_range(effect, prop, &bits))) return hr;
++        memcpy(properties->data.ptr + prop->data.offset, &bits, sizeof(bits));
+     }
+     else
+         memcpy(properties->data.ptr + prop->data.offset, value, size);

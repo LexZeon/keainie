@@ -126,7 +126,7 @@ fn protected_after_open() -> io::Result<()> {
             let result = answer(finish_open(
                 &found,
                 how(if remove { DELETE } else { FILE_WRITE_DATA }),
-                OnOpen { empty: !remove, remove, normal: !remove },
+                OnOpen { empty: !remove, remove, over: (!remove).then_some(PLAIN) },
                 opened,
                 &found,
                 None,
@@ -150,7 +150,7 @@ fn protected_after_open() -> io::Result<()> {
             drop(reader);
             let retry = lookup(&doc, relative)?;
             assert_eq!(
-                answer(open_existing_with(&retry, how(DELETE | FILE_WRITE_DATA), !remove, remove, !remove, None)),
+                answer(open_existing_with(&retry, how(DELETE | FILE_WRITE_DATA), !remove, remove, Some(PLAIN), None)),
                 Ok(true)
             );
             assert_eq!(doc.try_exists()?, !remove);
@@ -179,7 +179,7 @@ fn opening_cost() -> io::Result<()> {
             let start = std::time::Instant::now();
             for _ in 0..500 {
                 let found = lookup(&doc, false)?;
-                assert_eq!(answer(open_existing_with(&found, how, !remove, remove, !remove, None)), Ok(true));
+                assert_eq!(answer(open_existing_with(&found, how, !remove, remove, Some(PLAIN), None)), Ok(true));
                 if remove {
                     fs::File::create_new(&doc)?;
                 }

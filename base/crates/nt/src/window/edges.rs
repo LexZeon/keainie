@@ -36,8 +36,9 @@ fn three(at: (i32, i32), wide: (i32, i32), [left, middle, right]: [i64; 3]) -> i
 /// 点 (`x`, `y`)（和 `window` 同一套坐标）在非客户区的哪
 pub fn hit_edges(style: u32, ex_style: u32, window: Rect, x: i32, y: i32) -> i64 {
     // 离左、右、上、下边各多远（贴边的是 0）
-    let across = (x - window.left, window.right - 1 - x);
-    let (top, bottom) = (y - window.top, window.bottom - 1 - y);
+    let far = |edge: i32, at: i32| edge.saturating_sub(1).saturating_sub(at);
+    let across = (x.saturating_sub(window.left), far(window.right, x));
+    let (top, bottom) = (y.saturating_sub(window.top), far(window.bottom, y));
     if across.0 < 0 || across.1 < 0 || top < 0 || bottom < 0 {
         return HTNOWHERE;
     }

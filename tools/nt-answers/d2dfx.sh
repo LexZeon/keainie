@@ -19,7 +19,7 @@ for bits in 64 32; do
     if [ "$bits" = 32 ]; then cc=i686; fi
     out="$work/$bits"
     mkdir "$out"
-    for name in d2ddraw d2dround2 d2dprops d2drange d2dround3; do
+    for name in d2ddraw d2dround2 d2dprops d2dblur d2drange d2dround3 d2dtune d2dtune2 d2dtune3; do
         "$cc-w64-mingw32-gcc" -O2 -static "$here/$name.c" -o "$dir/$name-$bits.exe" -ld2d1 -ld3d11 -ldxguid -lole32
         timeout 280 "$rt/bin/keainie-base" --ntdll-start "$rt/lib/wine/x86_64-windows/ntdll.dll" "C:\\t\\$name-$bits.exe" \
             > "$out/$name.raw" 2> "$out/$name.err"
@@ -29,10 +29,11 @@ for bits in 64 32; do
             exit 1
         fi
         ref="$here/$name/windows-2025.tsv"
+        if [ -f "$ref.gz" ]; then ref="$ref.gz"; fi
         if [ -f "$ref" ]; then
             echo "$name $bits"
             python3 -IB "$here/d2dscore.py" "$name" "$ref" "$out/$name.out" "$out/$name.diff"
-            if [ "$name" != d2dprops ]; then
+            if [ "$name" = d2ddraw ] || [ "$name" = d2dround2 ]; then
                 PYTHONPATH="$here" python3 -B -c 'from d2dcheck import compare, Path
 import sys
 compare(Path(sys.argv[1]), sys.argv[2])' "$out" "$name" > "$out/$name.samples"

@@ -34,7 +34,7 @@ NtSetInformationFile/eof_section_no_view_shrink	C0000243 io=A5A5A5A5 info=a5a5 e
   同表两次打开查占用及锁的范围、最后释放后再截、分配量和余量。没测真实跨进程。
 - 双位数各跑一次原卷 only Eof，31 行逐字对上。新题以 -Werror 双编，24 行两份相同。旧整卷编译有未调用题目的初始化等警告。
   原卷没有按名字覆盖的答案。[补题](questions-for-windows.md#self-d-093b200)只剩视图时按句柄截短答 1224，释放后成功；
-  按另一个硬链接名 CREATE_ALWAYS 却能把文件清空。保留现状等真机，未把底座结果填成标准答案。
+  按另一个硬链接名 CREATE_ALWAYS 却能把文件清空。当时等真机；后来问到，真 Windows 拒绝，底座已照做（mapresize 24 行全对）。
 
 ~~~text
 i686 文件尾和分配量 31 行相同，补题 24 行

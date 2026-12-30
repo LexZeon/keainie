@@ -36,6 +36,11 @@ impl Opening {
         (uses != 0).then_some(Opening { uses, allows: (share & 7) as u8 })
     }
 
+    /// 文件上开着附加流、又不许删的：文件的读写不管，只是改不了名、删不掉（Ads/stream_exclusive）
+    pub fn held_by_a_stream(share: u32) -> Option<Opening> {
+        (share as u8 & REMOVE == 0).then_some(Opening { uses: 0, allows: READ | WRITE })
+    }
+
     /// 和已经开着的那些（`flags`，这个进程的、别的进程的都行）合不合得来
     pub fn fits(self, flags: Flags) -> bool {
         self.uses & flags.denies() == 0 && flags.uses() & !self.allows == 0

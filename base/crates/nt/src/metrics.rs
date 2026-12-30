@@ -111,13 +111,67 @@ pub struct Rect {
     pub bottom: i32,
 }
 
+/// 摆弄矩形都走这几个，别处不自己拿 `left`、`top` 加减：坐标是程序给的，什么数都有，加减过头的停在 i32 的边上，
+/// 不中止，也不绕到另一头去（真 Windows 的 minpos.c `normal_1_1_0`：左边在 2147483647，右边也停在那儿）。
+/// 找漏了的：`cargo clippy -- -W clippy::arithmetic_side_effects`；考的是 farfuzz.c
 impl Rect {
     pub fn width(&self) -> i32 {
-        self.right - self.left
+        self.right.saturating_sub(self.left)
     }
 
     pub fn height(&self) -> i32 {
-        self.bottom - self.top
+        self.bottom.saturating_sub(self.top)
+    }
+
+    /// 左上角、宽高
+    pub fn sized(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) }
+    }
+
+    /// 挪 (`dx`, `dy`)
+    pub fn moved(self, dx: i32, dy: i32) -> Rect {
+        Rect {
+            left: self.left.saturating_add(dx),
+            top: self.top.saturating_add(dy),
+            right: self.right.saturating_add(dx),
+            bottom: self.bottom.saturating_add(dy),
+        }
+    }
+
+    /// 换成从 (`x`, `y`) 量起的（负的最小数没有相反数，不能写成 `moved(-x, -y)`）
+    pub fn seen_from(self, x: i32, y: i32) -> Rect {
+        Rect {
+            left: self.left.saturating_sub(x),
+            top: self.top.saturating_sub(y),
+            right: self.right.saturating_sub(x),
+            bottom: self.bottom.saturating_sub(y),
+        }
+    }
+
+    /// 点 `p` 离左上角多远
+    pub fn local(&self, p: (i32, i32)) -> (i32, i32) {
+        less(p, (self.left, self.top))
+    }
+
+    /// 四边各往里收这么多；收过头的，右边、下边退到左边、上边（空的）
+    pub fn shrunk(self, left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        let (l, t) = (self.left.saturating_add(left), self.top.saturating_add(top));
+        Rect {
+            left: l,
+            top: t,
+            right: self.right.saturating_sub(right).max(l),
+            bottom: self.bottom.saturating_sub(bottom).max(t),
+        }
+    }
+
+    /// 四边各往外 (`x`, `y`)；负的往里
+    pub fn grown(self, x: i32, y: i32) -> Rect {
+        Rect {
+            left: self.left.saturating_sub(x),
+            top: self.top.saturating_sub(y),
+            right: self.right.saturating_add(x),
+            bottom: self.bottom.saturating_add(y),
+        }
     }
 
     /// ADR 0331：显示器的位置和大小一起换，副屏可能在原点左边。
@@ -144,6 +198,21 @@ impl Rect {
             bottom: self.bottom.max(other.bottom),
         }
     }
+}
+
+/// 两个点（一个点、一段距离）加起来，过头的停在边上（同 [`Rect`]）
+pub fn plus(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
+    (a.0.saturating_add(b.0), a.1.saturating_add(b.1))
+}
+
+/// `a` 离 `b` 多远，过头的停在边上
+pub fn less(a: (i32, i32), b: (i32, i32)) -> (i32, i32) {
+    (a.0.saturating_sub(b.0), a.1.saturating_sub(b.1))
+}
+
+/// 算宽了的坐标收回 32 位，过头的停在边上
+pub fn coord(v: i64) -> i32 {
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// 屏幕：主显示器（在 0,0）、它的工作区（去掉任务栏这些）、所有显示器合起来的虚拟屏幕、几个显示器
@@ -324,6 +393,24 @@ pub fn set_system_color(index: i32, color: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// 坐标给到头的（farfuzz.c）：停在边上，不中止、不绕圈
+    #[test]
+    fn far_rectangles_stop_at_the_edge() {
+        const FAR: [i32; 5] = [i32::MIN, i32::MIN + 1, 0, i32::MAX - 1, i32::MAX];
+        let sum = |a: i32, b: i32| coord(i64::from(a) + i64::from(b));
+        let gap = |a: i32, b: i32| coord(i64::from(a) - i64::from(b));
+        for (x, w) in FAR.into_iter().flat_map(|x| FAR.map(|w| (x, w))) {
+            let r = Rect::sized(x, w, w, x);
+            assert_eq!((r.left, r.top, r.right, r.bottom), (x, w, sum(x, w), sum(w, x)));
+            assert_eq!((r.width(), r.moved(w, x).left), (gap(r.right, x), sum(x, w)));
+            assert_eq!((r.seen_from(w, x).left, r.local((w, w))), (gap(x, w), (gap(w, x), 0)));
+            let small = r.shrunk(w, w, x, x);
+            assert!(small.left <= small.right && small.top <= small.bottom, "收过头的是空的，不是反的");
+            assert_eq!(r.grown(w, x).left, gap(x, w));
+        }
+        assert_eq!(plus((i32::MAX, 3), (1, -4)), (i32::MAX, -1));
+    }
+
     #[test]
     fn screen_scales_negative_positions_and_keeps_monitor_count() {
         let mut points = Screen::FALLBACK;

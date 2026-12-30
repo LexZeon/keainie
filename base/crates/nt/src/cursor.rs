@@ -524,18 +524,18 @@ pub struct Pixels<'a> {
 /// （和 StretchBlt 一样挑，[`crate::stretch::Axis::pick`]：`draw_stretch`、`draw_icon_default`，4 点画成 6 点、3 点、2 点的
 /// `Window/sc_draw_wide`、`sc_draw_half` 的 icon、icon8）
 pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u32]) {
-    let (w, h) = (place.right - place.left, place.bottom - place.top);
+    let (w, h) = (place.width(), place.height());
     if w <= 0 || h <= 0 || icon.width <= 0 || icon.height <= 0 {
         return;
     }
-    let row_width = (r.right - r.left).max(0) as usize;
+    let row_width = r.width().max(0) as usize;
     let inside = crate::paint::intersect(r, place);
     let axis = |from: i32, to: i32| crate::stretch::Axis { from, to, flip: false, middle: false };
     let (across, down) = (axis(icon.width, w), axis(icon.height, h));
     for y in inside.top..inside.bottom {
-        let v = down.pick(y - place.top);
+        let v = down.pick(y.saturating_sub(place.top));
         for x in inside.left..inside.right {
-            let u = across.pick(x - place.left);
+            let u = across.pick(x.saturating_sub(place.left));
             let Some(d) = dst.get_mut((y - r.top) as usize * row_width + (x - r.left) as usize) else { continue };
             *d = icon.over(flags, (u, v), *d);
         }
@@ -545,7 +545,7 @@ pub fn draw_icon(icon: &Pixels, flags: u32, place: &Rect, r: &Rect, dst: &mut [u
 /// 坐标转过、斜过的 DC 上画图标：`corners` 是图标左上、右上、左下角在哪（28.4 定点），[`crate::blend::skewed`] 找每个点是图标的哪一点
 /// （`Window/sc_draw_turned` 的 icon、icon8 一点不差），外面的不动。`r`、`dst` 同 [`draw_icon`]
 pub fn draw_icon_skewed(icon: &Pixels, flags: u32, corners: &[(i32, i32); 3], r: &Rect, dst: &mut [u32]) {
-    let row_width = (r.right - r.left).max(1) as usize;
+    let row_width = r.width().max(1) as usize;
     for (y, row) in (r.top..r.bottom).zip(dst.chunks_exact_mut(row_width)) {
         for (x, d) in (r.left..r.right).zip(row) {
             let at = (x.saturating_mul(16), y.saturating_mul(16));
@@ -592,7 +592,7 @@ impl Pixels<'_> {
 /// 掩码 0 是彩色（没有彩色的看下面一半：0 黑、1 白），掩码 1 是透明，掩码 1 又有颜色的（Windows 是把底下反色）
 /// Mac 做不了，画成黑的
 pub fn to_rgba(icon: &Pixels) -> Vec<u32> {
-    let count = (icon.width.max(0) * icon.height.max(0)) as usize;
+    let count = icon.width.max(0) as usize * icon.height.max(0) as usize;
     if let Some(alpha) = icon.alpha {
         return alpha.iter().copied().chain(std::iter::repeat(0)).take(count).collect();
     }

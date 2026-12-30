@@ -192,8 +192,12 @@ impl Mutant {
             Cell::Shared { .. } => shared::MOST_SHARED,
         }
     }
+    /// 归 `thread` 了，拿了一次。没人拥有、`gate` 锁着时叫，它的名单里已经记了（[`Thread::owns`]）
+    pub(crate) fn belongs_to(&self, thread: &Thread) {
+        self.edit(|state| *state = State { owner: Some(thread.id()), depth: 1, abandoned: false });
+    }
     fn changed(&self) {
-        // 文档「Mutex Objects」：最后一次放开才轮到下一条。共用的照 ADR 0288 通知。
+        // 共用的照 ADR 0288 通知。
         if self.is_shared() {
             crate::wait::changed_at(crate::wait::key_of(self));
         } else {
@@ -248,37 +252,46 @@ impl Mutant {
     /// 放一次，答原来的计数（/twice：0；/mutant_recursive：-1、0）。减到没人拥有时叫醒等着的。
     /// 不是调用的线程拥有的：C0000046（/free、/other_thread）；被放弃了又没人拥有的答 0x80（/all_partial_abandoned，
     /// 这时状态变不变没问过，这里不变）。这两种原来的计数都不写（Wine 写）。
-    pub fn release(&self) -> Result<i32, Status> {
+    ///
+    /// 文档「Mutex Objects」：最后一次放开才轮到下一条。排着的当场成了拥有者，放的人马上自己再要也要不到
+    /// （handoff.c 的 `barge_mutex`，ADR 0400）
+    pub fn release(self: &Arc<Self>) -> Result<i32, Status> {
         let (id, thread) = self.me();
-        let freed = {
-            let gate = self.gate();
-            if let Some(there) = self.moved.get() {
-                drop(gate);
-                let was = there.release();
-                // 这个进程里等着的睡在原来那个上
-                self.changed();
-                return was;
-            }
-            self.edit(|state| match state.owner {
-                Some(owner) if owner == id => {
-                    let was = 1 - state.depth as i32;
-                    state.depth -= 1;
-                    if state.depth == 0 {
-                        state.owner = None;
-                    }
-                    Ok((was, state.depth == 0))
+        let gate = self.gate();
+        if let Some(there) = self.moved.get() {
+            drop(gate);
+            let was = there.release();
+            // 这个进程里等着的睡在原来那个上
+            self.changed();
+            return was;
+        }
+        let (was, freed) = self.edit(|state| match state.owner {
+            Some(owner) if owner == id => {
+                let was = 1 - state.depth as i32;
+                state.depth -= 1;
+                if state.depth == 0 {
+                    state.owner = None;
                 }
-                None if state.abandoned => Err(Status::ABANDONED),
-                _ => Err(Status::MUTANT_NOT_OWNED),
-            })?
-        };
-        if freed.1 {
-            if let Some(thread) = thread {
-                thread.disowns(self);
+                Ok((was, state.depth == 0))
             }
+            None if state.abandoned => Err(Status::ABANDONED),
+            _ => Err(Status::MUTANT_NOT_OWNED),
+        })?;
+        if !freed {
+            return Ok(was);
+        }
+        if let Some(thread) = thread {
+            thread.disowns(self);
+        }
+        if self.link.is_none() {
+            let calls = crate::wait::hand(crate::wait::key_of(&**self), 1, Some(self), |left| left > 0);
+            drop(gate);
+            calls.wake();
+        } else {
+            drop(gate);
             self.changed();
         }
-        Ok(freed.0)
+        Ok(was)
     }
 
     /// 拥有它的线程 `thread` 结束了：不管拿了几次，都没人拥有了，记「被放弃了」，叫醒等着的

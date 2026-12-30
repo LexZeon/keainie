@@ -1,0 +1,777 @@
+From: Keainie contributors
+Subject: [PATCH] sechost: 安全描述符和文字互换照真 Windows
+
+安装包、服务、沙箱和跨进程的管道都用这一种文字写谁能做什么。以前错的里头要紧的几样：
+- NO_ACCESS_CONTROL（没有表，谁都行）读成空的表（谁都不行），印回去也分不出来，正好反了。
+- S: 的 P、AR、AI 设到了 D: 的位上。
+- 完整性标签（ML）印出来没有种类和权限，再读就读不回去；带 GUID 的对象条目（OA、OD、OU）整个读不了，印出来丢了 GUID。
+- 条目之间有空格时后面的条目悄悄没了；同一段写两回、所有者后面跟着别的字也不报错。
+- MP、WR、MU、LU、ER 等十八个两个字母的账号不认识；错误码大多是 1336 或 1705，不看是哪一种坏。
+
+依据：文档「Security Descriptor String Format」「ACE Strings」「SID Strings」「Security Descriptor Control」；
+真答案在 tools/nt-answers/sddl.c。带条件和属性的条目（XA、RA 一类）还没做。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/sechost/security.c
++++ b/dlls/sechost/security.c
+@@ -135,8 +135,8 @@
+     { {0,0}, WinThisOrganizationSid, { SID_REVISION, 1, { SECURITY_NT_AUTHORITY }, { SECURITY_THIS_ORGANIZATION_RID } } },
+     { {0,0}, WinOtherOrganizationSid, { SID_REVISION, 1, { SECURITY_NT_AUTHORITY }, { SECURITY_OTHER_ORGANIZATION_RID } } },
+     { {0,0}, WinBuiltinIncomingForestTrustBuildersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_INCOMING_FOREST_TRUST_BUILDERS  } } },
+-    { {0,0}, WinBuiltinPerfMonitoringUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_MONITORING_USERS } } },
+-    { {0,0}, WinBuiltinPerfLoggingUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_LOGGING_USERS } } },
++    { {'M','U'}, WinBuiltinPerfMonitoringUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_MONITORING_USERS } } },
++    { {'L','U'}, WinBuiltinPerfLoggingUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_LOGGING_USERS } } },
+     { {0,0}, WinBuiltinAuthorizationAccessSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_AUTHORIZATIONACCESS } } },
+     { {0,0}, WinBuiltinTerminalServerLicenseServersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_TS_LICENSE_SERVERS } } },
+     { {0,0}, WinBuiltinDCOMUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_DCOM_USERS } } },
+@@ -145,6 +145,22 @@
+     { {'H','I'}, WinHighLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_HIGH_RID } } },
+     { {'S','I'}, WinSystemLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_SYSTEM_RID } } },
+     { {'A','C'}, WinBuiltinAnyPackageSid, { SID_REVISION, 2, { SECURITY_APP_PACKAGE_AUTHORITY }, { SECURITY_APP_PACKAGE_BASE_RID, SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE } } },
++    { {'M','P'}, WinMediumPlusLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_MEDIUM_PLUS_RID } } },
++    { {'W','R'}, WinWriteRestrictedCodeSid, { SID_REVISION, 1, { SECURITY_NT_AUTHORITY }, { SECURITY_WRITE_RESTRICTED_CODE_RID } } },
++    { {'I','S'}, WinBuiltinIUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_IUSERS } } },
++    { {'C','Y'}, WinBuiltinCryptoOperatorsSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_CRYPTO_OPERATORS } } },
++    { {'E','R'}, WinBuiltinEventLogReadersGroup, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_EVENT_LOG_READERS_GROUP } } },
++    { {'C','D'}, WinBuiltinCertSvcDComAccessGroup, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_CERTSVC_DCOM_ACCESS_GROUP } } },
++    { {'R','A'}, WinBuiltinRDSRemoteAccessServersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x23f } } },
++    { {'E','S'}, WinBuiltinRDSEndpointServersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x240 } } },
++    { {'M','S'}, WinBuiltinRDSManagementServersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x241 } } },
++    { {'H','A'}, WinBuiltinHyperVAdminsSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x242 } } },
++    { {'A','A'}, WinBuiltinAccessControlAssistanceOperatorsSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x243 } } },
++    { {'R','M'}, WinBuiltinRemoteManagementUsersSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x244 } } },
++    { {'H','O'}, WinNullSid, { SID_REVISION, 2, { SECURITY_NT_AUTHORITY }, { SECURITY_BUILTIN_DOMAIN_RID, 0x248 } } },
++    { {'A','S'}, WinAuthenticationAuthorityAssertedSid, { SID_REVISION, 1, { { 0, 0, 0, 0, 0, 18 } }, { 1 } } },
++    { {'S','S'}, WinAuthenticationServiceAssertedSid, { SID_REVISION, 1, { { 0, 0, 0, 0, 0, 18 } }, { 2 } } },
++    { {'U','D'}, WinUserModeDriversSid, { SID_REVISION, 6, { SECURITY_NT_AUTHORITY }, { 84, 0, 0, 0, 0, 0 } } },
+ };
+ 
+ /* these SIDs must be constructed as relative to some domain - only the RID is well-known */
+@@ -153,11 +169,12 @@
+     WCHAR str[2];
+     WELL_KNOWN_SID_TYPE type;
+     DWORD rid;
++    BOOL local; /* 这台机器自己的；别的要加了域才有，没加的真 Windows 答 1337（sddl.c 的 sid_DD、sid_RS） */
+ }
+ well_known_rids[] =
+ {
+-    { {'L','A'}, WinAccountAdministratorSid,    DOMAIN_USER_RID_ADMIN },
+-    { {'L','G'}, WinAccountGuestSid,            DOMAIN_USER_RID_GUEST },
++    { {'L','A'}, WinAccountAdministratorSid,    DOMAIN_USER_RID_ADMIN, TRUE },
++    { {'L','G'}, WinAccountGuestSid,            DOMAIN_USER_RID_GUEST, TRUE },
+     { {0,0},     WinAccountKrbtgtSid,           DOMAIN_USER_RID_KRBTGT },
+     { {'D','A'}, WinAccountDomainAdminsSid,     DOMAIN_GROUP_RID_ADMINS },
+     { {'D','U'}, WinAccountDomainUsersSid,      DOMAIN_GROUP_RID_USERS },
+@@ -255,6 +272,13 @@
+     }
+ 
+     return print_sid_numeric(psid, pwptr, plen);
++}
++
++/* 真 Windows 答的长度是数的时候估的：每个条目和 NO_ACCESS_CONTROL 多算一个，数字的权限一律当 10 个字
++ * （tools/nt-answers/sddl.c 的 back） */
++static void count_extra( ULONG count, ULONG *plen )
++{
++    if (plen) *plen += count;
+ }
+ 
+ static void print_rights(DWORD mask, WCHAR **pwptr, ULONG *plen)
+@@ -319,6 +343,7 @@
+             /* can't be built from bit names */
+             swprintf(buf, ARRAY_SIZE(buf), L"0x%x", mask);
+             print_string(buf, -1, pwptr, plen);
++            count_extra( 10 - wcslen(buf), plen );
+             return;
+         }
+     }
+@@ -348,6 +373,16 @@
+     }
+ }
+ 
++static void print_guid( const GUID *guid, WCHAR **pwptr, ULONG *plen )
++{
++    WCHAR buf[37];
++
++    swprintf( buf, ARRAY_SIZE(buf), L"%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", guid->Data1, guid->Data2, guid->Data3,
++              guid->Data4[0], guid->Data4[1], guid->Data4[2], guid->Data4[3], guid->Data4[4], guid->Data4[5],
++              guid->Data4[6], guid->Data4[7] );
++    print_string( buf, 36, pwptr, plen );
++}
++
+ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
+ {
+     ACCESS_ALLOWED_ACE *piace; /* all the supported ACEs have the same memory layout */
+@@ -361,6 +396,7 @@
+         return FALSE;
+     }
+ 
++    count_extra( 1, plen );
+     print_string(L"(", -1, pwptr, plen);
+     switch (piace->Header.AceType)
+     {
+@@ -376,6 +412,18 @@
+         case SYSTEM_ALARM_ACE_TYPE:
+             print_string(L"AL", -1, pwptr, plen);
+             break;
++        case ACCESS_ALLOWED_OBJECT_ACE_TYPE:
++            print_string(L"OA", -1, pwptr, plen);
++            break;
++        case ACCESS_DENIED_OBJECT_ACE_TYPE:
++            print_string(L"OD", -1, pwptr, plen);
++            break;
++        case ACCESS_AUDIT_OBJECT_ACE_TYPE:
++            print_string(L"OU", -1, pwptr, plen);
++            break;
++        case SYSTEM_MANDATORY_LABEL_ACE_TYPE:
++            print_string(L"ML", -1, pwptr, plen);
++            break;
+     }
+     print_string(L";", -1, pwptr, plen);
+ 
+@@ -394,7 +442,13 @@
+     if (piace->Header.AceFlags & FAILED_ACCESS_ACE_FLAG)
+         print_string(L"FA", -1, pwptr, plen);
+     print_string(L";", -1, pwptr, plen);
+-    print_rights(piace->Mask, pwptr, plen);
++    if (piace->Header.AceType == SYSTEM_MANDATORY_LABEL_ACE_TYPE && !(piace->Mask & ~7))
++    {
++        if (piace->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP) print_string(L"NW", -1, pwptr, plen);
++        if (piace->Mask & SYSTEM_MANDATORY_LABEL_NO_READ_UP) print_string(L"NR", -1, pwptr, plen);
++        if (piace->Mask & SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP) print_string(L"NX", -1, pwptr, plen);
++    }
++    else print_rights(piace->Mask, pwptr, plen);
+     print_string(L";", -1, pwptr, plen);
+     sid_start = &piace->SidStart;
+     if (is_object_ace(piace->Header.AceType))
+@@ -403,14 +457,19 @@
+ 
+         sid_start++; /* Flags */
+         if (objace->Flags & ACE_OBJECT_TYPE_PRESENT)
++        {
++            print_guid( (const GUID *)sid_start, pwptr, plen );
+             sid_start += sizeof(GUID) / sizeof(*sid_start); /* ObjectType */
++        }
++        print_string(L";", -1, pwptr, plen);
+         if (objace->Flags & ACE_INHERITED_OBJECT_TYPE_PRESENT)
++        {
++            print_guid( (const GUID *)sid_start, pwptr, plen );
+             sid_start += sizeof(GUID) / sizeof(*sid_start); /* InheritedObjectType */
++        }
+     }
+-    /* objects not supported */
++    else print_string(L";", -1, pwptr, plen);
+     print_string(L";", -1, pwptr, plen);
+-    /* objects not supported */
+-    print_string(L";", -1, pwptr, plen);
+     if (!print_sid(sid_start, pwptr, plen))
+         return FALSE;
+     print_string(L")", -1, pwptr, plen);
+@@ -429,8 +488,13 @@
+     if (control & SE_DACL_AUTO_INHERITED)
+         print_string(L"AI", -1, pwptr, plen);
+ 
++    /* 没有表是谁都行，空的表是谁都不行，两样不能印成一样 */
+     if (pacl == NULL)
++    {
++        print_string(L"NO_ACCESS_CONTROL", -1, pwptr, plen);
++        count_extra( 1, plen );
+         return TRUE;
++    }
+ 
+     if (!IsValidAcl(pacl))
+         return FALSE;
+@@ -521,7 +585,7 @@
+         return TRUE;
+ 
+     print_string(L"S:", -1, pwptr, plen);
+-    if (!print_acl(pacl, pwptr, plen, control))
++    if (!print_acl(pacl, pwptr, plen, control >> 1))
+         return FALSE;
+     return TRUE;
+ }
+@@ -551,7 +615,8 @@
+     if ((flags & SACL_SECURITY_INFORMATION) && !print_sacl(sd, NULL, &len))
+         return FALSE;
+ 
+-    wstr = wptr = LocalAlloc( 0, (len + 1) * sizeof(WCHAR) );
++    /* len 比真正的字数多一点（count_extra），多的要是 0：A 版照 len 整段转 */
++    wstr = wptr = LocalAlloc( LMEM_ZEROINIT, (len + 1) * sizeof(WCHAR) );
+     if ((flags & OWNER_SECURITY_INFORMATION) && !print_owner(sd, &wptr, NULL))
+     {
+         LocalFree(wstr);
+@@ -576,7 +641,7 @@
+ 
+     TRACE("ret: %s, %ld\n", wine_dbgstr_w(wstr), len);
+     *string = wstr;
+-    if (ret_len) *ret_len = wcslen(*string) + 1;
++    if (ret_len) *ret_len = len + 1;
+     return TRUE;
+ }
+ 
+@@ -643,11 +708,11 @@
+         unsigned int i;
+ 
+         if (end)
+-            *end = string + 2;
++            *end = string + wcsnlen( string, 2 );
+ 
+         for (i = 0; i < ARRAY_SIZE(well_known_sids); i++)
+         {
+-            if (!wcsnicmp( well_known_sids[i].str, string, 2 ))
++            if (well_known_sids[i].str[0] && !wcsnicmp( well_known_sids[i].str, string, 2 ))
+                 return GetSidLengthRequired( well_known_sids[i].sid.SubAuthorityCount );
+         }
+ 
+@@ -733,7 +798,7 @@
+ 
+         for (i = 0; i < ARRAY_SIZE(well_known_sids); i++)
+         {
+-            if (!wcsnicmp(well_known_sids[i].str, string, 2))
++            if (well_known_sids[i].str[0] && !wcsnicmp(well_known_sids[i].str, string, 2))
+             {
+                 DWORD j;
+                 pisid->SubAuthorityCount = well_known_sids[i].sid.SubAuthorityCount;
+@@ -746,7 +811,7 @@
+ 
+         for (i = 0; i < ARRAY_SIZE(well_known_rids); i++)
+         {
+-            if (!wcsnicmp(well_known_rids[i].str, string, 2))
++            if (well_known_rids[i].local && !wcsnicmp(well_known_rids[i].str, string, 2))
+             {
+                 get_computer_sid(pisid);
+                 pisid->SubAuthority[pisid->SubAuthorityCount] = well_known_rids[i].rid;
+@@ -802,70 +867,92 @@
+     return TRUE;
+ }
+ 
+-static DWORD parse_acl_flags( const WCHAR **string_ptr )
++/* 表头的标志。NO_ACCESS_CONTROL 是没有表 */
++static BOOL parse_acl_flags( const WCHAR **string_ptr, DWORD *flags, BOOL *no_acl )
+ {
+-    DWORD flags = 0;
++    static const WCHAR no_access_control[] = L"NO_ACCESS_CONTROL";
+     const WCHAR *string = *string_ptr;
+ 
++    *flags = 0;
++    *no_acl = FALSE;
+     while (*string && *string != '(')
+     {
+-        if (*string == 'P')
++        if (*string == ' ') string++;
++        else if (*string == 'P')
+         {
+-            flags |= SE_DACL_PROTECTED;
++            *flags |= SE_DACL_PROTECTED;
++            string++;
+         }
+-        else if (*string == 'A')
++        else if (string[0] == 'A' && string[1] == 'R')
+         {
+-            string++;
+-            if (*string == 'R')
+-                flags |= SE_DACL_AUTO_INHERIT_REQ;
+-            else if (*string == 'I')
+-                flags |= SE_DACL_AUTO_INHERITED;
++            *flags |= SE_DACL_AUTO_INHERIT_REQ;
++            string += 2;
+         }
+-        string++;
++        else if (string[0] == 'A' && string[1] == 'I')
++        {
++            *flags |= SE_DACL_AUTO_INHERITED;
++            string += 2;
++        }
++        else if (!wcsnicmp( string, no_access_control, ARRAY_SIZE(no_access_control) - 1 ))
++        {
++            *no_acl = TRUE;
++            string += ARRAY_SIZE(no_access_control) - 1;
++        }
++        else
++        {
++            SetLastError( ERROR_INVALID_DATATYPE );
++            return FALSE;
++        }
+     }
+ 
+     *string_ptr = string;
+-    return flags;
++    return TRUE;
+ }
+ 
+-static BYTE parse_ace_type( const WCHAR **string_ptr )
++/* 条目的种类，停在后面的分号上。错误码照 tools/nt-answers/sddl.c */
++static BOOL parse_ace_type( const WCHAR **string_ptr, BOOL sacl, BYTE *type )
+ {
+     static const struct
+     {
+         const WCHAR *str;
+-        DWORD value;
++        BYTE value;
++        BOOL sacl;
+     }
+     ace_types[] =
+     {
+-        { L"AL", SYSTEM_ALARM_ACE_TYPE },
+-        { L"AU", SYSTEM_AUDIT_ACE_TYPE },
+-        { L"A",  ACCESS_ALLOWED_ACE_TYPE },
+-        { L"D",  ACCESS_DENIED_ACE_TYPE },
+-        { L"ML", SYSTEM_MANDATORY_LABEL_ACE_TYPE },
+-        /*
+-        { ACCESS_ALLOWED_OBJECT_ACE_TYPE },
+-        { ACCESS_DENIED_OBJECT_ACE_TYPE },
+-        { SYSTEM_ALARM_OBJECT_ACE_TYPE },
+-        { SYSTEM_AUDIT_OBJECT_ACE_TYPE },
+-        */
++        { L"AU", SYSTEM_AUDIT_ACE_TYPE, TRUE },
++        { L"A",  ACCESS_ALLOWED_ACE_TYPE, FALSE },
++        { L"D",  ACCESS_DENIED_ACE_TYPE, FALSE },
++        { L"ML", SYSTEM_MANDATORY_LABEL_ACE_TYPE, TRUE },
++        { L"OA", ACCESS_ALLOWED_OBJECT_ACE_TYPE, FALSE },
++        { L"OD", ACCESS_DENIED_OBJECT_ACE_TYPE, FALSE },
++        { L"OU", ACCESS_AUDIT_OBJECT_ACE_TYPE, TRUE },
+     };
+ 
+     const WCHAR *string = *string_ptr;
++    DWORD error = ERROR_INVALID_DATATYPE;
+     unsigned int i;
+ 
+     while (*string == ' ')
+         string++;
+ 
+-    for (i = 0; i < ARRAY_SIZE(ace_types); ++i)
++    if (!wcsncmp( string, L"AL;", 3 )) error = ERROR_INVALID_PARAMETER;
++    else for (i = 0; i < ARRAY_SIZE(ace_types); ++i)
+     {
+         size_t len = wcslen( ace_types[i].str );
+-        if (!wcsncmp( string, ace_types[i].str, len ))
++        if (wcsncmp( string, ace_types[i].str, len )) continue;
++        if (string[len] != ';' || (ace_types[i].value == SYSTEM_AUDIT_ACE_TYPE && !sacl))
++            error = ERROR_INVALID_ACL;
++        else if (ace_types[i].sacl == sacl)
+         {
+             *string_ptr = string + len;
+-            return ace_types[i].value;
++            *type = ace_types[i].value;
++            return TRUE;
+         }
++        break;
+     }
+-    return 0;
++    SetLastError( error );
++    return FALSE;
+ }
+ 
+ static DWORD parse_ace_flag( const WCHAR *string )
+@@ -896,151 +983,208 @@
+     return 0;
+ }
+ 
+-static DWORD parse_ace_right( const WCHAR **string_ptr )
++static BOOL is_label_right( const WCHAR *str )
+ {
+-    const WCHAR *string = *string_ptr;
+-    unsigned int i;
+-
+-    if (iswdigit( string[0] ))
+-        return wcstoul( string, (WCHAR **)string_ptr, 0 );
+-
+-    for (i = 0; i < ARRAY_SIZE(ace_rights); ++i)
+-    {
+-        if (!wcsncmp( string, ace_rights[i].str, 2 ))
+-        {
+-            *string_ptr += 2;
+-            return ace_rights[i].value;
+-        }
+-    }
+-    return 0;
++    return str[0] == 'N' && (str[1] == 'R' || str[1] == 'W' || str[1] == 'X');
+ }
+ 
+-static BYTE parse_ace_flags( const WCHAR **string_ptr )
++static BOOL parse_ace_flags( const WCHAR **string_ptr, BYTE *flags )
+ {
+     const WCHAR *string = *string_ptr;
+-    BYTE flags = 0;
+ 
++    *flags = 0;
+     while (*string == ' ')
+         string++;
+ 
+     while (*string != ';')
+     {
+         DWORD flag = parse_ace_flag( string );
+-        if (!flag) return 0;
+-        flags |= flag;
++        if (!flag)
++        {
++            SetLastError( ERROR_INVALID_FLAGS );
++            return FALSE;
++        }
++        *flags |= flag;
+         string += 2;
+     }
+ 
+     *string_ptr = string;
+-    return flags;
++    return TRUE;
+ }
+ 
+-static DWORD parse_ace_rights( const WCHAR **string_ptr )
++/* 权限：一个数，或者两个字母一组；标签的三种只给标签用。停在后面的分号上 */
++static BOOL parse_ace_rights( const WCHAR **string_ptr, BYTE type, DWORD *rights )
+ {
+-    DWORD rights = 0;
+     const WCHAR *string = *string_ptr;
++    unsigned int i;
+ 
++    *rights = 0;
+     while (*string == ' ')
+         string++;
+ 
+-    while (*string != ';')
++    if (iswdigit( *string )) *rights = wcstoul( string, (WCHAR **)&string, 0 );
++    else while (*string && *string != ';')
+     {
+-        DWORD right = parse_ace_right( &string );
+-        if (!right) return 0;
+-        rights |= right;
++        for (i = 0; i < ARRAY_SIZE(ace_rights); ++i)
++            if (!wcsncmp( string, ace_rights[i].str, 2 )) break;
++        if (i == ARRAY_SIZE(ace_rights) || is_label_right( string ) != (type == SYSTEM_MANDATORY_LABEL_ACE_TYPE)) break;
++        *rights |= ace_rights[i].value;
++        string += 2;
+     }
+ 
++    if (*string != ';')
++    {
++        SetLastError( ERROR_INVALID_ACL );
++        return FALSE;
++    }
+     *string_ptr = string;
+-    return rights;
++    return TRUE;
+ }
+ 
+-static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_size )
++/* 对象条目的两个 GUID（文档「ACE Strings」的 object_guid、inherit_object_guid），没写的 *present 是 FALSE。停在后面的分号上 */
++static BOOL parse_ace_guid( const WCHAR **string_ptr, BOOL object, GUID *guid, BOOL *present )
+ {
+-    DWORD val;
+-    DWORD sidlen;
++    const WCHAR *string = *string_ptr, *end;
++    WCHAR hex[33];
++    unsigned int i, count = 0;
++
++    while (*string == ' ')
++        string++;
++    for (end = string; *end && *end != ';' && *end != ')'; end++) ;
++    if (*end != ';')
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *string_ptr = end;
++    if (!(*present = end != string)) return TRUE;
++    if (!object)
++    {
++        SetLastError( ERROR_INVALID_ACL );
++        return FALSE;
++    }
++
++    for (i = 0; i < 36 && string + i < end; i++)
++    {
++        BOOL dash = i == 8 || i == 13 || i == 18 || i == 23;
++        if (dash ? string[i] != '-' : !iswxdigit( string[i] )) break;
++        if (!dash) hex[count++] = string[i];
++    }
++    if (i != 36 || string + i != end)
++    {
++        SetLastError( RPC_S_INVALID_STRING_UUID );
++        return FALSE;
++    }
++    for (i = 0; i < 8; i++)
++    {
++        WCHAR pair[3] = { hex[16 + i * 2], hex[17 + i * 2], 0 };
++        guid->Data4[i] = wcstoul( pair, NULL, 16 );
++    }
++    hex[16] = 0;
++    guid->Data3 = wcstoul( hex + 12, NULL, 16 );
++    hex[12] = 0;
++    guid->Data2 = wcstoul( hex + 8, NULL, 16 );
++    hex[8] = 0;
++    guid->Data1 = wcstoul( hex, NULL, 16 );
++    return TRUE;
++}
++
++/* *ret_size 是 0：没有表（NO_ACCESS_CONTROL） */
++static BOOL parse_acl( const WCHAR *string, BOOL sacl, DWORD *flags, ACL *acl, DWORD *ret_size )
++{
+     DWORD length = sizeof(ACL);
+-    DWORD acesize = 0;
+     DWORD acecount = 0;
+-    ACCESS_ALLOWED_ACE *ace = NULL; /* pointer to current ACE */
++    BYTE revision = ACL_REVISION;
++    BOOL no_acl;
+ 
+     TRACE("%s\n", debugstr_w(string));
+ 
+-    if (acl) /* ace is only useful if we're setting values */
+-        ace = (ACCESS_ALLOWED_ACE *)(acl + 1);
+-
+     /* Parse ACL flags */
+-    *flags = parse_acl_flags( &string );
++    if (!parse_acl_flags( &string, flags, &no_acl )) return FALSE;
++    if (sacl) *flags <<= 1; /* SE_SACL_* 都在 SE_DACL_* 的高一位 */
++    if (no_acl)
++    {
++        *ret_size = 0;
++        return TRUE;
++    }
+ 
+     /* Parse ACE */
+     while (*string == '(')
+     {
+-        string++;
++        /* 有 GUID 的条目，掩码后面多一个标志和一两个 GUID */
++        ACCESS_ALLOWED_ACE *ace = acl ? (ACCESS_ALLOWED_ACE *)((BYTE *)acl + length) : NULL;
++        BYTE type, ace_flags;
++        DWORD rights, sidlen, size;
++        GUID guids[2];
++        BOOL object, present[2];
++        BYTE *next;
+ 
+-        /* Parse ACE type */
+-        val = parse_ace_type( &string );
+-        if (ace)
+-            ace->Header.AceType = val;
+-        if (*string != ';')
+-        {
+-            SetLastError( RPC_S_INVALID_STRING_UUID );
+-            return FALSE;
+-        }
+         string++;
+-
+-        /* Parse ACE flags */
+-        val = parse_ace_flags( &string );
+-        if (ace)
+-            ace->Header.AceFlags = val;
+-        if (*string != ';')
+-            goto err;
++        if (!parse_ace_type( &string, sacl, &type )) return FALSE;
+         string++;
+-
+-        /* Parse ACE rights */
+-        val = parse_ace_rights( &string );
+-        if (ace)
+-            ace->Mask = val;
+-        if (*string != ';')
+-            goto err;
++        if (!parse_ace_flags( &string, &ace_flags )) return FALSE;
+         string++;
++        if (!parse_ace_rights( &string, type, &rights )) return FALSE;
++        string++;
++        object = is_object_ace( type );
++        if (!parse_ace_guid( &string, object, &guids[0], &present[0] )) return FALSE;
++        string++;
++        if (!parse_ace_guid( &string, object, &guids[1], &present[1] )) return FALSE;
++        string++;
+ 
+-        /* Parse ACE object guid */
++        /* 写成对象条目、一个 GUID 也没给的，就是平常的条目，只是表的版本是 4 */
++        if (object) revision = ACL_REVISION4;
++        size = offsetof( ACCESS_ALLOWED_ACE, SidStart );
++        if (present[0] || present[1])
++            size = offsetof( ACCESS_ALLOWED_OBJECT_ACE, ObjectType ) + (present[0] + present[1]) * sizeof(GUID);
++        else if (object)
++            type -= ACCESS_ALLOWED_OBJECT_ACE_TYPE - ACCESS_ALLOWED_ACE_TYPE;
++
++        /* Parse ACE account sid */
+         while (*string == ' ')
+             string++;
+-        if (*string != ';')
++        if (!*string || *string == ')')
+         {
+-            FIXME("Support for *_OBJECT_ACE_TYPE not implemented\n");
+-            goto err;
++            SetLastError( ERROR_NONE_MAPPED );
++            return FALSE;
+         }
+-        string++;
++        if (!parse_sid( string, &string, ace ? (SID *)((BYTE *)ace + size) : NULL, &sidlen ))
++            return FALSE;
++        size += sidlen;
+ 
+-        /* Parse ACE inherit object guid */
+         while (*string == ' ')
+             string++;
+-        if (*string != ';')
++        if (*string != ')')
+         {
+-            FIXME("Support for *_OBJECT_ACE_TYPE not implemented\n");
+-            goto err;
++            SetLastError( ERROR_INVALID_ACL );
++            return FALSE;
+         }
+         string++;
+-
+-        /* Parse ACE account sid */
+-        if (!parse_sid( string, &string, ace ? (SID *)&ace->SidStart : NULL, &sidlen ))
+-            goto err;
+-
+         while (*string == ' ')
+             string++;
+ 
+-        if (*string != ')')
+-            goto err;
+-        string++;
+-
+-        acesize = sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + sidlen;
+-        length += acesize;
+         if (ace)
+         {
+-            ace->Header.AceSize = acesize;
+-            ace = (ACCESS_ALLOWED_ACE *)((BYTE *)ace + acesize);
++            ace->Header.AceType = type;
++            ace->Header.AceFlags = ace_flags;
++            ace->Header.AceSize = size;
++            ace->Mask = rights;
++            if (present[0] || present[1])
++            {
++                ACCESS_ALLOWED_OBJECT_ACE *objace = (ACCESS_ALLOWED_OBJECT_ACE *)ace;
++
++                objace->Flags = (present[0] ? ACE_OBJECT_TYPE_PRESENT : 0) |
++                                (present[1] ? ACE_INHERITED_OBJECT_TYPE_PRESENT : 0);
++                next = (BYTE *)&objace->ObjectType;
++                if (present[0])
++                {
++                    memcpy( next, &guids[0], sizeof(GUID) );
++                    next += sizeof(GUID);
++                }
++                if (present[1]) memcpy( next, &guids[1], sizeof(GUID) );
++            }
+         }
++        length += size;
+         acecount++;
+     }
+ 
+@@ -1049,23 +1193,38 @@
+     if (length > 0xffff)
+     {
+         ERR("ACL too large\n");
+-        goto err;
++        SetLastError( ERROR_INVALID_ACL );
++        return FALSE;
+     }
+ 
+     if (acl)
+     {
+-        acl->AclRevision = ACL_REVISION;
++        acl->AclRevision = revision;
+         acl->Sbz1 = 0;
+         acl->AclSize = length;
+         acl->AceCount = acecount;
+         acl->Sbz2 = 0;
+     }
+     return TRUE;
++}
+ 
+-err:
+-    SetLastError( ERROR_INVALID_ACL );
+-    WARN("Invalid ACE string format\n");
+-    return FALSE;
++/* 所有者、组：后面不能再有别的，也不能没写 */
++static BOOL parse_whole_sid( const WCHAR *string, SID *sid, DWORD *size )
++{
++    const WCHAR *end;
++
++    while (*string == ' ')
++        string++;
++    if (!*string)
++    {
++        SetLastError( ERROR_NONE_MAPPED );
++        return FALSE;
++    }
++    if (!parse_sid( string, &end, sid, size )) return FALSE;
++    while (*end == ' ')
++        end++;
++    if (*end) SetLastError( ERROR_INVALID_PARAMETER );
++    return !*end;
+ }
+ 
+ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWORD *size)
+@@ -1075,7 +1234,7 @@
+     WCHAR *tok;
+     const WCHAR *lptoken;
+     BYTE *next = NULL;
+-    DWORD len;
++    DWORD len, seen = 0;
+ 
+     *size = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+ 
+@@ -1098,12 +1257,13 @@
+ 
+         /* Expect char identifier followed by ':' */
+         string++;
+-        if (*string != ':')
++        if (*string != ':' || (seen & (1 << (toktype & 31)))) /* 每一段只能有一个 */
+         {
+             SetLastError( ERROR_INVALID_PARAMETER );
+             goto out;
+         }
+         string++;
++        seen |= 1 << (toktype & 31);
+ 
+         /* Extract token */
+         lptoken = string;
+@@ -1123,7 +1283,7 @@
+             {
+                 DWORD bytes;
+ 
+-                if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
++                if (!parse_whole_sid( tok, (SID *)next, &bytes ))
+                     goto out;
+ 
+                 if (sd)
+@@ -1141,7 +1301,7 @@
+             {
+                 DWORD bytes;
+ 
+-                if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
++                if (!parse_whole_sid( tok, (SID *)next, &bytes ))
+                     goto out;
+ 
+                 if (sd)
+@@ -1160,13 +1320,13 @@
+                 DWORD flags;
+                 DWORD bytes;
+ 
+-                if (!parse_acl( tok, &flags, (ACL *)next, &bytes ))
++                if (!parse_acl( tok, FALSE, &flags, (ACL *)next, &bytes ))
+                     goto out;
+ 
+                 if (sd)
+                 {
+                     sd->Control |= SE_DACL_PRESENT | flags;
+-                    sd->Dacl = next - (BYTE *)sd;
++                    if (bytes) sd->Dacl = next - (BYTE *)sd;
+                     next += bytes; /* Advance to next token */
+                 }
+ 
+@@ -1180,13 +1340,13 @@
+                 DWORD flags;
+                 DWORD bytes;
+ 
+-                if (!parse_acl( tok, &flags, (ACL *)next, &bytes ))
++                if (!parse_acl( tok, TRUE, &flags, (ACL *)next, &bytes ))
+                     goto out;
+ 
+                 if (sd)
+                 {
+                     sd->Control |= SE_SACL_PRESENT | flags;
+-                    sd->Sacl = next - (BYTE *)sd;
++                    if (bytes) sd->Sacl = next - (BYTE *)sd;
+                     next += bytes; /* Advance to next token */
+                 }
+ 

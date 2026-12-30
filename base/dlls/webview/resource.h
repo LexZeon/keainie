@@ -65,8 +65,9 @@ static HRESULT parse_headers(Obj *o,LPCWSTR raw)
     if (!buf) return E_OUTOFMEMORY;
     HRESULT hr=S_OK;
     for (WCHAR *p=buf;*p;) {
-        WCHAR *end=wcsstr(p,L"\r\n");
-        if (end) *end=0;
+        // 文档说各行用 CRLF 隔开。wry、go-webview2 只给 LF，在真的上面也照用。
+        WCHAR *end=wcschr(p,L'\n');
+        if (end) { *end=0; if (end>p && end[-1]=='\r') end[-1]=0; }
         if (*p) {
             WCHAR *v=wcschr(p,L':');
             if (!v) { hr=E_INVALIDARG; break; }
@@ -76,7 +77,7 @@ static HRESULT parse_headers(Obj *o,LPCWSTR raw)
             if (FAILED(hr)) break;
         }
         if (!end) break;
-        p=end+2;
+        p=end+1;
     }
     free(buf); o->dirty=FALSE;
     return hr;
@@ -302,7 +303,7 @@ static HRESULT encode_body(IStream *stream,WCHAR **out)
         hr=IStream_Read(stream,data,sizeof(data),&n);
         if (FAILED(hr) || n>sizeof(data)) { hr=E_FAIL; break; }
         if (!n) break;
-        if (used+2*n>WV_LIMIT/2) { hr=E_OUTOFMEMORY; break; }
+        if (used+2*n>WV_MOST/4) { hr=E_OUTOFMEMORY; break; }
         WCHAR *buf=realloc(*out,(used+2*n+1)*sizeof(WCHAR));
         if (!buf) { hr=E_OUTOFMEMORY; break; }
         *out=buf;
@@ -312,6 +313,45 @@ static HRESULT encode_body(IStream *stream,WCHAR **out)
     }
     IStream_Release(stream);
     return FAILED(hr)?hr:S_OK;
+}
+// WebResourceResponse.Content：读到头，原样交过去。先按流自己报的长度留地方，不报的边读边长。
+static HRESULT supply(Obj *w,Obj *r,unsigned tag)
+{
+    WCHAR *raw=serialize(r->headers);
+    if (!raw) return E_OUTOFMEMORY;
+    IStream *s=r->content;
+    STATSTG st;
+    size_t used=0,room=0;
+    BYTE *body=NULL;
+    HRESULT hr=S_OK;
+    if (s) {
+        IStream_AddRef(s);
+        room=SUCCEEDED(IStream_Stat(s,&st,STATFLAG_NONAME)) && st.cbSize.QuadPart<WV_MOST?(size_t)st.cbSize.QuadPart+1:65536;
+        body=malloc(room);
+        while (body) {
+            ULONG n=0,want=room-used>1<<20?1<<20:(ULONG)(room-used);
+            hr=IStream_Read(s,body+used,want,&n);
+            if (FAILED(hr) || n>want) { hr=E_FAIL; break; }
+            used+=n;
+            if (!n || hr==S_FALSE) break;
+            if (used<room) continue;
+            if (room>=WV_MOST) { hr=E_OUTOFMEMORY; break; }
+            BYTE *more=realloc(body,room*=2);
+            if (!more) { hr=E_OUTOFMEMORY; break; }
+            body=more;
+        }
+        if (!body) hr=E_OUTOFMEMORY;
+        IStream_Release(s);
+    }
+    int size;
+    Packet *p=FAILED(hr)?NULL:packet_with(SupplyResponse,tag,r->status,r->text[0],NULL,raw,NULL,used,&size);
+    if (p) {
+        BYTE *at=(BYTE*)next(next(next(next(p->text))));
+        if (used) memcpy(at,body,used);
+        hr=send_packet(w,p,size);
+    } else if (SUCCEEDED(hr)) hr=E_OUTOFMEMORY;
+    free(body); free(raw);
+    return hr;
 }
 static HRESULT transmit(Obj *w,Obj *r,unsigned op,unsigned tag)
 {
@@ -331,27 +371,52 @@ HR Web_NavigateWithWebResourceRequest(Obj *o,Obj *r)
         _wcsnicmp(r->text[0],L"http://",7)) return E_INVALIDARG;
     return transmit(o,r,SendRequest,0);
 }
-// SDK AddWebResourceRequestedFilter。只拦主文档，ALL 包括主文档。多个匹配只交一次。
-HR Web_AddWebResourceRequestedFilter(Obj *o,LPCWSTR pattern,int context)
+// 认领哪些主机由 Mac 那边算（ADR 0403），整张表一次给过去。
+static HRESULT send_filters(Obj *w)
+{
+    size_t n=1;
+    for (Filter *f=w->filters;f;f=f->next) n+=wcslen(f->pattern)+1;
+    WCHAR *s=malloc(n*sizeof(WCHAR)),*at=s;
+    if (!s) return E_OUTOFMEMORY;
+    *at=0;
+    for (Filter *f=w->filters;f;f=f->next) at+=wsprintfW(at,L"%s",f->pattern),*at++=f->next?'\n':0;
+    command(w,SetFilters,0,0,s);
+    free(s);
+    return S_OK;
+}
+// SDK AddWebResourceRequestedFilter，_22 的 …WithRequestSourceKinds。空指针等于空串，什么也对不上。
+// 同一个请求命中多个只交一次。
+HR Web_AddWebResourceRequestedFilterWithRequestSourceKinds(Obj *o,LPCWSTR pattern,int context,int kinds)
 {
     CHECK(o);
-    if (!pattern) pattern=L"*";
-    if (context<0 || context>1) return E_NOTIMPL;
+    if (context<0 || context>16 || !kinds) return E_INVALIDARG;
+    if (!pattern) pattern=L"";
+    if (wcspbrk(pattern,L"\r\n")) return E_INVALIDARG;
     Filter *f=malloc(sizeof(Filter)+(wcslen(pattern)+1)*sizeof(WCHAR));
     if (!f) return E_OUTOFMEMORY;
-    f->context=context; wcscpy(f->pattern,pattern);
+    f->context=context; f->kinds=kinds; wcscpy(f->pattern,pattern);
     f->next=o->filters; o->filters=f;
-    return S_OK;
+    return send_filters(o);
+}
+HR Web_RemoveWebResourceRequestedFilterWithRequestSourceKinds(Obj *o,LPCWSTR pattern,int context,int kinds)
+{
+    CHECK(o);
+    if (!pattern) pattern=L"";
+    for (Filter **at=&o->filters;*at;at=&(*at)->next) {
+        Filter *f=*at;
+        if (context!=f->context || !(f->kinds&kinds) || wcscmp(pattern,f->pattern)) continue;
+        if (!(f->kinds&=~kinds)) { *at=f->next; free(f); }
+        return send_filters(o);
+    }
+    return E_INVALIDARG;
+}
+HR Web_AddWebResourceRequestedFilter(Obj *o,LPCWSTR pattern,int context)
+{
+    return Web_AddWebResourceRequestedFilterWithRequestSourceKinds(o,pattern,context,-1);
 }
 HR Web_RemoveWebResourceRequestedFilter(Obj *o,LPCWSTR pattern,int context)
 {
-    CHECK(o);
-    if (!pattern) pattern=L"*";
-    for (Filter **at=&o->filters;*at;at=&(*at)->next) {
-        Filter *f=*at;
-        if (context==f->context && !wcscmp(pattern,f->pattern)) { *at=f->next; free(f); return S_OK; }
-    }
-    return E_INVALIDARG;
+    return Web_RemoveWebResourceRequestedFilterWithRequestSourceKinds(o,pattern,context,-1);
 }
 static BOOL matches(LPCWSTR f,LPCWSTR s)
 {
@@ -405,12 +470,44 @@ static void receipt(Obj *w,Packet *p)
     if (e) release(e);
     if (v) release(v);
 }
+static HRESULT finish_event(Obj*);
+// 走代理的请求：样式、脚本、图、字体、fetch，也有认领了的主机的主文档。
+static void asked(Obj *w,Packet *p)
+{
+    LPCWSTR uri=p->text,method=next(uri),raw=next(method);
+    const BYTE *body=(const BYTE*)next(next(raw));
+    Obj *r=NULL,*e=NULL;
+    Filter *f=w->filters;
+    // WebKit 分不出 fetch 和 XMLHttpRequest，只登记了后一种的也交，照它登记的那种报。
+    for (;f;f=f->next) if ((!f->context || f->context==(int)p->value || (f->context==7 && p->value==8)) &&
+        (f->kinds&1) && matches(f->pattern,uri)) break;
+    if (f && SUCCEEDED(Env_CreateWebResourceRequest(w->env,uri,method,NULL,raw,&r)) && (e=make(Resource))) {
+        if (p->left) {
+            HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,p->left);
+            void *at=mem?GlobalLock(mem):NULL;
+            if (at) { memcpy(at,body,p->left); GlobalUnlock(mem); }
+            if (!at || FAILED(CreateStreamOnHGlobal(mem,TRUE,&r->content))) { GlobalFree(mem); r->content=NULL; r->flags|=4; }
+            else {
+                ULARGE_INTEGER size={.QuadPart=p->left};
+                IStream_SetSize(r->content,size);
+            }
+        }
+        e->tag=p->tag; e->status=f->context?f->context:(int)p->value;
+        e->request=r; r=NULL;
+        e->owner=w; retain(w); e->waiting=1;
+        fire(w,WebResourceRequested,e);
+        finish_event(e); release(e);
+        return;
+    }
+    if (r) release(r);
+    command(w,Decide,p->tag,1,NULL);
+}
 static HRESULT send_resource(Obj *w,Obj *e)
 {
     Obj *r=e->request;
     if (!e->response && !r->dirty && !r->headers->dirty) return command(w,Decide,e->tag,1,NULL);
     if (!e->response && (r->flags&4)) { command(w,Decide,e->tag,0,NULL); return E_NOTIMPL; }
-    HRESULT hr=e->response?transmit(w,e->response,SupplyResponse,e->tag):transmit(w,r,RewriteRequest,e->tag);
+    HRESULT hr=e->response?supply(w,e->response,e->tag):transmit(w,r,RewriteRequest,e->tag);
     if (FAILED(hr)) command(w,Decide,e->tag,0,NULL);
     return hr;
 }

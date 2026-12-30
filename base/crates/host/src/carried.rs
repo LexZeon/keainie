@@ -8,6 +8,7 @@
 use crate::pipes::{Handed, Home};
 use base_nt::console::End;
 use base_nt::handles::HandleFlags;
+use base_nt::info::Spent;
 use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
 use base_nt::tuning::Look;
@@ -42,11 +43,12 @@ pub struct About {
     pub image: String,
 }
 
-/// 结束了的进程还答得出的：退出码、最后怎么跑、映像的路径
+/// 结束了的进程还答得出的：退出码、最后怎么跑、一共用过多少、映像的路径
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub exit: u32,
     pub look: Look,
+    pub spent: Spent,
     pub image: String,
     /// 谁开的它
     pub parent: u32,
@@ -145,6 +147,7 @@ impl Body {
                 link,
                 leaves,
                 console,
+                stream,
             }) => {
                 let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into());
                 let body = body.byte((*guarded).into()).byte((*hides_links).into());
@@ -163,6 +166,10 @@ impl Body {
                 };
                 let (end, screen) = console.map_or((0, 0), |(end, id)| (1 + u8::from(end == End::Output), id));
                 let body = body.byte(end).number(screen);
+                let body = match stream {
+                    None => body.byte(0),
+                    Some(name) => body.byte(1).text(name),
+                };
                 let body = body.wide(socket.map_or(0, |socket| socket.pack())).byte(pipe.is_some().into());
                 pipe.iter().fold(body, |body, pipe| body.pipe_end(pipe))
             }
@@ -189,12 +196,15 @@ impl Body {
         let [first, second] = look.to_words();
         self.wide(first).wide(second)
     }
+    pub(crate) fn spent(self, spent: Spent) -> Body {
+        spent.to_words().into_iter().fold(self, Body::wide)
+    }
     pub(crate) fn about(self, about: &About) -> Body {
         self.wide(about.peb).number(about.parent).look(about.look).piece(about.image.as_bytes())
     }
-    /// 会变的（退出码、怎么跑）在前头，[`crate::peer::report_exit`] 在信号处理里也照这个样子拼
+    /// 会变的（退出码、怎么跑、用过多少）在前头，[`crate::peer::report_exit`] 在信号处理里也照这个样子拼
     pub(crate) fn ended(self, ended: &Ended) -> Body {
-        self.number(ended.exit).look(ended.look).piece(ended.image.as_bytes()).number(ended.parent)
+        self.number(ended.exit).look(ended.look).spent(ended.spent).piece(ended.image.as_bytes()).number(ended.parent)
     }
 }
 
@@ -292,6 +302,10 @@ impl<'a> Fields<'a> {
                     (1, id) => Some((End::Input, id)),
                     (_, id) => Some((End::Output, id)),
                 },
+                stream: match self.byte()? {
+                    0 => None,
+                    _ => Some(self.text()?),
+                },
                 socket: crate::net::Carried::unpack(self.wide()?),
                 pipe: if self.byte()? != 0 { Some(self.pipe_end()?) } else { None },
             }),
@@ -332,11 +346,19 @@ impl<'a> Fields<'a> {
     pub(crate) fn look(&mut self) -> Option<Look> {
         Some(Look::from_words([self.wide()?, self.wide()?]))
     }
+    pub(crate) fn spent(&mut self) -> Option<Spent> {
+        let mut words = [0; 8];
+        for word in &mut words {
+            *word = self.wide()?;
+        }
+        Some(Spent::from_words(words))
+    }
     pub(crate) fn about(&mut self) -> Option<About> {
         Some(About { peb: self.wide()?, parent: self.number()?, look: self.look()?, image: self.string()? })
     }
     pub(crate) fn ended(&mut self) -> Option<Ended> {
-        Some(Ended { exit: self.number()?, look: self.look()?, image: self.string()?, parent: self.number()? })
+        let (exit, look, spent) = (self.number()?, self.look()?, self.spent()?);
+        Some(Ended { exit, look, spent, image: self.string()?, parent: self.number()? })
     }
     pub(crate) fn string(&mut self) -> Option<String> {
         String::from_utf8(self.piece()?.to_vec()).ok()
@@ -387,6 +409,7 @@ mod tests {
             link: None,
             leaves: None,
             console: None,
+            stream: None,
         };
         let handed = |left: Option<u32>| Handed {
             server: left.is_some(),
@@ -434,6 +457,7 @@ mod tests {
             What::File(crate::files::Passed { link: named(None), ..passed(None) }),
             What::File(crate::files::Passed { console: Some((End::Input, 0)), ..passed(None) }),
             What::File(crate::files::Passed { console: Some((End::Output, 7)), ..passed(None) }),
+            What::File(crate::files::Passed { stream: Some(vec![0x6E, 0x4E2D]), ..passed(None) }),
             What::File(crate::files::Passed { guarded: false, leaves: Some((1 << 40 | 3, 9)), ..passed(None) }),
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),
@@ -445,6 +469,7 @@ mod tests {
                 Some(Ended {
                     exit: 0xC000_0005,
                     look: Look::NEW.with_class(3).unwrap(),
+                    spent: Spent { resident_peak: 1 << 40, faults: 2, traffic: [3, 4, 5, 6, 7, 8] },
                     image: "Z:\\雪.exe".into(),
                     parent: 2004,
                 }),

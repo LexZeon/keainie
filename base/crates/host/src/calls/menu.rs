@@ -619,16 +619,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(chosen) = crate::fonts::choose(&lf) else { return };
         let height = chosen.sized().height();
         let gray = |item: &Item| item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0;
-        let to_window = |r: &Rect| Rect {
-            left: r.left - window.left,
-            top: r.top - window.top,
-            right: r.right - window.left,
-            bottom: r.bottom - window.top,
-        };
+        let to_window = |r: &Rect| r.seen_from(window.left, window.top);
         const COLOR_HIGHLIGHTTEXT: i32 = 14;
         const COLOR_MENUHILIGHT: i32 = 29;
         let classic = bar.look.classic;
-        let back = to_window(&Rect { bottom: bar.bar.bottom + 1, ..bar.bar });
+        let back = to_window(&bar.bar.shrunk(0, 0, 0, -1));
         let lit = self.bar_hilite(hwnd);
         // 一项的底：平常的、选中的
         let (plain, hot) = match classic {
@@ -640,17 +635,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 true => vec![(0, 0, r.width(), r.height(), if lit { hot } else { plain })],
                 false => menubar::ground(r.width(), r.height(), lit),
             };
-            pieces.into_iter().map(move |(x, y, w, h, color)| {
-                let (left, top) = (r.left + x, r.top + y);
-                (Rect { left, top, right: left + w, bottom: top + h }, color)
-            })
+            pieces.into_iter().map(move |(x, y, w, h, color)| (Rect::sized(x, y, w, h).moved(r.left, r.top), color))
         };
         let wanted = |i: usize| only.is_none_or(|only| only.contains(&i));
         let own = |item: &Item| item.kind & menu::MFT_OWNERDRAW != 0;
         let mut pieces = Vec::new();
         if only.is_none() {
             pieces.push((back, if classic { plain } else { menubar::BELOW }));
-            pieces.extend(ground(Rect { bottom: back.bottom - 1, ..back }, false));
+            pieces.extend(ground(back.shrunk(0, 0, 0, 1), false));
         }
         let color = |i: usize, item: &Item| {
             system_color(match lit {
@@ -673,31 +665,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 pieces.extend(ground(r, selected));
             }
             let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+            let middle = |high: i32| r.top.saturating_add(r.height().saturating_sub(high) / 2);
+            let inset = r.left.saturating_add(menubar::side());
             if !text.is_empty() {
-                let at = (r.left + bar.texts[i], r.top + (r.height() - height) / 2);
+                let at = (r.left.saturating_add(bar.texts[i]), middle(height));
                 texts.push((at, text, None, color(i, item)));
             }
-            let middle = |high: i32| r.top + (r.height() - high) / 2;
             match item.bitmap {
                 0 | 4 => {}
                 // 原点在项的左上角，矩形的左边又从窗口的左边算了一遍：真 Windows 就是这样给的（`Window/barpic_callback*`）
                 menu::HBMMENU_CALLBACK => {
                     let (w, h) = item.measured.unwrap_or_default();
-                    let top = middle(h) - r.top;
-                    let rect = Rect { left: r.left, top, right: r.left + w, bottom: top + h };
+                    let rect = Rect::sized(r.left, r.height().saturating_sub(h) / 2, w, h);
                     let (item, origin, action) = (item.clone(), (r.left, r.top), ownmenu::ODA_DRAWENTIRE);
                     drawn.push(ownmenu::Drawn { at: i, item, origin, rect, selected, action });
                 }
                 menu::HBMMENU_SYSTEM => {
                     let icon = self.windows.full(item.data).and_then(|window| self.small_icon(window));
-                    icons.extend(icon.map(|icon| (icon, (r.left + menubar::side(), middle(menubar::icon())))));
+                    icons.extend(icon.map(|icon| (icon, (inset, middle(menubar::icon())))));
                 }
                 bitmap @ 1..=menu::HBMMENU_POPUP_MINIMIZE => {
                     let s = base_nt::metrics::layout_scale();
-                    let on = |x: i32, y: i32, w: i32, h: i32| {
-                        let (left, top) = (r.left + x, middle(menubar::row()) + y);
-                        Rect { left, top, right: left + w, bottom: top + h }
-                    };
+                    let on = |x, y, w, h| Rect::sized(x, y, w, h).moved(r.left, middle(menubar::row()));
                     let mark = menubar::button(bitmap);
                     if let Some(mark) = mark.filter(|_| bar.look.framed) {
                         pieces.extend(
@@ -725,7 +714,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 bitmap => {
                     let high = self.bitmap_size(bitmap as u32).map_or(0, |size| size.1);
-                    let at = (r.left + menubar::side(), middle(high));
+                    let at = (inset, middle(high));
                     let (bitmap, gray) = (bitmap as u32, gray(item));
                     pictures.push(track::Picture { at, bitmap, gray, classic: false, old_mark: false });
                 }

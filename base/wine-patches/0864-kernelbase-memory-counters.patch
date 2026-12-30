@@ -1,0 +1,47 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: GetProcessMemoryInfo 填 PrivateUsage
+
+软件报自己用了多少内存，多半给 PROCESS_MEMORY_COUNTERS_EX、读 PrivateUsage。以前不管给多长都只填前面的，那一格没人写，
+读到的是程序栈上剩下的数。照文档「PROCESS_MEMORY_COUNTERS_EX」「PROCESS_MEMORY_COUNTERS_EX2」给多长填多长，
+cb 是填了多长（tools/nt-answers/gonemem.c 的 size_*，两种位数）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -1758,7 +1758,15 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH GetProcessMemoryInfo( HANDLE process, PROCESS_MEMORY_COUNTERS *pmc,
+                                                     DWORD count )
+ {
+-    VM_COUNTERS vmc;
++    /* 文档「PROCESS_MEMORY_COUNTERS_EX」「PROCESS_MEMORY_COUNTERS_EX2」：前面都一样，越新的越长 */
++    struct counters_ex2
++    {
++        PROCESS_MEMORY_COUNTERS base;
++        SIZE_T PrivateUsage;
++        SIZE_T PrivateWorkingSetSize;
++        ULONG64 SharedCommitUsage;
++    } *ex = (struct counters_ex2 *)pmc;
++    VM_COUNTERS_EX vmc;
+ 
+     if (count < sizeof(PROCESS_MEMORY_COUNTERS))
+     {
+@@ -1779,6 +1787,18 @@
+     pmc->QuotaNonPagedPoolUsage = vmc.QuotaNonPagedPoolUsage;
+     pmc->PagefileUsage = vmc.PagefileUsage;
+     pmc->PeakPagefileUsage = vmc.PeakPagefileUsage;
++    /* cb 是写了多长；给得下才写后面的（tools/nt-answers/gonemem.c 的 size_*） */
++    if (count >= offsetof( struct counters_ex2, PrivateWorkingSetSize ))
++    {
++        pmc->cb = offsetof( struct counters_ex2, PrivateWorkingSetSize );
++        ex->PrivateUsage = vmc.PrivateUsage;
++    }
++    if (count >= sizeof(*ex))
++    {
++        pmc->cb = sizeof(*ex);
++        ex->PrivateWorkingSetSize = min( vmc.PrivateUsage, vmc.WorkingSetSize );
++        ex->SharedCommitUsage = 0;
++    }
+     return TRUE;
+ }
+ 

@@ -166,6 +166,8 @@ fn webview() {
     }
     let (Ok(target), Some(out)) = (std::env::var("TARGET"), std::env::var_os("OUT_DIR")) else { return };
     println!("cargo:rerun-if-changed=src/cocoa/webview.m");
+    println!("cargo:rerun-if-changed=src/cocoa/webview_net.m");
+    println!("cargo:rerun-if-changed=src/cocoa/webview_net.h");
     println!("cargo:rerun-if-changed=../../dlls/webview/wire.h");
     let built = Command::new("clang")
         .args([
@@ -183,13 +185,25 @@ fn webview() {
             "AppKit",
             "-framework",
             "Foundation",
+            "-framework",
+            "Network",
+            "-framework",
+            "Security",
+            "-framework",
+            "UniformTypeIdentifiers",
             "-Wl,-install_name,@rpath/webview.so",
             "src/cocoa/webview.m",
+            "src/cocoa/webview_net.m",
             "-o",
         ])
         .arg(PathBuf::from(out).join("webview.so"))
-        .status();
-    if !built.is_ok_and(|s| s.success()) {
+        .output();
+    if !built.as_ref().is_ok_and(|o| o.status.success()) {
         println!("cargo::error=编译网页视图失败");
+        // cargo 不显示构建脚本的标准错误：哪一行错了自己报出来，不然 GitHub 上只看得到一句「失败」
+        let said = built.map_or_else(|e| e.to_string(), |o| String::from_utf8_lossy(&o.stderr).into_owned());
+        for line in said.lines().filter(|l| l.contains("error") || l.contains("note:")).take(20) {
+            println!("cargo::error={line}");
+        }
     }
 }

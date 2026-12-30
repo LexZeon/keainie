@@ -1,0 +1,43 @@
+Loop/0/0	u=1,1 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/0	e=0 loop=1 wrong=0
+Loop/0/2f	u=0,0 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/2f	e=0 loop=1 wrong=0
+Loop/0/90	u=1,1 p=5,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/90	e=0 loop=1 wrong=0
+Loop/0/9f	u=0,0 p=5,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/9f	e=0 loop=1 wrong=0
+Loop/0/1d0	u=1,1 p=5,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/1d0	e=0 loop=1 wrong=0
+Loop/0/400	u=1,1 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/0/400	e=0 loop=1 wrong=0
+Loop/2/0	u=1,0 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/0	e=0 loop=1 wrong=0
+Loop/2/2f	u=0,0 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/2f	e=0 loop=1 wrong=0
+Loop/2/90	u=1,0 p=5,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/90	e=0 loop=1 wrong=0
+Loop/2/9f	u=0,0 p=5,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/9f	e=0 loop=1 wrong=0
+Loop/2/1d0	u=1,0 p=5,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/1d0	e=0 loop=1 wrong=0
+Loop/2/400	u=1,0 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/2/400	e=0 loop=1 wrong=0
+Loop/23/0	u=0,1 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/0	e=0 loop=1 wrong=0
+Loop/23/2f	u=0,0 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/2f	e=0 loop=1 wrong=0
+Loop/23/90	u=0,1 p=0,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/90	e=0 loop=1 wrong=0
+Loop/23/9f	u=0,0 p=0,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/9f	e=0 loop=1 wrong=0
+Loop/23/1d0	u=0,1 p=0,2 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/1d0	e=0 loop=1 wrong=0
+Loop/23/400	u=0,1 p=0,0 name=1 flags=185 index6=1 compartment=1 metric=75,75
+Gaa/23/400	e=0 loop=1 wrong=0
+Gaa/999/0	e=87 loop=0 wrong=0
+Query/127.0.0.1/1	e=0 type=1 loop=1 wide=1
+Query/::1/28	e=0 type=28 loop=1 wide=1
+Query/localhost/1	e=0 type=1 loop=1 wide=1
+Query/LOCALHOST./28	e=0 type=28 loop=1 wide=1
+Query/sub.localhost/1	e=9701
+Query/localhost/16	e=9701

@@ -1,0 +1,103 @@
+UP/41_1 n=1 e=777 [0]=0061 zero=0 kept=399 from=1
+UP/41_2 n=1 e=777 [0]=0061 zero=1 kept=398 from=2
+UP/41_3 n=1 e=777 [0]=0061 zero=2 kept=397 from=3
+UP/41_4 n=1 e=777 [0]=0061 zero=3 kept=396 from=4
+UP/41_5 n=1 e=777 [0]=0061 zero=4 kept=395 from=5
+UP/41_16 n=1 e=777 [0]=0061 zero=15 kept=384 from=16
+UP/41_17 n=1 e=777 [0]=0061 zero=16 kept=383 from=17
+UP/41_64 n=1 e=777 [0]=0061 zero=63 kept=336 from=64
+UP/41_200 n=1 e=777 [0]=0061 zero=199 kept=200 from=200
+UP/41_255 n=1 e=777 [0]=0061 zero=254 kept=145 from=255
+UP/41_256 n=1 e=777 [0]=0061 zero=255 kept=144 from=256
+UP/41_257 n=1 e=777 [0]=0061 zero=256 kept=143 from=257
+UP/41_300 n=1 e=777 [0]=0061 zero=299 kept=100 from=300
+UP/41_0 n=0 e=87 zero=1 kept=399 from=1
+UP/41_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/41_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/10_1 n=0 e=777 zero=1 kept=399 from=1
+UP/10_2 n=0 e=777 zero=2 kept=398 from=2
+UP/10_3 n=0 e=777 zero=3 kept=397 from=3
+UP/10_4 n=0 e=777 zero=4 kept=396 from=4
+UP/10_5 n=0 e=777 zero=5 kept=395 from=5
+UP/10_16 n=0 e=777 zero=16 kept=384 from=16
+UP/10_17 n=0 e=777 zero=17 kept=383 from=17
+UP/10_64 n=0 e=777 zero=64 kept=336 from=64
+UP/10_200 n=0 e=777 zero=200 kept=200 from=200
+UP/10_255 n=0 e=777 zero=255 kept=145 from=255
+UP/10_256 n=0 e=777 zero=256 kept=144 from=256
+UP/10_257 n=0 e=777 zero=257 kept=143 from=257
+UP/10_300 n=0 e=777 zero=300 kept=100 from=300
+UP/10_0 n=0 e=87 zero=1 kept=399 from=1
+UP/10_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/10_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/74_1 n=0 e=777 zero=1 kept=399 from=1
+UP/74_2 n=0 e=777 zero=2 kept=398 from=2
+UP/74_3 n=0 e=777 zero=3 kept=397 from=3
+UP/74_4 n=0 e=777 zero=4 kept=396 from=4
+UP/74_5 n=0 e=777 zero=5 kept=395 from=5
+UP/74_16 n=0 e=777 zero=16 kept=384 from=16
+UP/74_17 n=0 e=777 zero=17 kept=383 from=17
+UP/74_64 n=0 e=777 zero=64 kept=336 from=64
+UP/74_200 n=0 e=777 zero=200 kept=200 from=200
+UP/74_255 n=0 e=777 zero=255 kept=145 from=255
+UP/74_256 n=0 e=777 zero=256 kept=144 from=256
+UP/74_257 n=0 e=777 zero=257 kept=143 from=257
+UP/74_300 n=0 e=777 zero=300 kept=100 from=300
+UP/74_0 n=0 e=87 zero=1 kept=399 from=1
+UP/74_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/74_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/d_1 n=1 e=777 [0]=000d zero=0 kept=399 from=1
+UP/d_2 n=1 e=777 [0]=000d zero=1 kept=398 from=2
+UP/d_3 n=1 e=777 [0]=000d zero=2 kept=397 from=3
+UP/d_4 n=1 e=777 [0]=000d zero=3 kept=396 from=4
+UP/d_5 n=1 e=777 [0]=000d zero=4 kept=395 from=5
+UP/d_16 n=1 e=777 [0]=000d zero=15 kept=384 from=16
+UP/d_17 n=1 e=777 [0]=000d zero=16 kept=383 from=17
+UP/d_64 n=1 e=777 [0]=000d zero=63 kept=336 from=64
+UP/d_200 n=1 e=777 [0]=000d zero=199 kept=200 from=200
+UP/d_255 n=1 e=777 [0]=000d zero=254 kept=145 from=255
+UP/d_256 n=1 e=777 [0]=000d zero=255 kept=144 from=256
+UP/d_257 n=1 e=777 [0]=000d zero=256 kept=143 from=257
+UP/d_300 n=1 e=777 [0]=000d zero=299 kept=100 from=300
+UP/d_0 n=0 e=87 zero=1 kept=399 from=1
+UP/d_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/d_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/e8_1 n=0 e=777 zero=1 kept=399 from=1
+UP/e8_2 n=0 e=777 zero=2 kept=398 from=2
+UP/e8_3 n=0 e=777 zero=3 kept=397 from=3
+UP/e8_4 n=0 e=777 zero=4 kept=396 from=4
+UP/e8_5 n=0 e=777 zero=5 kept=395 from=5
+UP/e8_16 n=0 e=777 zero=16 kept=384 from=16
+UP/e8_17 n=0 e=777 zero=17 kept=383 from=17
+UP/e8_64 n=0 e=777 zero=64 kept=336 from=64
+UP/e8_200 n=0 e=777 zero=200 kept=200 from=200
+UP/e8_255 n=0 e=777 zero=255 kept=145 from=255
+UP/e8_256 n=0 e=777 zero=256 kept=144 from=256
+UP/e8_257 n=0 e=777 zero=257 kept=143 from=257
+UP/e8_300 n=0 e=777 zero=300 kept=100 from=300
+UP/e8_0 n=0 e=87 zero=1 kept=399 from=1
+UP/e8_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/e8_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/1ff_1 n=0 e=777 zero=1 kept=399 from=1
+UP/1ff_2 n=0 e=777 zero=2 kept=398 from=2
+UP/1ff_3 n=0 e=777 zero=3 kept=397 from=3
+UP/1ff_4 n=0 e=777 zero=4 kept=396 from=4
+UP/1ff_5 n=0 e=777 zero=5 kept=395 from=5
+UP/1ff_16 n=0 e=777 zero=16 kept=384 from=16
+UP/1ff_17 n=0 e=777 zero=17 kept=383 from=17
+UP/1ff_64 n=0 e=777 zero=64 kept=336 from=64
+UP/1ff_200 n=0 e=777 zero=200 kept=200 from=200
+UP/1ff_255 n=0 e=777 zero=255 kept=145 from=255
+UP/1ff_256 n=0 e=777 zero=256 kept=144 from=256
+UP/1ff_257 n=0 e=777 zero=257 kept=143 from=257
+UP/1ff_300 n=0 e=777 zero=300 kept=100 from=300
+UP/1ff_0 n=0 e=87 zero=1 kept=399 from=1
+UP/1ff_-1 n=0 e=87 zero=1 kept=399 from=1
+UP/1ff_-300 n=0 e=87 zero=1 kept=399 from=1
+UP/up n=0 zero=8 kept=392 from=8
+UP/ascii_41 n=1 bb61 bbbb bbbb
+UP/ascii_10 n=0 bbbb bbbb bbbb
+UP/ascii_74 n=0 bbbb bbbb bbbb
+UP/ascii_d n=1 bb0d bbbb bbbb
+UP/ascii_e8 n=0 bbbb bbbb bbbb
+UP/ascii_1ff n=0 bbbb bbbb bbbb

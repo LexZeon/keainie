@@ -42,12 +42,26 @@ def methods(name):
 
 # 没接的槽也要按原签名退栈。
 tables = {
-    'Env': ('Environment2', 'CreateCoreWebView2Controller get_BrowserVersionString CreateWebResourceRequest CreateWebResourceResponse'),
-    'Ctl': ('Controller2', 'get_IsVisible put_IsVisible get_Bounds put_Bounds get_ZoomFactor put_ZoomFactor '
+    'Env': ('Environment14', 'CreateCoreWebView2Controller get_BrowserVersionString CreateWebResourceRequest CreateWebResourceResponse '
+            '+NewBrowserVersionAvailable +BrowserProcessExited +ProcessInfosChanged get_UserDataFolder CreatePrintSettings '
+            'GetProcessInfos CreateCoreWebView2ControllerOptions CreateCoreWebView2ControllerWithOptions'),
+    'Ctl': ('Controller4', 'get_RasterizationScale put_RasterizationScale get_ShouldDetectMonitorScaleChanges '
+            'put_ShouldDetectMonitorScaleChanges +RasterizationScaleChanged get_BoundsMode put_BoundsMode '
+            'get_AllowExternalDrop put_AllowExternalDrop get_IsVisible put_IsVisible get_Bounds put_Bounds get_ZoomFactor put_ZoomFactor '
             'SetBoundsAndZoomFactor MoveFocus get_ParentWindow NotifyParentWindowPositionChanged Close get_CoreWebView2 '
             'get_DefaultBackgroundColor put_DefaultBackgroundColor +ZoomFactorChanged +AcceleratorKeyPressed '
             'put_ParentWindow +GotFocus +LostFocus +MoveFocusRequested'),
-    'Web': ('_14', 'get_Settings get_Source Navigate NavigateToString Reload Stop get_CanGoBack get_CanGoForward '
+    'Web': ('_25', '+FrameNavigationStarting +FrameNavigationCompleted +FrameCreated +ClientCertificateRequested '
+            '+BasicAuthenticationRequested +IsMutedChanged +IsDocumentPlayingAudioChanged +StatusBarTextChanged '
+            '+IsDefaultDownloadDialogOpenChanged +FaviconChanged +LaunchingExternalUriScheme +NotificationReceived '
+            '+SaveAsUIShowing get_BrowserProcessId OpenDevToolsWindow TrySuspend Resume get_IsSuspended '
+            'get_IsMuted put_IsMuted get_IsDefaultDownloadDialogOpen CloseDefaultDownloadDialog '
+            'get_DefaultDownloadDialogCornerAlignment put_DefaultDownloadDialogCornerAlignment '
+            'get_DefaultDownloadDialogMargin put_DefaultDownloadDialogMargin get_StatusBarText '
+            'ClearServerCertificateErrorActions get_MemoryUsageTargetLevel put_MemoryUsageTargetLevel '
+            'ExecuteScriptWithResult AddWebResourceRequestedFilterWithRequestSourceKinds '
+            'RemoveWebResourceRequestedFilterWithRequestSourceKinds PostWebMessageAsJsonWithAdditionalObjects '
+            'get_Settings get_Source Navigate NavigateToString Reload Stop get_CanGoBack get_CanGoForward '
             'GoBack GoForward get_DocumentTitle ExecuteScript AddScriptToExecuteOnDocumentCreated '
             'RemoveScriptToExecuteOnDocumentCreated PostWebMessageAsJson PostWebMessageAsString get_Environment '
             'AddWebResourceRequestedFilter RemoveWebResourceRequestedFilter SetVirtualHostNameToFolderMapping '
@@ -58,12 +72,8 @@ tables = {
             '+DOMContentLoaded +ContainsFullScreenElementChanged get_ContainsFullScreenElement CapturePreview '
             '+ProcessFailed +ScriptDialogOpening +ServerCertificateErrorDetected '
             'PrintToPdf +ContextMenuRequested NavigateWithWebResourceRequest +WebResourceResponseReceived'),
-    'Settings': ('Settings', 'get_IsScriptEnabled put_IsScriptEnabled get_IsWebMessageEnabled put_IsWebMessageEnabled '
-                 'get_AreHostObjectsAllowed put_AreHostObjectsAllowed '
-                 'get_AreDefaultContextMenusEnabled put_AreDefaultContextMenusEnabled get_AreDevToolsEnabled '
-                 'put_AreDevToolsEnabled get_IsZoomControlEnabled put_IsZoomControlEnabled '
-                 'get_AreDefaultScriptDialogsEnabled put_AreDefaultScriptDialogsEnabled'),
-    'Failure': ('ProcessFailedEventArgs', '*'),
+    'Settings': ('Settings9', '*'),
+    'Failure': ('ProcessFailedEventArgs3', 'get_ProcessFailedKind get_Reason get_ExitCode get_ProcessDescription get_FailureSourceModulePath'),
     'Dialog': ('ScriptDialogOpeningEventArgs', '*'),
     'CertificateError': ('ServerCertificateErrorDetectedEventArgs', 'get_ErrorStatus get_RequestUri get_Action put_Action'),
     'Deferred': ('Deferral', '*'),
@@ -72,15 +82,16 @@ tables = {
     'OptionsArg': ('EnvironmentOptions', ''),
     'Dom': ('DOMContentLoadedEventArgs', '*'),
     'Move': ('MoveFocusRequestedEventArgs', '*'),
-    'Start': ('NavigationStartingEventArgs', 'get_Uri get_Cancel put_Cancel get_NavigationId get_IsUserInitiated get_IsRedirected get_RequestHeaders'),
-    'Done': ('NavigationCompletedEventArgs', '*'),
+    'Start': ('NavigationStartingEventArgs3', 'get_NavigationKind get_AdditionalAllowedFrameAncestors get_Uri get_Cancel put_Cancel get_NavigationId get_IsUserInitiated get_IsRedirected get_RequestHeaders'),
+    'Done': ('NavigationCompletedEventArgs2', '*'),
     'Load': ('ContentLoadingEventArgs', '*'),
     'Change': ('SourceChangedEventArgs', '*'),
-    'Message': ('WebMessageReceivedEventArgs', '*'),
-    'Popup': ('NewWindowRequestedEventArgs', '*'),
-    'Permission': ('PermissionRequestedEventArgs', 'get_Uri get_PermissionKind get_State put_State GetDeferral get_IsUserInitiated'),
+    'Message': ('WebMessageReceivedEventArgs2', '*'),
+    'Popup': ('NewWindowRequestedEventArgs3', 'get_Uri put_NewWindow get_NewWindow put_Handled get_Handled get_IsUserInitiated '
+              'GetDeferral get_WindowFeatures get_Name'),
+    'Permission': ('PermissionRequestedEventArgs3', 'get_Handled put_Handled get_SavesInProfile put_SavesInProfile get_Uri get_PermissionKind get_State put_State GetDeferral get_IsUserInitiated'),
     'Download': ('DownloadStartingEventArgs', '*'),
-    'Resource': ('WebResourceRequestedEventArgs', '*'),
+    'Resource': ('WebResourceRequestedEventArgs2', '*'),
     'Request': ('WebResourceRequest', '*'),
     'Headers': ('HttpRequestHeaders', '*'),
     'ReplyHeaders': ('HttpResponseHeaders', '*'),
@@ -92,12 +103,21 @@ tables = {
     'Menu': ('ContextMenuRequestedEventArgs', '*'),
     'MenuTarget': ('ContextMenuTarget', '*'),
     'MenuItems': ('ContextMenuItemCollection', '*'),
-    'Key': ('AcceleratorKeyPressedEventArgs', 'get_KeyEventKind get_VirtualKey get_Handled put_Handled'),
-    'Profile': ('Profile', 'get_ProfileName get_IsInPrivateModeEnabled get_DefaultDownloadFolderPath put_DefaultDownloadFolderPath'),
+    'Key': ('AcceleratorKeyPressedEventArgs2', '*'),
+    'Profile': ('Profile8', 'get_ProfilePath get_PreferredColorScheme put_PreferredColorScheme ClearBrowsingData '
+                'ClearBrowsingDataInTimeRange ClearBrowsingDataAll get_PreferredTrackingPreventionLevel '
+                'put_PreferredTrackingPreventionLevel get_CookieManager get_IsPasswordAutosaveEnabled '
+                'put_IsPasswordAutosaveEnabled get_IsGeneralAutofillEnabled put_IsGeneralAutofillEnabled +Deleted '
+                'get_ProfileName get_IsInPrivateModeEnabled get_DefaultDownloadFolderPath put_DefaultDownloadFolderPath'),
     'Cookies': ('CookieManager', 'CreateCookie AddOrUpdateCookie GetCookies DeleteAllCookies DeleteCookie CopyCookie DeleteCookies DeleteCookiesWithDomainAndPath'),
     'List': ('CookieList', '*'),
     'Cookie': ('Cookie', 'get_Name get_Value put_Value get_Domain get_Path get_IsSecure put_IsSecure get_IsHttpOnly put_IsHttpOnly get_IsSession get_Expires put_Expires '
                'get_SameSite put_SameSite'),
+    'ViewOptions': ('ControllerOptions2', '*'),
+    'Answer': ('ExecuteScriptResult', '*'),
+    'ScriptError': ('ScriptException', '*'),
+    'Print': ('PrintSettings2', '*'),
+    'Processes': ('ProcessInfoCollection', '*'),
 }
 # 另外用 SDK 的 C 声明独立核对，避免把解析 IDL 时漏掉的一格原样重做进仓库。
 header = args.idl.with_suffix('.h').read_text(encoding='utf-8-sig')
@@ -146,7 +166,7 @@ for sig, func in stubs.items():
     # COM 输出参数在失败时也初始化。空输出指针、线程和关闭状态仍按普通方法检查。
     last = sig.split(', ')[-1]
     clear = ''
-    if last in ('Token*', 'Obj**', 'LPWSTR*', 'int*', 'INT*', 'UINT32*', 'INT64*', 'BOOL*', 'POINT*', 'KeyStatus*'):
+    if last in ('Token*', 'Obj**', 'LPWSTR*', 'int*', 'INT*', 'UINT32*', 'INT64*', 'UINT64*', 'double*', 'BOOL*', 'POINT*', 'KeyStatus*', 'IUnknown**'):
         name = 'a' + str(sig.count(','))
         clear = f'if (!{name}) return E_POINTER; *{name}=({last[:-1]}){{0}}; '
     out.append(f'static HRESULT WINAPI {func}({params}) {{ {clear}CHECK(a0); return E_NOTIMPL; }}')

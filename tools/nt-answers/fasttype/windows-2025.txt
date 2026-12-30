@@ -1,0 +1,8 @@
+busy	down 80 in order char 80 in order up 80 in order repeat 0
+frame	down 80 in order char 80 in order up 80 in order repeat 0
+frame_raw	down 80 in order char 80 in order up 80 in order repeat 0 raw 80 in order 80 in order
+burst	down 80 in order char 80 in order up 80 in order repeat 0
+burst_raw	down 80 in order char 80 in order up 80 in order repeat 0 raw 80 in order 80 in order
+slow_frame	down 80 in order char 80 in order up 80 in order repeat 0
+held	down 80 in order char 80 in order up 80 in order repeat 0
+held_raw	down 80 in order char 80 in order up 80 in order repeat 0 raw 80 in order 80 in order

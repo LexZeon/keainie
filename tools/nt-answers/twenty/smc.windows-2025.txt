@@ -1,0 +1,16 @@
+答 == x
+答 new code next to code that ran, run it         111 ns
+答 new code, one page each, run it                 766 ns
+答 write all the code first                         20 ns
+答   then run all of it                             12 ns
+答   then write over it, not run in between          2 ns
+答 patch a call that ran, run it                    43 ns
+答 write data in a code page, run the code           2 ns
+答 new code next to code that ran, run it          76 ns
+答 new code, one page each, run it                 770 ns
+答 write all the code first                         20 ns
+答   then run all of it                             13 ns
+答   then write over it, not run in between          1 ns
+答 patch a call that ran, run it                    43 ns
+答 write data in a code page, run the code           2 ns
+答 wrong answers 0

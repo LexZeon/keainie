@@ -1,0 +1,125 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：仿射、缩放和卷积的外框，恒等核原样过去
+
+依据：真 Windows d2ddraw/2DAffineTransform/3、Scale/1 的外框（多重采样外扩 1.15 到 1.41 格，
+缩放里没动的那条轴不扩），d2dtune2/scaled/ConvolveMatrix（默认的核外框不长、画面原样），
+d2dround2/HdrToneMap/0 的外框等于输入（画面还没做）。一格就是一个像素时卷积不看 ScaleMode。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -145,10 +145,11 @@
+     return S_OK;
+ }
+ 
+-/* 各种插值在像素中心外还读多远。硬边不往外读。多重采样是一格（d2dtune/Straighten/8）。 */
++/* 各种插值在像素中心外还读多远。硬边不往外读。多重采样按
++ * d2dtune/Straighten/8 和 d2ddraw/2DAffineTransform/3 在 1.15 到 1.41 之间。 */
+ static float fx_reach(UINT mode, BOOL hard)
+ {
+-    static const float reach[] = {0,.5f,1.5f,1,1.5f,1.5f};
++    static const float reach[] = {0,.5f,1.5f,1.25f,1.5f,1.5f};
+     return hard ? 0 : reach[min(mode,5)];
+ }
+ 
+@@ -246,7 +247,22 @@
+         case FX_SpotDiffuse: *unit = 7; return TRUE;
+         case FX_SpotSpecular: *unit = 8; return TRUE;
+         default: return FALSE;
++    }
++}
++
++/* d2dtune2/scaled/ConvolveMatrix：默认的核只留中间那一格，外框不长，也不缩放，原样过去。 */
++static BOOL fx_kernel_identity(struct d2d_effect *e)
++{
++    struct d2d_effect_property *prop = d2d_effect_properties_get_property_by_index(&e->properties,4);
++    unsigned int i, count = prop->size/4, width = fx_uint(e,2), height = fx_uint(e,3);
++    if (!(width&1) || !(height&1) || count != width*height || fx_float(e,6)) return FALSE;
++    for (i=0; i<count; ++i)
++    {
++        float value;
++        memcpy(&value,(BYTE *)prop->data.ptr+4*i,4);
++        if (value != (i == count/2 ? fx_float(e,5) : 0)) return FALSE;
+     }
++    return TRUE;
+ }
+ 
+ /* Learn 几种光照和卷积的 KernelUnitLength：先把图缩放到一格一个像素，算完再放大回来。
+@@ -257,7 +273,11 @@
+     D2D1_POINT_2F dip;
+     unsigned int i;
+     if (fx_lighting(e,&i)) unit = fx_vector(e,i);
+-    else if (e->kind == FX_ConvolveMatrix) unit = fx_vector(e,0);
++    else if (e->kind == FX_ConvolveMatrix)
++    {
++        if (fx_kernel_identity(e)) return (D2D1_POINT_2F){1,1};
++        unit = fx_vector(e,0);
++    }
+     else if (e->kind != FX_Sharpen && e->kind != FX_Emboss) return (D2D1_POINT_2F){1,1};
+     dip = fx_dip(e);
+     return (D2D1_POINT_2F){max(unit.left*dip.x,.01f),max(unit.top*dip.y,.01f)};
+@@ -429,7 +449,7 @@
+     D2D1_POINT_2F dip = fx_dip(e), grid;
+     struct fx_lane lane;
+     D2D1_MATRIX_3X2_F m;
+-    float x;
++    float x, y;
+     unsigned int i;
+     switch (e->kind)
+     {
+@@ -471,7 +491,7 @@
+         case FX_ConvolveMatrix:
+             /* 放大时边上再多一个像素。 */
+             grid = fx_grid(e);
+-            if (!fx_uint(e, 9)) a = fx_pad(a, ceilf(fx_uint(e, 2)/2*grid.x)+(grid.x != 1),
++            if (!fx_uint(e, 9) && !fx_kernel_identity(e)) a = fx_pad(a, ceilf(fx_uint(e, 2)/2*grid.x)+(grid.x != 1),
+                     ceilf(fx_uint(e, 3)/2*grid.y)+(grid.y != 1));
+             break;
+         case FX_Histogram:
+@@ -483,7 +503,7 @@
+             /* d2ddraw/2DAffineTransform/2～4、Scale/1：三次插值在像素中心外
+              * 还读一圈。 */
+             if (i > 5) return E_NOTIMPL;
+-            x = fx_reach(i, fx_uint(e, e->kind == FX_Scale ? 3 : 1));
++            x = y = fx_reach(i, fx_uint(e, e->kind == FX_Scale ? 3 : 1));
+             if (i == 5)
+             {
+                 grid = fx_minify(&m);
+@@ -491,8 +511,11 @@
+                 m._11 /= grid.x; m._12 /= grid.x;
+                 m._21 /= grid.y; m._22 /= grid.y;
+                 if (m._11 == 1 && m._22 == 1 && !m._12 && !m._21 && !m._31 && !m._32) break;
++                /* d2ddraw/Scale/1：缩放特效里剩下是原样的那条轴不再读邻居。 */
++                if (e->kind == FX_Scale && m._11 == 1 && !m._31) x = 0;
++                if (e->kind == FX_Scale && m._22 == 1 && !m._32) y = 0;
+             }
+-            a = fx_round(d2d_graph_transform(fx_pad(a, x, x), &m));
++            a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
+             break;
+         case FX_Straighten:
+             if (fx_uint(e,1)) break;
+@@ -530,7 +553,7 @@
+         case FX_RgbToHue: case FX_HueToRgb: case FX_WhiteLevelAdjustment:
+         case FX_Contrast: case FX_HighlightsShadows: case FX_Posterize: case FX_Sepia:
+         case FX_ChromaKey: case FX_Sharpen: case FX_Emboss: case FX_EdgeDetection:
+-        case FX_TemperatureTint: case FX_Vignette:
++        case FX_TemperatureTint: case FX_Vignette: case FX_HdrToneMap:
+             break;
+         case FX_Atlas:
+             b = fx_atlas(e);
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -256,9 +256,12 @@
+         {
+             struct d2d_effect_property *prop = d2d_effect_properties_get_property_by_index(&e->properties,4);
+             D2D1_RECT_F offset = fx_vector(e,7);
++            D2D1_POINT_2F grid = fx_grid(e);
+             unsigned int width = fx_uint(e,2), height = fx_uint(e,3);
+             if (!(width&1) || !(height&1) || width>15 || height>15 || prop->size != width*height*4
+-                    || fx_uint(e,8) || fx_uint(e,1)!=1 || offset.left || offset.top) return E_NOTIMPL;
++                    || fx_uint(e,8) || offset.left || offset.top) return E_NOTIMPL;
++            /* 一格就是一个像素时不缩放，ScaleMode 用不上。 */
++            if ((grid.x != 1 || grid.y != 1) && fx_uint(e,1) != 1) return E_NOTIMPL;
+             if (fx_uint(e,9)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = width; v[0][1] = height;
+             v[0][2] = fx_float(e,5); v[0][3] = fx_float(e,6);

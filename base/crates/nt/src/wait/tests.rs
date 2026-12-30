@@ -27,17 +27,31 @@ impl Sleeper for Fake {
 impl Fake {
     fn join(self: &Arc<Self>, list: &List, keys: &[usize], mode: Mode) {
         let me: Arc<dyn Sleeper> = self.clone();
-        list.join(&me, keys, mode);
+        list.join(&Who { me: &me, thread: None, since: list.arrive() }, keys, mode);
     }
     fn count(&self) -> usize {
         self.wakes.load(Relaxed)
     }
 }
 
+/// 触发 `n` 份，答剩下几份
+fn hand(list: &List, n: usize) -> usize {
+    let mut rest = 0;
+    let calls = list.hand(KEY, n, None, |left| {
+        rest = left;
+        left > 0
+    });
+    calls.wake();
+    rest
+}
+
+/// 键是地址，按 8 对齐
+const KEY: usize = 16;
+
 fn line(list: &List, mode: Mode) -> [Arc<Fake>; 4] {
     std::array::from_fn(|_| {
         let f = Arc::new(Fake::default());
-        f.join(list, &[10], mode);
+        f.join(list, &[KEY], mode);
         f
     })
 }
@@ -47,11 +61,11 @@ fn line(list: &List, mode: Mode) -> [Arc<Fake>; 4] {
 fn consecutive_releases_remove_the_chosen_before_calling() {
     let list = List::new();
     let a = Arc::new(Fake::default());
-    a.join(&list, &[20, 10, 10], Mode::Any);
+    a.join(&list, &[24, KEY, KEY], Mode::Any);
     let q = line(&list, Mode::Any);
-    list.release(10, 2, || true);
-    list.signal(10, Select::First);
-    list.signal(20, Select::First);
+    assert_eq!(hand(&list, 2), 0);
+    list.signal(KEY, Select::First);
+    list.signal(24, Select::First);
     assert_eq!(a.count(), 1);
     assert_eq!(q.each_ref().map(|f| f.count()), [1, 1, 0, 0]);
 }
@@ -62,7 +76,7 @@ fn a_packet_calls_the_last_consumer_and_all_observers() {
     let list = List::new();
     let q = line(&list, Mode::Packets);
     let looking = line(&list, Mode::Any);
-    list.signal(10, Select::Packet);
+    list.signal(KEY, Select::Packet);
     assert_eq!(q.each_ref().map(|f| f.count()), [0, 0, 0, 1]);
     assert_eq!(looking.each_ref().map(|f| f.count()), [1; 4]);
     q[3].notice().pass(&list);
@@ -79,13 +93,13 @@ fn observers_do_not_spend_a_release() {
     let other = Arc::new(Fake::default());
     message.join(&list, &[], Mode::Observe);
     unknown.join(&list, &[], Mode::Any);
-    other.join(&list, &[20], Mode::Any);
+    other.join(&list, &[24], Mode::Any);
     let q = line(&list, Mode::Any);
-    list.signal(10, Select::First);
+    list.signal(KEY, Select::First);
     assert_eq!(all.each_ref().map(|f| f.count()), [1; 4]);
     assert_eq!((message.count(), unknown.count(), other.count()), (1, 1, 0));
     assert_eq!(q.each_ref().map(|f| f.count()), [1, 0, 0, 0]);
-    list.signal(10, Select::All);
+    list.signal(KEY, Select::All);
     assert_eq!(q.each_ref().map(|f| f.count()), [1; 4]);
     assert_eq!(other.count(), 0);
     // 和共用对象的看守线程、线程和进程结束走同一条路。
@@ -99,12 +113,13 @@ fn passing_a_notice_is_exactly_once() {
     for reason in ["先超时", "提醒", "APC", "拿了别的", "挂起", "结束", "拿到了", "被抢后再睡"] {
         let list = List::new();
         let q = line(&list, Mode::Any);
-        list.signal(10, Select::First);
-        let mut wait = Waiting { me: Some(q[0].clone()), list: &list, thread: None, alarms: Alarms::default() };
+        list.signal(KEY, Select::First);
+        let mut wait =
+            Waiting { me: Some(q[0].clone()), list: &list, thread: None, since: None, alarms: Alarms::default() };
         match reason {
             "挂起" | "结束" => q[0].notice().pass(&list),
-            "拿了别的" => wait.taken(20),
-            "拿到了" => wait.taken(10),
+            "拿了别的" => wait.taken(24),
+            "拿到了" => wait.taken(KEY),
             "被抢后再睡" => wait.retry(),
             _ => {}
         }
@@ -120,17 +135,17 @@ fn changes_before_registration_and_before_sleep_are_not_lost() {
     let fake = Arc::new(Fake::default());
     let me: Arc<dyn Sleeper> = fake.clone();
     let seen = list.generation();
-    list.signal(10, Select::First);
+    list.signal(KEY, Select::First);
     let end = Instant::now() + Duration::from_secs(1);
-    list.wait(seen, Some(end), &me, &[10], Mode::Any, || false);
-    fake.join(&list, &[10], Mode::Any);
-    list.signal(10, Select::First);
+    list.wait(seen, Some(end), &Who { me: &me, thread: None, since: 0 }, &[KEY], Mode::Any, || false);
+    fake.join(&list, &[KEY], Mode::Any);
+    list.signal(KEY, Select::First);
     me.sleep(Some(end));
     assert!(Instant::now() < end);
     assert_eq!(fake.count(), 1);
     me.notice().pass(&list);
     let limit = Instant::now() + Duration::from_millis(5);
-    list.wait(list.generation(), Some(limit), &me, &[10], Mode::Any, || false);
+    list.wait(list.generation(), Some(limit), &Who { me: &me, thread: None, since: 0 }, &[KEY], Mode::Any, || false);
     assert!(Instant::now() >= limit);
     list.broadcast();
     assert_eq!(fake.count(), 1);
@@ -201,7 +216,11 @@ fn mixed_releases_balance_and_nobody_is_stranded() -> Result<(), String> {
                         break;
                     }
                     *where_at[id].lock().unwrap() = (round, if all { "全都要" } else { "任意一个" }, a, b);
-                    wait.sleep(seen, Some(until), &keys, if all { Mode::Observe } else { Mode::Any });
+                    let given = wait.sleep(seen, Some(until), &keys, if all { Mode::Observe } else { Mode::Any });
+                    if let Some(i) = given.and_then(|key| keys.iter().position(|k| *k == key)) {
+                        balance[[a, b + 2][i]] -= 1;
+                        break;
+                    }
                 }
             }
             *where_at[id].lock().unwrap() = (ROUNDS, "等最后一次放行", 0, 0);
@@ -214,7 +233,9 @@ fn mixed_releases_balance_and_nobody_is_stranded() -> Result<(), String> {
                     wait.taken(key);
                     break;
                 }
-                wait.sleep(seen, None, &[key], Mode::Any);
+                if wait.sleep(seen, None, &[key], Mode::Any).is_some() {
+                    break;
+                }
             }
             *where_at[id].lock().unwrap() = (ROUNDS, "结束", 0, 0);
             let _ = send.send(Some((balance, timeouts)));
@@ -266,7 +287,7 @@ fn a_sleeper_can_surrender_before_it_runs() {
     assert_eq!(me.notice().state.load(Acquire), 0);
 }
 
-// 名额被醒着的线程拿完，余下的仍在原位；回调时这把锁一定拿得到，里面已经没有这条。
+// 给完就停，余下的仍在原位；回调时这把锁一定拿得到，里面已经没有这条。
 #[test]
 fn the_call_is_outside_the_lock_and_the_remainder_keeps_its_place() {
     struct Check {
@@ -280,7 +301,7 @@ fn the_call_is_outside_the_lock_and_the_remainder_keeps_its_place() {
         }
         fn sleep(&self, _: Option<Instant>) {}
         fn wake(&self) {
-            let q = self.list.queue(10).try_lock().unwrap();
+            let q = self.list.queue(KEY).try_lock().unwrap();
             assert!(q.iter().all(|e| !Arc::ptr_eq(&e.notice, &self.notice)));
             self.ran.store(true, Release);
         }
@@ -288,12 +309,12 @@ fn the_call_is_outside_the_lock_and_the_remainder_keeps_its_place() {
     let list = Arc::new(List::new());
     let check = Arc::new(Check { list: list.clone(), notice: Arc::default(), ran: AtomicBool::new(false) });
     let me: Arc<dyn Sleeper> = check.clone();
-    list.join(&me, &[10], Mode::Any);
+    list.join(&Who { me: &me, thread: None, since: list.arrive() }, &[KEY], Mode::Any);
     let q = line(&list, Mode::Any);
-    list.release(10, 4, || !check.ran.load(Acquire));
+    assert_eq!(hand(&list, 1), 0);
     assert!(check.ran.load(Acquire));
     assert_eq!(q.each_ref().map(|f| f.count()), [0; 4]);
-    list.release(10, 3, || true);
+    assert_eq!(hand(&list, 3), 0);
     assert_eq!(q.each_ref().map(|f| f.count()), [1, 1, 1, 0]);
 }
 
@@ -303,15 +324,16 @@ fn an_apc_and_a_release_in_either_order() {
     for first in [true, false] {
         let list = List::new();
         let a = Arc::new(Fake::default());
-        a.join(&list, &[10, 20], Mode::Any);
+        a.join(&list, &[KEY, 24], Mode::Any);
         let rest = line(&list, Mode::Any);
-        let waiting = Waiting { list: &list, me: Some(a.clone()), thread: None, alarms: Alarms::default() };
+        let waiting =
+            Waiting { list: &list, me: Some(a.clone()), thread: None, since: None, alarms: Alarms::default() };
         if first {
-            list.signal(20, Select::All);
+            list.signal(24, Select::All);
         }
-        list.signal(10, Select::First);
+        list.signal(KEY, Select::First);
         if !first {
-            list.signal(20, Select::All);
+            list.signal(24, Select::All);
         }
         drop(waiting);
         assert_eq!(a.count(), 1);
@@ -328,10 +350,19 @@ fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() -> Result<(), Strin
     let deadline = Instant::now() + Duration::from_secs(3);
     let started = {
         let (list, me) = (list.clone(), me.clone());
-        std::thread::spawn(move || list.wait(list.generation(), Some(deadline), &me, &[10, 20], Mode::Any, || false))
+        std::thread::spawn(move || {
+            list.wait(
+                list.generation(),
+                Some(deadline),
+                &Who { me: &me, thread: None, since: 0 },
+                &[KEY, 24],
+                Mode::Any,
+                || false,
+            )
+        })
     };
     loop {
-        let found = list.queue(20).lock().unwrap().iter().any(|entry| Arc::ptr_eq(&entry.me, &me) && entry.key == 20);
+        let found = list.queue(24).lock().unwrap().iter().any(|entry| Arc::ptr_eq(&entry.me, &me) && entry.key == 24);
         if found {
             break;
         }
@@ -342,11 +373,11 @@ fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() -> Result<(), Strin
     }
     list.signal(30, Select::All);
     assert_eq!(fake.count(), 0);
-    list.signal(20, Select::First);
+    list.signal(24, Select::First);
     started.join().unwrap();
     assert_eq!(fake.count(), 1);
     assert_eq!(Arc::strong_count(&fake), 2);
-    list.signal(10, Select::All);
+    list.signal(KEY, Select::All);
     assert_eq!(fake.count(), 1);
     Ok(())
 }
@@ -409,10 +440,142 @@ fn waiter(sem: &Arc<Semaphore>, most: Duration) -> (Arc<Thread>, std::thread::Jo
             if Instant::now() >= end {
                 return false;
             }
-            waiting.sleep(seen, Some(end), &[key], Mode::Any);
+            if waiting.sleep(seen, Some(end), &[key], Mode::Any).is_some() {
+                return true;
+            }
         }
     });
     (thread, running)
+}
+
+// handoff.c：触发的那一刻就归排着的头一条。归了的走的时候不还，没人排的才记下来、说「变了」。
+#[test]
+fn a_share_belongs_to_the_first_in_line_at_once() {
+    let list = List::new();
+    let q = line(&list, Mode::Any);
+    let all = Arc::new(Fake::default());
+    all.join(&list, &[KEY], Mode::Observe);
+    let before = list.generation();
+    assert_eq!(hand(&list, 1), 0);
+    assert_eq!(hand(&list, 1), 0);
+    assert_eq!(q.each_ref().map(|f| f.count()), [1, 1, 0, 0]);
+    // 东西的状态没变过：只看着的、正要睡的都不用惊动
+    assert_eq!((all.count(), list.generation()), (0, before));
+    // 要走了、被叫停了、被结束了都不转给下一条
+    q[0].notice().pass(&list);
+    q[1].step_aside();
+    assert_eq!(q.each_ref().map(|f| f.count()), [1, 1, 0, 0]);
+    assert_eq!((q[0].notice().given(), q[0].notice().given()), (Some(KEY), None));
+    assert_eq!(hand(&list, 5), 3);
+    assert_eq!(q.each_ref().map(|f| f.count()), [1; 4]);
+    assert_eq!((all.count(), list.generation()), (1, before + 1));
+}
+
+// handoff.c 的 `in_turn`：不相干的事把大家都叫醒一遍，谁先重新排上都回自己原来的位置。
+#[test]
+fn a_wait_keeps_its_place_when_it_is_woken_for_nothing() {
+    let list = List::new();
+    let q = [(); 3].map(|()| (Arc::new(Fake::default()), list.arrive()));
+    let join = |i: usize| {
+        let me: Arc<dyn Sleeper> = q[i].0.clone();
+        list.join(&Who { me: &me, thread: None, since: q[i].1 }, &[KEY], Mode::Any);
+    };
+    (0..3).for_each(join);
+    list.broadcast();
+    [2, 0, 1].into_iter().for_each(join);
+    for n in 0..3 {
+        assert_eq!(hand(&list, 1), 0);
+        assert_eq!(q.each_ref().map(|f| f.0.count()), std::array::from_fn(|i| 1 + usize::from(i <= n)));
+    }
+}
+
+// 等几样的只归一次，答归的是哪一样；同时等着别的那一样的触发找下一条。
+#[test]
+fn one_wait_takes_one_share_of_one_thing() {
+    let list = List::new();
+    let two = Arc::new(Fake::default());
+    two.join(&list, &[24, KEY], Mode::Any);
+    let q = line(&list, Mode::Any);
+    assert_eq!(hand(&list, 1), 0);
+    list.hand(24, 1, None, |left| {
+        assert_eq!(left, 1);
+        true
+    })
+    .wake();
+    assert_eq!(two.count(), 1);
+    assert_eq!(two.notice().given(), Some(KEY));
+    assert_eq!(q.each_ref().map(|f| f.count()), [0; 4]);
+}
+
+/// 等到它睡下：`thread` 排在 `key` 的队里
+fn asleep(thread: &Arc<Thread>, key: usize) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let there = |entry: &Entry| entry.key == key && entry.thread.as_ref().is_some_and(|t| Arc::ptr_eq(t, thread));
+    while !LIST.queue(key).lock().unwrap().iter().any(there) {
+        assert!(Instant::now() < end, "没睡下");
+        std::thread::yield_now();
+    }
+}
+
+// handoff.c 的 `sem_max1`、`barge_semaphore`：上限是 1 的，两条等着就能连放两次，第三次才记在计数上，第四次超过上限。
+#[test]
+fn a_full_semaphore_counts_only_what_nobody_waits_for() {
+    let sem = Arc::new(Semaphore::new(0, 1).unwrap());
+    let waiting = [(); 2].map(|()| {
+        let one = waiter(&sem, Duration::from_secs(20));
+        asleep(&one.0, key_of(&*sem));
+        one
+    });
+    assert_eq!([(); 2].map(|()| sem.release(1)), [Ok(0), Ok(0)]);
+    assert!(!sem.take(), "放的人抢不回来");
+    assert_eq!(sem.release(1), Ok(0));
+    assert_eq!(sem.release(1), Err(crate::Status::SEMAPHORE_LIMIT_EXCEEDED));
+    for (_, running) in waiting {
+        assert!(running.join().unwrap());
+    }
+    assert_eq!(sem.count(), 1);
+}
+
+/// 开一条当 Windows 线程的 Mac 线程，一直等 `mutant`，等到了答是不是接手被放弃的
+fn mutant_waiter(mutant: &Arc<Mutant>) -> (Arc<Thread>, std::thread::JoinHandle<Option<bool>>) {
+    let thread = Arc::new(Thread::new(0));
+    let key = key_of(&**mutant);
+    let (mutant, me) = (mutant.clone(), thread.clone());
+    let running = std::thread::spawn(move || {
+        let _entered = me.enter();
+        let mut waiting = Waiting::default();
+        loop {
+            let seen = generation();
+            if let Some(abandoned) = mutant.take() {
+                waiting.taken(key);
+                return Some(abandoned);
+            }
+            if waiting.sleep(seen, None, &[key], Mode::Any).is_some() {
+                return mutant.owned_by_me().then_some(false);
+            }
+        }
+    });
+    asleep(&thread, key);
+    (thread, running)
+}
+
+// handoff.c 的 `barge_mutex`：最后一次放开就换了拥有者，放的人马上再要要不到。归了的那条结束时照样算放弃，轮到下一条。
+#[test]
+fn a_mutex_changes_hands_when_it_is_let_go() {
+    let me = Arc::new(Thread::new(0));
+    let _entered = me.enter();
+    let mutant = Mutant::new(true);
+    let (first, a) = mutant_waiter(&mutant);
+    let (_, b) = mutant_waiter(&mutant);
+    assert_eq!(mutant.take(), Some(false));
+    assert_eq!(mutant.release(), Ok(-1));
+    assert_eq!(mutant.release(), Ok(0));
+    assert_eq!(mutant.take(), None, "已经归了第一条");
+    assert_eq!(mutant.release(), Err(crate::Status::MUTANT_NOT_OWNED));
+    assert_eq!(a.join().unwrap(), Some(false));
+    assert!(!b.is_finished());
+    first.exit(0);
+    assert_eq!(b.join().unwrap(), Some(true), "第一条没放就结束了");
 }
 
 /// 停着的不算在等：信号给后面的，它恢复以后接着等（tools/nt-answers/wakeone.c 的 `suspended_*`）；停过了时限的先看东西

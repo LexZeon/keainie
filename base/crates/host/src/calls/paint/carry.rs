@@ -58,7 +58,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn carried(&self, p: &Placing) -> Option<Carried> {
         let (now, old) = (p.client, p.old_client);
         if !p.resized && p.pos.flags & (SWP_FRAMECHANGED | SWP_NOCOPYBITS) == 0 {
-            let by = (p.window.left - p.old_window.left, p.window.top - p.old_window.top);
+            let by = p.old_window.local((p.window.left, p.window.top));
             return Some(Carried { to: p.window, by });
         }
         let (wide, tall) = (now.width() != old.width(), now.height() != old.height());
@@ -91,7 +91,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 顶层窗口在别的进程的、画面是程序交来的，不搬，整个重画
             match self.canvas_of(p.hwnd) {
                 Some((top, area)) if moves_pixels(p, by) => {
-                    let on = offset(&seen.bounds(), -area.left, -area.top);
+                    let on = seen.bounds().seen_from(area.left, area.top);
                     pixels = self.pixels_in(bitmap::Target::Canvas(top), on);
                 }
                 Some(_) => {}
@@ -150,14 +150,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return landing(&before.seen, &now, None, &pending);
         };
-        let on = offset(&landed.kept.bounds(), -area.left, -area.top);
+        let on = landed.kept.bounds().seen_from(area.left, area.top);
         self.edit(bitmap::Target::Canvas(top), on, |surface, _| {
             // MoveCut、Batch：仍用整批落下以前的快照。留下的块直接按原来的行距贴过去，
             // 不再逐块另拼一张紧凑的图，兄弟窗口和本来欠着的地方仍由 landing 裁掉。
             for r in landed.kept.rects() {
                 let start = (r.top - from.top) as usize * wide + (r.left - from.left) as usize;
                 if let Some(source) = before.pixels.get(start..) {
-                    surface.paste(offset(r, -area.left, -area.top), source, wide);
+                    surface.paste(r.seen_from(area.left, area.top), source, wide);
                 }
             }
         });
@@ -213,13 +213,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let w = w.off_card();
             // 真机 MovePaint/part_plain_partly_off：WM_NCPAINT 连着原来欠的客户区，
             // 即使那一段已在屏幕外。DC 只擦看得见的部分。
-            let mut border = bare.offset(-w.window.left, -w.window.top);
+            let mut border = bare.seen_from(w.window.left, w.window.top);
             if p.moved && !p.resized && !w.update.region.is_empty() {
                 // fresh_plain_partly_off：欠整个客户区的连整圈边框一起算，和 land 相同。
                 let old = if w.update.covers(w.client) {
                     Region::rect(Rect { right: size.0, bottom: size.1, ..Rect::default() })
                 } else {
-                    w.update.region.offset(w.client.left - w.window.left, w.client.top - w.window.top)
+                    let (x, y) = w.window.local((w.client.left, w.client.top));
+                    w.update.region.offset(x, y)
                 };
                 border = border.combine(&old, RGN_OR).unwrap_or(border);
             }

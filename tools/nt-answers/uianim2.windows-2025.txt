@@ -1,0 +1,1569 @@
+CoInitialize(NULL) 00000000
+create(TransitionLibrary2,l) 00000000
+
+play 0 count=2 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!repeat 1 1
+!end 2 10
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=10
+!reset
+!cubic 0 6 8 0 0
+!cubic 0.5 2 8 0 0
+!end 1.5 10
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.001 update=0/1 x=9.992 end=10
+at 1
+!loop 37 0>1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=2 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=10
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.25 update=0/1 x=8 end=10
+at 2
+!loop 37 1>2
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 0 count=2 mode=1
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!cubic 1 10 -8 0 -0
+!end 2 2
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=2
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=2
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=2
+!reset
+!cubic 0 6 8 0 0
+!cubic 0.5 10 -8 0 -0
+!end 1.5 2
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.001 update=0/1 x=9.992 end=2
+at 1
+!loop 37 0>1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=10 end=2
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=8 end=2
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.25 update=0/1 x=4 end=2
+at 2
+!loop 37 1>2
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2 end=2
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=2
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=2
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=2
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=2
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 0 count=2.5 mode=1
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!cubic 1 10 -8 0 -0
+!repeat 2 2
+!end 2.5 6
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=6
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=6
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=6
+!reset
+!cubic 0 6 8 0 0
+!cubic 0.5 10 -8 0 -0
+!cubic 1.5 2 8 0 0
+!end 2 6
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.001 update=0/1 x=9.992 end=6
+at 1
+!loop 37 0>1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=10 end=6
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=8 end=6
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.25 update=0/1 x=4 end=6
+at 2
+!loop 37 1>2
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2 end=6
+at 2.5
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=6 end=6
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+!reset
+!end 0 6
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 0 count=0.5 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!end 0.5 6
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=6
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=4 end=6
+at 0.5
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=6 end=6
+!reset
+!end 0 6
+call(v,GetCurve,&curve) 00000000
+at 0.999
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 1
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 1.25
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 1.75
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 2
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=6 end=6
+!reset
+!end 0 6
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 0 count=7 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!repeat 1 1
+!end 7 10
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=10
+!reset
+!cubic 0 6 8 0 0
+!cubic 0.5 2 8 0 0
+!repeat 1.5 1
+!end 6.5 10
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.001 update=0/1 x=9.992 end=10
+at 1
+!loop 37 0>1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=2 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=10
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.25 update=0/1 x=8 end=10
+at 2
+!loop 37 1>2
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=2 end=10
+at 2.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=10
+at 3
+!loop 37 2>3
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=2 end=10
+at 5
+!loop 37 3>5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=10
+at 8
+!loop 37 5>7
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 0 count=-1 mode=1
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateLinearTransition,1,10,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+call(b,AddKeyframeAfterTransition,t,&k) 00000000
+call(b,RepeatBetweenKeyframes,START,k,count,mode,&loop,37,TRUE) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 8 0 0
+!cubic 1 10 -8 0 -0
+!repeat 2 2
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+!loop 37 4294967295>0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=4 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=10
+!reset
+!cubic 0 6 8 0 0
+!cubic 0.5 10 -8 0 -0
+!cubic 1.5 2 8 0 0
+!cubic 2.5 10 -8 0 -0
+!repeat 3.5 2
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.001 update=0/1 x=9.992 end=10
+at 1
+!loop 37 0>1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=10 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.75 update=0/1 x=8 end=10
+!curve
+call(b,Conclude) 00000000
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.25 update=0/1 x=4 end=10
+at 2
+!loop 37 1>2
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=1 update=0/1 x=2 end=10
+at 2.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=0.5 update=0/1 x=6 end=10
+at 3
+!loop 37 2>3
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 1 count=0 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateCubicTransition,2,10,-1,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 3 3.5 -1.5
+!end 2 10
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2.9453125 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=4.1875 end=10
+!reset
+!cubic 0 4.1875 5.375 1.25 -1.5
+!end 1.5 10
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=6.9944990015 end=10
+at 1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=7 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=8.2890625 end=10
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=9.9296875 end=10
+at 2
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 2 count=0 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateSinusoidalTransitionFromVelocity,2,1.5,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!sine 0 2 0.716197252 0.666666687 0
+!end 2 2.62024498
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=2.62024500735
+sine=2
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+at 0.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+!reset
+!sine 0 2 0.716197252 0.666666687 120
+!end 1.5 2.62024498
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=1.38126042965 end=2.62024500735
+sine=1.3812604296541335
+at 1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=1.37975499265 end=2.62024500735
+sine=1.3797549926504842
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=1.37975499265 end=2.62024500735
+sine=1.379754992650484
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495158
+at 2
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2.62024500735 end=2.62024500735
+sine=2.6202450073495163
+!reset
+!end 0 2.62024498
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 3 count=0 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateAccelerateDecelerateTransition,2,10,.25,.5,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 3 5.14072466 0
+!cubic 0.281159264 3.2498548 5.89072466 0 0
+!cubic 0.854106176 6.62492752 5.89072466 -2.57036233 0
+!end 2 10
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=3.07129530059 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=4.53898537454 end=10
+!reset
+!cubic 0 4.53898525 5.89072466 0 0
+!cubic 0.354106176 6.62492752 5.89072466 -2.57036233 0
+!end 1.5 10
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=7.42449430012 end=10
+at 1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=7.42963759529 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=8.55417114735 end=10
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=9.83935234971 end=10
+at 2
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 4 count=0 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateParabolicTransitionFromAcceleration,10,2,2,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 3 1 0
+!cubic 0.871708245 5.375 4.74341631 -1 0
+!end 2.24341649 10
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=10
+at 0.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=2.8125 end=10
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=3.75 end=10
+!reset
+!cubic 0 3.75 4 1 0
+!cubic 0.371708245 5.375 4.74341631 -1 0
+!end 1.74341649 10
+call(v,GetCurve,&curve) 00000000
+at 0.999
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=5.96259461828 end=10
+at 1
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=5.96708245126 end=10
+at 1.25
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=7.02629069639 end=10
+at 1.75
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=8.76970718664 end=10
+at 2
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=9.45391543177 end=10
+at 2.5
+!updated
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=10 end=10
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=10 end=10
+!reset
+!end 0 10
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+play 5 count=0 mode=0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(b,SetStoryboardEventHandler,&events,FALSE,FALSE) 00000000
+!reset
+!end 0 2
+call(v,GetCurve,&curve) 00000000
+call(l,CreateDiscreteTransition,.5,8,1,&t) 00000000
+call(t,SetInitialVelocity,3) 00000000
+call(b,AddTransition,v,t) 00000000
+!status 0>1 query=802a0003/0 elapsed=802a0003/0
+!curve
+call(b,Schedule,0,NULL) 00000000
+!reset
+!cubic 0 2 0 0 0
+!cubic 0.5 8 0 0 0
+!end 1.5 8
+call(v,GetCurve,&curve) 00000000
+at 0
+!status 1>3 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=8
+at 0.25
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=2 end=8
+at 0.5
+!updated
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/1 x=8 end=8
+!reset
+!cubic 0 8 0 0 0
+!end 1 8
+call(v,GetCurve,&curve) 00000000
+at 0.999
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 1
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 1.25
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 1.75
+!status 3>5 query=802a0003/0 elapsed=802a0003/0
+!status 5>6 query=802a0003/0 elapsed=802a0003/0
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 2
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 2.5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 3
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 5
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+at 8
+call(v,GetValue,&x) 00000000
+call(v,GetFinalValue,&y) 00000000
+estimate 0 next=-1 update=0/0 x=8 end=8
+!reset
+!end 0 8
+call(v,GetCurve,&curve) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+vector
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVectorVariable,x,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(v,SetVariableCurveChangeHandler,&change) 00000000
+call(l,CreateLinearVectorTransition,2,y,2,&t) 00000000
+call(b,AddTransition,v,t) 00000000
+!curve
+call(b,Schedule,0,NULL) 00000000
+call(v,GetVectorCurve,out,1) 802a010b
+!reset
+!reset
+!cubic 0 1 2 0 0
+!end 2 5
+!cubic 0 -1 4 0 0
+!end 2 7
+call(v,GetVectorCurve,out,2) 00000000
+call(m,Update,.5,NULL) 00000000
+!curve
+call(b,Finish,.5) 00000000
+!reset
+!reset
+!cubic 0 2 3 0 0
+!cubic 0.0625 2.1875 5 0 0
+!cubic 0.125 2.5 7 0 0
+!cubic 0.1875 2.9375 9 0 0
+!cubic 0.25 3.5 9 0 0
+!cubic 0.3125 4.0625 7 0 0
+!cubic 0.375 4.5 5 0 0
+!cubic 0.4375 4.8125 3 0 0
+!end 0.5 5
+!cubic 0 1 6 0 0
+!cubic 0.0625 1.375 10 0 0
+!cubic 0.125 2 14 0 0
+!cubic 0.1875 2.875 18 0 0
+!cubic 0.25 4 18 0 0
+!cubic 0.3125 5.125 14 0 0
+!cubic 0.375 6 10 0 0
+!cubic 0.4375 6.625 6 0 0
+!end 0.5 7
+call(v,GetVectorCurve,out,2) 00000000
+!curve
+call(b,Abandon) 00000000
+!reset
+!reset
+!end 0 2
+!end 0 1
+call(v,GetVectorCurve,out,2) 00000000
+call(m,Shutdown) 00000000
+refs=0
+
+chain 0
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetCancelPriorityComparison,&no) 00000000
+call(m,SetTrimPriorityComparison,kind==3?&yes:&no) 00000000
+call(m,SetCompressPriorityComparison,kind==2?&yes:&no) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(boards[0],AddTransition,v[0],t[0]) 00000000
+call(boards[1],AddTransition,v[1],t[1]) 00000000
+call(boards[2],AddTransition,v[0],t[2]) 00000000
+call(boards[2],AddTransition,v[1],t[3]) 00000000
+call(boards[1],Schedule,1.5,NULL) 00000000
+call(boards[0],Schedule,0,NULL) 00000000
+call(m,Update,.25,NULL) 00000000
+call(boards[2],SetLongestAcceptableDelay,kind==0?4:kind==3?0:2) 00000000
+!deny 2/3 effect=1
+!deny 2/3 effect=1
+call(boards[2],Schedule,.25,&result) 00000000
+result=3
+call(m,Update,now,NULL) 00000000
+time=0.25 v0=0/0.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.5 v0=0/1 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.75 v0=0/1.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1 v0=0/2 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.25 v0=0/2.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.5 v0=0/3 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.75 v0=0/3.5 end=0/12 board=0/1 v1=0/1 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2 v0=0/4 end=0/12 board=0/3 v1=0/2 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.25 v0=0/4 end=0/12 board=0/3 v1=0/3 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.5 v0=0/4 end=0/12 board=0/3 v1=0/4 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.75 v0=0/4 end=0/12 board=0/3 v1=0/5 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3 v0=0/4 end=0/12 board=0/3 v1=0/6 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.25 v0=0/4 end=0/12 board=0/3 v1=0/7 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.5 v0=0/4 end=0/12 board=0/3 v1=0/8 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=3.75 v0=0/6.66667 end=0/12 board=0/3 v1=0/10.6667 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=4 v0=0/9.33333 end=0/12 board=0/3 v1=0/13.3333 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=4.25 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.5 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Shutdown) 00000000
+refs=0
+
+chain 1
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetCancelPriorityComparison,&no) 00000000
+call(m,SetTrimPriorityComparison,kind==3?&yes:&no) 00000000
+call(m,SetCompressPriorityComparison,kind==2?&yes:&no) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(boards[0],AddTransition,v[0],t[0]) 00000000
+call(boards[1],AddTransition,v[1],t[1]) 00000000
+call(boards[2],AddTransition,v[0],t[2]) 00000000
+call(boards[2],AddTransition,v[1],t[3]) 00000000
+call(boards[1],Schedule,1.5,NULL) 00000000
+call(boards[0],Schedule,0,NULL) 00000000
+call(m,Update,.25,NULL) 00000000
+call(boards[2],SetLongestAcceptableDelay,kind==0?4:kind==3?0:2) 00000000
+!deny 2/3 effect=0
+!deny 2/3 effect=0
+!deny 2/3 effect=0
+call(boards[2],Schedule,.25,&result) 00000000
+result=1
+call(m,Update,now,NULL) 00000000
+time=0.25 v0=0/0.5 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.5 v0=0/1 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.75 v0=0/1.5 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1 v0=0/2 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.25 v0=0/2.5 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.5 v0=0/3 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.75 v0=0/3.5 end=0/4 board=0/1 v1=0/1 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2 v0=0/4 end=0/4 board=0/0 v1=0/2 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.25 v0=0/4 end=0/4 board=0/0 v1=0/3 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.5 v0=0/4 end=0/4 board=0/0 v1=0/4 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.75 v0=0/4 end=0/4 board=0/0 v1=0/5 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3 v0=0/4 end=0/4 board=0/0 v1=0/6 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.25 v0=0/4 end=0/4 board=0/0 v1=0/7 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.5 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=3.75 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.25 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.5 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Shutdown) 00000000
+refs=0
+
+chain 2
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetCancelPriorityComparison,&no) 00000000
+call(m,SetTrimPriorityComparison,kind==3?&yes:&no) 00000000
+call(m,SetCompressPriorityComparison,kind==2?&yes:&no) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(boards[0],AddTransition,v[0],t[0]) 00000000
+call(boards[1],AddTransition,v[1],t[1]) 00000000
+call(boards[2],AddTransition,v[0],t[2]) 00000000
+call(boards[2],AddTransition,v[1],t[3]) 00000000
+call(boards[1],Schedule,1.5,NULL) 00000000
+call(boards[0],Schedule,0,NULL) 00000000
+call(m,Update,.25,NULL) 00000000
+call(boards[2],SetLongestAcceptableDelay,kind==0?4:kind==3?0:2) 00000000
+!deny 2/3 effect=0
+!deny 2/3 effect=0
+!allow 2/3 effect=0
+call(boards[2],Schedule,.25,&result) 00000000
+result=3
+call(m,Update,now,NULL) 00000000
+time=0.25 v0=0/0.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.5 v0=0/1 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.75 v0=0/1.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1 v0=0/2 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.25 v0=0/2.5 end=0/12 board=0/1 v1=0/1.5 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.5 v0=0/3 end=0/12 board=0/1 v1=0/3.59375 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.75 v0=0/3.5 end=0/12 board=0/1 v1=0/5.375 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2 v0=0/4 end=0/12 board=0/3 v1=0/6.84375 end=0/16 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.25 v0=0/4 end=0/12 board=0/3 v1=0/8 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=2.5 v0=0/6.66667 end=0/12 board=0/3 v1=0/10.6667 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=2.75 v0=0/9.33333 end=0/12 board=0/3 v1=0/13.3333 end=0/16 board=0/3
+call(m,Update,now,NULL) 00000000
+time=3 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=3.25 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=3.5 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=3.75 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.25 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.5 v0=0/12 end=0/12 board=0/0 v1=0/16 end=0/16 board=0/0
+call(m,Shutdown) 00000000
+refs=0
+
+chain 3
+create(Manager2,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,SetCancelPriorityComparison,&no) 00000000
+call(m,SetTrimPriorityComparison,kind==3?&yes:&no) 00000000
+call(m,SetCompressPriorityComparison,kind==2?&yes:&no) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(m,CreateAnimationVariable,0,&v[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(l,CreateLinearTransition,i<2?2:.75,(i+1)*4,&t[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(m,CreateStoryboard,&boards[i]) 00000000
+call(boards[0],AddTransition,v[0],t[0]) 00000000
+call(boards[1],AddTransition,v[1],t[1]) 00000000
+call(boards[2],AddTransition,v[0],t[2]) 00000000
+call(boards[2],AddTransition,v[1],t[3]) 00000000
+call(boards[1],Schedule,1.5,NULL) 00000000
+call(boards[0],Schedule,0,NULL) 00000000
+call(m,Update,.25,NULL) 00000000
+call(boards[2],SetLongestAcceptableDelay,kind==0?4:kind==3?0:2) 00000000
+!deny 2/3 effect=0
+!allow 2/3 effect=0
+!allow 1/3 effect=0
+call(boards[2],Schedule,.25,&result) 00000000
+result=3
+call(m,Update,now,NULL) 00000000
+time=0.25 v0=0/0.5 end=0/12 board=0/1 v1=0/0 end=0/16 board=0/3
+call(boards[2],Abandon) 00000000
+call(m,Update,now,NULL) 00000000
+time=0.5 v0=0/1 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=0.75 v0=0/1.5 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1 v0=0/2 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.25 v0=0/2.5 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.5 v0=0/3 end=0/4 board=0/1 v1=0/0 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=1.75 v0=0/3.5 end=0/4 board=0/1 v1=0/1 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2 v0=0/4 end=0/4 board=0/0 v1=0/2 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.25 v0=0/4 end=0/4 board=0/0 v1=0/3 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.5 v0=0/4 end=0/4 board=0/0 v1=0/4 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=2.75 v0=0/4 end=0/4 board=0/0 v1=0/5 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3 v0=0/4 end=0/4 board=0/0 v1=0/6 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.25 v0=0/4 end=0/4 board=0/0 v1=0/7 end=0/8 board=0/2
+call(m,Update,now,NULL) 00000000
+time=3.5 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=3.75 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.25 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Update,now,NULL) 00000000
+time=4.5 v0=0/4 end=0/4 board=0/0 v1=0/8 end=0/8 board=0/0
+call(m,Shutdown) 00000000
+refs=0
+
+limits 0
+create(TransitionLibrary,l) 00000000
+create(Manager,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(b,SetStoryboardEventHandler,&events1) 00000000
+call(l,CreateLinearTransition,-1,10,&t) 00000000
+call(t,SetInitialValue,2) 802a0007
+call(t,IsDurationKnown) 802a0007
+call(t,SetInitialVelocity,16) 802a0007
+call(t,GetDuration,&d) 00000000
+duration=0
+call(b,AddTransition,v,t) 00000000
+!status1 0>1 query=802a0003/0 elapsed=802a0003/0
+call(b,Schedule,0,&r) 00000000
+result=3
+!updated1 elapsed=802a0003/0
+!status1 1>5 query=802a0003/0 elapsed=802a0003/0
+!status1 5>6 query=802a0003/0 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.25 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.5 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.75 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.25 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.5 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.75 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=2 x=10
+call(m,Shutdown) 00000000
+refs=0
+
+limits 1
+create(TransitionLibrary,l) 00000000
+create(Manager,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(b,SetStoryboardEventHandler,&events1) 00000000
+call(l,CreateAccelerateDecelerateTransition,2,10,.25,.5,&t) 00000000
+call(t,SetInitialValue,2) 00000000
+call(t,IsDurationKnown) 00000001
+call(t,SetInitialVelocity,16) 00000000
+call(t,GetDuration,&d) 00000000
+duration=0.75
+call(b,AddTransition,v,t) 00000000
+!status1 0>1 query=802a0003/0 elapsed=802a0003/0
+call(b,Schedule,0,&r) 00000000
+result=3
+!status1 1>3 query=802a0003/0 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0 x=2
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.25 x=6
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.5 x=9
+!updated1 elapsed=802a0003/0
+!status1 3>5 query=802a0003/0 elapsed=802a0003/0
+!status1 5>6 query=802a0003/0 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.75 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.25 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.5 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.75 x=10
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=2 x=10
+call(m,Shutdown) 00000000
+refs=0
+
+limits 2
+create(TransitionLibrary,l) 00000000
+create(Manager,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(b,SetStoryboardEventHandler,&events1) 00000000
+call(l,CreateParabolicTransitionFromAcceleration,3,2,2,&t) 00000000
+call(t,SetInitialValue,2) 00000000
+call(t,IsDurationKnown) 00000001
+call(t,SetInitialVelocity,16) 00000000
+call(t,GetDuration,&d) 00000000
+duration=20.313708499
+call(b,AddTransition,v,t) 00000000
+!status1 0>1 query=802a0003/0 elapsed=802a0003/0
+call(b,Schedule,0,&r) 00000000
+result=3
+!status1 1>3 query=802a0003/0 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0 x=2
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.25 x=5.9375
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.5 x=9.75
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.75 x=13.4375
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1 x=17
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.25 x=20.4375
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.5 x=23.75
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.75 x=26.9375
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=2 x=30
+!status1 3>6 query=802a0003/0 elapsed=802a0003/0
+call(m,Shutdown) 00000000
+refs=0
+
+limits 3
+create(TransitionLibrary,l) 00000000
+create(Manager,m) 00000000
+call(m,SetAnimationMode,UI_ANIMATION_MODE_ENABLED) 00000000
+call(m,CreateAnimationVariable,2,&v) 00000000
+call(m,CreateStoryboard,&b) 00000000
+call(b,SetStoryboardEventHandler,&events1) 00000000
+call(l,CreateLinearTransition,2,10,&t) 00000000
+call(t,SetInitialValue,2) 00000000
+call(t,IsDurationKnown) 00000000
+call(t,SetInitialVelocity,16) 00000000
+call(t,GetDuration,&d) 00000000
+duration=2
+call(b,AddTransition,v,t) 00000000
+!status1 0>1 query=802a0003/0 elapsed=802a0003/0
+call(b,Schedule,0,&r) 00000000
+result=3
+!status1 1>3 query=802a0003/0 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0 x=2
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.25 x=3
+call(m,Pause) 00000000
+call(m,Resume) 00000000
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.5 x=3
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=0.75 x=4
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1 x=5
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.25 x=6
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.5 x=7
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=1.75 x=8
+!updated1 elapsed=802a0003/0
+call(m,Update,i*.25,NULL) 00000000
+call(v,GetValue,&x) 00000000
+t=2 x=9
+!status1 3>6 query=802a0003/0 elapsed=802a0003/0
+call(m,Shutdown) 00000000
+refs=0

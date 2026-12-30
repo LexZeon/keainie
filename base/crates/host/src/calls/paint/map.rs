@@ -149,7 +149,7 @@ impl Dc {
     /// 设备坐标的矩形换回逻辑坐标（文档「GetClipBox」）：左上角、右下角各换各的，不摆正（`Window/sh_map_up`）；转过的答包住它的
     pub(super) fn logical_rect(&self, r: Rect) -> Rect {
         let Some(back) = self.map.and_then(|m| m.back()) else {
-            return offset(&r, -self.shift.0, -self.shift.1);
+            return r.seen_from(self.shift.0, self.shift.1);
         };
         let r = offset(&r, -self.edge(), 0);
         if self.turned() {
@@ -232,7 +232,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn clip_rows(&self, dc: &Dc) -> (i32, i32) {
         const KEPT: i32 = 1 << 16;
         let (top, bottom) = self.rows_of(dc);
-        (top.min(-KEPT), bottom.max(KEPT))
+        (top.saturating_sub(KEPT), bottom.saturating_add(KEPT))
     }
 
     /// 几个矩形（逻辑坐标）合起来在设备坐标里的样子，转过的只算 `rows` 那些行

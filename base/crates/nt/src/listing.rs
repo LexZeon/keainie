@@ -40,6 +40,8 @@ pub struct Entry {
     pub end_of_file: u64,
     pub allocation: u64,
     pub attributes: u32,
+    /// 重解析标记（[`crate::file::reparse_tag`]），平常的是 0
+    pub tag: u32,
     pub id: u128,
 }
 
@@ -79,6 +81,8 @@ pub fn check_directory_class(class: u32, length: u32) -> Result<bool, Status> {
         29 => 72,
         32 => 56,
         33 => 16,
+        // 这五类要放得下整个结构：固定部分加一个字，照 8 对齐（askpack/classes.c）
+        50 | 78..=81 => (fixed_size(class)? as u32 + 2).next_multiple_of(8),
         _ => fixed_size(class)? as u32,
     };
     if length < need {
@@ -382,7 +386,7 @@ impl Shape {
             _ => Some(64),
         };
         if let Some(at) = tag_at {
-            fixed[at..at + 4].copy_from_slice(&crate::file::reparse_tag(entry.attributes).to_le_bytes());
+            fixed[at..at + 4].copy_from_slice(&entry.tag.to_le_bytes());
         }
         // ALL 同时给 64 位编号和 128 位编号。
         if matches!(self.class, 80 | 81) {
@@ -453,7 +457,7 @@ fn sort_entries(entries: &mut [Entry]) {
     }
 }
 
-fn upper(name: &[u16]) -> Vec<u16> {
+pub(crate) fn upper(name: &[u16]) -> Vec<u16> {
     name.iter().copied().map(upper_unit).collect()
 }
 
@@ -552,7 +556,15 @@ mod tests {
         s.encode_utf16().collect()
     }
     fn file(name: &str, size: u64) -> Entry {
-        Entry { name: wide(name), times: [1, 2, 3, 4], end_of_file: size, allocation: 0x1000, attributes: 0x20, id: 7 }
+        Entry {
+            name: wide(name),
+            times: [1, 2, 3, 4],
+            end_of_file: size,
+            allocation: 0x1000,
+            attributes: 0x20,
+            tag: 0,
+            id: 7,
+        }
     }
     /// 第四十一批的测试文件夹，故意不按顺序
     fn folder() -> Vec<Entry> {
@@ -746,7 +758,8 @@ mod tests {
             (63, 0, Some(0xA000_000C)),
         ] {
             for (attributes, there) in [(0x410, true), (0x10, false)] {
-                let entry = Entry { attributes, ..file("ld", 0) };
+                let mark = crate::file::reparse_tag(attributes, false);
+                let entry = Entry { attributes, tag: mark, ..file("ld", 0) };
                 let got = Cursor::default().ask(&ask(class, 4096, true, None, false), |_| Ok(vec![entry.clone()]));
                 let bytes = got.unwrap().bytes;
                 assert_eq!(word(&bytes, 56), attributes, "第 {class} 类");

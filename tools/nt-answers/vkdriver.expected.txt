@@ -1,0 +1,9 @@
+登记的键 0
+清单读得到 1
+驱动装得上 1
+谈接口版本 0 至少是 2 1
+问扩展 0
+VK_KHR_surface 1
+VK_KHR_win32_surface 1
+启用的驱动 1
+END

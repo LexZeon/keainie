@@ -123,7 +123,7 @@ impl Hover {
             self.track = None;
             return gone;
         }
-        if (at.0 - track.from.0).abs() > HOVER_SIZE / 2 || (at.1 - track.from.1).abs() > HOVER_SIZE / 2 {
+        if at.0.abs_diff(track.from.0).max(at.1.abs_diff(track.from.1)) > HOVER_SIZE as u32 / 2 {
             track.from = at;
             track.due = due(now, track.time);
         }

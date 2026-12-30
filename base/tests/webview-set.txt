@@ -1,0 +1,49 @@
+启动参数 2 环境 0 80004001
+启动参数 1 环境 0 80004001
+启动参数 0 环境 1 00000000
+Settings 问到 9/9
+ICoreWebView2 问到 25/25
+Environment 问到 14/14
+Profile 问到 8/8
+Controller 问到 4/4
+ICoreWebView2_26 问到 0/1
+Environment15 问到 0/1
+IsScriptEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsWebMessageEnabled 读 00000000 1 写 00000000 再读 00000000 0
+AreDefaultScriptDialogsEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsStatusBarEnabled 读 00000000 1 写 00000000 再读 00000000 0
+AreDevToolsEnabled 读 00000000 1 写 00000000 再读 00000000 0
+AreDefaultContextMenusEnabled 读 00000000 1 写 00000000 再读 00000000 0
+AreHostObjectsAllowed 读 00000000 1 写 00000000 再读 00000000 0
+IsZoomControlEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsBuiltInErrorPageEnabled 读 00000000 1 写 00000000 再读 00000000 0
+AreBrowserAcceleratorKeysEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsPasswordAutosaveEnabled 读 00000000 0 写 00000000 再读 00000000 1
+IsGeneralAutofillEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsPinchZoomEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsSwipeNavigationEnabled 读 00000000 1 写 00000000 再读 00000000 0
+IsReputationCheckingRequired 读 00000000 1 写 00000000 再读 00000000 0
+IsNonClientRegionSupportEnabled 读 00000000 0 写 00000000 再读 00000000 1
+HiddenPdfToolbarItems 0 写 00000000 再读 5
+自动存密码跟着配置文件 1 0
+UserAgent 00000000 和网页一样 1
+改成 00000000 00000000 Probe/1 网页 "Probe/1"
+缩放比和屏幕一样 1 跟着屏幕 1 Bounds 0 拖入 1
+改 00000000 00000000 00000000 00000000 得 2.5 1 0 不许 80070057 80070057
+MoveFocus 00000000 00000000 00000000 80070057
+配色 0 1 false 2 true
+配置 Default C:\probe\data\EBWebView\Default 另一份 80070057 00000000 Second 无痕 1
+清 Cookie 1 00000000
+Cookie 默认 1 无痕 0 清完 0
+脚本 1 {"a":1} 字串 0 [] 异常 80070057
+脚本 1 "字" 字串 1 [字] 异常 80070057
+脚本 1 null 字串 0 [] 异常 80070057
+脚本 0 null 字串 0 [] 异常 00000000
+进程 00000000 0 00000000 0
+挂起 看得见 8007139f 看不见 00000000 回答 1 00000000 挂着 0 恢复 00000000
+打印设置 8.5 坏值 80070057 静音 00000000 80004001
+能登记的事件 13/13
+连不上 完成 1 成功 0 错误 12 出错页 1 有字 true 地址 1
+连不上 完成 1 成功 0 错误 12 出错页 1 有字 false 地址 1
+之后 完成 1 成功 1 出错页 0
+END

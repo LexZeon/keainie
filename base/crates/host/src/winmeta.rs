@@ -30,6 +30,9 @@ const SIZE: usize = 72;
 const FROM_1601: i64 = 116_444_736_000_000_000;
 /// 能设的属性（文档「SetFileAttributes」），见 [`base_nt::file::SETTABLE_ATTRIBUTES`]
 const SETTABLE: u32 = base_nt::file::SETTABLE_ATTRIBUTES;
+/// 记得下的：能设的，加上稀疏（FSCTL_SET_SPARSE 才改得了）
+const STORED: u32 = SETTABLE | SPARSE;
+const SPARSE: u32 = base_nt::file::FILE_ATTRIBUTE_SPARSE_FILE;
 const READONLY: u32 = 0x1;
 const HIDDEN: u32 = 0x2;
 const SYSTEM: u32 = 0x4;
@@ -72,12 +75,14 @@ pub(crate) struct Facts {
     pub symlink: Option<Points>,
 }
 
-/// 符号链接指着什么。Windows 的链接建的时候就分是文件的还是文件夹的（文档「CreateSymbolicLinkW」），Mac 的不分，看那头现在是什么；
-/// 断了的看不出来，算文件的
+/// 符号链接指着什么。Windows 的链接建的时候就分是文件的还是文件夹的（文档「CreateSymbolicLinkW」），底座建的照记着的
+/// （[`crate::files`] 的 reparse.rs）；Mac 上建的不分，看那头现在是什么，断了的看不出来，算文件的
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Points {
     File,
     Folder,
+    /// 目录联接（ADR 0401），总是文件夹
+    Junction,
 }
 
 impl Points {
@@ -88,6 +93,10 @@ impl Points {
         } else {
             Points::File
         }
+    }
+
+    pub(crate) fn is_folder(self) -> bool {
+        self != Points::File
     }
 }
 
@@ -112,7 +121,7 @@ impl Facts {
     }
 
     fn folder(&self) -> bool {
-        self.symlink == Some(Points::Folder) || self.mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR)
+        self.symlink.is_some_and(Points::is_folder) || self.mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR)
     }
 }
 
@@ -243,7 +252,8 @@ fn load(at: Where) -> Result<(Option<Record>, bool), Unreadable> {
     tests::LOADS.with(|n| n.set(n.get() + 1));
     let options = match at {
         Where::Link(_) => libc::XATTR_NOFOLLOW,
-        Where::Direct(_) => XATTR_NOFOLLOW_ANY,
+        // 只带前一个，最后一段是链接的也答 ELOOP（本机实测）：设在链接自己身上的系统位、文件夹的只读就列不出来
+        Where::Direct(_) => XATTR_NOFOLLOW_ANY | libc::XATTR_NOFOLLOW,
         Where::Fd(_) | Where::Path(_) | Where::In(..) => 0,
     };
     let path = match at {
@@ -354,15 +364,39 @@ pub(crate) fn lookup(at: Where, who: Identity) -> (Option<Record>, bool) {
     checked_lookup(at, who).unwrap_or_else(|error| (None, error.children))
 }
 
-/// CreateFileW 的 CREATE_ALWAYS 加 FILE_ATTRIBUTE_NORMAL 不能清空隐藏或系统文件。
+/// 盖写已有的文件（FILE_SUPERSEDE、FILE_OVERWRITE、FILE_OVERWRITE_IF）时程序给的属性。
+#[derive(Clone, Copy)]
+pub(crate) struct Overwrite {
+    pub given: u32,
+    pub supersede: bool,
+}
+
+/// 旧文件隐藏、是系统文件，程序没有也这样给的，不能清空（文档「CreateFileW」；filefacts.c 的 replace_*）。答旧的属性。
 /// ADR 0251 的系统位只存在扩展属性里。读不准时保留原件，和查询用的缺省回答分开。
-pub(crate) fn check_normal_overwrite(fd: RawFd, stat: &libc::stat) -> Result<(), Status> {
+pub(crate) fn check_overwrite(fd: RawFd, stat: &libc::stat, how: Overwrite) -> Result<u32, Status> {
     let (record, _) = checked_lookup(Where::Fd(fd), Identity::of_stat(stat)).map_err(|_| Status::ACCESS_DENIED)?;
     let bits = attributes(&Facts::of_stat(stat), record.and_then(|r| r.extra));
-    if bits & (HIDDEN | SYSTEM) != 0 {
+    if bits & !how.given & (HIDDEN | SYSTEM) != 0 {
         return Err(Status::ACCESS_DENIED);
     }
-    Ok(())
+    Ok(bits)
+}
+
+/// 清空以后的属性（filefacts.c 的 replace_*）：给的留得下的加上存档，旧的除了稀疏也都留着；换新的旧属性只留临时。
+/// 内容已经清空了，属性设不上也不算这次打开没成
+pub(crate) fn overwritten(fd: RawFd, old: u32, how: Overwrite) {
+    let old = old & STORED;
+    let kept = if how.supersede { old & base_nt::file::FILE_ATTRIBUTE_TEMPORARY } else { old & !SPARSE };
+    let wanted = kept | how.given & base_nt::file::CREATE_ATTRIBUTES | ARCHIVE;
+    if wanted == old {
+        return;
+    }
+    let set = || {
+        let extra = set_attributes(fd, &Facts::of_stat(&stat(fd)?), wanted)?;
+        let after = Facts::of_stat(&stat(fd)?);
+        store(fd, &Record { extra, witness: Witness::of(&after), ..Record::default() })
+    };
+    let _: Result<(), Status> = set();
 }
 
 /// ADR 0255：只记确实查到的结果，不把一次读取失败记成「没有记录」。
@@ -500,7 +534,7 @@ pub(crate) fn answer(f: &Facts, record: Option<&Record>, root: bool) -> ([i64; 4
 /// 指着文件的 0x420、文件夹的 0x410；SetFileAttributes 给链接设只读，链接 0x401，那头还是 0x20）
 fn attributes(f: &Facts, extra: Option<u32>) -> u32 {
     let folder = f.folder();
-    let mut a = extra.unwrap_or(if folder { 0 } else { ARCHIVE }) & SETTABLE & !HIDDEN;
+    let mut a = extra.unwrap_or(if folder { 0 } else { ARCHIVE }) & STORED & !HIDDEN;
     if folder {
         a |= DIRECTORY;
     } else {
@@ -567,44 +601,43 @@ fn set_birth(fd: RawFd, time: i64) -> Result<(), Status> {
     Ok(())
 }
 
-/// 存记录：空的就去掉扩展属性。谁都不能写的文件 Mac 不让改扩展属性，先给自己加上写权限、存完还原
+/// 存记录：空的就去掉扩展属性
 fn store(fd: RawFd, record: &Record) -> Result<(), Status> {
     if !record.empty() {
         mark_parent_of(fd)?;
     }
-    let attempt = || {
+    let done = even_read_only(fd, || {
         // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
-        let done = if record.empty() {
+        if record.empty() {
             unsafe { libc::fremovexattr(fd, NAME.as_ptr(), 0) }
         } else {
             let bytes = record.bytes();
             unsafe { libc::fsetxattr(fd, NAME.as_ptr(), bytes.as_ptr().cast(), SIZE, 0, 0) }
-        };
-        match done {
-            0 => Ok(()),
-            _ => Err(io::Error::last_os_error()),
         }
-    };
-    match attempt() {
-        Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(libc::EACCES) || e.raw_os_error() == Some(libc::EPERM) => {
-            let mode = stat(fd)?.st_mode & 0o7777;
-            // 安全：fd 是打开的
-            if mode & 0o200 != 0 || unsafe { libc::fchmod(fd, mode | 0o200) } != 0 {
-                return Err(crate::files::status_of(&e));
-            }
-            let again = attempt();
-            // 安全：同上，还原
-            unsafe { libc::fchmod(fd, mode) };
-            match again {
-                Ok(()) => Ok(()),
-                Err(e) if e.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
-                Err(e) => Err(crate::files::status_of(&e)),
-            }
-        }
-        Err(e) => Err(crate::files::status_of(&e)),
+    });
+    match done {
+        Err(e) if e.raw_os_error() != Some(libc::ENOATTR) => Err(crate::files::status_of(&e)),
+        _ => Ok(()),
     }
+}
+
+/// 改扩展属性的 `attempt`（照 Mac 的调用答 0 或者 -1）。谁都不能写的文件 Mac 不让改，先给自己加上写权限，做完还原
+pub(crate) fn even_read_only(fd: RawFd, attempt: impl Fn() -> libc::c_int) -> io::Result<()> {
+    let attempt = || if attempt() == 0 { Ok(()) } else { Err(io::Error::last_os_error()) };
+    let Err(error) = attempt() else { return Ok(()) };
+    if !matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM)) {
+        return Err(error);
+    }
+    let Ok(stat) = stat(fd) else { return Err(error) };
+    let mode = stat.st_mode & 0o7777;
+    // 安全：fd 是打开的
+    if mode & 0o200 != 0 || unsafe { libc::fchmod(fd, mode | 0o200) } != 0 {
+        return Err(error);
+    }
+    let again = attempt();
+    // 安全：同上，还原
+    unsafe { libc::fchmod(fd, mode) };
+    again
 }
 
 /// 冻住的时间（设过 -1 的，[`SetBasic::frozen`]）：冻住时的值，经这个打开的写不再改它们
@@ -653,7 +686,8 @@ pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen, symlink: Optio
     }
     let mut extra = old.and_then(|r| r.extra);
     if let Some(wanted) = how.attributes {
-        extra = set_attributes(fd, &before, wanted)?;
+        // 稀疏不归它改（filefacts.c 的 sparse_set_attributes）
+        extra = set_attributes(fd, &before, wanted & SETTABLE | extra.unwrap_or(0) & SPARSE)?;
     }
     let after = Facts::of_stat(&stat(fd)?).pointing(symlink);
     let record = Record {
@@ -667,6 +701,23 @@ pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen, symlink: Optio
     store(fd, &record)
 }
 
+/// 稀疏不稀疏（FSCTL_SET_SPARSE）只记一位，占不占盘由 Mac 定
+pub(crate) fn set_sparse(fd: RawFd, on: bool) -> Result<(), Status> {
+    let before = Facts::of_stat(&stat(fd)?);
+    let old = read_fd(fd);
+    let bits = attributes(&before, old.and_then(|r| r.extra));
+    if (bits & SPARSE != 0) == on {
+        return Ok(());
+    }
+    let extra = set_attributes(fd, &before, if on { bits | SPARSE } else { bits & !SPARSE })?;
+    store(fd, &Record { extra, ..old.unwrap_or_default() })
+}
+
+pub(crate) fn is_sparse(fd: RawFd, stat: &libc::stat) -> bool {
+    let (record, _) = lookup(Where::Fd(fd), Identity::of_stat(stat));
+    record.and_then(|r| r.extra).is_some_and(|extra| extra & SPARSE != 0)
+}
+
 /// 换属性：只读（文件改 Mac 的写权限）、隐藏（`UF_HIDDEN`）用 Mac 的，返回要记的别的位（和默认一样是 None）
 fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>, Status> {
     let folder = before.folder();
@@ -675,7 +726,7 @@ fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>,
     if flags != before.flags && unsafe { libc::fchflags(fd, flags) } != 0 {
         return Err(last_error());
     }
-    let mut extra = wanted & SETTABLE & !HIDDEN;
+    let mut extra = wanted & STORED & !HIDDEN;
     if !folder {
         extra &= !READONLY;
         let mode = before.mode & 0o7777;
@@ -833,14 +884,14 @@ mod tests {
             let name = std::ffi::CString::new(format!("io.github.lexzeon.keainie.test.{i}.{}", "x".repeat(40)))?;
             put(&name, b"x");
         }
-        let check = || check_normal_overwrite(fd, &stat(fd)?);
-        assert_eq!(check(), Ok(()));
+        let check = || check_overwrite(fd, &stat(fd)?, Overwrite { given: 0x80, supersede: false });
+        assert_eq!(check(), Ok(ARCHIVE));
         put(NAME, &Record { extra: Some(SYSTEM), ..Default::default() }.bytes());
         assert_eq!(check(), Err(Status::ACCESS_DENIED));
         put(NAME, b"x");
         assert_eq!(check(), Err(Status::ACCESS_DENIED));
         put(NAME, &Record { extra: Some(0), ..Default::default() }.bytes());
-        assert_eq!(check(), Ok(()));
+        assert_eq!(check(), Ok(NORMAL));
         std::fs::remove_file(path)
     }
 

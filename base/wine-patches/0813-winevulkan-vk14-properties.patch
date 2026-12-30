@@ -1,0 +1,61 @@
+winevulkan：32 位程序问 Vulkan 1.4 属性时，把它备好的数组交给驱动
+
+VkPhysicalDeviceVulkan14Properties 在 vk.xml 里标着只出不进，规范正文却让程序先填 pCopySrcLayouts、pCopyDstLayouts
+和两个个数（和 VkPhysicalDeviceHostImageCopyProperties 一样）。生成器照那个标记没抄进去，驱动拿着转换缓冲里的
+旧内容当指针写，32 位进程当场没了；官方 vulkaninfo 的 32 位版就停在这里。
+加进生成器里「规范标错」的那张名单，vulkan_thunks.c 是拿 v1.4.335 的 vk.xml 重新生成的，只差这一处。
+小题 vkprops。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/winevulkan/make_vulkan
++++ b/dlls/winevulkan/make_vulkan
+@@ -1843,7 +1843,10 @@
+ 
+         # Those structs seem to be broken in spec, they are specified as
+         # returned only, but documented as input structs.
+-        if name in ["VkPipelineShaderStageRequiredSubgroupSizeCreateInfo"]:
++        # VkPhysicalDeviceVulkan14Properties takes the layout arrays and their capacities from the
++        # application, just like VkPhysicalDeviceHostImageCopyProperties.
++        if name in ["VkPipelineShaderStageRequiredSubgroupSizeCreateInfo",
++                    "VkPhysicalDeviceVulkan14Properties"]:
+             returnedonly = False
+ 
+         # Those structs don't have returnedonly in spec, but they could (should?).
+--- a/dlls/winevulkan/vulkan_thunks.c
++++ b/dlls/winevulkan/vulkan_thunks.c
+@@ -37077,8 +37077,34 @@
+         case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_PROPERTIES:
+         {
+             VkPhysicalDeviceVulkan14Properties *out_ext = conversion_context_alloc(ctx, sizeof(*out_ext));
++            const VkPhysicalDeviceVulkan14Properties32 *in_ext = (const VkPhysicalDeviceVulkan14Properties32 *)in_header;
+             out_ext->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_PROPERTIES;
+             out_ext->pNext = NULL;
++            out_ext->lineSubPixelPrecisionBits = in_ext->lineSubPixelPrecisionBits;
++            out_ext->maxVertexAttribDivisor = in_ext->maxVertexAttribDivisor;
++            out_ext->supportsNonZeroFirstInstance = in_ext->supportsNonZeroFirstInstance;
++            out_ext->maxPushDescriptors = in_ext->maxPushDescriptors;
++            out_ext->dynamicRenderingLocalReadDepthStencilAttachments = in_ext->dynamicRenderingLocalReadDepthStencilAttachments;
++            out_ext->dynamicRenderingLocalReadMultisampledAttachments = in_ext->dynamicRenderingLocalReadMultisampledAttachments;
++            out_ext->earlyFragmentMultisampleCoverageAfterSampleCounting = in_ext->earlyFragmentMultisampleCoverageAfterSampleCounting;
++            out_ext->earlyFragmentSampleMaskTestBeforeSampleCounting = in_ext->earlyFragmentSampleMaskTestBeforeSampleCounting;
++            out_ext->depthStencilSwizzleOneSupport = in_ext->depthStencilSwizzleOneSupport;
++            out_ext->polygonModePointSize = in_ext->polygonModePointSize;
++            out_ext->nonStrictSinglePixelWideLinesUseParallelogram = in_ext->nonStrictSinglePixelWideLinesUseParallelogram;
++            out_ext->nonStrictWideLinesUseParallelogram = in_ext->nonStrictWideLinesUseParallelogram;
++            out_ext->blockTexelViewCompatibleMultipleLayers = in_ext->blockTexelViewCompatibleMultipleLayers;
++            out_ext->maxCombinedImageSamplerDescriptorCount = in_ext->maxCombinedImageSamplerDescriptorCount;
++            out_ext->fragmentShadingRateClampCombinerInputs = in_ext->fragmentShadingRateClampCombinerInputs;
++            out_ext->defaultRobustnessStorageBuffers = in_ext->defaultRobustnessStorageBuffers;
++            out_ext->defaultRobustnessUniformBuffers = in_ext->defaultRobustnessUniformBuffers;
++            out_ext->defaultRobustnessVertexInputs = in_ext->defaultRobustnessVertexInputs;
++            out_ext->defaultRobustnessImages = in_ext->defaultRobustnessImages;
++            out_ext->copySrcLayoutCount = in_ext->copySrcLayoutCount;
++            out_ext->pCopySrcLayouts = UlongToPtr(in_ext->pCopySrcLayouts);
++            out_ext->copyDstLayoutCount = in_ext->copyDstLayoutCount;
++            out_ext->pCopyDstLayouts = UlongToPtr(in_ext->pCopyDstLayouts);
++            memcpy(out_ext->optimalTilingLayoutUUID, in_ext->optimalTilingLayoutUUID, VK_UUID_SIZE * sizeof(uint8_t));
++            out_ext->identicalMemoryTypeRequirements = in_ext->identicalMemoryTypeRequirements;
+             out_header->pNext = (void *)out_ext;
+             out_header = (void *)out_ext;
+             break;

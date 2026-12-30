@@ -67,7 +67,7 @@ fn old_file_stays() -> io::Result<()> {
     unshare(&root)?;
     share(&root, "新处")?;
     let file = dos(r"S:\仅原处有.txt");
-    let moved = trash::recycle(&drives, &file).is_some();
+    let moved = trash::recycle(&drives, &file).is_ok();
     let result = (moved, old.is_file(), find_itself(&drives, &file).is_ok());
     fs::remove_dir_all(root)?;
     assert_eq!(result, (false, true, false));

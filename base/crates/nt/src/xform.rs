@@ -24,6 +24,11 @@ pub struct Xform {
     pub dy: f64,
 }
 
+/// 真机拿 28.4 定点记坐标，32 位里只留低 28 位（`Window/hugepoly_*`、farshape.c 的 frame_w_*）
+pub fn low28(v: i32) -> i32 {
+    v << 4 >> 4
+}
+
 /// 取整：先四舍五入到 1/16，再四舍五入到 1、正好一半的往大的那边（`Window/dc_world`：-4.5 成 -4，420.5 成 421；
 /// `dc_map_4`：-35.51 先成 -35.5、再成 -35）；放不下的贴着边
 pub fn round(v: f64) -> i32 {
@@ -111,9 +116,11 @@ impl Xform {
 
     /// 只挪了整数个像素的，挪了多少
     pub fn shift(&self) -> Option<(i32, i32)> {
-        let whole = |v: f64| v.fract() == 0.0 && v.abs() < f64::from(i32::MAX);
+        // 原点给 0x8000000 的等于往左挪那么多（farpos.c 的 clip_*）
+        let kept = |v: f64| low28(v as i64 as i32);
         let plain = self.upright() && self.m11 == 1.0 && self.m22 == 1.0;
-        (plain && whole(self.dx) && whole(self.dy)).then_some((self.dx as i32, self.dy as i32))
+        let whole = self.dx.fract() == 0.0 && self.dy.fract() == 0.0;
+        (plain && whole).then_some((kept(self.dx), kept(self.dy)))
     }
 
     /// 横的一个单位、竖的一个单位换过去多长

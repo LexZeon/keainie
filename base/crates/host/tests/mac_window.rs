@@ -43,7 +43,15 @@ fn check() -> Result<(), String> {
     if appkit_loaded() {
         return Err("还没要窗口就装了 AppKit".into());
     }
-    // 认的是 winemetal.so 的 LC_UUID：对过的两版认得，别的不认得
+    // 有记号的只看记号：哪一次编出来的都认得，别的布局不认得，UUID 对过也不行
+    let known = uuid("C213E142-92EF-362A-AF54-A171CDC1A564");
+    if !macdrv::fits(Some(1), None) || !macdrv::fits(Some(1), Some(&[0; 16])) {
+        return Err("带记号的 DXMT 没认出来".into());
+    }
+    if macdrv::fits(Some(2), Some(&known)) || macdrv::fits(Some(0), None) || macdrv::fits(None, None) {
+        return Err("别的布局认成了对过的".into());
+    }
+    // 没有记号的认 winemetal.so 的 LC_UUID：对过的两版认得，别的不认得
     let official = uuid("C213E142-92EF-362A-AF54-A171CDC1A564");
     let keainie = uuid("56971066-4FE6-3A2D-B34C-31D283AABF61");
     if macdrv::recognised(&official).is_none() || macdrv::recognised(&keainie).is_none() {

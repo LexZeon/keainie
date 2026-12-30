@@ -1,0 +1,37 @@
+队列	00000000
+属性值	00000000
+合成器	00000000	Windows.UI.Composition.Compositor
+各版接口	二 1 三 1 五 1 六 1 壁纸 1
+效果的来源	00000000	Windows.UI.Composition.CompositionEffectSourceParameter
+背后画刷	00000000	Windows.UI.Composition.CompositionBackdropBrush
+窗口背后画刷	00000000	Windows.UI.Composition.CompositionBackdropBrush
+壁纸画刷	00000000	有
+模糊	00000000	Windows.UI.Composition.CompositionEffectFactory
+模糊	状态 2 详情 00000000
+模糊	00000000	Windows.UI.Composition.CompositionEffectBrush
+没给来源	00000000 有
+没有的名字	80070057 空
+给没有的名字	80070057
+给来源	00000000
+取来源	00000000 同一个 1
+来源给空	00000000
+饱和套模糊	00000000	Windows.UI.Composition.CompositionEffectFactory
+饱和套模糊	状态 2 详情 00000000
+饱和套模糊	00000000	Windows.UI.Composition.CompositionEffectBrush
+透明套底色	00000000	Windows.UI.Composition.CompositionEffectFactory
+透明套底色	状态 2 详情 00000000
+透明套底色	00000000	Windows.UI.Composition.CompositionEffectBrush
+混合两个来源	00000000	Windows.UI.Composition.CompositionEffectFactory
+混合两个来源	状态 2 详情 00000000
+混合两个来源	00000000	Windows.UI.Composition.CompositionEffectBrush
+没有的效果	80070057	没有
+少给属性	80070057	没有
+属性类型不对	80070057	没有
+效果给空	80070057
+圆角矩形	00000000	Windows.UI.Composition.CompositionRoundedRectangleGeometry
+圆角矩形的大小	00000000 0 0
+几何裁剪	00000000	Windows.UI.Composition.CompositionGeometricClip
+跟着上一级的比例	1 1
+自己的大小	00000000 0 0
+挂几何裁剪	00000000
+END

@@ -13,18 +13,22 @@ static void check(const char *what, int ok)
     if (!ok) { printf("FAIL %s\n", what); failures++; }
 }
 
+/* 成了、没有废纸篓可放（ADR 0344 自己定的）、有人开着（真 Windows 的答法，delsink.c） */
+enum { FINE, NO_BIN, BUSY };
+
 /* 微软「SHFILEOPSTRUCTW」：整个列表再补一个零。 */
-static int remove_list(const WCHAR *from, DWORD flags, BOOL fail)
+static int remove_list(const WCHAR *from, DWORD flags, int fail)
 {
     SHFILEOPSTRUCTW op = {.wFunc = FO_DELETE, .pFrom = from, .fFlags = flags};
     int rc = SHFileOperationW(&op);
     /* 微软「SHFileOperationW」：0x75 包括按标志静默取消。 */
-    if (rc == (fail ? 0x75 : 0) && !!op.fAnyOperationsAborted == fail) return 1;
+    if (rc == (fail == BUSY ? ERROR_SHARING_VIOLATION : fail ? 0x75 : 0) &&
+        !!op.fAnyOperationsAborted == (fail == NO_BIN)) return 1;
     printf("SHFileOperationW rc=%d aborted=%d expected_failure=%d\n", rc, op.fAnyOperationsAborted, fail);
     return 0;
 }
 
-static int remove_one(const WCHAR *name, DWORD flags, BOOL fail)
+static int remove_one(const WCHAR *name, DWORD flags, int fail)
 {
     WCHAR from[MAX_PATH + 1] = {0};
     lstrcpynW(from, name, MAX_PATH);
@@ -54,8 +58,8 @@ static HRESULT queue_one(IFileOperation *op, const WCHAR *path, BOOL batch)
 }
 
 /* 微软「IFileOperation::GetAnyOperationsAborted」：执行返回成功也要查中止位。
- * 回收失败时的返回值按 ADR 0344 验，不当成真 Windows 的答案。 */
-static void perform(IFileOperation *op, HRESULT queued, BOOL fail)
+ * 没有废纸篓可放时的返回值按 ADR 0344 验，不当成真 Windows 的答案；有人开着的照 delsink.c：整批答成功，只置中止位。 */
+static void perform(IFileOperation *op, HRESULT queued, int fail)
 {
     if (FAILED(queued)) {
         printf("FAIL queue hr=%08lx\n", queued);
@@ -63,11 +67,11 @@ static void perform(IFileOperation *op, HRESULT queued, BOOL fail)
         return;
     }
     BOOL aborted = !fail;
-    HRESULT hr = IFileOperation_PerformOperations(op);
+    HRESULT hr = IFileOperation_PerformOperations(op), want = fail == NO_BIN ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK;
     HRESULT query = IFileOperation_GetAnyOperationsAborted(op, &aborted);
     printf("IFileOperation hr=%08lx aborted=%d\n", hr, aborted);
-    check("PerformOperations", hr == (fail ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK));
-    check("GetAnyOperationsAborted", query == S_OK && !!aborted == fail);
+    check("PerformOperations", hr == want);
+    check("GetAnyOperationsAborted", query == S_OK && !!aborted == !!fail);
 }
 
 static void modern(const WCHAR *path, BOOL batch, BOOL fail, DWORD flags)
@@ -121,7 +125,7 @@ static void recycle_batch(const char *kind, int stop)
     }
     IFileOperation *op = NULL;
     if (!strcmp(kind, "shell")) {
-        check("SHFileOperationW batch", remove_list(list, FOF_NO_UI | FOF_ALLOWUNDO, stop < 3));
+        check("SHFileOperationW batch", remove_list(list, FOF_NO_UI | FOF_ALLOWUNDO, stop < 3 ? BUSY : FINE));
     } else {
         BOOL array = !strcmp(kind, "array");
         HRESULT hr = operation(&op, array ? FOF_NO_UI | FOFX_ADDUNDORECORD : 0);
@@ -132,10 +136,11 @@ static void recycle_batch(const char *kind, int stop)
         }
         for (int i = 0; i < 3; ++i)
             check("batch queued", GetFileAttributesW(paths[i]) != INVALID_FILE_ATTRIBUTES);
-        perform(op, hr, stop < 3);
+        perform(op, hr, stop < 3 ? BUSY : FINE);
     }
+    /* 老接口停在那一项，新接口只留下那一项 */
     for (int i = 0; i < 3; ++i)
-        check("batch before release", (GetFileAttributesW(paths[i]) != INVALID_FILE_ATTRIBUTES) == (i >= stop));
+        check("batch before release", (GetFileAttributesW(paths[i]) != INVALID_FILE_ATTRIBUTES) == (op ? i == stop : i >= stop));
     if (busy != INVALID_HANDLE_VALUE) CloseHandle(busy);
     if (op) {
         /* 解除占用再执行：上次剩下的项目不能跟着新请求被删。 */
@@ -226,7 +231,7 @@ int main(int argc, char **argv)
     check("direct", remove_one(L"C:\\cases\\direct", FOF_NO_UI, FALSE));
     HANDLE h = CreateFileW(L"C:\\cases\\busy", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     check("open", h != INVALID_HANDLE_VALUE);
-    check("busy", remove_one(L"C:\\cases\\busy", flags, TRUE));
+    check("busy", remove_one(L"C:\\cases\\busy", flags, BUSY));
     CloseHandle(h);
     h = CreateFileW(L"C:\\cases\\shared", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                     NULL, OPEN_EXISTING, 0, NULL);

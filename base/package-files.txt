@@ -50,6 +50,9 @@ wow64.dll wow64cpu.dll wow64win.dll wuauserv.exe
 [lib/wine/i386-windows Wine 32 位系统组件]
 msmpeg2vdec.dll twain_32.dll w32skrnl.dll wow32.dll
 
+[lib/wine/both-windows Vulkan 的驱动清单，自带 Khronos 装载器的程序照登记表找它]
+winevulkan.json
+
 [lib/wine/both-windows DXMT 的 Direct3D 和 Metal 接口]
 d3d10core.dll d3d11.dll dxgi.dll winemetal.dll
 
@@ -75,6 +78,7 @@ httpapi.dll
 kbdus.dll
 
 [lib/wine/both-windows base/dlls，网页控件入口]
+embeddedbrowserwebview.dll
 webview2loader.dll
 
 [lib/wine/both-windows base/dlls，智能卡接口]

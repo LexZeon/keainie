@@ -1,0 +1,12 @@
+EraseDc/common_1	same=1 paint:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80 restore=0 next:color=000000 mode=2 font=0 brush=0 org=0,0 clip=2:0,0,96,80
+EraseDc/common_2	same=1 paint:color=123456 mode=1 font=1 brush=1 org=3,4 clip=2:0,0,30,20 restore=1 next:color=000000 mode=2 font=0 brush=0 org=0,0 clip=2:0,0,96,80
+EraseDc/common_held	same=000 from=1111 color=000000,000000,000000 release=111 left=11 last=1
+EraseDc/common_nested	same=0 kid=1,0,0,40,30 from=1 back=0,0,96,80
+EraseDc/own_1	same=1 paint:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80 restore=0 next:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80
+EraseDc/own_2	same=1 paint:color=123456 mode=1 font=1 brush=1 org=3,4 clip=2:0,0,30,20 restore=1 next:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80
+EraseDc/own_held	same=001 from=1111 color=000000,000000,abcdef release=111 left=11 last=1
+EraseDc/own_nested	same=0 kid=1,0,0,40,30 from=1 back=0,0,96,80
+EraseDc/class_1	same=1 paint:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80 restore=0 next:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80
+EraseDc/class_2	same=1 paint:color=123456 mode=1 font=1 brush=1 org=3,4 clip=2:0,0,30,20 restore=1 next:color=123456 mode=1 font=1 brush=1 org=0,0 clip=2:0,0,96,80
+EraseDc/class_held	same=111 from=1001 color=abcdef,abcdef,abcdef release=111 left=11 last=1
+EraseDc/class_nested	same=1 kid=1,0,0,40,30 from=0 back=0,0,40,30

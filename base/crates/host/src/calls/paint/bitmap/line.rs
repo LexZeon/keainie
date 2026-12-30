@@ -234,12 +234,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             r.bottom = r.bottom.max(y);
         }
         let grow = width.max(1);
-        Rect {
-            left: r.left.saturating_sub(grow),
-            top: r.top.saturating_sub(grow),
-            right: r.right.saturating_add(grow + 1),
-            bottom: r.bottom.saturating_add(grow + 1),
-        }
+        r.shrunk(0, 0, -1, -1).grown(grow, grow)
     }
 
     /// 折线、多边形的点在设备坐标哪里（28.4）：GM_COMPATIBLE 的先取整到像素（`Window/sh_map_half` 的 line、poly）
@@ -262,8 +257,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let tip = Tip::of(pen, self.miter_limit(dc));
         let mut outline = Vec::new();
         path.figures.iter().for_each(|figure| tip.stroke(figure, &mut outline));
-        let rows = self.pixels_of(dc).map_or((0, 0), |(_, (_, y), on)| (on.top - y, on.bottom - y));
-        let region = Region::outline(&outline, true, rows);
+        let rows = self.pixels_of(dc).map_or_else(Rect::default, |(_, (x, y), on)| on.seen_from(x, y));
+        let region = Region::outline(&outline, true, (rows.top, rows.bottom));
         // `stroke` 把给的框往里收 1 个像素当成画过的
         let b = region.bounds();
         let around = Rect {

@@ -35,4 +35,4 @@ winrt-x86_64 winrt-i386: arch=$(patsubst winrt-%,%,$@)
 winrt-x86_64 winrt-i386: obj=$(build)/dlls/dcomp/$(arch)-windows
 winrt-x86_64 winrt-i386:
 	mkdir -p "$(out)/$(arch)"
-	$(CC) -O1 -Wall -Wno-cast-function-type -Wno-misleading-indentation -fno-strict-aliasing -I$(build)/dlls/dcomp -I$(wine)/dlls/dcomp -I$(build)/include -I$(wine)/include -I$(wine)/include/msvcrt -D_UCRT -D__WINE_PE_BUILD -D__WINESRC__ -static base/tests/wincomp.c $(addprefix $(obj)/,device.o render.o scene.o surface.o visual.o) -o "$(out)/$(arch)/winrt.exe" -lruntimeobject -lole32 -luser32 -lgdi32 -ld3d11 -ld2d1 -lucrt $(build)/dlls/ntdll/$(arch)-windows/libntdll.a
+	$(CC) -O1 -Wall -Wno-cast-function-type -Wno-misleading-indentation -fno-strict-aliasing -I$(build)/dlls/dcomp -I$(wine)/dlls/dcomp -I$(build)/include -I$(wine)/include -I$(wine)/include/msvcrt -D_UCRT -D__WINE_PE_BUILD -D__WINESRC__ -static base/tests/wincomp.c $(addprefix $(obj)/,device.o render.o scene.o surface.o visual.o effect.o) -o "$(out)/$(arch)/winrt.exe" -lruntimeobject -lole32 -luser32 -lgdi32 -ladvapi32 -ld3d11 -ld2d1 -ldwmapi -lucrt $(build)/dlls/ntdll/$(arch)-windows/libntdll.a

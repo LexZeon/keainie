@@ -33,18 +33,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         for (index, rect) in base_nt::monitor::enumerate(&monitors, origin, limit) {
             // 给了 DC 的：回调收到的是另一个 DC，只画在这个显示器和程序的 DC 交出来的那块（`Window/dm_enum_window_dc` 的 hdc_same=0）
-            let given = if hdc == 0 {
-                None
-            } else {
-                // 交集在原显示器内，加回原点后四条边一定能装进 LONG。
-                let screen = base_nt::metrics::Rect {
-                    left: (i64::from(rect.left) + origin.0) as i32,
-                    top: (i64::from(rect.top) + origin.1) as i32,
-                    right: (i64::from(rect.right) + origin.0) as i32,
-                    bottom: (i64::from(rect.bottom) + origin.1) as i32,
-                };
-                self.monitor_dc(hdc, screen)
-            };
+            let given = if hdc == 0 { None } else { self.monitor_dc(hdc, rect.moved(origin.0, origin.1)) };
             let mut params = Vec::with_capacity(48);
             params.extend(procedure.to_le_bytes());
             params.extend(u64::from(base_nt::monitor::handle(index)).to_le_bytes());

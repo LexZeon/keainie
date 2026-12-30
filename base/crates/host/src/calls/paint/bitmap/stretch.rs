@@ -5,10 +5,9 @@
 //!
 //! - 缩放挑哪一点、缩小时怎么合在 [`base_nt::stretch`]；DIB 的格式在 [`base_nt::dib`]。
 //! - 来源的纵坐标：StretchDIBits、SetDIBitsToDevice 从图的下边往上数，从上往下的图也是（真 Windows 的 Window/stretch_dibits 的
-//!   wide、Window/dib_to_device 的 one）。
-//! - 扫描线：从下往上的图第 0 条是最下面一行，从上往下的是最上面一行；程序给的像素从第 `startscan` 条起（Window/dib_to_device、
-//!   getdibits_read、setdibits）。
-//! - 答几：StretchDIBits 答图有几行；SetDIBitsToDevice 从上往下的答给了几条（裁到图里），从下往上的数到要的那块的上边；
+//!   wide、Window/dib_to_device 的 one）；StretchDIBits 从 (0, 0) 起、不缩放的不一样，见 [`Calls::stretch_dibits`]。
+//! - 扫描线：第 `startscan` 条也从图的下边数；从上往下存的，给的那几条里最后一条才是它（DibPart、dibscans）。
+//! - 答几：StretchDIBits 答图有几行；SetDIBitsToDevice 从上往下的答给了几条，从下往上的数到要的那块的上边；
 //!   GetDIBits、SetDIBits 答实际读写了几条，只问格式的答 1；GetBitmapBits、SetBitmapBits 答几个字节。
 
 use base_nt::dib::{self, Decoder, Info};
@@ -275,7 +274,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         self.note_pixels(dst, visible);
-        let part = offset(&visible, -place.left, -place.top);
+        let part = visible.seen_from(place.left, place.top);
         let same = x.from == x.to && y.from == y.to && !x.flip && !y.flip && visible == place;
         // Window/stretch_dibits、clip_exclude：底座自己存像素的画面能整行覆盖。
         // 来源在借画面前已经读完，仍由 edit_clipped 保留裁剪区外的点，
@@ -292,7 +291,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if have == at {
                     copy.draw(s, at);
                 } else if !is_empty(&have) {
-                    let part = offset(&have, -place.left, -place.top);
+                    let part = have.seen_from(place.left, place.top);
                     if let Some(short) = fit::Enlargement::new(source, x, y, part) {
                         short.draw(s, have);
                     }
@@ -363,15 +362,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 不翻的往左退一整块、照原样画（`Window/sc_rtl_0` 的 keep、`sc_rtl_1` 的 blt）
             let unmirror = |block: &mut [i32; 4], dc: bool| {
                 if keep && dc && block[2] < 0 {
-                    (block[0], block[2]) = (block[0] + block[2], -block[2]);
+                    (block[0], block[2]) = (block[0].saturating_add(block[2]), block[2].saturating_neg());
                 }
             };
             unmirror(&mut to, dst.mirrored);
             let src = src.map(|(dc, mut from)| {
                 unmirror(&mut from, edge != 0);
                 if to[2] < 0 && from[2] < 0 {
-                    to[0] += dst.edge();
-                    from[0] += edge;
+                    to[0] = to[0].saturating_add(dst.edge());
+                    from[0] = from[0].saturating_add(edge);
                 }
                 (dc, from)
             });
@@ -379,7 +378,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let Some((src, from)) = src else {
             let brush = if uses_pattern(rop) { self.brush_of(dst.brush, dst) } else { Some(Brush::Color(0)) };
-            let r = Rect { left: to[0], top: to[1], right: to[0] + to[2], bottom: to[1] + to[3] };
+            let r = Rect::sized(to[0], to[1], to[2], to[3]);
             if let Some(brush) = brush {
                 self.brush_on(dst, r, &brush, rop);
             }
@@ -600,9 +599,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if uses_source(rop) && bits == 0 {
             return Status(0);
         }
-        let lines = Status(info.height as u32);
         let at = |i: usize| a.get(i) as u32 as i32;
-        let to = [at(1), at(2), at(3), at(4)];
+        let (to, from) = ([at(1), at(2), at(3), at(4)], [at(5), at(6), at(7), at(8)]);
+        // 真 Windows 有一条近路：从 (0, 0) 起、两边一样大、不缩放，又不是 HALFTONE 的，从上往下存的图取的是上面几行，
+        // 不是从下边数（StretchRow/down_*_0.0.*、bpp*、fields32、mode1、mode4、half*）。帧缓冲比窗口大的程序就这样画。
+        // 近路上 SRCCOPY 答画了几条，别的光栅操作答图头里的高，从上往下的是负的
+        let near = matches!(input, StretchInput::Rows(_))
+            && from == [0, 0, to[2], to[3]]
+            && to[2] > 0
+            && to[3] > 0
+            && dst.map.is_none()
+            && self.stretch_mode(&dst) != fit::HALFTONE;
+        let lines = match (near, rop, info.top_down) {
+            _ if !uses_source(rop) => 1, // StretchOut/more_* 的 white
+            (true, SRC_COPY, _) => info.height.min(to[3]),
+            (true, _, true) => -info.height,
+            _ => info.height,
+        };
+        let lines = Status(lines as u32);
+        let height = if near && info.top_down { info.height.min(to[3]) } else { info.height };
         let Some(place) = dst.device_block(to) else {
             // 转过的：来源那块整个读出来画进平行四边形
             let whole = Rect { left: 0, top: 0, right: info.width, bottom: info.height };
@@ -632,12 +647,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 没有 `map` 的 `device_block` 已经加了 `shift`，`flat` 掉免得加两遍
         let dst = Dc { shift: (0, 0), ..dst };
         let Some((target, origin, bounds)) = self.pixels_of(&dst) else { return lines };
-        let Some(map) = Mapping::new(place, [at(5), at(6), at(7), at(8)], origin) else { return lines };
+        let Some(map) = Mapping::new_dib(place, from, origin, height) else {
+            return if from[2] == 0 || from[3] == 0 { Status(0) } else { lines };
+        };
         if !uses_source(rop) {
             self.blt_with(&dst, target, bounds, map.place(), None, rop, &mut Vec::new(), None);
             return lines;
         }
-        let Some(block) = map.clip_dib(info.width, info.height) else { return lines };
+        // StretchOut/dib_*：来源那块一点也不在图里的答 0
+        let Some(block) = map.clip_dib(info.width, height) else { return Status(0) };
         SCRATCH.with_borrow_mut(|pixels| {
             if !self.read_stretch(info, &input, block.read, pixels) {
                 return Status(0);
@@ -655,28 +673,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         else {
             return Status(0);
         };
-        let (start, lines, bits) = (a.get(7) as u32, a.get(8) as u32, a.get(9));
+        let (start, lines, bits) = (a.u32(7), a.u32(8), a.get(9));
         if bits == 0 || lines == 0 {
             return Status(0);
         }
-        let source = Source { info, decoder, bits, start, lines };
+        // DibPart/down_*、set_down_*：从上往下存的图只给几条时，给的那几条自己就是一张图，最后一条在（从下边数）第 startscan 条；
+        // 图头说的高度不管，连比图还多的也画。从下往上的照图头的高度。
+        let source = if info.top_down {
+            let info = Info { height: i32::try_from(lines).unwrap_or(i32::MAX), ..info };
+            Source { info, decoder, bits, start: 0, lines }
+        } else {
+            Source { info, decoder, bits, start, lines }
+        };
         if a.get(15) != 0 {
-            return self.set_dibits(a.get(15) as u32, &source);
+            // 图的第一行对着位图的第一行，高矮不一样也这样（DibPart/set_*_4、set_*_7）
+            let top = if info.top_down {
+                i64::from(info.height) - i64::from(start) - i64::from(source.info.height)
+            } else {
+                0
+            };
+            return self.set_dibits(a.u32(15), &source, top);
         }
         let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
-        let at = |i: usize| a.get(i) as u32 as i32;
+        let at = |i: usize| a.u32(i) as i32;
         // 只有左上角跟着坐标换，一个点还是一个像素（文档「SetDIBitsToDevice」）
         let (cx, cy, xs, ys) = (at(3), at(4), at(5), at(6));
         let (x, y) = dst.device_pixel((at(1), at(2)));
         // 从右往左的图不翻，右边对着那一点（`Window/sc_rtl_0` 的 todevice）
         let x = if dst.mirrored { x.saturating_add(1).saturating_sub(cx) } else { x };
         let dst = dst.flat();
-        let h = info.height;
-        let count = if info.top_down {
-            lines.min((h as u32).saturating_sub(start))
+        let h = source.info.height;
+        // 来源那块的下边在给的图里从下往上数是第几条
+        let low = if info.top_down { i64::from(ys) - i64::from(start) } else { i64::from(ys) };
+        let end = i64::from(ys) + i64::from(cy);
+        let count = if end <= 0 {
+            0
+        } else if info.top_down {
+            lines
         } else {
-            let top = (i64::from(ys) + i64::from(cy)).min(i64::from(h)) - i64::from(start);
-            (top.max(0) as u32).min(lines)
+            // DibPart/up_*：要的那块整个在起始条下面时差是负的，真 Windows 按无符号比，答给的条数
+            ((end.min(i64::from(h)) - i64::from(start)) as u32).min(lines)
         };
         if cx <= 0 || cy <= 0 {
             return Status(count);
@@ -689,7 +725,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let given = Rect { left: 0, top: first, right: info.width, bottom: end };
         // Window/dib_to_device：先算完两种坐标的差。中途截断会把图外的行挪回图里。
         let shift_x = i64::from(xs) - i64::from(place.left);
-        let shift_y = i64::from(h) - i64::from(ys) - i64::from(cy) - i64::from(place.top);
+        let shift_y = i64::from(h) - low - i64::from(cy) - i64::from(place.top);
         let Some((visible, read)) = fit::copy_rects(place, bounds, given, shift_x, shift_y) else {
             return Status(count);
         };
@@ -714,23 +750,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         });
     }
 
-    /// SetDIBits（文档「SetDIBits」）：给的扫描线写进位图，答写了几条。从下往上的图从位图的下边往上数
-    fn set_dibits(&self, handle: u32, source: &Source) -> Status {
+    /// SetDIBits（文档「SetDIBits」）：给的扫描线写进位图，答写了几条；从上往下的答给了几条。`top` 是图的第一行在位图的哪一行
+    fn set_dibits(&self, handle: u32, source: &Source, top: i64) -> Status {
         let Some((target, bounds)) = self.bitmap_target(handle) else { return Status(0) };
         let (first, end) = source.rows();
         if first >= end {
             return Status(0);
         }
-        let lift = if source.info.top_down { 0 } else { bounds.bottom - source.info.height };
-        let r = Rect { left: 0, top: first + lift, right: source.info.width, bottom: end + lift };
-        let visible = intersect(&r, &bounds);
-        let drawn = is_empty(&visible)
-            || SCRATCH.with_borrow_mut(|pixels| {
-                self.read_source(source, offset(&visible, 0, -lift), pixels);
+        let given = Rect { left: 0, top: first, right: source.info.width, bottom: end };
+        let drawn = fit::copy_rects(bounds, bounds, given, 0, -top).is_none_or(|(visible, read)| {
+            SCRATCH.with_borrow_mut(|pixels| {
+                self.read_source(source, read, pixels);
                 self.edit(target, visible, |s, at| {
                     s.blt(at, pixels, 0, SRC_COPY);
                 })
-            });
+            })
+        });
         // 这会儿被别的线程删了的答 0，同一开头就没有的
         Status(if drawn { (end - first) as u32 } else { 0 })
     }
@@ -958,7 +993,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.u32(3) & CBM_INIT != 0 && a.get(4) != 0 {
             if let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBitmapInternal", a.get(5), a.u32(6), a.get(0)) {
                 let source = Source { info, decoder, bits: a.get(4), start: 0, lines: info.height as u32 };
-                self.set_dibits(handle, &source);
+                self.set_dibits(handle, &source, 0);
             }
         }
         Status(handle)

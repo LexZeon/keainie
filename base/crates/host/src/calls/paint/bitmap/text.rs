@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use base_nt::font::{self as text, LogFont};
 use base_nt::line::Plot;
+use base_nt::metrics::{coord, plus};
 
 use crate::fonts::Chosen;
 use crate::glyphs;
@@ -102,9 +103,7 @@ impl<'a> Ink<'a> {
 
 /// 现在能画的那块，换成字格左上角（DC 坐标 (`left`, `top`)）是 (0, 0) 的坐标
 fn visible_from(plot: &Plot, left: i32, top: i32) -> Rect {
-    let back = |v: i32, shift: i32, from: i32| {
-        (i64::from(v) - i64::from(shift) - i64::from(from)).clamp(i32::MIN.into(), i32::MAX.into()) as i32
-    };
+    let back = |v: i32, shift: i32, from: i32| coord(i64::from(v) - i64::from(shift) - i64::from(from));
     let (c, (dx, dy)) = (&plot.clip, plot.shift);
     Rect {
         left: back(c.left, dx, left),
@@ -138,19 +137,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 下划线在基线下一行，从那个字的左边到右边
         let line = underline.and_then(|i| {
             let start: i32 = widths.get(..i)?.iter().sum();
-            Some(Rect {
-                left: x + start,
-                top: y + sized.ascent + 1,
-                right: x + start + widths.get(i)?,
-                bottom: y + sized.ascent + 2,
-            })
+            Some(Rect::sized(start, sized.ascent + 1, *widths.get(i)?, 1).moved(x, y))
         });
         self.plot_on(dc, ink.bounds(x, y), 0xf0, |plot: &mut Plot| {
             if let Some(mask) = ink.mask(&visible_from(plot, x, y), smooth) {
+                let (x, y) = plus((x, y), (mask.left, mask.top));
                 for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
                     for (j, &cover) in row.iter().enumerate() {
                         let cover = covered(cover, smooth);
-                        plot.cover(x + mask.left + j as i32, y + mask.top + i as i32, fore, cover);
+                        plot.cover(x + j as i32, y + i as i32, fore, cover);
                     }
                 }
             }
@@ -353,7 +348,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             for w in &mut widths {
                 to = to.saturating_add(*w);
                 let now = dc.logical_length(to, true);
-                *w = now - last;
+                *w = now.saturating_sub(last);
                 last = now;
             }
             text::extents(&widths, a.get(3) as u32 as i32)
@@ -425,7 +420,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 .map(|w| {
                     to = to.saturating_add(w);
                     let now = dc.device_length(to);
-                    now - std::mem::replace(&mut last, now)
+                    now.saturating_sub(std::mem::replace(&mut last, now))
                 })
                 .collect()
         } else {
@@ -444,7 +439,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let (align, dc, origin) = (dc.mirrored_align(align), dc.flat(), dc.device_pixel(origin));
         let (left, top) = text::place(align, origin, width, sized.ascent, sized.height());
-        let cell = Rect { left, top, right: left.saturating_add(width), bottom: top.saturating_add(sized.height()) };
+        let cell = Rect::sized(left, top, width, sized.height());
         let back = self.ink(&dc, self.attr_color(&dc, dc_attr::BACKGROUND_COLOR));
         let fore = self.ink(&dc, self.attr_color(&dc, dc_attr::TEXT_COLOR));
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
@@ -454,7 +449,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if dc.tracing == path::Tracing::Open && count > 0 {
             let clipped = rect.is_some() && flags & text::ETO_CLIPPED != 0;
             if !clipped && !crate::fonts::is_raster(&chosen.name) {
-                let placed = path::Placed { laid: &laid, widths: &widths, cell, baseline: top + sized.ascent };
+                let placed = path::Placed {
+                    laid: &laid,
+                    widths: &widths,
+                    cell,
+                    baseline: cell.top.saturating_add(sized.ascent),
+                };
                 self.trace_text(&dc, &chosen, rect, &placed, opaque);
             }
             self.lift_path(&dc);
@@ -492,17 +492,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if opaque && count > 0 {
                 plot.fill(cell, back);
             }
-            let baseline = top + sized.ascent;
-            if sized.underline && width > 0 {
-                let ((down, thick), _) = lines;
-                plot.fill(
-                    Rect { left, top: baseline + down, right: left + width, bottom: baseline + down + thick },
-                    fore,
-                );
-            }
-            if sized.strike_out && width > 0 {
-                let (_, (up, thick)) = lines;
-                plot.fill(Rect { left, top: baseline - up, right: left + width, bottom: baseline - up + thick }, fore);
+            let ((down, under), (up, strike)) = lines;
+            for (wanted, y, thick) in [(sized.underline, down, under), (sized.strike_out, -up, strike)] {
+                if wanted && width > 0 {
+                    plot.fill(Rect::sized(0, sized.ascent + y, width, thick).moved(left, top), fore);
+                }
             }
             let m = ink.as_ref()?.mask(&visible_from(plot, left, top), smooth)?;
             if direct && smooth {
@@ -511,10 +505,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let y = top.wrapping_add(m.top).wrapping_add(plot.shift.1);
                 return Some(line::Coverage { mask: m, at: (x, y), pixel: fore });
             }
+            let (x, y) = plus((left, top), (m.left, m.top));
             for (i, row) in m.alpha.chunks_exact(m.width).enumerate() {
                 for (j, &cover) in row.iter().enumerate() {
                     let cover = covered(cover, smooth);
-                    plot.cover(left + m.left + j as i32, top + m.top + i as i32, fore, cover);
+                    plot.cover(x + j as i32, y + i as i32, fore, cover);
                 }
             }
             None

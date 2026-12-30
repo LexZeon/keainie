@@ -134,8 +134,7 @@ static BOOL CALLBACK piece(HMONITOR id, HDC dc, RECT *r, LPARAM data)
         CHECK(!PtVisible(dc,part.left-1,part.top) && !PtVisible(dc,part.right,part.top));
         CHECK(!PtVisible(dc,part.left,part.top-1) && !PtVisible(dc,part.left,part.bottom));
     }
-    OffsetRect(&part,-s->shift,-s->shift);
-    if (scripted || !s->shift) CHECK(EqualRect(&part,r));
+    CHECK(EqualRect(&part,r));
     return !s->stop;
 }
 
@@ -159,12 +158,10 @@ static void seam_dc(int i, LONG x, LONG y)
         CHECK(EnumDisplayMonitors(s.source,&limit,piece,(LPARAM)&s));
         CHECK(s.seen==((1u<<primary)|(1u<<i)));
         CHECK(GetClipBox(s.source,&box)==SIMPLEREGION && EqualRect(&box,&(RECT){6,7,75,76}));
-        /* 微软 SetViewportOrgEx：设备原点平移，逻辑裁剪反向挪。选 float 也能精确表示的数。
-         * 这时原点加上窗口坐标可能超出 LONG，但两块交集的四条边都能装下。真机另记。 */
+        /* 视口原点怎么挪都不管：给的矩形、回调收到的都从窗口里的像素量（真 Windows 的 farmonitor.c）。 */
         s.shift=2147483520;
         s.seen=0;
         BOOL moved=SetViewportOrgEx(s.source,s.shift,s.shift,NULL);
-        OffsetRect(&limit,-s.shift,-s.shift);
         BOOL ok=moved && EnumDisplayMonitors(s.source,&limit,piece,(LPARAM)&s);
         printf("viewport moved=%d ok=%d seen=%x\n",moved,ok,s.seen);
         if (scripted) CHECK(ok && s.seen==((1u<<primary)|(1u<<i)));

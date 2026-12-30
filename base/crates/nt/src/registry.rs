@@ -699,6 +699,9 @@ impl OpenKey {
 
     /// wowmark.c：即使得到同一把键，带的标志、从哪里往下开也会影响第 7 类。
     pub fn marked(mut self, origin: view::Origin, wow: bool, create: bool) -> Self {
+        if origin.has_low_parent() && self.view == 0 && !create && origin.goes_low(&self.key.path()) {
+            self.view = view::KEY_WOW64_32KEY;
+        }
         if wow || self.view != 0 || origin.has_low_parent() {
             self.tags = origin.tags(&self.key.path(), self.view, wow, create);
         }

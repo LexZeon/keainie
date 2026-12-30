@@ -1,0 +1,81 @@
+user32：CascadeWindows、TileWindows 照真 Windows 排
+
+一扇能挪的都没有时 TileWindows 除以零，程序没掉；真 Windows 答 0。格子是空的、反的，也答 0、一扇不动。
+CascadeWindows 以前大小总是右、下边的四分之三，摆到边上才回头；真 Windows 按高的三分之一算放得下几格
+（一格是 SM_CYCAPTION + SM_CYDLGFRAME），每扇给所有格子让出地方，过了最后一格从头来。
+依据：微软「CascadeWindows function」「TileWindows function」，没写的照真 Windows 2025 的 tools/nt-answers/cascade.c（457 行）、farshape.c 的 tile_none_*。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1665,8 +1665,8 @@
+  */
+ WORD WINAPI CascadeWindows( HWND parent, UINT flags, const RECT *rect, UINT count, const HWND *windows )
+ {
+-    unsigned int spacing = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYDLGFRAME );
+-    unsigned int x, y, width, height;
++    int spacing = GetSystemMetrics( SM_CYCAPTION ) + GetSystemMetrics( SM_CYDLGFRAME );
++    int steps, width, height;
+     HWND *children = NULL;
+     WORD ret_count = 0;
+     RECT client;
+@@ -1686,12 +1686,13 @@
+         rect = &client;
+     }
+ 
+-    x = rect->left;
+-    y = rect->top;
+-
+-    /* On Windows these match the dimensions triggered by CW_USEDEFAULT. */
+-    width = rect->right * 3 / 4;
+-    height = rect->bottom * 3 / 4;
++    /* As many steps as fit in a third of the height; each window leaves room
++     * for all of them, and the one after the last step starts over. */
++    width = max( 0, (int)((unsigned int)rect->right - rect->left) );
++    height = max( 0, (int)((unsigned int)rect->bottom - rect->top) );
++    steps = height / (3 * spacing);
++    width = max( 0, width - steps * spacing );
++    height -= steps * spacing;
+ 
+     if (!windows)
+     {
+@@ -1707,21 +1708,15 @@
+         HWND child = windows[count - 1 - i];
+         DWORD style = GetWindowLongW( child, GWL_STYLE );
+         DWORD swp_flags = SWP_NOZORDER | SWP_NOACTIVATE;
++        unsigned int offset = ret_count % (steps + 1) * spacing;
+ 
+         if (!should_move_window( child, parent, flags ))
+             continue;
+ 
+         if (!(style & WS_THICKFRAME))
+             swp_flags |= SWP_NOSIZE;
+-        NtUserSetWindowPos( child, 0, x, y, width, height, swp_flags );
++        NtUserSetWindowPos( child, 0, rect->left + offset, rect->top + offset, width, height, swp_flags );
+ 
+-        x += spacing;
+-        y += spacing;
+-        if (x + width > rect->right)
+-            x = rect->left;
+-        if (y + height > rect->bottom)
+-            y = rect->top;
+-
+         ++ret_count;
+     }
+ 
+@@ -1778,6 +1773,14 @@
+             ++tile_count;
+     }
+ 
++    /* Nothing to arrange, or nowhere to put it: Windows leaves everything alone. */
++    if (!tile_count || (int)((unsigned int)rect->right - rect->left) <= 0 ||
++        (int)((unsigned int)rect->bottom - rect->top) <= 0)
++    {
++        HeapFree( GetProcessHeap(), 0, children );
++        return 0;
++    }
++
+     /* Determine root = ⌊√tile_count⌋. This is how many columns (if horizontal)
+      * or rows (if vertical) we have. */
+     for (root = 0; root * root <= tile_count; ++root)

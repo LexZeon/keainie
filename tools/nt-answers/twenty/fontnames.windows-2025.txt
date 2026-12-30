@@ -1,0 +1,43 @@
+答 == x
+答 Segoe UI: dwrite 1 fonts 18 00000000, gdi enum yes, face Segoe UI
+答 Segoe UI Light: dwrite 0 fonts 0 00000000, gdi enum yes, face Segoe UI Light
+答 Segoe UI Semibold: dwrite 0 fonts 0 00000000, gdi enum yes, face Segoe UI Semibold
+答 Segoe UI Variable: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 Segoe UI Symbol: dwrite 1 fonts 4 00000000, gdi enum yes, face Segoe UI Symbol
+答 Segoe UI Emoji: dwrite 1 fonts 4 00000000, gdi enum yes, face Segoe UI Emoji
+答 Segoe MDL2 Assets: dwrite 1 fonts 4 00000000, gdi enum yes, face Segoe MDL2 Assets
+答 Segoe Fluent Icons: dwrite 1 fonts 4 00000000, gdi enum yes, face Segoe Fluent Icons
+答 Consolas: dwrite 1 fonts 6 00000000, gdi enum yes, face Consolas
+答 Cascadia Mono: dwrite 1 fonts 30 00000000, gdi enum yes, face Cascadia Mono
+答 Courier New: dwrite 1 fonts 6 00000000, gdi enum yes, face Courier New
+答 Lucida Console: dwrite 1 fonts 4 00000000, gdi enum yes, face Lucida Console
+答 Arial: dwrite 1 fonts 8 00000000, gdi enum yes, face Arial
+答 Times New Roman: dwrite 1 fonts 6 00000000, gdi enum yes, face Times New Roman
+答 Tahoma: dwrite 1 fonts 4 00000000, gdi enum yes, face Tahoma
+答 Verdana: dwrite 1 fonts 6 00000000, gdi enum yes, face Verdana
+答 Georgia: dwrite 1 fonts 6 00000000, gdi enum yes, face Georgia
+答 Trebuchet MS: dwrite 1 fonts 6 00000000, gdi enum yes, face Trebuchet MS
+答 Calibri: dwrite 1 fonts 9 00000000, gdi enum yes, face Calibri
+答 Cambria: dwrite 1 fonts 6 00000000, gdi enum yes, face Cambria
+答 Microsoft Sans Serif: dwrite 1 fonts 4 00000000, gdi enum yes, face Microsoft Sans Serif
+答 MS Shell Dlg: dwrite 0 fonts 0 00000000, gdi enum yes, face MS Shell Dlg
+答 Marlett: dwrite 1 fonts 4 00000000, gdi enum yes, face Marlett
+答 Symbol: dwrite 1 fonts 4 00000000, gdi enum yes, face Symbol
+答 Webdings: dwrite 1 fonts 4 00000000, gdi enum yes, face Webdings
+答 Wingdings: dwrite 1 fonts 4 00000000, gdi enum yes, face Wingdings
+答 Microsoft YaHei: dwrite 1 fonts 6 00000000, gdi enum yes, face Microsoft YaHei
+答 Microsoft YaHei UI: dwrite 1 fonts 6 00000000, gdi enum yes, face Microsoft YaHei UI
+答 SimSun: dwrite 1 fonts 4 00000000, gdi enum yes, face SimSun
+答 NSimSun: dwrite 1 fonts 4 00000000, gdi enum yes, face NSimSun
+答 SimHei: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 KaiTi: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 FangSong: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 DengXian: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 Microsoft JhengHei: dwrite 1 fonts 6 00000000, gdi enum yes, face Microsoft JhengHei
+答 PMingLiU: dwrite 1 fonts 4 00000000, gdi enum yes, face PMingLiU
+答 Yu Gothic: dwrite 1 fonts 8 00000000, gdi enum yes, face Yu Gothic
+答 Meiryo: dwrite 0 fonts 0 00000000, gdi enum no, face MS Sans Serif
+答 MS Gothic: dwrite 1 fonts 4 00000000, gdi enum yes, face MS Gothic
+答 MS PGothic: dwrite 1 fonts 4 00000000, gdi enum yes, face MS PGothic
+答 Malgun Gothic: dwrite 1 fonts 6 00000000, gdi enum yes, face Malgun Gothic
+答 Gulim: dwrite 1 fonts 4 00000000, gdi enum yes, face Gulim

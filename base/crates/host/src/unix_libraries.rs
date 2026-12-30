@@ -173,7 +173,9 @@ impl Libraries {
         }
         // 对过布局的 DXMT 才给它窗口表（ADR 0238）
         let file_name = so.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-        crate::macdrv::library_loaded(&file_name, needs.uuid);
+        // 安全：名字以 0 结尾，库开着；这个名字的导出是一个 32 位的数
+        let mark = unsafe { libc::dlsym(library, crate::macdrv::MARK.as_ptr()).cast::<u32>().as_ref() }.copied();
+        crate::macdrv::library_loaded(&file_name, mark, needs.uuid);
         let name = if narrow { c"__wine_unix_call_wow64_funcs" } else { c"__wine_unix_call_funcs" };
         // 安全：名字以 0 结尾，库开着
         let table = unsafe { libc::dlsym(library, name.as_ptr()) };

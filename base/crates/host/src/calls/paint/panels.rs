@@ -6,7 +6,6 @@
 //! 给别的窗口盖住了，跟着变。没有 D3D 画面的程序一次都不多算。
 
 use base_nt::metrics::Rect;
-use base_nt::paint::offset;
 use base_nt::region::Region;
 use base_nt::window::{WS_CHILD, WS_CLIPCHILDREN};
 
@@ -106,7 +105,7 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
         }
         let window = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&hwnd).cloned();
         if let (Some(window), Some((client, seen))) = (window, self.drawn_part(hwnd)) {
-            let seen = seen.offset(-client.left, -client.top);
+            let seen = seen.seen_from(client.left, client.top);
             window.show_only(turn, (client.width(), client.height()), seen.rects());
         }
     }
@@ -168,8 +167,8 @@ impl<H: Host<File = crate::files::MacFile>, P: base_nt::process::ThisProcess> Ca
             scale,
             window: std::sync::Arc::downgrade(&window),
             // 看不见的都算在一处：搬顶层窗口时不为它们惊动主线程
-            area: part.as_ref().map_or_else(Rect::default, |(client, _)| offset(client, -left, -up)),
-            seen: part.map_or_else(Vec::new, |(_, seen)| seen.offset(-left, -up).rects().to_vec()),
+            area: part.as_ref().map_or_else(Rect::default, |(client, _)| client.seen_from(left, up)),
+            seen: part.map_or_else(Vec::new, |(_, seen)| seen.seen_from(left, up).rects().to_vec()),
             depth: std::iter::successors(Some(hwnd), above).skip(1).take(64).count(),
         })
     }

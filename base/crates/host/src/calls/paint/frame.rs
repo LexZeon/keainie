@@ -86,7 +86,7 @@ fn between(from: u32, to: u32, i: i32, n: i32) -> u32 {
 
 /// 文档「DrawFrameControl」的 DFC_CAPTION。直线按整像素排，两倍屏斜线逐行走一个像素。
 fn glyph(pieces: &mut Vec<(Rect, u32)>, r: Rect, hit: u8, zoomed: bool, s: i32, ink: u32) {
-    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    let (cx, cy) = (r.left.midpoint(r.right), r.top.midpoint(r.bottom));
     let mut line = |l, t, r, b| pieces.push((rect(cx + l * s, cy + t * s, cx + r * s, cy + b * s), ink));
     match hit {
         8 => line(-5, 2, 5, 4),
@@ -137,7 +137,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 带标题栏的子窗口（MDI 的文档窗口）：最外面一圈深的、里面一圈浅的（真 Windows 主题里的颜色，`frame_caption`、`frame_mdi`），
         // 标题栏从上到下由 COLOR_ACTIVECAPTION 变到 COLOR_GRADIENTACTIVECAPTION（不活动的是另一对），边框和下面的一样
         let inner = inner_rect(style, ex_style, window);
-        let (left, top) = (inner.left - window.left, inner.top - window.top);
+        let (left, top) = window.local((inner.left, inner.top));
         let (dark, light, from, to) = if active {
             (0x34_3434, 0xff_ffff, color(COLOR_ACTIVECAPTION), color(COLOR_GRADIENTACTIVECAPTION))
         } else {
@@ -148,7 +148,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         out.pieces.push((rect(0, top, left, height), to));
         out.pieces.push((rect(width - left, top, width, height), to));
-        out.pieces.push((rect(0, height - (window.bottom - inner.bottom), width, height), to));
+        out.pieces
+            .push((rect(0, height.saturating_sub(window.bottom.saturating_sub(inner.bottom)), width, height), to));
         // 真机 edit/rings.c 的 s00c00000 x20000：浅边少左边最外一圈。
         // ScrollSmall/caption_vh_60x16：高度不够时标题栏直接裁断，下边不反盖到标题上。
         let start = if static_edge(ex_style) && style & WS_THICKFRAME == 0 { -1 } else { 0 };
@@ -476,7 +477,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.draw_frame_on(&dc, &self.frame_of(hwnd));
                 self.fill_colors(&dc, &self.scroll_pieces(hwnd));
             }
-            inset = (client.left - window.left, client.top - window.top);
+            inset = window.local((client.left, client.top));
         }
         if flags & PRF_CLIENT == 0 {
             return 1;
@@ -493,7 +494,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for child in self.windows.children(hwnd) {
             let shown = |w: &Window| (w.style & WS_VISIBLE != 0).then_some(w.window);
             let Some(at) = self.windows.with(u64::from(child), |w| shown(w)).flatten() else { continue };
-            let place = offset(&at, -window.left, -window.top);
+            let place = at.seen_from(window.left, window.top);
             self.with_origin(hdc, (place.left, place.top), Some(place), || {
                 let _ = self.send(child, WM_PRINT, hdc, flags | PRF_ERASEBKGND | PRF_NONCLIENT);
             });

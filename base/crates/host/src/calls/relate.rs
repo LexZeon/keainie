@@ -58,7 +58,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if x < 0 || y < 0 || x >= client.width() || y >= client.height() {
             return Status(0);
         }
-        let (x, y) = (x + client.left, y + client.top);
+        let (x, y) = base_nt::metrics::plus((x, y), (client.left, client.top));
         // 父窗口形状外面的答 0（`Shape/parent` 的 child），子窗口形状外面的算父窗口的（`Window/wr_child`）
         if self.windows.with(parent, |w| w.has(x, y)) != Some(true) {
             return Status(0);
@@ -202,9 +202,9 @@ pub(super) fn title_bar(style: u32, ex_style: u32, window: Rect) -> (Rect, [u32;
         });
     }
     let inner = inner_rect(style, ex_style, window);
-    let border = inner.left - window.left;
+    let border = window.local((inner.left, 0)).0;
     let menu = style & WS_SYSMENU != 0;
-    let caption = Rect { left: inner.left, top: window.top + border, right: inner.right, bottom: inner.top };
+    let caption = Rect { top: window.top.saturating_add(border), bottom: inner.top, ..inner };
     // 图标占一格：标题栏高减 1（SM_CYCAPTION - 1）
     let icon = if menu && ex_style & WS_EX_TOOLWINDOW == 0 { caption.height() - 1 } else { 0 };
     let shown = |on: bool| if on { 0 } else { STATE_SYSTEM_INVISIBLE };
@@ -217,7 +217,7 @@ pub(super) fn title_bar(style: u32, ex_style: u32, window: Rect) -> (Rect, [u32;
     };
     let help = menu && !boxes && ex_style & WS_EX_CONTEXTHELP != 0;
     (
-        Rect { left: caption.left + icon, ..caption },
+        Rect { left: caption.left.saturating_add(icon), ..caption },
         [
             STATE_SYSTEM_FOCUSABLE,
             STATE_SYSTEM_INVISIBLE,

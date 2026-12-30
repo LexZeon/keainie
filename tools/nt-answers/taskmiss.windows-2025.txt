@@ -1,0 +1,15 @@
+Miss/none_one	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/none_one_slash	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/none_two	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/none_three	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/create	00000000
+Miss/made_in	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/made_deep	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000
+Miss/inside	folder=80070002 task=80070002 deep_folder=80070002 deep_task=80070002
+Miss/register	00000000 again=800700b7
+Miss/task_as_folder	80070003
+Miss/folder_as_task	80070002
+Miss/not_empty	80070091
+Miss/delete	00000000 folder=00000000
+Miss/stale	task=80070002 tasks=80070002 folders=80070002
+Miss/gone_one	service=80070002 folder=80070002 task=80070002 update=80070002 delete_task=80070002 delete_folder=80070002 left=000

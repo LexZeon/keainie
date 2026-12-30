@@ -409,7 +409,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.lookup_layout(a.get(2)).map_or(0, |t| t.map(a.u32(0), a.u32(1))))
     }
 
-    /// ToUnicodeEx 第 2 位只预览。别的布局的查询不借走当前表的死键。
+    /// ToUnicodeEx 第 2 位只预览。别的布局的查询不借走当前表的死键。放字的那块先整个清零，写不出字也清；
+    /// 大小不是正的清一个字、错误码 87（askpack/pad.c、unipad.c）
     pub(super) fn to_unicode(&self, a: &Arguments) -> Status {
         let mut state = [0; 256];
         let Some(t) = self.lookup_layout(a.get(6)) else { return Status(0) };
@@ -417,6 +418,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let size = usize::try_from(a.u32(4) as i32).unwrap_or(0);
+        let empty = [0; 512];
+        let mut left = size.max(1) * 2;
+        let mut at = a.get(3);
+        while left > 0 && self.memory.write(at, &empty[..left.min(empty.len())]) {
+            at += left.min(empty.len()) as u64;
+            left -= left.min(empty.len());
+        }
+        if size == 0 {
+            self.set_last_error(87); // ERROR_INVALID_PARAMETER
+            return Status(0);
+        }
         let current = self.active_layout();
         let (count, text) = self.with_own_queue(|q| {
             let dead = if Arc::ptr_eq(&t, &current) { &mut q.dead } else { q.other_dead.entry(t.id).or_default() };

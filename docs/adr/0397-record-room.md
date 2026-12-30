@@ -28,4 +28,4 @@ share_read_then_overwrite、share_read_then_supersede 答 C0000043，原文仍�
 
 共享表根本打不开时沿用进程内保护。占不到进程槽的结果仍记到本进程结束。不同管理目录、旧进程和 Mac 原生写入不受这张表保护。
 没有固定文件号的盘仍按最终位置登记替代文件。新建文件后才知道文件号，登记失败时可能留下新建的空文件。
-未解决正常登记后按名字清空遇已有映射的行为，仍等[原题](../research/questions-for-windows.md#self-d-093b200)。
+正常登记后按名字清空遇已有映射，已照[真机答案](../research/questions-for-windows.md#self-d-093b200)拒绝。

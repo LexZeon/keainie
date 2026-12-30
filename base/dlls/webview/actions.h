@@ -53,24 +53,6 @@ HR Web_ExecuteScript(Obj *o,LPCWSTR s,Handler *h)
 {
     return s?pending(o,ScriptResult,h,Evaluate,s):E_POINTER;
 }
-static HRESULT configure(Obj *o,unsigned bit,BOOL value)
-{
-    CHECK(o);
-    unsigned old=o->flags;
-    o->flags=value?old|bit:old&~bit;
-    HRESULT hr=command(o->web,Configure,0,0,NULL);
-    if (FAILED(hr)) o->flags=old;
-    return hr;
-}
-#define SETTING(name,bit) GET(Settings,name,BOOL,!!(o->flags&bit)) \
-    HR Settings_put_##name(Obj *o,BOOL v) { return configure(o,bit,v); }
-SETTING(IsScriptEnabled,1)
-SETTING(IsWebMessageEnabled,2)
-SETTING(AreHostObjectsAllowed,4)
-SETTING(AreDefaultContextMenusEnabled,8)
-SETTING(AreDevToolsEnabled,16)
-SETTING(IsZoomControlEnabled,32)
-SETTING(AreDefaultScriptDialogsEnabled,64)
 GET(Failure,ProcessFailedKind,int,(int)o->flags)
 GET(Dom,NavigationId,UINT64,o->tag)
 GET(Move,Reason,int,o->status)
@@ -119,10 +101,11 @@ GET(Start,Cancel,BOOL,o->cancel)
 PUT(Start,Cancel,BOOL,cancel)
 GET(Start,NavigationId,UINT64,o->tag)
 GET(Done,NavigationId,UINT64,o->tag)
-GET(Done,IsSuccess,BOOL,!o->status)
+// 答了 4xx、5xx 的也算没成功，错误是 UNKNOWN。
+GET(Done,IsSuccess,BOOL,!o->status && (o->flags<400))
 GET(Done,WebErrorStatus,int,o->status)
 GET(Load,NavigationId,UINT64,o->tag)
-GET(Load,IsErrorPage,BOOL,FALSE)
+GET(Load,IsErrorPage,BOOL,o->handled)
 GET(Change,IsNewDocument,BOOL,TRUE)
 STR(Message,Source,text[0])
 STR(Message,WebMessageAsJson,text[1])
@@ -156,6 +139,8 @@ CHILD(Download,DownloadOperation,operation)
 #include "resource.h"
 #include "files.h"
 #include "popup.h"
+#include "settings.h"
+#include "more.h"
 // SDK ServerCertificateErrorDetected：只转告已经失败的导航。绝不接受 ALWAYS_ALLOW。
 GET(CertificateError,ErrorStatus,int,(int)o->flags)
 STR(CertificateError,RequestUri,text[0])
@@ -237,11 +222,11 @@ PUT(Key,Handled,BOOL,handled)
 HR Web_SetVirtualHostNameToFolderMapping(Obj *o,LPCWSTR host,LPCWSTR path,int access)
 {
     if (!host || !*host || !path || !*path) return E_INVALIDARG;
-    if (access!=0) return E_NOTIMPL;
+    if (access<0 || access>2) return E_INVALIDARG;
     WCHAR folder[32768];
     DWORD n=GetFullPathNameW(path,32768,folder,NULL);
     if (!n || n>=32768 || _wcsnicmp(folder,L"C:\\",3)) return E_INVALIDARG;
-    return send4(o,MapHost,0,0,host,folder+3,NULL,NULL);
+    return send4(o,MapHost,0,access,host,folder+3,NULL,NULL);
 }
 HR Web_ClearVirtualHostNameToFolderMapping(Obj *o,LPCWSTR host)
 {
@@ -320,9 +305,6 @@ done:
     for (unsigned i=0;i<dp.cArgs;i++) VariantClear(&args[p->value-i-1]);
 }
 
-// WKWebsiteDataStore.nonPersistent 只在进程里共用。同一个规范化的文件夹名找回同一份。
-HR Profile_get_ProfileName(Obj *o,LPWSTR *p) { CHECK(o); return copy(L"Default",p); }
-GET(Profile,IsInPrivateModeEnabled,BOOL,TRUE)
 STR(Cookie,Name,text[0])
 STR(Cookie,Value,text[1])
 STR(Cookie,Domain,text[2])
@@ -425,6 +407,19 @@ static void answer(Obj *o,Packet *p)
 {
     unsigned kind=p->op==Evaluated?ScriptResult:CookieResult;
     Link *l=take(o,kind,p->tag);
+    if (!l && kind==ScriptResult && (l=take(o,ScriptAnswer,p->tag))) {
+        // ExecuteScriptWithResult：value 的 1 是抛了异常，2 是结果本来就是字符串。
+        Obj *a=make(Answer);
+        if (a) {
+            a->flags=p->value&1; a->handled=!!(p->value&2);
+            a->text[0]=_wcsdup(p->text); a->text[1]=_wcsdup(next(p->text));
+        }
+        BOOL ok=a && a->text[0] && a->text[1];
+        l->handler->v->complete(l->handler,ok?S_OK:E_OUTOFMEMORY,ok?a:NULL);
+        if (a) release(a);
+        unlink_one(l);
+        return;
+    }
     if (!l) return;
     if (kind==CookieResult && !l->data) l->data=make(List);
     // GetCookies 不能把半张表当作成功结果。
@@ -467,6 +462,12 @@ static void receive(Obj *w,Packet *p)
         file_event(w,p); return;
     }
     if (p->op==ResponseReceived) { receipt(w,p); return; }
+    if (p->op==Asked) { asked(w,p); return; }
+    if (p->op==Cleared) {
+        Link *l=take(w,ClearResult,p->tag);
+        if (l) { l->handler->v->preview(l->handler,S_OK); unlink_one(l); }
+        return;
+    }
     if (p->op==PreviewData || p->op==PreviewEnd) { preview(w,p); return; }
     // Controller.MoveFocusRequestedEventArgs.Handled：宿主没接手才找下一站，否则在页内循环。
     if (p->op==TabOut) {
@@ -490,8 +491,9 @@ static void receive(Obj *w,Packet *p)
     }
     if (p->op==UserZoom) {
         if (p->value) { reset_zoom(w); return; }
-        if (isfinite(p->zoom) && p->zoom>0 && w->ctl->zoom!=p->zoom) {
-            w->ctl->zoom=p->zoom;
+        double z=p->zoom*w->ctl->monitor/w->ctl->raster;
+        if (isfinite(z) && z>0 && w->ctl->zoom!=z) {
+            w->ctl->zoom=z;
             fire(w->ctl,ZoomFactorChanged,NULL);
         }
         return;
@@ -517,7 +519,7 @@ static void receive(Obj *w,Packet *p)
     enum Kind k;
     switch (p->op) {
     case Ready: k=Dom; break;
-    case Starting: k=Start; break;
+    case Starting: case FrameStarting: k=Start; break;
     case Committed: k=Change; break;
     case Finished: k=Done; break;
     case Received: k=Message; break;
@@ -539,6 +541,12 @@ static void receive(Obj *w,Packet *p)
     switch (k) {
     case Dom: fire(w,DOMContentLoaded,e); break;
     case Start: {
+        if (p->op==FrameStarting) {
+            e->headers=make(Headers); e->initiated=!!(p->value&1); e->status=2;
+            fire(w,FrameNavigationStarting,e);
+            command(w,Decide,p->tag,!e->cancel,NULL);
+            break;
+        }
         // SDK NavigationStarting.RequestHeaders 和 WebResourceRequested.Request 共用一份。
         Obj *r=NULL;
         if (FAILED(Env_CreateWebResourceRequest(w->env,a,*b?b:L"GET",NULL,c,&r)) ||
@@ -546,7 +554,7 @@ static void receive(Obj *w,Packet *p)
             if (r) release(r);
             command(w,Decide,p->tag,0,NULL); break;
         }
-        r->flags=p->value&4;
+        r->flags=p->value&4; e->status=(p->value>>3)&3;
         e->headers=r->headers; retain(e->headers);
         e->initiated=!!(p->value&1); e->flags=!!(p->value&2);
         fire(w,NavigationStarting,e);
@@ -557,7 +565,8 @@ static void receive(Obj *w,Packet *p)
         if (!args) { command(w,Decide,p->tag,0,NULL); release(r); break; }
         args->tag=p->tag; args->status=1; args->request=r;
         args->owner=w; retain(w); args->waiting=1;
-        for (Filter *f=w->filters;f;f=f->next) if (matches(f->pattern,a)) {
+        // 走代理的主机等请求真来了再问（asked），那时头和正文都齐。
+        if (!(p->value&32)) for (Filter *f=w->filters;f;f=f->next) if (f->context<2 && matches(f->pattern,a)) {
             fire(w,WebResourceRequested,args); break;
         }
         finish_event(args); release(args);
@@ -567,16 +576,16 @@ static void receive(Obj *w,Packet *p)
         BOOL changed=wcscmp(w->text[0],a)!=0;
         WCHAR *uri=_wcsdup(a);
         if (uri) { free(w->text[0]); w->text[0]=uri; }
-        w->flags=p->value;
+        w->flags=p->value&3;
         if (changed) fire(w,SourceChanged,e);
         w->loaded=TRUE;
         Obj *load=make(Load);
-        if (load) { load->tag=p->tag; fire(w,ContentLoading,load); release(load); }
+        if (load) { load->tag=p->tag; load->handled=!!(p->value&4); fire(w,ContentLoading,load); release(load); }
         reset_zoom(w);
         fire(w,HistoryChanged,NULL);
         break;
     }
-    case Done: e->status=p->value; fire(w,NavigationCompleted,e); break;
+    case Done: e->status=p->value; e->flags=p->left; fire(w,NavigationCompleted,e); break;
     case Message: if (w->settings->flags&2) fire(w,WebMessageReceived,e); break;
     case Popup:
         e->headers=make(Features);
@@ -604,9 +613,9 @@ static void receive(Obj *w,Packet *p)
         finish_event(e);
         break;
     case Key:
-        e->flags=p->value&0xffff; e->status=p->value>>16;
+        e->flags=p->value&0xffff; e->status=p->value>>16; e->initiated=!!p->left;
         fire(w->ctl,AcceleratorKeyPressed,e);
-        command(w,AnswerKey,p->tag,!e->handled,NULL);
+        command(w,AnswerKey,p->tag,!e->handled+2*e->cancel,NULL);
         break;
     default: break;
     }

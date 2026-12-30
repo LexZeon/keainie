@@ -3,7 +3,7 @@
 //! [`base_nt::zoom`]；这里照真 Windows 的次序发消息（`Window/zm_*`、`Window/zn_*`，出题在 tools/nt-answers/w_zoom.h、w_zoom2.h）。
 
 use super::*;
-use base_nt::metrics::Rect;
+use base_nt::metrics::{less, Rect};
 use base_nt::window::*;
 use base_nt::zoom::{self, State, Step};
 
@@ -118,8 +118,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let rect = zoom::maximized(&info, primary, area);
                 let (x, y) = border(style, ex_style);
                 // 摆在平常地方的不记（`zm_max` 的 max=-1,-1），程序自己给的、子窗口的记下（`zm_limit_max`、`zm_child_max`）
-                if parent != 0 || (rect.left, rect.top) != (area.left - x, area.top - y) {
-                    let spot = (rect.left - origin.0, rect.top - origin.1);
+                if parent != 0 || (rect.left, rect.top) != less((area.left, area.top), (x, y)) {
+                    let spot = less((rect.left, rect.top), origin);
                     self.windows.with(at, |w| w.max_position = spot);
                 }
                 rect
@@ -139,7 +139,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     .flatten()
                     .collect();
                 let rect = zoom::minimized(self.on_taskbar(hwnd), room.work, &taken);
-                self.windows.with(at, |w| w.min_position = (rect.left - origin.0, rect.top - origin.1));
+                self.windows.with(at, |w| w.min_position = less((rect.left, rect.top), origin));
                 rect
             }
             (State::Normal, _) => normal,
@@ -160,11 +160,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 沉到底报的是现在最底下那个窗口，不是 HWND_BOTTOM（`Window/zn_min`）
         let last = self.windows.order(hwnd).into_iter().rev().find(|&(w, topmost)| w != hwnd && !topmost);
         let bottom = last.map_or(HWND_BOTTOM, |(w, _)| w);
+        let (x, y) = less((rect.left, rect.top), origin);
         let pos = WindowPos {
             hwnd: at,
             after: if sinks { bottom.into() } else { HWND_TOP.into() },
-            x: rect.left - origin.0,
-            y: rect.top - origin.1,
+            x,
+            y,
             cx: rect.width(),
             cy: rect.height(),
             flags: step.flags,
@@ -209,12 +210,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Step { to: State::Minimized, flags, reopen: false, next: false, forget: false }
     }
 
-    /// SW_FORCEMINIMIZE：旁边有窗口接手的，当场藏起来、换活动窗口（`zm_forcemin`）。
-    /// 只剩这一扇的，失去焦点、摆到最小化的位置都在取消息时，仍是活动窗口（`state_normal_11`、`state_max_11`）。
+    /// SW_FORCEMINIMIZE：当场只算藏起来，换别的窗口激活，取消息时才真的摆到最小化的位置（forcemin.c）。
+    /// 前台在别处的，焦点留到摆的时候才没（`state_normal_11`、`state_max_11`）。
     /// 别的线程请的不藏：先换别的窗口激活，再最小化（真 Windows 2025 的 `Window/seam_third_force_min`、`seam_joined_force_min`）
     pub(super) fn force_minimize(&self, hwnd: u32, asker: Asker) {
         // state_new_11、state_hidmax_11、state_min_11、state_maxmin_11：隐藏或已经最小化的保持原样。
-        let Some((style, top)) = self.windows.with(hwnd.into(), |w| (w.style, w.is_top())) else { return };
+        let Some(style) = self.windows.with(hwnd.into(), |w| w.style) else { return };
         if style & (WS_VISIBLE | WS_MINIMIZE) != WS_VISIBLE {
             return;
         }
@@ -224,37 +225,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.go_to_state(hwnd, State::of(style), Self::force_step(), None, Activation::Usual, asker);
             return;
         }
-        let me = Self::thread_id();
-        if top && self.input.of(me).active == hwnd {
-            let Some(left) = self.windows.leaving(hwnd) else { return };
-            if self.windows.next_active(&left, &[], Fallback::Top).is_none() {
-                self.push_event(me, base_nt::queue::Event::ForceMinimize(hwnd));
-                return;
-            }
-        }
-        if self
-            .windows
-            .with(hwnd.into(), |w| {
-                w.style &= !WS_VISIBLE;
-                w.update.clear();
-            })
-            .is_none()
-        {
-            return;
-        }
+        self.windows.with(hwnd.into(), |w| {
+            w.style &= !WS_VISIBLE;
+            w.update.clear();
+        });
         self.sync_paint_tree(hwnd);
-        let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
-        if let Some(mac) = mac {
-            mac.hide();
-            self.check_covering();
+        let me = Self::thread_id();
+        self.push_event(me, base_nt::queue::Event::ForceMinimize(hwnd));
+        if self.in_front(me) {
+            self.activate_next(hwnd, Gone::Hidden);
         }
-        self.activate_next(hwnd, Gone::Hidden);
     }
 
-    /// 取消息时按完整句柄再看一遍。队列里不存矩形，最大化过的仍按 WINDOWPLACEMENT 还原。
+    /// 取消息时按完整句柄再看一遍，这中间又显示出来的不算了（forceshow.c）。队列里不存矩形，最大化过的仍按 WINDOWPLACEMENT 还原。
     pub(super) fn finish_force_minimize(&self, hwnd: u32) {
         let me = Self::thread_id();
-        let ready = self.windows.with(hwnd.into(), |w| w.thread == me && w.seen() && w.style & WS_MINIMIZE == 0);
+        let ready = self.windows.with(hwnd.into(), |w| {
+            let ready = w.thread == me && w.style & (WS_VISIBLE | WS_MINIMIZE) == 0;
+            if ready {
+                w.style |= WS_VISIBLE;
+            }
+            ready
+        });
         if ready == Some(true) {
             self.change_state(hwnd, Self::force_step(), Asker::Me);
         }
@@ -368,15 +360,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let room = self.room(parent, normal, scale);
         let (x, y) = border(style, ex_style);
         // state_info_track：起点还是 -8,-8，程序限制了宽高，没盖满也要报这个起点。
-        let covers = |r: Rect| {
-            (window.left, window.top) == (r.left - x, r.top - y)
-                && (window.right, window.bottom) == (r.right + x, r.bottom + y)
-        };
+        let covers = |r: Rect| window == r.grown(x, y);
         if parent == 0 && (covers(room.area) || covers(room.work)) {
             return kept;
         }
         let origin = if parent == 0 { (room.work.left, room.work.top) } else { (room.area.left, room.area.top) };
-        (window.left - origin.0, window.top - origin.1)
+        less((window.left, window.top), origin)
     }
 }
 
@@ -453,7 +442,8 @@ mod tests {
             assert_eq!(result.style & (WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE), WS_VISIBLE | WS_MINIMIZE);
             assert_eq!(result.restore_max, extra == WS_MAXIMIZE);
             assert_eq!(result.minimized_from_max, (extra == WS_MAXIMIZE).then_some(window));
-            assert_eq!(calls.input.of(thread).active, h);
+            // 前台在这条线程的，藏起来就不是活动窗口了（forcemin.c 的 0_0_0）
+            assert_eq!(calls.input.of(thread).active, if extra == WS_MINIMIZE { h } else { 0 });
         }
         Ok(())
     }

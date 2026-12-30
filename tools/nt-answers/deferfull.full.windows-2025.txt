@@ -1,0 +1,3 @@
+DeferFull/open	count=9997 stopped=1 error=1158
+DeferFull/reuse	end=1 open=1 error=57005
+DeferFull/first	end=1 ask=1 nested=0,1158,0 rect=1,70,80 failed=0

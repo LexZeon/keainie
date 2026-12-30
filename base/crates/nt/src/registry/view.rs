@@ -262,6 +262,13 @@ impl Origin {
         self.parent & KEY_WOW64_32KEY != 0
     }
 
+    /// askpack/views.c 的 View/10、11：拿选了 32 位视图的 `HKLM` 往下开到两边共用的 `Classes`，不带标志也还选着 32 位的，
+    /// 再往下照样是那边。那以前的几级没有这个记号
+    pub(super) fn goes_low(self, path: &[u16]) -> bool {
+        let parts = || path.split(|&unit| unit == BACKSLASH).filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        self.parent == KEY_WOW64_32KEY && !self.in_node && under(&parts(), r"REGISTRY\MACHINE\SOFTWARE\Classes")
+    }
+
     pub(super) fn tags(self, path: &[u16], view: u32, wow: bool, create: bool) -> u32 {
         // 最深只看 REGISTRY\MACHINE\SOFTWARE\Wow6432Node\Microsoft\Windows NT。
         let mut head = [&[][..]; 6];
@@ -299,7 +306,8 @@ impl Origin {
         if create && wow && parts.len() > 2 && !(parts.len() == 3 && under(parts, r"REGISTRY\USER") && !classes) {
             return SHARED_KEY | class | low;
         }
-        if (low == 0 && !wow) || (self.parent != 0 && (low == 0 || self.parent & low != 0)) {
+        let goes_low = !create && self.goes_low(path);
+        if (low == 0 && !wow) || (self.parent != 0 && (low == 0 || self.parent & low != 0) && !goes_low) {
             return 0;
         }
         // classes_none_low、system_none_low、fonts_none_low、slash_end_system_low。
@@ -531,6 +539,12 @@ mod tests {
             let open = OpenKey::new(child.clone(), 0).marked(from, wow, false);
             assert_eq!(open.tags(), 0xa00);
             assert_eq!(open.view_flags(), 0);
+            // askpack/views.c 的 View/10：mid=…,201，再往下 c0=0,low,0
+            let from = Origin::new(KEY_WOW64_32KEY, &machine.path());
+            let middle = OpenKey::new(classes.clone(), 0).marked(from, wow, false);
+            assert_eq!((middle.tags(), middle.view_flags()), (0x201, KEY_WOW64_32KEY));
+            let below = Origin::new(middle.tags(), &classes.path());
+            assert_eq!(OpenKey::new(make(&classes, "CLSID")?, 0).marked(below, wow, false).tags(), 0);
         }
         Ok(())
     }

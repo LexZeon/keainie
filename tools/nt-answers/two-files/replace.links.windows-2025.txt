@@ -1,0 +1,13 @@
+RP/links_doc_doc_0 read=32 write=32 delete=32 remove=32 look=0 held=old doc=old new=new other=old
+RP/links_doc_other_0 read=32 write=32 delete=0 remove=0 look=2 held=old doc=old new=new
+RP/links_other_doc_0 read=32 write=32 delete=0 remove=0 look=2 held=old new=new other=old
+RP/links_other_other_0 read=32 write=32 delete=32 remove=32 look=0 held=old doc=old new=new other=old
+RP/links_doc_doc_3 read=0 write=0 delete=32 remove=32 look=0 held=old doc=old new=new other=old
+RP/links_doc_other_3 read=0 write=0 delete=0 remove=0 look=2 held=old doc=old new=new
+RP/links_other_doc_3 read=0 write=0 delete=0 remove=0 look=2 held=old new=new other=old
+RP/links_other_other_3 read=0 write=0 delete=32 remove=32 look=0 held=old doc=old new=new other=old
+RP/links_doc_doc_7 read=0 write=0 delete=0 remove=0 look=2 held=old new=new other=old
+RP/links_doc_other_7 read=0 write=0 delete=0 remove=0 look=2 held=old doc=old new=new
+RP/links_other_doc_7 read=0 write=0 delete=0 remove=0 look=2 held=old new=new other=old
+RP/links_other_other_7 read=0 write=0 delete=0 remove=0 look=2 held=old doc=old new=new
+END

@@ -1,0 +1,653 @@
+From: Keainie contributors
+Subject: [PATCH] dcomp：表面按程序要的接口给，设备没带显卡也画得上屏
+
+Avalonia 退到 DirectComposition 时，设备传 NULL 建，表面从另给的 D3D11 设备来，BeginDraw 要
+ID3D11Texture2D。以前表面只肯给 IDXGISurface，设备没有显卡就画不上屏、等待答 80004001，整类软件窗口空白。
+- BeginDraw 对更新用的贴图再问一次 QueryInterface；拿不到的答 80004002、偏移清零（dcompdraw 的 ask 段）。
+- 设备没带显卡，用画面里内容自己的那台去合成；一棵树里混着两台的，别台的贴图读回来再画（mixed 段）。
+- 没有改动的提交当场算完，不再等一帧（time 段，10.36 毫秒变 0.01）；画布留着，不再每帧重建 Direct2D 设备。
+- 合成在另一条线程，程序交来的设备开多线程保护，画的时候占住。
+依据：Learn「IDCompositionSurface::BeginDraw」「IDCompositionDevice2::CreateSurfaceFactory」
+「IDCompositionDevice2::WaitForCommitCompletion」「ID3D11Multithread」。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -82,8 +82,7 @@
+     scene_unlock();
+     if (!ref)
+     {
+-        if (t->output) IDXGISwapChain1_Release(t->output);
+-        if (t->winrt && t->renderer) ID3D11Device_Release(t->renderer);
++        drop_renderer(t);
+         release_device(t->device);
+         free(t);
+     }
+@@ -200,10 +199,23 @@
+     return E_OUTOFMEMORY;
+ }
+ 
++/* dcompdraw 的 time 段：什么都没改的 Commit 当场就算完，再等是 0.00 毫秒，不重画也不等刷新。
++ * 分层窗口的内容自己会变，窗口改过大小的也要重画。 */
++static BOOL unchanged(const struct target *t)
++{
++    const struct plan *a = t->plan, *b = t->next_plan;
++    unsigned int i;
++    RECT r;
++    if (!a || a->count != b->count || (a->count && memcmp(a->ops,b->ops,a->count*sizeof(*a->ops)))) return FALSE;
++    for (i = 0; i < a->count; ++i) if (a->ops[i].image && a->ops[i].image->hwnd) return FALSE;
++    return GetClientRect(t->hwnd,&r) && r.right == t->painted.cx && r.bottom == t->painted.cy;
++}
++
+ static HRESULT commit(struct device *d)
+ {
+     HRESULT hr = S_OK;
+     struct target *t;
++    unsigned int count = 0, same = 0;
+     double now;
+     scene_lock();
+     now = timestamp();
+@@ -213,6 +225,13 @@
+             hr = E_OUTOFMEMORY;
+             break;
+         }
++        else if (t->device == d) { ++count; same += unchanged(t); }
++    if (SUCCEEDED(hr) && SUCCEEDED(d->result) && count && same == count)
++    {
++        for (t = targets; t; t = t->next) if (t->device == d) { plan_drop(t->next_plan); t->next_plan = NULL; }
++        scene_unlock();
++        return S_OK;
++    }
+     if (SUCCEEDED(hr)) hr = schedule(d);
+     if (SUCCEEDED(hr)) ++d->submitted;
+     for (t = targets; t; t = t->next) if (t->device == d)
+@@ -288,9 +307,9 @@
+ static HRESULT WINAPI p##_stats(T *i, DCOMPOSITION_FRAME_STATISTICS *s) { return statistics(s); } \
+ static HRESULT WINAPI p##_visual(T *i, V **out) { return make_object(from_##p(i),VISUAL,(void **)out); } \
+ static HRESULT WINAPI p##_surface(T *i, UINT w, UINT h, DXGI_FORMAT fmt, DXGI_ALPHA_MODE alpha, IDCompositionSurface **out) \
+-{ return make_surface(from_##p(i),from_##p(i)->gpu,FALSE,w,h,fmt,alpha,(void **)out); } \
++{ return make_surface(from_##p(i),from_##p(i)->gpu,from_##p(i)->d2d,FALSE,w,h,fmt,alpha,(void **)out); } \
+ static HRESULT WINAPI p##_virtual(T *i, UINT w, UINT h, DXGI_FORMAT fmt, DXGI_ALPHA_MODE alpha, IDCompositionVirtualSurface **out) \
+-{ return make_surface(from_##p(i),from_##p(i)->gpu,TRUE,w,h,fmt,alpha,(void **)out); } \
++{ return make_surface(from_##p(i),from_##p(i)->gpu,from_##p(i)->d2d,TRUE,w,h,fmt,alpha,(void **)out); } \
+ static HRESULT WINAPI p##_group(T *i, IDCompositionTransform **v, UINT n, IDCompositionTransform **out) \
+ { return make_group(from_##p(i),GROUP,(void **)v,n,(void **)out); } \
+ static HRESULT WINAPI p##_group3(T *i, IDCompositionTransform3D **v, UINT n, IDCompositionTransform3D **out) \
+@@ -355,22 +374,42 @@
+     third_Composite, third_Blend, third_ArithmeticComposite, third_AffineTransform2D
+ };
+ 
+-HRESULT get_gpu(IUnknown *source, ID3D11Device **out)
++/* Learn：ID3D11Multithread。合成在工作线程上用程序自己的设备，程序这时也可能在画。
++ * 只在程序交来设备的那条线程上打开，开着的设备画一帧时整段占住。 */
++void protect_gpu(ID3D11Device *gpu)
+ {
+-    ID2D1Device2 *d2d;
++    ID3D11DeviceContext *ctx;
++    ID3D11Multithread *guard;
++    ID3D11Device_GetImmediateContext(gpu,&ctx);
++    if (SUCCEEDED(ID3D11DeviceContext_QueryInterface(ctx,&IID_ID3D11Multithread,(void **)&guard)))
++    {
++        ID3D11Multithread_SetMultithreadProtected(guard,TRUE);
++        ID3D11Multithread_Release(guard);
++    }
++    ID3D11DeviceContext_Release(ctx);
++}
++
++HRESULT get_gpu(IUnknown *source, ID3D11Device **out, ID2D1Device **d2d)
++{
++    ID2D1Device2 *second;
+     IDXGIDevice *dx;
+     HRESULT hr;
+     *out = NULL;
++    *d2d = NULL;
+     if (!source) return E_INVALIDARG;
+-    if (SUCCEEDED(IUnknown_QueryInterface(source,&IID_ID3D11Device,(void **)out))) return S_OK;
+-    if (FAILED(hr = IUnknown_QueryInterface(source,&IID_ID2D1Device2,(void **)&d2d))) return hr;
+-    if (SUCCEEDED(hr = ID2D1Device2_GetDxgiDevice(d2d,&dx)))
++    if (FAILED(IUnknown_QueryInterface(source,&IID_ID3D11Device,(void **)out)))
+     {
+-        hr = IDXGIDevice_QueryInterface(dx,&IID_ID3D11Device,(void **)out);
+-        IDXGIDevice_Release(dx);
++        if (FAILED(hr = IUnknown_QueryInterface(source,&IID_ID2D1Device2,(void **)&second))) return hr;
++        if (SUCCEEDED(hr = ID2D1Device2_GetDxgiDevice(second,&dx)))
++        {
++            hr = IDXGIDevice_QueryInterface(dx,&IID_ID3D11Device,(void **)out);
++            IDXGIDevice_Release(dx);
++        }
++        if (SUCCEEDED(hr)) *d2d = (ID2D1Device *)second;
++        else { ID2D1Device2_Release(second); return hr; }
+     }
+-    ID2D1Device2_Release(d2d);
+-    return hr;
++    protect_gpu(*out);
++    return S_OK;
+ }
+ 
+ static HRESULT create_device(UINT version, IUnknown *source, REFIID iid, void **out)
+@@ -389,11 +428,7 @@
+     d->refs = 1;
+     d->version = version;
+     if (!(d->complete = CreateEventW(NULL,TRUE,TRUE,NULL))) { free(d); return E_OUTOFMEMORY; }
+-    if (source)
+-    {
+-        IUnknown_QueryInterface(source,&IID_ID2D1Device,(void **)&d->d2d);
+-        if (FAILED(hr = get_gpu(source,&d->gpu)) && !d->d2d) { release_device(d); return hr; }
+-    }
++    if (source && FAILED(hr = get_gpu(source,&d->gpu,&d->d2d))) { release_device(d); return hr; }
+     hr = query_device(d,iid,out);
+     release_device(d);
+     return hr;
+--- a/dlls/dcomp/private.h
++++ b/dlls/dcomp/private.h
+@@ -8,7 +8,7 @@
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winuser.h"
+-#include "d3d11.h"
++#include "d3d11_4.h"
+ #include "d2d1_3.h"
+ #include "device3.h"
+ #include "wine/debug.h"
+@@ -49,9 +49,11 @@
+     struct node *root;
+     struct plan *plan, *next_plan;
+     struct target *next;
++    /* 下面几样只由本设备的绘制工作项换。画布留着用，不必每帧重建着色器和状态。 */
+     IDXGISwapChain1 *output;
+-    BOOL winrt;
+-    ID3D11Device *renderer; /* 只由本设备的绘制工作项切换。 */
++    ID3D11Device *renderer;
++    ID2D1DeviceContext *canvas;
++    SIZE painted; /* 上次照多大的窗口画的。 */
+ };
+ 
+ static inline double timestamp(void)
+@@ -76,17 +78,19 @@
+ HRESULT make_group(struct device *device, enum kind kind, void **members, UINT count, void **out);
+ struct object *as_visual(struct device *d, IDCompositionVisual *v);
+ struct object *as_surface(struct device *d, IUnknown *v);
+-HRESULT make_surface(struct device *device, ID3D11Device *gpu, BOOL virt, UINT w, UINT h,
++HRESULT make_surface(struct device *device, ID3D11Device *gpu, ID2D1Device *d2d, BOOL virt, UINT w, UINT h,
+                      DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out);
+ HRESULT make_factory(struct device *device, IUnknown *gpu, IDCompositionSurfaceFactory **out);
+ HRESULT wait_for_serial(struct device *d, UINT64 serial);
+ HRESULT handle_node(HANDLE h, struct node **out);
+ HRESULT external_content(struct device *d, HANDLE h, BOOL window, IUnknown **out);
+ HRESULT swap_node(IUnknown *value, struct node **out);
+-HRESULT get_gpu(IUnknown *source, ID3D11Device **out);
++HRESULT get_gpu(IUnknown *source, ID3D11Device **out, ID2D1Device **d2d);
+ HRESULT make_drawing(struct device *d, UINT w, UINT h, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha,
+         IDCompositionVirtualSurface **out);
+ HRESULT bind_drawing(IDCompositionVirtualSurface *i, struct device *d);
+ void surface_cleanup(struct object *o);
++void protect_gpu(ID3D11Device *gpu);
+ HRESULT paint_target(struct target *target, struct drawing *drawing);
++void drop_renderer(struct target *target);
+ #endif
+--- a/dlls/dcomp/render.c
++++ b/dlls/dcomp/render.c
+@@ -226,7 +226,47 @@
+     return hr;
+ }
+ 
+-static HRESULT draw_image(ID2D1DeviceContext *dc, const struct paint *command)
++/* Learn：CreateBitmapFromDxgiSurface 要求同一 D3D 设备。dcompdraw 的 mixed 段：一棵树里混着
++ * 两台设备的内容都画得出。不是合成用的这台就读回来再送一份，只有混着用才走这里。 */
++static HRESULT texture_bitmap(ID2D1DeviceContext *dc, ID3D11Device *gpu, IDXGISurface *src,
++        D2D1_BITMAP_PROPERTIES1 *props, ID2D1Bitmap1 **out)
++{
++    ID3D11Texture2D *texture, *copy;
++    ID3D11Device *source;
++    ID3D11DeviceContext *ctx;
++    D3D11_TEXTURE2D_DESC desc;
++    D3D11_MAPPED_SUBRESOURCE map;
++    HRESULT hr;
++    if (FAILED(hr = IDXGISurface_QueryInterface(src,&IID_ID3D11Texture2D,(void **)&texture))) return hr;
++    ID3D11Texture2D_GetDevice(texture,&source);
++    if (source == gpu) hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,src,props,out);
++    else
++    {
++        ID3D11Texture2D_GetDesc(texture,&desc);
++        desc.Usage = D3D11_USAGE_STAGING;
++        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++        desc.BindFlags = desc.MiscFlags = 0;
++        if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(source,&desc,NULL,&copy)))
++        {
++            ID3D11Device_GetImmediateContext(source,&ctx);
++            ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)copy,(ID3D11Resource *)texture);
++            if (SUCCEEDED(hr = ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)copy,0,D3D11_MAP_READ,0,&map)))
++            {
++                props->pixelFormat.format = desc.Format;
++                hr = ID2D1DeviceContext_CreateBitmap(dc,((D2D1_SIZE_U){desc.Width,desc.Height}),
++                        map.pData,map.RowPitch,props,out);
++                ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)copy,0);
++            }
++            ID3D11DeviceContext_Release(ctx);
++            ID3D11Texture2D_Release(copy);
++        }
++    }
++    ID3D11Device_Release(source);
++    ID3D11Texture2D_Release(texture);
++    return hr;
++}
++
++static HRESULT draw_image(ID2D1DeviceContext *dc, ID3D11Device *gpu, const struct paint *command)
+ {
+     struct image *image = command->image;
+     IDXGISurface *src;
+@@ -255,7 +295,7 @@
+     if (FAILED(hr)) return hr;
+     props.pixelFormat.alphaMode = image->opaque ? D2D1_ALPHA_MODE_IGNORE : D2D1_ALPHA_MODE_PREMULTIPLIED;
+     props.dpiX = props.dpiY = 96;
+-    hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,src,&props,&bitmap);
++    hr = texture_bitmap(dc,gpu,src,&props,&bitmap);
+     if (FAILED(hr)) { IDXGISurface_Release(src); return hr; }
+     if (command->perspective) hr = project_bitmap(dc,command,bitmap);
+     else if (command->fill.width)
+@@ -284,7 +324,7 @@
+     return hr;
+ }
+ 
+-static HRESULT draw(ID2D1DeviceContext *dc, struct drawing *drawing)
++static HRESULT draw(ID2D1DeviceContext *dc, ID3D11Device *gpu, struct drawing *drawing)
+ {
+     unsigned int depth = 0, i;
+     BOOL pushed[SCENE_DEPTH];
+@@ -336,75 +376,88 @@
+             ID2D1SolidColorBrush_Release(brush);
+             if (FAILED(hr)) break;
+         }
+-        if (c->image && FAILED(hr = draw_image(dc,c))) break;
++        if (c->image && FAILED(hr = draw_image(dc,gpu,c))) break;
+     }
+     while (depth) if (pushed[--depth]) ID2D1DeviceContext_PopLayer(dc);
+     return hr;
+ }
+ 
+-/* Learn：CreateBitmapFromDxgiSurface 要求同一 D3D 设备。WinRT 可以先挂纯色，
+- * 再交来程序的交换链。只在第一次真正要画时建设备，换源时重建输出链。 */
++static void image_gpu(struct image *image, ID3D11Device **out)
++{
++    *out = NULL;
++    if (image->hwnd) return;
++    if (!image->swap) ID3D11Texture2D_GetDevice((ID3D11Texture2D *)image->data,out);
++    else if (FAILED(IDXGISwapChain1_GetDevice((IDXGISwapChain1 *)image->data,&IID_ID3D11Device,(void **)out)))
++        *out = NULL;
++}
++
++void drop_renderer(struct target *t)
++{
++    if (t->canvas) ID2D1DeviceContext_Release(t->canvas);
++    if (t->output) IDXGISwapChain1_Release(t->output);
++    if (t->renderer) ID3D11Device_Release(t->renderer);
++    t->canvas = NULL;
++    t->output = NULL;
++    t->renderer = NULL;
++}
++
++/* 合成设备可以不带渲染设备（DCompositionCreateDevice2 传空，WinRT 也这样），内容由表面工厂和
++ * 交换链各自的设备画。用内容自己的那台合成，正用着的还在就不换，什么设备都没有才自己建。 */
+ static HRESULT select_renderer(struct target *t, struct drawing *drawing)
+ {
+-    ID3D11Device *gpu = t->device->gpu;
++    ID3D11Device *gpu = t->device->gpu, *source;
+     unsigned int i;
+     HRESULT hr;
+-    if (!t->winrt)
++    if (gpu) ID3D11Device_AddRef(gpu);
++    else for (i = 0; i < drawing->count; ++i)
+     {
+-        if (!gpu) MISSING(ID3D11Device);
+-        t->renderer = gpu; /* 普通目标由 device 持有，不再加引用。 */
+-        return S_OK;
++        if (!drawing->commands[i].image) continue;
++        image_gpu(drawing->commands[i].image,&source);
++        if (!source) continue;
++        if (source == t->renderer)
++        {
++            ID3D11Device_Release(source);
++            if (gpu) ID3D11Device_Release(gpu);
++            return S_OK;
++        }
++        if (gpu) ID3D11Device_Release(source);
++        else gpu = source;
+     }
+-    else
++    if (t->renderer && (!gpu || gpu == t->renderer))
+     {
+-        for (i = 0; i < drawing->count; ++i)
+-        {
+-            struct image *image = drawing->commands[i].image;
+-            ID3D11Device *source = NULL;
+-            if (!image || image->hwnd) continue;
+-            if (image->swap)
+-            {
+-                if (FAILED(hr = IDXGISwapChain1_GetDevice((IDXGISwapChain1 *)image->data,
+-                        &IID_ID3D11Device,(void **)&source)))
+-                {
+-                    if (gpu) ID3D11Device_Release(gpu);
+-                    return hr;
+-                }
+-            }
+-            else ID3D11Texture2D_GetDevice((ID3D11Texture2D *)image->data,&source);
+-            if (!gpu) gpu = source;
+-            else
+-            {
+-                ID3D11Device_Release(source);
+-                if (source != gpu) { ID3D11Device_Release(gpu); MISSING(SharedTexture); }
+-            }
+-        }
+-        if (!gpu && t->renderer) return S_OK;
+-        if (!gpu && FAILED(hr = D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,
+-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,NULL,0,D3D11_SDK_VERSION,&gpu,NULL,NULL))) return hr;
++        if (gpu) ID3D11Device_Release(gpu);
++        return S_OK;
+     }
+-    if (gpu != t->renderer && t->output)
+-    {
+-        IDXGISwapChain1_Release(t->output);
+-        t->output = NULL;
+-    }
+-    if (t->renderer) ID3D11Device_Release(t->renderer);
++    if (!gpu && FAILED(hr = D3D11CreateDevice(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,
++            D3D11_CREATE_DEVICE_BGRA_SUPPORT,NULL,0,D3D11_SDK_VERSION,&gpu,NULL,NULL))) return hr;
++    drop_renderer(t);
+     t->renderer = gpu;
+     return S_OK;
+ }
+ 
++static BOOL blank(const struct drawing *drawing)
++{
++    unsigned int i;
++    for (i = 0; i < drawing->count; ++i)
++        if (drawing->commands[i].image || drawing->commands[i].fill.solid) return FALSE;
++    return TRUE;
++}
++
+ HRESULT paint_target(struct target *t, struct drawing *drawing)
+ {
+     RECT r;
+     IDXGIDevice *dx;
+-    ID2D1Device *device = NULL;
+-    ID2D1DeviceContext *dc = NULL;
++    ID2D1Device *device;
++    ID2D1DeviceContext *dc;
++    ID3D11DeviceContext *ctx;
++    ID3D11Multithread *guard;
+     ID2D1Bitmap1 *bitmap;
+     IDXGISurface *surface;
+     D2D1_BITMAP_PROPERTIES1 props = {0};
+     HRESULT hr, end;
+-    if (!drawing->count && !t->output) return S_OK;
+     if (!GetClientRect(t->hwnd,&r)) return E_INVALIDARG;
++    t->painted = (SIZE){r.right,r.bottom};
++    if (!t->output && blank(drawing)) return S_OK;
+     if (!r.right || !r.bottom) return S_OK;
+     if (!scene_size(r.right,r.bottom)) return E_INVALIDARG;
+     if (FAILED(hr = select_renderer(t,drawing))) return hr;
+@@ -412,8 +465,14 @@
+         TRACE("单链满足几何条件，待呈现端确认独占和读回。\n");
+     if (FAILED(hr = ID3D11Device_QueryInterface(t->renderer,&IID_IDXGIDevice,(void **)&dx))) return hr;
+     if (FAILED(hr = output_chain(t,dx,r.right,r.bottom))) goto done;
+-    if (FAILED(hr = D2D1CreateDevice(dx,NULL,&device))) goto done;
+-    if (FAILED(hr = ID2D1Device_CreateDeviceContext(device,0,&dc))) goto done;
++    if (!t->canvas)
++    {
++        if (FAILED(hr = D2D1CreateDevice(dx,NULL,&device))) goto done;
++        hr = ID2D1Device_CreateDeviceContext(device,0,&t->canvas);
++        ID2D1Device_Release(device);
++        if (FAILED(hr)) goto done;
++    }
++    dc = t->canvas;
+     if (FAILED(hr = IDXGISwapChain1_GetBuffer(t->output,0,&IID_IDXGISurface,(void **)&surface))) goto done;
+     props.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+     props.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+@@ -424,15 +483,23 @@
+     if (FAILED(hr)) goto done;
+     ID2D1DeviceContext_SetTarget(dc,(ID2D1Image *)bitmap);
+     ID2D1Bitmap1_Release(bitmap);
++    /* 引用用完就还：程序放掉自己的上下文时要数到零（wincomp 的 surface 段）。 */
++    ID3D11Device_GetImmediateContext(t->renderer,&ctx);
++    if (FAILED(ID3D11DeviceContext_QueryInterface(ctx,&IID_ID3D11Multithread,(void **)&guard))) guard = NULL;
++    ID3D11DeviceContext_Release(ctx);
++    if (guard) ID3D11Multithread_Enter(guard);
+     ID2D1DeviceContext_BeginDraw(dc);
+-    hr = draw(dc,drawing);
++    hr = draw(dc,t->renderer,drawing);
+     end = ID2D1DeviceContext_EndDraw(dc,NULL,NULL);
++    if (guard)
++    {
++        ID3D11Multithread_Leave(guard);
++        ID3D11Multithread_Release(guard);
++    }
+     if (SUCCEEDED(hr)) hr = end;
+     ID2D1DeviceContext_SetTarget(dc,NULL);
+     if (SUCCEEDED(hr)) hr = IDXGISwapChain1_Present(t->output,0,0);
+ done:
+-    if (dc) ID2D1DeviceContext_Release(dc);
+-    if (device) ID2D1Device_Release(device);
+     IDXGIDevice_Release(dx);
+     if (FAILED(hr)) WARN("合成失败 %#lx。\n",hr);
+     return hr;
+--- a/dlls/dcomp/surface.c
++++ b/dlls/dcomp/surface.c
+@@ -7,6 +7,7 @@
+ {
+     struct object object;
+     ID3D11Device *gpu;
++    ID2D1Device *d2d; /* 交来的是 D2D 设备时才有，只有它能交出 ID2D1DeviceContext。 */
+     UINT width, height;
+     DXGI_FORMAT format;
+     DXGI_ALPHA_MODE alpha;
+@@ -29,6 +30,7 @@
+     struct surface *s = (struct surface *)o;
+     if (s->dc) ID2D1DeviceContext_Release(s->dc);
+     if (s->update) ID3D11Texture2D_Release(s->update);
++    if (s->d2d) ID2D1Device_Release(s->d2d);
+     ID3D11Device_Release(s->gpu);
+ }
+ 
+@@ -41,18 +43,23 @@
+     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+     desc.Format = s->format;
+     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    /* dcompdraw 的「纹理」行带这个标志，IDXGISurface1::GetDC 靠它用 GDI 画。只有 BGRA 能带。 */
++    if (s->format == DXGI_FORMAT_B8G8R8A8_UNORM) desc.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
+     return ID3D11Device_CreateTexture2D(s->gpu,&desc,NULL,out);
+ }
+ 
+-static HRESULT begin_context(struct surface *s, IDXGISurface *surface, void **out)
++static HRESULT begin_context(struct surface *s, void **out)
+ {
+-    ID2D1Device *device = s->object.device->d2d;
++    IDXGISurface *surface;
+     ID2D1Bitmap1 *bitmap;
+     ID2D1DeviceContext *dc;
+     HRESULT hr;
+-    if (!device) return E_NOINTERFACE;
+-    if (FAILED(hr = ID2D1Device_CreateDeviceContext(device,0,&dc))) return hr;
+-    if (SUCCEEDED(hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,surface,NULL,&bitmap)))
++    if (!s->d2d) return E_NOINTERFACE;
++    if (FAILED(hr = ID3D11Texture2D_QueryInterface(s->update,&IID_IDXGISurface,(void **)&surface))) return hr;
++    if (FAILED(hr = ID2D1Device_CreateDeviceContext(s->d2d,0,&dc))) { IDXGISurface_Release(surface); return hr; }
++    hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(dc,surface,NULL,&bitmap);
++    IDXGISurface_Release(surface);
++    if (SUCCEEDED(hr))
+     {
+         ID2D1DeviceContext_SetTarget(dc,(ID2D1Image *)bitmap);
+         ID2D1Bitmap1_Release(bitmap);
+@@ -67,11 +74,10 @@
+ 
+ static HRESULT begin(struct surface *s, const RECT *area, REFIID iid, void **out, POINT *offset)
+ {
+-    IDXGISurface *surface;
+     UINT w,h;
+     RECT r;
+     HRESULT hr;
+-    if (!out || !offset) return E_POINTER;
++    if (!out || !offset) return E_INVALIDARG;
+     *out = NULL;
+     scene_lock();
+     if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
+@@ -94,18 +100,12 @@
+     hr = texture(s,w+s->offset.x,h+s->offset.y,&s->update);
+     if (SUCCEEDED(hr))
+     {
+-        if (SUCCEEDED(hr = ID3D11Texture2D_QueryInterface(s->update,&IID_IDXGISurface,(void **)&surface)))
+-        {
+-            if (IsEqualIID(iid,&IID_IDXGISurface)) *out = surface;
+-            else
+-            {
+-                hr = IsEqualIID(iid,&IID_ID2D1DeviceContext) ? begin_context(s,surface,out) : E_NOINTERFACE;
+-                IDXGISurface_Release(surface);
+-            }
+-        }
++        /* dcompdraw 的 ask 段：除了 D2D 设备的画布，要什么接口就向那张贴图问什么。 */
++        hr = IsEqualIID(iid,&IID_ID2D1DeviceContext) ? begin_context(s,out)
++                : ID3D11Texture2D_QueryInterface(s->update,iid,out);
+         if (FAILED(hr)) { ID3D11Texture2D_Release(s->update); s->update = NULL; }
++        *offset = SUCCEEDED(hr) ? s->offset : (POINT){0,0};
+     }
+-    if (SUCCEEDED(hr)) *offset = s->offset;
+     scene_lock();
+     s->state = SUCCEEDED(hr) ? DRAWING : READY;
+     scene_unlock();
+@@ -269,13 +269,14 @@
+     return o->device == d ? o : NULL;
+ }
+ 
+-HRESULT make_surface(struct device *d, ID3D11Device *gpu, BOOL virt, UINT w, UINT h,
++HRESULT make_surface(struct device *d, ID3D11Device *gpu, ID2D1Device *d2d, BOOL virt, UINT w, UINT h,
+                      DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, void **out)
+ {
+     struct surface *s;
+     if (!out) return E_POINTER;
+     *out = NULL;
+-    if (!gpu || !scene_size(w,h)) return E_INVALIDARG;
++    if (!gpu) return E_ILLEGAL_METHOD_CALL; /* dcompdraw 的 ask 段：没有渲染设备的合成设备。 */
++    if (!scene_size(w,h)) return E_INVALIDARG;
+     if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM
+             && format != DXGI_FORMAT_R16G16B16A16_FLOAT) return E_INVALIDARG;
+     if (alpha != DXGI_ALPHA_MODE_PREMULTIPLIED && alpha != DXGI_ALPHA_MODE_IGNORE) return E_INVALIDARG;
+@@ -292,6 +293,7 @@
+     s->alpha = alpha;
+     s->gpu = gpu;
+     ID3D11Device_AddRef(gpu);
++    if ((s->d2d = d2d)) ID2D1Device_AddRef(d2d);
+     *out = s;
+     return S_OK;
+ }
+@@ -304,7 +306,7 @@
+     struct surface *s;
+     HRESULT hr;
+     BOOL empty = !w && !h;
+-    hr = make_surface(d,d->gpu,TRUE,empty ? 1 : w,empty ? 1 : h,format,alpha,(void **)&s);
++    hr = make_surface(d,d->gpu,d->d2d,TRUE,empty ? 1 : w,empty ? 1 : h,format,alpha,(void **)&s);
+     if (FAILED(hr)) return hr;
+     s->width = w;
+     s->height = h;
+@@ -320,6 +322,7 @@
+     struct surface *s = (struct surface *)i;
+     struct device *old;
+     ID3D11Device *gpu;
++    ID2D1Device *d2d;
+     if (!d->gpu) return E_INVALIDARG;
+     scene_lock();
+     if (s->state != READY) { scene_unlock(); return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED; }
+@@ -328,16 +331,20 @@
+     scene_unlock();
+     IDCompositionDevice_AddRef(&d->first);
+     ID3D11Device_AddRef(d->gpu);
++    if (d->d2d) ID2D1Device_AddRef(d->d2d);
+     scene_lock();
+     old = s->object.device;
+     gpu = s->gpu;
++    d2d = s->d2d;
+     s->object.device = d;
+     s->gpu = d->gpu;
++    s->d2d = d->d2d;
+     image_drop(s->object.node->image);
+     s->object.node->image = NULL;
+     s->state = READY;
+     scene_unlock();
+     ID3D11Device_Release(gpu);
++    if (d2d) ID2D1Device_Release(d2d);
+     IDCompositionDevice_Release(&old->first);
+     return S_OK;
+ }
+@@ -348,6 +355,7 @@
+     LONG refs;
+     struct device *d;
+     ID3D11Device *gpu;
++    ID2D1Device *d2d;
+ };
+ static ULONG WINAPI factory_add(IDCompositionSurfaceFactory *i)
+ { return InterlockedIncrement(&((struct factory *)i)->refs); }
+@@ -358,6 +366,7 @@
+     if (!refs)
+     {
+         ID3D11Device_Release(f->gpu);
++        if (f->d2d) ID2D1Device_Release(f->d2d);
+         IDCompositionDevice_Release(&f->d->first);
+         free(f);
+     }
+@@ -376,13 +385,13 @@
+                                       DXGI_ALPHA_MODE alpha, IDCompositionSurface **out)
+ {
+     struct factory *f = (struct factory *)i;
+-    return make_surface(f->d,f->gpu,FALSE,w,h,fmt,alpha,(void **)out);
++    return make_surface(f->d,f->gpu,f->d2d,FALSE,w,h,fmt,alpha,(void **)out);
+ }
+ static HRESULT WINAPI factory_virtual(IDCompositionSurfaceFactory *i, UINT w, UINT h, DXGI_FORMAT fmt,
+                                       DXGI_ALPHA_MODE alpha, IDCompositionVirtualSurface **out)
+ {
+     struct factory *f = (struct factory *)i;
+-    return make_surface(f->d,f->gpu,TRUE,w,h,fmt,alpha,(void **)out);
++    return make_surface(f->d,f->gpu,f->d2d,TRUE,w,h,fmt,alpha,(void **)out);
+ }
+ static const IDCompositionSurfaceFactoryVtbl factory_vtbl = {METHODS(factory),factory_surface,factory_virtual};
+ 
+@@ -393,7 +402,7 @@
+     if (!out) return E_POINTER;
+     *out = NULL;
+     if (!(f = calloc(1,sizeof(*f)))) return E_OUTOFMEMORY;
+-    if (FAILED(hr = get_gpu(source,&f->gpu))) { free(f); return hr; }
++    if (FAILED(hr = get_gpu(source,&f->gpu,&f->d2d))) { free(f); return hr; }
+     f->iface.lpVtbl = &factory_vtbl;
+     f->refs = 1;
+     f->d = d;
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -57,12 +57,18 @@
+     IUnknown *keep = NULL;
+     HRESULT hr;
+     IDXGISwapChain1 *sc;
++    ID3D11Device *gpu;
+     DXGI_SWAP_CHAIN_DESC1 desc;
+     if (FAILED(IUnknown_QueryInterface(value,&IID_IDXGISwapChain1,(void **)&sc))) return E_INVALIDARG;
+     if (FAILED(IDXGISwapChain1_GetDesc1(sc,&desc)))
+     {
+         IDXGISwapChain1_Release(sc);
+         return E_INVALIDARG;
++    }
++    if (SUCCEEDED(IDXGISwapChain1_GetDevice(sc,&IID_ID3D11Device,(void **)&gpu)))
++    {
++        protect_gpu(gpu);
++        ID3D11Device_Release(gpu);
+     }
+     if (!(n = node_new(SWAP)) || !(n->image = calloc(1,sizeof(*n->image))))
+     {
+--- a/dlls/dcomp/winrt.c
++++ b/dlls/dcomp/winrt.c
+@@ -854,9 +854,6 @@
+     hr = IDCompositionDevice_CreateTargetForHwnd(c->device,hwnd,topmost,&target);
+     if (FAILED(hr)) { drop(o); return hr; }
+     o->target = (struct target *)target;
+-    scene_lock();
+-    o->target->winrt = TRUE;
+-    scene_unlock();
+     expose(o,&window_iid,&window_table);
+     EXPOSE(o,ICompositionTarget,target);
+     return finish(o,(void **)out);

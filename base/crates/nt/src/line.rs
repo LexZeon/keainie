@@ -188,10 +188,15 @@ pub fn walk(from: (i32, i32), to: (i32, i32), clip: Rect, mut f: impl FnMut(u64,
     // 只走主方向落在 [low, high) 里的那几步
     let (k0, k1) = if step > 0 { (low - start, high - 1 - start) } else { (start - (high - 1), start - low) };
     let (k0, k1) = (k0.max(0), k1.min(n - 1));
+    // 另一个方向：最近的整数，正好一半时取小的，= ceil(d·k/n - 1/2)。两头隔着几十亿点的，2·d·k 过了 64 位
+    let long = n > 1 << 30;
+    let aside = |k: i64| match long {
+        false => ceil_div(2 * d * k - n, 2 * n),
+        true => -(i128::from(n) - 2 * i128::from(d) * i128::from(k)).div_euclid(2 * i128::from(n)) as i64,
+    };
     for k in k0..=k1 {
         let major = start + step * k;
-        // 另一个方向：最近的整数，正好一半时取小的，= ceil(d·k/n - 1/2)
-        let minor = ceil_div(2 * d * k - n, 2 * n);
+        let minor = aside(k);
         let (x, y) = if x_major { (major, y0 + minor) } else { (x0 + minor, major) };
         f(k as u64, x as i32, y as i32)
     }
@@ -226,13 +231,7 @@ impl Plot {
 
     /// 能画的那块（DC 坐标）
     fn clip_dc(&self) -> Rect {
-        let c = &self.clip;
-        Rect {
-            left: c.left - self.shift.0,
-            top: c.top - self.shift.1,
-            right: c.right - self.shift.0,
-            bottom: c.bottom - self.shift.1,
-        }
+        self.clip.seen_from(self.shift.0, self.shift.1)
     }
 
     /// 记下的横条
@@ -335,13 +334,7 @@ impl Plot {
 
     /// 画 `r`（DC 坐标，右、下不含）那一块
     pub fn fill(&mut self, r: Rect, pixel: u32) {
-        let at = Rect {
-            left: r.left.saturating_add(self.shift.0),
-            top: r.top.saturating_add(self.shift.1),
-            right: r.right.saturating_add(self.shift.0),
-            bottom: r.bottom.saturating_add(self.shift.1),
-        };
-        let r = intersect(&at, &self.clip);
+        let r = intersect(&r.moved(self.shift.0, self.shift.1), &self.clip);
         if is_empty(&r) {
             return;
         }
@@ -491,10 +484,8 @@ pub fn reach(width: i32) -> (i32, i32) {
 /// 粗笔的是一圈里面剩下的（可能是空的）
 pub fn rectangle_inside(r: Rect, pen: Option<&Pen>) -> Rect {
     match pen.filter(|p| !p.is_null()) {
-        None => Rect { left: r.left, top: r.top, right: r.right - 1, bottom: r.bottom - 1 },
-        Some(pen) if pen.thickness() == 1 => {
-            Rect { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 }
-        }
+        None => r.shrunk(0, 0, 1, 1),
+        Some(pen) if pen.thickness() == 1 => r.grown(-1, -1),
         Some(pen) => thick_ring(r, pen).1,
     }
 }
@@ -503,13 +494,11 @@ pub fn rectangle_inside(r: Rect, pen: Option<&Pen>) -> Rect {
 fn thick_ring(r: Rect, pen: &Pen) -> (Rect, Rect) {
     let (a, b) = reach(pen.thickness());
     let inside = pen.style & 0xf == PS_INSIDEFRAME;
-    let (l, t, rr, bb) = if inside {
-        (r.left + a, r.top + a, r.right - 1 - b, r.bottom - 1 - b)
-    } else {
-        (r.left, r.top, r.right - 1, r.bottom - 1)
-    };
-    let outer = if inside { r } else { Rect { left: l - a, top: t - a, right: rr + b + 1, bottom: bb + b + 1 } };
-    (outer, Rect { left: l + b + 1, top: t + b + 1, right: rr - a, bottom: bb - a })
+    let whole = a + b + 1;
+    match inside {
+        true => (r, r.shrunk(whole, whole, whole, whole)),
+        false => (r.shrunk(-a, -a, -b, -b), r.shrunk(b + 1, b + 1, a + 1, a + 1)),
+    }
 }
 
 /// `Rectangle` 的边框（里面先用画刷填 [`rectangle_inside`]）：细笔从右上角起往左、逆时针画四段线（虚线从头来），
@@ -517,7 +506,7 @@ fn thick_ring(r: Rect, pen: &Pen) -> (Rect, Rect) {
 pub fn rectangle(plot: &mut Plot, r: Rect, pen: Option<&Pen>, back: Option<u32>) {
     let Some(pen) = pen.filter(|p| !p.is_null()) else { return };
     if pen.thickness() == 1 {
-        let (l, t, rr, bb) = (r.left, r.top, r.right - 1, r.bottom - 1);
+        let (l, t, rr, bb) = (r.left, r.top, r.right.saturating_sub(1), r.bottom.saturating_sub(1));
         let corners = [(rr, t), (l, t), (l, bb), (rr, bb), (rr, t)];
         let mut beat = 0;
         for pair in corners.windows(2) {

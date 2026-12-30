@@ -1,0 +1,262 @@
+shell32：删除照真 Windows 答，一项删不掉不断掉整批。
+
+以前 IFileOperation 里有一项删不掉就停下、报「用户取消」，后面的都不做；真 Windows 接着做完，那一项在
+PostDeleteItem 里说清缘故（0x80270027 有人开着、0x80270028 文件夹里有东西开着、0x80070002 不在了），整批答
+成功、只置中止位。放进回收站的 PostDeleteItem 拿得到回收站里的那一个（文档「psiNewlyCreated」），程序靠它认
+是回收了还是真删了、也靠它撤销。永久删除一个文件夹时，先报文件夹，再逐个报、逐个删里面的，指着别处的链接只删
+链接。不问人的永久删除连只读的也删。SHFileOperationW：有人开着答 0x20，不算中止；有一个不在了，一个也不动。
+
+没有废纸篓可放的照旧（ADR 0344）：停下、报取消，绝不直删。
+
+依据：delsink.c、trashbatch.c、recyclebatch.c 的真 Windows Server 2025 答案，两种位数。
+底座那半在 calls/trash.rs、files/trash.rs，新库配旧底座只会答放不进去，不会误删。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/shell32/shlfileop.c
++++ b/dlls/shell32/shlfileop.c
+@@ -76,6 +76,7 @@
+ static DWORD SHNotifyRemoveDirectoryW(LPCWSTR path);
+ static DWORD SHNotifyDeleteFileA(LPCSTR path);
+ static DWORD SHNotifyDeleteFileW(LPCWSTR path);
++static int do_file_operation(SHFILEOPSTRUCTW *op, WCHAR *moved);
+ static DWORD SHNotifyMoveFileW(LPCWSTR src, LPCWSTR dest);
+ static DWORD SHNotifyCopyFileW(LPCWSTR src, LPCWSTR dest, BOOL bFailIfExists);
+ static DWORD SHFindAttrW(LPCWSTR pName, BOOL fileOnly);
+@@ -1564,8 +1565,8 @@
+     return TRUE;
+ }
+ 
+-/* the FO_DELETE operation */
+-static int delete_files(LPSHFILEOPSTRUCTW lpFileOp, const FILE_LIST *flFrom)
++/* the FO_DELETE operation. Keainie: moved is where a recycled item went, MAX_PATH characters, or NULL */
++static int delete_files(LPSHFILEOPSTRUCTW lpFileOp, const FILE_LIST *flFrom, WCHAR *moved)
+ {
+     const FILE_ENTRY *fileEntry;
+     DWORD i;
+@@ -1574,6 +1575,11 @@
+ 
+     if (!flFrom->dwNumFiles)
+         return ERROR_SUCCESS;
++
++    /* Keainie: Windows Server 2025 leaves all of them alone if one is missing (delsink.c, old-gone/missing) */
++    for (i = 0; i < flFrom->dwNumFiles; i++)
++        if (!flFrom->feFiles[i].bExists && !flFrom->feFiles[i].bFromWildcard)
++            return ERROR_FILE_NOT_FOUND;
+ 
+     bTrash = !!(lpFileOp->fFlags & FOF_ALLOWUNDO);
+ 
+@@ -1623,9 +1629,13 @@
+                 lpFileOp->fAnyOperationsAborted = TRUE;
+                 return DE_OPCANCELLED;
+             }
+-            result = trash_file(fileEntry->szFullPath);
++            result = trash_file(fileEntry->szFullPath, moved, MAX_PATH);
+ 
+             if (result == 1) continue;
++            /* Keainie: Windows Server 2025 (delsink.c, old-bin) */
++            if (result == 5) return ERROR_SHARING_VIOLATION;
++            if (result == 6) return DE_INVALIDFILES;
++            if (result == 7) return ERROR_FILE_NOT_FOUND;
+             /* 微软「SHFileOperationW」DE_OPCANCELLED 包括静默取消。
+              * ADR 0344：第一次同意回收不算同意直删，没法问也绝不能替用户答是。 */
+             if (result != 4 || !may_ask ||
+@@ -1644,6 +1654,9 @@
+         /* delete the file or directory */
+         if (is_dir_link(fileEntry->szFullPath, fileEntry->attributes))
+             ret = delete_dir_link(fileEntry->szFullPath);
++        /* Keainie: Windows Server 2025 deletes what is read-only if nobody is to be asked (delsink.c, gone/readonly) */
++        else if (IsAttribFile(fileEntry->attributes) && (lpFileOp->fFlags & FOF_NOCONFIRMATION))
++            ret = SHNotifyDeleteFileW(fileEntry->szFullPath);
+         else if (IsAttribFile(fileEntry->attributes))
+             ret = DeleteFileW(fileEntry->szFullPath) ?
+                     ERROR_SUCCESS : GetLastError();
+@@ -1706,6 +1719,11 @@
+  */
+ int WINAPI SHFileOperationW(LPSHFILEOPSTRUCTW lpFileOp)
+ {
++    return do_file_operation(lpFileOp, NULL);
++}
++
++static int do_file_operation(SHFILEOPSTRUCTW *lpFileOp, WCHAR *moved)
++{
+     FILE_OPERATION op;
+     FILE_LIST flFrom, flTo;
+     int ret = 0;
+@@ -1756,7 +1774,7 @@
+             ret = copy_move_files(&op, &flFrom, &flTo);
+             break;
+         case FO_DELETE:
+-            ret = delete_files(lpFileOp, &flFrom);
++            ret = delete_files(lpFileOp, &flFrom, moved);
+             break;
+         case FO_RENAME:
+             ret = rename_files(lpFileOp, &flFrom, &flTo);
+@@ -2350,26 +2368,77 @@
+ {
+     struct notify_move_item_param *p = context;
+     if (p->result == E_PENDING)
+-        return IFileOperationProgressSink_PreDeleteItem(sink, op->tsf, p->item);
+-    return IFileOperationProgressSink_PostDeleteItem(sink, op->tsf, p->item, p->result, NULL);
++        return IFileOperationProgressSink_PreDeleteItem(sink, op->tsf & ~TSF_UNKNOWN_MEGRE_FLAG, p->item);
++    return IFileOperationProgressSink_PostDeleteItem(sink, op->tsf, p->item, p->result, p->new_item);
++}
++
++/* Keainie: Windows Server 2025 (delsink.c, gone/dir) deletes what is in a folder one by one, after it has told of
++ * the folder itself. What a link points to is left alone. An empty folder is deleted at once, that is S_OK. */
++static HRESULT queue_dir_items(struct file_operation *operation, struct copy_engine_operation *op, IShellItem *folder,
++        const WCHAR *path)
++{
++    struct list *add_after = &op->entry;
++    WIN32_FIND_DATAW wfd;
++    WCHAR name[MAX_PATH];
++    IShellItem *item;
++    HRESULT hr = S_OK;
++    DWORD attrs = GetFileAttributesW(path);
++    HANDLE find;
++
++    if (!IsAttribDir(attrs) || is_dir_link(path, attrs) || !PathCombineW(name, path, L"*")) return S_OK;
++    if ((find = FindFirstFileW(name, &wfd)) == INVALID_HANDLE_VALUE) return S_OK;
++    do
++    {
++        if (IsDotDir(wfd.cFileName)) continue;
++        if (!PathCombineW(name, path, wfd.cFileName)) hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
++        else if (SUCCEEDED(hr = SHCreateItemFromParsingName(name, NULL, &IID_IShellItem, (void **)&item)))
++        {
++            hr = add_operation(operation, COPY_ENGINE_DELETE, item, NULL, NULL, op->sink,
++                    TSF_OVERWRITE_EXIST | TSF_UNKNOWN_MEGRE_FLAG, add_after);
++            IShellItem_Release(item);
++            add_after = add_after->next;
++        }
++    } while (SUCCEEDED(hr) && FindNextFileW(find, &wfd));
++    FindClose(find);
++    if (FAILED(hr) || add_after == &op->entry) return hr;
++    hr = add_operation(operation, COPY_ENGINE_REMOVE_DIRECTORY_SILENT, folder, NULL, NULL, NULL, 0, add_after);
++    return SUCCEEDED(hr) ? COPYENGINE_S_NOT_HANDLED : hr;
++}
++
++/* Keainie: what SHFileOperationW says as Windows Server 2025 tells it to the sinks (delsink.c) */
++static HRESULT delete_result(int rc)
++{
++    switch (rc)
++    {
++        case ERROR_SUCCESS: return COPYENGINE_S_DONT_PROCESS_CHILDREN;
++        case ERROR_SHARING_VIOLATION: return COPYENGINE_E_SHARING_VIOLATION_SRC;
++        case ERROR_ACCESS_DENIED: return COPYENGINE_E_ACCESS_DENIED_SRC;
++        case DE_INVALIDFILES: return COPYENGINE_E_SHARING_VIOLATION_DEST;
++        default: return HRESULT_FROM_WIN32(rc);
++    }
+ }
+ 
+ static HRESULT delete_item(struct file_operation *operation, struct copy_engine_operation *op)
+ {
+     struct notify_move_item_param p = {NULL, NULL, E_PENDING};
+     SHFILEOPSTRUCTW request = {0};
+-    WCHAR *path, from[MAX_PATH + 1] = {0};
+-    HRESULT hr;
++    WCHAR *path, from[MAX_PATH + 1] = {0}, moved[MAX_PATH] = {0};
++    HRESULT hr, veto;
+     int rc;
+ 
+     request.hwnd = operation->owner;
+     request.wFunc = FO_DELETE;
+     request.fFlags = operation->flags;
+     if (operation->flags & (FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD)) request.fFlags |= FOF_ALLOWUNDO;
+-    if (request.fFlags & FOF_ALLOWUNDO) op->tsf = TSF_DELETE_RECYCLE_IF_POSSIBLE;
++    if (!(op->tsf & TSF_UNKNOWN_MEGRE_FLAG))
++    {
++        op->tsf = TSF_OVERWRITE_EXIST | TSF_COPY_LOCALIZED_NAME;
++        if (request.fFlags & FOF_ALLOWUNDO) op->tsf |= TSF_DELETE_RECYCLE_IF_POSSIBLE;
++    }
+     if (FAILED(hr = SHCreateItemFromIDList(op->item_pidl, &IID_IShellItem, (void **)&p.item))) return hr;
+-    hr = file_operation_notify(operation, op, FALSE, &p, notify_delete_item);
+-    if (SUCCEEDED(hr))
++    veto = file_operation_notify(operation, op, FALSE, &p, notify_delete_item);
++    if (FAILED(veto)) p.result = veto;
++    else
+     {
+         p.result = IShellItem_GetDisplayName(p.item, SIGDN_FILESYSPATH, &path);
+         if (SUCCEEDED(p.result))
+@@ -2379,17 +2448,31 @@
+             else
+             {
+                 request.pFrom = lstrcpyW(from, path);
+-                rc = SHFileOperationW(&request);
+-                if (request.fAnyOperationsAborted) p.result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+-                else if (rc) p.result = E_FAIL;
++                p.result = S_OK;
++                /* 要问人的照旧整个文件夹问一次 */
++                if (!(request.fFlags & FOF_ALLOWUNDO) && (request.fFlags & FOF_NOCONFIRMATION))
++                    p.result = queue_dir_items(operation, op, p.item, path);
++                if (p.result == S_OK)
++                {
++                    rc = do_file_operation(&request, moved);
++                    if (request.fAnyOperationsAborted) p.result = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++                    else p.result = delete_result(rc);
++                }
+             }
+             CoTaskMemFree(path);
+         }
+-        hr = file_operation_notify(operation, op, TRUE, &p, notify_delete_item);
+-        if (SUCCEEDED(hr)) hr = p.result;
+     }
++    /* 微软「PostDeleteItem」的 psiNewlyCreated：回收站里的那一个，真删掉的是 NULL */
++    if (*moved && FAILED(SHCreateItemFromParsingName(moved, NULL, &IID_IShellItem, (void **)&p.new_item)))
++        p.new_item = NULL;
++    hr = file_operation_notify(operation, op, TRUE, &p, notify_delete_item);
+     IShellItem_Release(p.item);
+-    return hr;
++    if (p.new_item) IShellItem_Release(p.new_item);
++    if (FAILED(veto)) return veto;
++    if (FAILED(hr)) return hr;
++    /* Keainie: one that can't be deleted doesn't stop the others, only a refusal does */
++    if (FAILED(p.result) && p.result != HRESULT_FROM_WIN32(ERROR_CANCELLED)) operation->aborted = TRUE;
++    return p.result == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? p.result : S_OK;
+ }
+ 
+ static HRESULT perform_file_operations(struct file_operation *operation)
+@@ -2411,8 +2494,11 @@
+                 hr = delete_item(operation, op);
+                 if (FAILED(hr))
+                 {
+-                    operation->aborted = TRUE;
+-                    file_operation_notify(operation, NULL, FALSE, &hr, notify_finish_operations);
++                    /* Keainie: a sink that refuses an item ends all, and that isn't an aborted operation for
++                     * Windows Server 2025 (trashbatch.c, veto); the user or the trash can is */
++                    BOOL cancelled = hr == HRESULT_FROM_WIN32(ERROR_CANCELLED);
++                    if (cancelled) operation->aborted = TRUE;
++                    file_operation_notify(operation, NULL, FALSE, cancelled ? &hr : NULL, notify_finish_operations);
+                     return hr;
+                 }
+                 break;
+--- a/dlls/shell32/recyclebin.c
++++ b/dlls/shell32/recyclebin.c
+@@ -86,9 +86,15 @@
+     return trash_request( 0, NULL ); /* 1 可问，2 无窗口，3 无窗口测试 */
+ }
+ 
+-DWORD trash_file( const WCHAR *path )
++/* Keainie: 1 已移走，4 放不进去，5 有人开着，6 文件夹里有东西开着，7 已经不在了。
++ * 挪到了哪写进 moved（能给 NULL），问不出的是空的 */
++DWORD trash_file( const WCHAR *path, WCHAR *moved, DWORD size )
+ {
+-    return trash_request( lstrlenW(path), path ); /* 1 已移走，4 放不进去 */
++    struct { DWORD count, result; ULONGLONG path, moved, size; } req =
++        { lstrlenW(path), 0, (ULONG_PTR)path, (ULONG_PTR)moved, moved ? size : 0 };
++
++    if (moved) *moved = 0;
++    return PostMessageW( 0, 0x4b545253, (WPARAM)&req, sizeof(req) ) ? req.result : 0;
+ }
+ 
+ static HRESULT add_trash_item( WIN32_FIND_DATAW *orig_data, LPITEMIDLIST **pidls,
+--- a/dlls/shell32/shfldr.h
++++ b/dlls/shell32/shfldr.h
+@@ -57,7 +57,7 @@
+ LPITEMIDLIST SHELL32_CreatePidlFromBindCtx(IBindCtx *pbc, LPCWSTR path);
+ 
+ DWORD trash_mode(void);
+-DWORD trash_file( const WCHAR *path );
++DWORD trash_file( const WCHAR *path, WCHAR *moved, DWORD size );
+ 
+ static inline int SHELL32_GUIDToStringA (REFGUID guid, LPSTR str)
+ {

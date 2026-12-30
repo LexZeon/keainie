@@ -58,7 +58,7 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 1415 filtered out; f
 | 关时删除 | 159277、163338、158710、160656、157952、159390 | 161720、162210、158662、158714、159167、158896 | 159333.5 → 159031.5 | −0.19% |
 
 最后一次查名到 ftruncate 之间仍能改名。原地写、换走又换回同一文件、只改上游链接但已解开的目标还在，都可能通过检查。
-未解决按名覆盖映射文件的风险，见[待答题](questions-for-windows.md#self-d-093b200)。本次的[目录改名组合题](questions-for-windows.md#self-d-125b141⑧)只用 MinGW-w64 双编，未据此更改 Windows 返回值。
+按名覆盖映射着的文件后来照[真机答案](questions-for-windows.md#self-d-093b200)拒绝。本次的[目录改名组合题](questions-for-windows.md#self-d-125b141⑧)只用 MinGW-w64 双编，未据此更改 Windows 返回值。
 
 ## 沙盒外复测
 

@@ -1,0 +1,134 @@
+From: Keainie contributors
+Subject: [PATCH] gdiplus：回放时把拆成几条的 EMF+ 对象拼回来，写坏的记录停在那一条
+
+一条注释放不下的对象（64 KB 以上的图），真 Windows 存的时候拆成几条带 C 旗的记录（[MS-EMFPLUS]
+EmfPlusObject），回放时攒齐了才当一条交出去。以前我们把每一块都当成整个对象来读，这种图画不出来。
+Size 和 DataSize 对不上的、超出注释的，真 Windows 停在那一条答 Aborted：前面画过的留着，后面的都不画；
+回调叫停的也答 Aborted。真答案 tools/nt-answers/metastop/windows-2025.txt、rough/gdiprough.windows-2025.txt。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/gdiplus/metafile.c
++++ b/dlls/gdiplus/metafile.c
+@@ -4228,7 +4228,47 @@
+     EnumerateMetafileProc callback;
+     void *callback_data;
+     GpMetafile *metafile;
++    BOOL aborted;                    /* 回调叫停，或者碰上写坏的记录 */
++    BYTE *object;                    /* 拆成几条的对象，攒到 object_size 个字节再交出去 */
++    UINT object_flags, object_size, object_have, object_alloc;
+ };
++
++/* [MS-EMFPLUS] EmfPlusObject：放不进一条注释的对象拆成几条，都带 C 旗，数据前面四个字节是总长。
++ * 真 Windows 攒齐了才交一条、去掉 C 旗，中间可以夹别的记录；攒不齐的不交，换了编号或类型的
++ * 从头攒，多出总长的不要（metastop 的 split_*、big_200）。答要不要接着枚举。 */
++static BOOL continue_object(struct enum_metafile_data *data, const EmfPlusRecordHeader *record)
++{
++    const BYTE *bytes = (const BYTE *)(record + 1);
++    UINT total, size;
++    BOOL ret;
++
++    if (record->DataSize < sizeof(total)) return TRUE;
++    memcpy(&total, bytes, sizeof(total));
++    if (record->Flags != data->object_flags || total != data->object_size)
++    {
++        data->object_flags = record->Flags;
++        data->object_size = total;
++        data->object_have = 0;
++    }
++    size = min(record->DataSize - sizeof(total), total - data->object_have);
++    if (size > data->object_alloc - data->object_have)
++    {
++        /* 总长是文件说的，不能照它一次要 */
++        UINT alloc = min(total, max((UINT64)data->object_alloc * 2, (UINT64)data->object_have + size));
++        BYTE *object = realloc(data->object, alloc);
++
++        if (!object) return TRUE;
++        data->object = object;
++        data->object_alloc = alloc;
++    }
++    memcpy(data->object + data->object_have, bytes + sizeof(total), size);
++    data->object_have += size;
++    if (data->object_have < total) return TRUE;
++
++    ret = data->callback(record->Type, record->Flags & ~0x8000, total, data->object, data->callback_data);
++    data->object_flags = data->object_size = data->object_have = 0;
++    return ret;
++}
+ 
+ static int CALLBACK enum_metafile_proc(HDC hDC, HANDLETABLE *lpHTable, const ENHMETARECORD *lpEMFR,
+     int nObj, LPARAM lpData)
+@@ -4254,12 +4294,22 @@
+                 const EmfPlusRecordHeader *record = (const EmfPlusRecordHeader*)&comment->Data[offset];
+                 UINT left = size - offset;
+ 
+-                /* [MS-EMFPLUS]：Size 连头在内，DataSize 是后面的数据。写坏的不能原地打转，
+-                 * 也不能让各条记录照假长度读出注释。余下的不认，后面的普通记录照画。 */
+-                if (record->Size < sizeof(*record) || record->DataSize > left - sizeof(*record))
++                /* [MS-EMFPLUS]：Size 连头在内，DataSize 是后面的数据。真 Windows 对不上的不认，
++                 * 就停在这一条：前面画过的留着，后面的普通记录也不画（metastop 的 same_*、next_*、pad_*）。 */
++                if (record->Size > left || record->Size < sizeof(*record) ||
++                    record->DataSize != record->Size - sizeof(*record))
+                 {
+                     WARN("bad record %#x, size %lu, data %lu\n", record->Type, record->Size, record->DataSize);
+-                    break;
++                    data->aborted = TRUE;
++                    return 0;
++                }
++
++                offset += record->Size;
++                if (record->Type == EmfPlusRecordTypeObject && (record->Flags & 0x8000))
++                {
++                    if (continue_object(data, record)) continue;
++                    data->aborted = TRUE;
++                    return 0;
+                 }
+ 
+                 if (record->DataSize)
+@@ -4271,10 +4321,10 @@
+                     pStr, data->callback_data);
+ 
+                 if (!ret)
++                {
++                    data->aborted = TRUE;
+                     return 0;
+-
+-                if (record->Size > left) break;
+-                offset += record->Size;
++                }
+             }
+ 
+             return 1;
+@@ -4286,8 +4336,10 @@
+     else
+         pStr = NULL;
+ 
+-    return data->callback(lpEMFR->iType, 0, lpEMFR->nSize-8,
++    ret = data->callback(lpEMFR->iType, 0, lpEMFR->nSize-8,
+         pStr, data->callback_data);
++    if (!ret) data->aborted = TRUE;
++    return ret;
+ }
+ 
+ /* 微软 Graphics::EnumerateMetafile 的 srcUnit 指来源的单位。回放矩阵接收
+@@ -4306,7 +4358,7 @@
+     GDIPCONST GpRectF *srcRect, Unit srcUnit, EnumerateMetafileProc callback,
+     VOID *callbackData, GDIPCONST GpImageAttributes *imageAttributes)
+ {
+-    struct enum_metafile_data data;
++    struct enum_metafile_data data = {0};
+     GpStatus stat;
+     GpMetafile *real_metafile = (GpMetafile*)metafile; /* whoever made this const was joking */
+     GraphicsContainer state;
+@@ -4413,8 +4465,12 @@
+         }
+ 
+         if (stat == Ok)
++        {
+             EnumEnhMetaFile(real_metafile->playback_dc, metafile->hemf, enum_metafile_proc,
+                 &data, &dst_bounds);
++            free(data.object);
++            if (data.aborted) stat = Aborted;
++        }
+ 
+         METAFILE_PlaybackReleaseDC(real_metafile);
+ 

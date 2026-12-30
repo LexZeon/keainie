@@ -35,7 +35,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let on = copied.bounds();
         self.note_pixels(dc, on);
-        let from = offset(&on, -dx, -dy);
+        let from = on.seen_from(dx, dy);
         let (width, height) = (on.width() as usize, on.height() as usize);
         // 来源和落点会叠着：先整块读出来。窗口的画面到要改它的时候才跟上窗口现在的大小，别的线程也会这时候改窗口大小，所以窗口的、
         // 底座存的位图在改的那把锁里读；还是不够大的不拷
@@ -66,7 +66,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.present(top);
         }
         if done {
-            copied.offset(-to.0, -to.1)
+            copied.seen_from(to.0, to.1)
         } else {
             Region::empty()
         }
@@ -140,9 +140,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let ((x, y), _) = self.dc_place(&dc)?;
             // 伸到画面外面去的看不见（换进父窗口里的弹窗，真 Windows 的 `Window/sk_out`）；画面是程序交来的窗口没有这一块
             let (_, to, on) = self.base_pixels(&dc)?;
-            let mut visible = self.visible_region(&dc, !children).offset(-x, -y);
+            let mut visible = self.visible_region(&dc, !children).seen_from(x, y);
             if !is_empty(&on) {
-                visible = visible.combine(&Region::rect(offset(&on, -to.0, -to.1)), RGN_AND)?;
+                visible = visible.combine(&Region::rect(on.seen_from(to.0, to.1)), RGN_AND)?;
             }
             let pending = self.windows.with(u64::from(hwnd), |w| w.update.region.clone())?;
             let mut done = scroll(part, clip, &visible, &pending, by);
@@ -192,7 +192,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let update =
             self.windows.with(u64::from(dc.window), |w| (w.update.region.clone(), w.client)).filter(|_| !dc.memory);
         match (update, self.dc_place(dc)) {
-            (Some((region, client)), Some(((x, y), _))) => region.offset(client.left - x, client.top - y),
+            (Some((region, client)), Some(((x, y), _))) => {
+                let (x, y) = base_nt::metrics::less((client.left, client.top), (x, y));
+                region.offset(x, y)
+            }
             _ => Region::empty(),
         }
     }

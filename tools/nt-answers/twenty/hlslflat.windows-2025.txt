@@ -1,0 +1,19 @@
+答 == x
+答 flatten-plain 00000000 
+答 flatten-for 00000000 
+答 flatten-do-break 00000000 
+答 flatten-do-break-noloop 00000000 
+答 flatten-continue 00000000 
+答 flatten-while-break 00000000 
+答 flatten-switch 00000000 
+答 flatten-return 00000000 
+答 flatten-return-loop 00000000 
+答 flatten-discard 00000000 
+答 loop-in-flatten-break 00000000 
+答 flatten-do-break-ps4 00000000 
+答 flatten-do-break-ps3 00000000 
+答 branch-do-break 00000000 
+答 nested-4 00000000  16 ms
+答 nested-8 00000000  30 ms
+答 nested-12 00000000  48 ms
+答 nested-16 00000000  72 ms

@@ -21,10 +21,10 @@ use crate::wine::*;
 use base_nt::duplicate::{Elsewhere, ReplyWait};
 use base_nt::letter::{How, Letter, SMTO_BLOCK, SMTO_NOTIMEOUTIFNOTHUNG};
 use base_nt::remote::{
-    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, posted_wparam,
-    refuses_notify, sent_wparam,
+    carries_pointers, is_private, keeps_text, length_message, message_shape, needs_place, never_sent, posted_wparam,
+    refuses_notify, sent_wparam, through_end,
 };
-use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, MESSAGE_ROOM, NAMED_SHAPE};
+use base_nt::remote::{Kind, Outcome, Parcel, LARGEST, LARGEST_SENT, MESSAGE_ROOM, NAMED_SHAPE};
 use base_nt::window::DESKTOP;
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -256,6 +256,21 @@ pub(super) type Back = Arc<std::sync::Mutex<Option<Result<Outcome, Status>>>>;
 thread_local! {
     /// 这条线程正在替别的进程跑一个调用：那边哪条线程问的，设的错误码
     static FOR_ANOTHER: std::cell::Cell<Option<(u64, Option<u32>)>> = const { std::cell::Cell::new(None) };
+    /// 这一个调用带来的内容，谁拿着这一格谁还要用（[`Letter::lend`]）
+    static LENT: std::cell::RefCell<Option<Arc<()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 带来的内容记在 `lent` 上，跑 `f`
+pub(super) fn lending<R>(lent: &Arc<()>, f: impl FnOnce() -> R) -> R {
+    LENT.set(Some(lent.clone()));
+    let done = f();
+    LENT.take();
+    done
+}
+
+/// 替别的进程跑的时候，发出去的信都带上它
+pub(super) fn lent() -> Option<Arc<()>> {
+    LENT.with_borrow(Clone::clone)
 }
 
 /// 替别的进程的线程 `asker` 跑 `f`：答它的结果和它设的错误码
@@ -521,6 +536,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Status(0)
         };
+        // WM_MDICREATE 只有自己的进程发得了（xmsg.c 的 `mdicreate`）
+        if let Some(code) = never_sent(message).or((message == 0x220).then_some(0)) {
+            if code != 0 {
+                self.set_last_error(code);
+            }
+            return not_sent();
+        }
         if sync_only || is_private(message, lparam) {
             let refused = if sync_only { ERROR_MESSAGE_SYNC_ONLY } else { ERROR_ACCESS_DENIED };
             self.set_last_error(refused);
@@ -533,7 +555,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let there = u64::from(self.message_abroad(process, message));
         let wparam = sent(message, a.get(2));
-        let lparam = self.point_abroad(hwnd, message, lparam);
+        // 问字多长的几条，lParam 送到时是 0（xmsg.c 的 `sweep_e`）
+        let measures = matches!(message, 0xE | 0x149 | 0x18A);
+        let lparam = if measures { 0 } else { self.point_abroad(hwnd, message, lparam) };
         let sent = [hwnd, there, wparam, lparam, block | u64::from(settings), how.into(), a.get(6), keeps_text.into()];
         if let Some(length) = length_message(message).filter(|_| !notify) {
             return self.fetch_text_abroad(process, sent, length);
@@ -564,6 +588,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Err(Status::TIMEOUT) => ERROR_TIMEOUT,
             // 结构自己说的大小不对（xmsg.c 的 `sweep_53`、`sweep_33f`）
             Err(Status::INVALID_PARAMETER) => ERROR_INVALID_PARAMETER,
+            // 指着的地方读不了、写不了：错误码不动（xmsg.c 的 `lb_add_bad`、xlarge.c 的 `copy_bad`），
+            // 两个参数都指着的几条不是（`em_getsel_bad`）
+            Err(Status::ACCESS_VIOLATION) if !matches!(sent[1], 0xB0 | 0xE3 | 0x140) => return Status(0),
             Err(Status::NOT_IMPLEMENTED) => {
                 let name = "给别的进程的窗口发这条消息，参数指着的东西搬不过去";
                 self.not_done(MESSAGE_CALL, sent[1] as u32, Some(name));
@@ -577,7 +604,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 取列表框、组合框一项的字（文档「LB_GETTEXT」「CB_GETLBTEXT」）：程序没说地方有多大，先发 `length` 问那一项多长
     /// （真 Windows 也先问，xctl.c 的 `shape_more`），字放在自己备的一块里，再照窗口答的长短抄给程序，多的一个字节也不写（`lb_get`）。
-    /// 答 -1 的（没有这一项）不写。不存字的给的是那一项的数据：真 Windows 只写低 4 个字节、答 4（`raw_get`）
+    /// 答 -1 的（没有这一项）不写。不存字的给的是那一项的数据：真 Windows 当字抄到头一个 0 为止、答 4（`raw_get`、xmsg.c 的 `lb_item_gettext`）
     fn fetch_text_abroad(&self, process: u32, given: Sent, length: u32) -> Status {
         let (to, block, unit) = (given[3], given[4], if given[6] as u32 != 0 { 1 } else { 2 });
         let keeps_text = given[MESSAGE_ROOM] != 0;
@@ -599,7 +626,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 多长是那边的窗口过程答的，什么数都可能：一趟搬不下的不备地方
             let units = (long as u64).saturating_add(1 + SPARE);
-            if units.saturating_mul(unit) > LARGEST {
+            if units.saturating_mul(unit) > LARGEST_SENT {
                 return Err(self.sent_abroad(&given, Err(Status::NOT_IMPLEMENTED)));
             }
             // 8 个字节对齐；不存字的那 8 个字节也放得下
@@ -613,13 +640,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if answer < 0 {
                 return Ok(answer);
             }
-            let (answer, size) =
-                if keeps_text { (answer, (answer as u64).saturating_add(1).min(units) * unit) } else { (4, 4) };
-            let mut text = vec![0; size as usize];
-            if !self.memory.read(sent[3], &mut text) || !self.memory.write(to, &text) {
-                return Err(self.sent_abroad(&given, Err(Status::ACCESS_VIOLATION)));
+            let (answer, most) =
+                if keeps_text { (answer, (answer as u64).saturating_add(1).min(units) * unit) } else { (4, 8) };
+            let mut text = vec![0; most as usize];
+            let read = self.memory.read(sent[3], &mut text);
+            if !keeps_text {
+                text.truncate(through_end(&text, unit as usize));
             }
-            Ok(answer)
+            // 程序给的地方写不了答 -1（`lb_gettext_bad`）
+            let written = read && self.memory.write(to, &text);
+            Ok(if written { answer } else { -1 })
         };
         fetch().map_or_else(|status| status, |answer| wide(answer as u64))
     }
@@ -669,8 +699,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         patience: Option<(u32, Duration)>,
     ) -> Result<Outcome, Status> {
         let parcel = Parcel { asker: Self::thread_id(), ..Parcel::pack(kinds, values, &self.memory)? };
-        let mut outcome = self.wait_abroad(process, name, parcel.clone(), patience)?;
-        parcel.settle(std::mem::take(&mut outcome.answers), &self.memory)?;
+        let kept = parcel.kept();
+        let mut outcome = self.wait_abroad(process, name, parcel, patience)?;
+        kept.settle(std::mem::take(&mut outcome.answers), &self.memory)?;
         Ok(outcome)
     }
 
@@ -817,7 +848,7 @@ mod tests {
         let sent = |wide, result| Some(vec![Value, Value, Value, wide, result, Value, Value, Value]);
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 0), sent(Text, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_MESSAGE, 1), sent(NarrowText, Value));
-        assert_eq!(send(WM_GETTEXT, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT, 0), sent(OutUnits(2), Both(16)));
+        assert_eq!(send(WM_GETTEXT, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT, 0), sent(GiveText(2, 2), Both(16)));
         // 不等答案的：没有指针的才行
         assert_eq!(send(0x8001, MESSAGE_CALL_SEND_NOTIFY, 0), sent(Value, Value));
         assert_eq!(send(WM_SETTEXT, MESSAGE_CALL_SEND_NOTIFY, 0), None);
@@ -881,7 +912,7 @@ mod tests {
         const EM_GETSEL: u32 = 0xB0;
         const LB_ADDSTRING: u32 = 0x180;
         let shape = |message: u32, how: u32| send_shape(&[1, message.into(), 0, 0, 0, how.into(), 0, 1])[2..5].to_vec();
-        assert_eq!(shape(EM_GETSEL, MESSAGE_CALL_SEND_MESSAGE), [Both(4), Both(4), Value]);
+        assert_eq!(shape(EM_GETSEL, MESSAGE_CALL_SEND_MESSAGE), [Give(4), Give(4), Value]);
         assert_eq!(shape(LB_ADDSTRING, MESSAGE_CALL_SEND_MESSAGE_TIMEOUT), [Value, Text, Both(16)]);
         assert_eq!(shape(EM_GETSEL, MESSAGE_CALL_SEND_NOTIFY), [Unmoved, Unmoved, Value]);
         assert_eq!(shape(0x8001, MESSAGE_CALL_SEND_NOTIFY), [Value; 3]);

@@ -1,0 +1,34 @@
+Cursor/size	dpi=96 metrics=32,32 arrow=32
+Cursor/info	size=20 ok=1 large=0/87
+Cursor/32512	32 hot=0,0 color=1 other=32 same=1
+Cursor/32513	32 hot=8,9 color=0 other=32 same=1
+Cursor/32514	32 hot=16,16 color=1 other=32 same=1
+Cursor/32515	32 hot=16,16 color=0 other=32 same=1
+Cursor/32516	32 hot=4,0 color=1 other=32 same=1
+Cursor/32642	32 hot=8,8 color=1 other=32 same=1
+Cursor/32643	32 hot=8,8 color=1 other=32 same=1
+Cursor/32644	32 hot=11,4 color=1 other=32 same=1
+Cursor/32645	32 hot=4,11 color=1 other=32 same=1
+Cursor/32646	32 hot=11,11 color=1 other=32 same=1
+Cursor/32648	32 hot=8,8 color=1 other=32 same=1
+Cursor/32649	32 hot=6,0 color=1 other=32 same=1
+Cursor/32650	32 hot=0,8 color=1 other=32 same=1
+Cursor/32651	32 hot=0,0 color=1 other=32 same=1
+Cursor/32671	32 hot=6,0 color=1 other=32 same=1
+Cursor/32672	32 hot=6,0 color=1 other=32 same=1
+Icons/class	class=32,16 same=0 info=16 win=0,0,0 alt=none stable=1
+Icons/old	zero=1 big=0
+Icons/both	class=32,32 same=0 info=32 win=0,0,0 alt=none stable=1
+Icons/big	class=32,32 same=0 info=32 win=32,0,16 alt=other stable=1
+Icons/small	class=32,32 same=0 info=32 win=32,32,32 alt=small stable=1
+Icons/clearwin	class=32,32 same=0 info=32 win=32,0,16 alt=other stable=1
+Icons/clear	class=32,16 same=0 info=16 win=32,0,16 alt=other stable=1
+Icons/end	class=32,16 same=0 info=16 win=0,0,0 alt=none stable=1
+Icons/empty	class=0,0 same=0 info=0 win=0,0,0 alt=none stable=1
+Icons/replace	class=32,16 same=0 info=16 win=0,0,0 alt=none stable=1
+Icons/copy	class=32,16 same=0 info=16 win=0,0,0 alt=none stable=1
+Caret/pos	1 1 17,23 17,23 blink=530
+Tip/error
+Tip/error
+Ani/draw	1 1/0000ff 1/ff0000 1/0000ff
+Caret/blink	530 15/000000 546/ffffff moved=796/ffffff 796/000000 1328/ffffff hidden=ffffff

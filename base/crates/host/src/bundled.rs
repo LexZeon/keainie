@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 运行时带着的 Mono、Gecko 和可选的 PowerShell 只读地挂进 C: 盘（[`base_nt::bundled`]）：借来的 mscoree.dll、mshtml.dll 只认装好以后的样子，
+//! 运行时带着的 Mono、Gecko、网页控件和可选的 PowerShell 只读地挂进 C: 盘（[`base_nt::bundled`]）：借来的 mscoree.dll、mshtml.dll 只认装好以后的样子，
 //! 找不到时一声不响地退出（.NET 程序退出码 255）。运行时里没有的不挂；以后改成用到才下，下到同一处就挂得上。
 
 use std::path::{Path, PathBuf};
@@ -55,6 +55,21 @@ pub fn mount(drives: &crate::files::Drives, c: &Path, data: &Path) -> Bundled {
     found
 }
 
+/// ADR 0403：静态链的 WebView2 加载器照登记的运行时文件夹去装 dll。文件夹是真的，里面的 dll 只读地挂着，两种位数各一份。
+pub fn mount_web_view(drives: &crate::files::Drives, base: &Path, from: [(&str, &Path); 2]) {
+    let home = base.join("drive_c").join(bundled::WEBVIEW.replace('\\', "/")).join("EBWebView");
+    for (arch, system) in from {
+        let file = system.join("embeddedbrowserwebview.dll");
+        let folder = home.join(arch);
+        // 中间哪一级是用户自己换成的链接就不碰
+        let linked = folder.ancestors().take_while(|at| *at != base).any(Path::is_symlink);
+        if file.is_file() && !linked && (folder.is_dir() || std::fs::create_dir_all(&folder).is_ok()) {
+            let path = format!(r"{}\EBWebView\{arch}\EmbeddedBrowserWebView.dll", bundled::WEBVIEW);
+            drives.mount_read_only(b'C', &path, file);
+        }
+    }
+}
+
 fn names(folder: &Path) -> Vec<String> {
     let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
     entries.filter_map(|entry| entry.file_name().into_string().ok()).collect()
@@ -71,6 +86,37 @@ mod tests {
             parts: text.split('\\').map(|p| p.encode_utf16().collect()).collect(),
             must_be_folder: false,
         }
+    }
+
+    /// 两种位数各挂各的；运行时里没有的不建空文件夹；中间一级是用户自己的链接就不碰
+    #[test]
+    fn the_web_view_is_mounted_where_static_loaders_look() {
+        let root = std::env::temp_dir().join(format!("keainie-web-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (c, wide, narrow) = (root.join("drive_c"), root.join("wide"), root.join("narrow"));
+        for folder in [&c, &wide, &narrow] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let drives = crate::files::Drives::default();
+        drives.set(b'C', c.clone());
+        mount_web_view(&drives, &root, [("x64", &wide), ("x86", &narrow)]);
+        assert!(!c.join("Program Files (x86)").exists());
+        std::fs::write(wide.join("embeddedbrowserwebview.dll"), "wide").unwrap();
+        std::fs::write(narrow.join("embeddedbrowserwebview.dll"), "narrow").unwrap();
+        mount_web_view(&drives, &root, [("x64", &wide), ("x86", &narrow)]);
+        for (arch, text) in [("x64", "wide"), ("x86", "narrow")] {
+            let name = format!(r"{}\EBWebView\{arch}\EmbeddedBrowserWebView.dll", bundled::WEBVIEW);
+            let found = crate::files::find(&drives, &path(&name)).unwrap();
+            assert!(found.read_only);
+            assert_eq!(std::fs::read_to_string(found.path).unwrap(), text);
+        }
+
+        std::fs::remove_dir_all(c.join("Program Files (x86)")).unwrap();
+        std::fs::create_dir_all(root.join("mine")).unwrap();
+        std::os::unix::fs::symlink(root.join("mine"), c.join("Program Files (x86)")).unwrap();
+        mount_web_view(&crate::files::Drives::default(), &root, [("x64", &wide), ("x86", &narrow)]);
+        assert_eq!(std::fs::read_dir(root.join("mine")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 有就挂上：最新的那一版，两种位数的 Gecko 各在各的系统文件夹里；没有就什么都不挂，也不留空文件夹

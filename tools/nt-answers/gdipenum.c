@@ -215,7 +215,7 @@ static int run(void *mf, float dx, float dy, const struct trial *test,
     if (!check) return 0;
     if (!after || diff || t.error) return 1;
     if (test->count != 3) return !s || t.count;
-    if (s) return 1;
+    if (s != (test->stop ? 9 : 0)) return 1; /* 回调叫停答 Aborted：真 Windows 的 MetaStop/stop_* */
     if (test->method == DRAW) return 0;
     if (test->stop) return t.count != test->stop;
     if (test->method == BOX) *ref = t;

@@ -1,0 +1,74 @@
+mode=0 at=1 hit=0 frame=00000000 encoder=00000000 later=0 refs=1
+writes=17 seeks=16 hr=00000000
+normal cases=1 hit=0 success=1 later=0 refs_bad=0 split=0
+mode=1 at=1 hit=1 frame=80030070 encoder=8000000a later=0 refs=1
+mode=1 at=2 hit=1 frame=80030070 encoder=8000000a later=0 refs=1
+mode=1 at=3 hit=1 frame=80030070 encoder=8000000a later=0 refs=1
+mode=1 at=4 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=5 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=6 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=7 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=8 hit=1 frame=00000000 encoder=00000000 later=9 refs=1
+full at=8 bytes=1156 expected=1201 identical=0
+mode=1 at=9 hit=1 frame=00000000 encoder=00000000 later=8 refs=1
+full at=9 bytes=1184 expected=1201 identical=0
+mode=1 at=10 hit=1 frame=00000000 encoder=00000000 later=7 refs=1
+full at=10 bytes=1089 expected=1201 identical=0
+mode=1 at=11 hit=1 frame=00000000 encoder=00000000 later=6 refs=1
+full at=11 bytes=406 expected=1201 identical=0
+mode=1 at=12 hit=1 frame=00000000 encoder=00000000 later=5 refs=1
+full at=12 bytes=1107 expected=1201 identical=0
+mode=1 at=13 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=14 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=15 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=16 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=1 at=17 hit=1 frame=80030070 encoder=88982f04 later=0 refs=1
+full cases=17 hit=17 success=5 later=35 refs_bad=0 split=0
+mode=2 at=1 hit=1 frame=00000000 encoder=00000000 later=17 refs=1
+short at=1 bytes=1201 expected=1201 identical=0
+mode=2 at=2 hit=1 frame=00000000 encoder=00000000 later=16 refs=1
+short at=2 bytes=1201 expected=1201 identical=0
+mode=2 at=3 hit=1 frame=00000000 encoder=00000000 later=15 refs=1
+short at=3 bytes=1201 expected=1201 identical=1
+mode=2 at=4 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=5 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=6 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=7 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=8 hit=1 frame=00000000 encoder=00000000 later=9 refs=1
+short at=8 bytes=1200 expected=1201 identical=0
+mode=2 at=9 hit=1 frame=00000000 encoder=00000000 later=8 refs=1
+short at=9 bytes=1200 expected=1201 identical=0
+mode=2 at=10 hit=1 frame=00000000 encoder=00000000 later=7 refs=1
+short at=10 bytes=1200 expected=1201 identical=0
+mode=2 at=11 hit=1 frame=00000000 encoder=00000000 later=6 refs=1
+short at=11 bytes=1200 expected=1201 identical=0
+mode=2 at=12 hit=1 frame=00000000 encoder=00000000 later=5 refs=1
+short at=12 bytes=1200 expected=1201 identical=0
+mode=2 at=13 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=14 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=15 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=16 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=2 at=17 hit=1 frame=00000000 encoder=00000000 later=0 refs=1
+short at=17 bytes=1201 expected=1201 identical=1
+short cases=17 hit=17 success=9 later=83 refs_bad=0 split=0
+mode=3 at=1 hit=1 frame=80030019 encoder=8000000a later=0 refs=1
+mode=3 at=2 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=3 hit=1 frame=00000000 encoder=00000000 later=14 refs=1
+seek at=3 bytes=1201 expected=1201 identical=1
+mode=3 at=4 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=5 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=6 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=7 hit=1 frame=00000000 encoder=00000000 later=10 refs=1
+seek at=7 bytes=1201 expected=1201 identical=1
+mode=3 at=8 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=9 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=10 hit=1 frame=00000000 encoder=00000000 later=5 refs=1
+seek at=10 bytes=1331 expected=1201 identical=0
+mode=3 at=11 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=12 hit=1 frame=88982f48 encoder=88982f04 later=0 refs=1
+mode=3 at=13 hit=1 frame=00000000 encoder=00000000 later=1 refs=1
+seek at=13 bytes=1201 expected=1201 identical=1
+mode=3 at=14 hit=1 frame=80030019 encoder=88982f04 later=0 refs=1
+mode=3 at=15 hit=1 frame=80030019 encoder=88982f04 later=0 refs=1
+mode=3 at=16 hit=1 frame=80030019 encoder=88982f04 later=0 refs=1
+seek cases=16 hit=16 success=4 later=30 refs_bad=0 split=0

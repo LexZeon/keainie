@@ -107,7 +107,7 @@ pub(super) unsafe extern "C" fn allocate(client: usize, info: &Allocation, _: us
     if status == 0 {
         let p = Box::into_raw(Box::new(Memory { obj: Object::new(raw, 0), size: alloc.size, base: 0 }));
         (*p).obj.client = p as usize;
-        *out = p as usize;
+        out.write_unaligned(p as usize);
     }
     status
 }
@@ -179,7 +179,7 @@ pub(super) unsafe extern "C" fn map2(client: usize, info: &Map, out: *mut u64) -
             return -5;
         }
     }
-    *out = address;
+    out.write_unaligned(address);
     0
 }
 pub(super) unsafe extern "C" fn unmap(client: usize, memory: usize) {

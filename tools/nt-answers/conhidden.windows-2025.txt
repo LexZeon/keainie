@@ -1,0 +1,5 @@
+HC/2 hwnd=0 clients=1 std=2/1 screen=1/120x9001 write=1/1 read=1/1/88 old=1 more=0 free=1 stale=0
+HC/3 hwnd=0 clients=1 std=2/1 screen=1/120x9001 write=1/1 read=1/1/88 old=1 more=0 free=1 stale=0
+HC/0 hwnd=0 clients=1 std=2/1 screen=1/120x9001 write=1/1 read=1/1/88 old=0 more=0 free=1 stale=0
+HC/1 hwnd=0 clients=1 std=3/0 screen=1/120x9001 write=1/1 read=1/1/88 old=0 more=0 free=1 stale=0
+END

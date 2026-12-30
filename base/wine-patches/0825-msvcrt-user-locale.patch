@@ -1,0 +1,44 @@
+C 库：setlocale( LC_ALL, "" ) 答的名字要设得回去。
+
+用户的地区不在系统列出来的里头时（en-CN），名字是「Unknown Language (en)_Unknown Region (CN).1252」，再设一遍以前找不到、答空，
+C++ 的 std::locale( "" ) 会因此抛异常。先看是不是用户自己的地区。UCRT 还认下划线写的合规名字（en_CN）。照 tools/nt-answers/userlocale.c。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/msvcrt/locale.c
++++ b/dlls/msvcrt/locale.c
+@@ -356,6 +356,7 @@
+     } else {
+         char search_language_buf[MAX_ELEM_LEN] = { 0 }, search_country_buf[MAX_ELEM_LEN] = { 0 };
+         locale_search_t search;
++        WCHAR buff[MAX_ELEM_LEN];
+         BOOL remapped = FALSE;
+ 
+         memset(&search, 0, sizeof(locale_search_t));
+@@ -395,7 +396,25 @@
+         else
+         {
+             MultiByteToWideChar(CP_ACP, 0, search_country_buf, -1, search.search_country, MAX_ELEM_LEN);
+-            EnumSystemLocalesEx( find_best_locale_proc, 0, (LPARAM)&search, NULL);
++            /* 先看用户自己的：en-CN 这种不在系统列出来的里头，setlocale( LC_ALL, "" ) 答的名字要设得回去
++             * （tools/nt-answers/userlocale.c） */
++            if (GetUserDefaultLocaleName(sname, LOCALE_NAME_MAX_LENGTH) &&
++                compare_info(sname, LOCALE_SENGLANGUAGE, buff, search.search_language, TRUE) &&
++                compare_info(sname, LOCALE_SENGCOUNTRY, buff, search.search_country, TRUE))
++            {
++                search.match_flags = FOUND_LANGUAGE | FOUND_COUNTRY;
++                wcscpy(search.found_lang_sname, sname);
++            }
++            else EnumSystemLocalesEx( find_best_locale_proc, 0, (LPARAM)&search, NULL);
++#if _MSVCR_VER >= 140
++            if (!cp && !(search.match_flags & FOUND_COUNTRY) &&
++                MultiByteToWideChar(CP_ACP, 0, locale, -1, sname, LOCALE_NAME_MAX_LENGTH) &&
++                IsValidLocaleName(sname))
++            {
++                search.match_flags = FOUND_SNAME | FOUND_LANGUAGE | FOUND_COUNTRY;
++                wcscpy(search.found_lang_sname, sname);
++            }
++#endif
+ 
+             if (!search.match_flags)
+                 return FALSE;

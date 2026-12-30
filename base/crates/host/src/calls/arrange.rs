@@ -254,8 +254,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => Some((0, 0)),
             p => self.windows.rects_at(p.into(), scale).map(|(_, r)| (r.left, r.top)),
         };
-        let (x, y) =
-            origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
+        let (x, y) = base_nt::metrics::less((window.left, window.top), origin(old_parent).unwrap_or_default());
         let after = self.top_for(full);
         if after != HWND_TOP {
             self.windows.put(Move { hwnd: full, after, topmost: None, stay: false });

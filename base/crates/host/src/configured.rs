@@ -20,7 +20,7 @@ pub(crate) fn environment(
     };
     let entries = kept.as_deref().unwrap_or(given);
     let adjusted = if narrow { base_nt::wow::environment(entries) } else { base_nt::wow::native_environment(entries) };
-    base_nt::start::with_user(adjusted)
+    crate::nls::with_locale(base_nt::start::with_user(adjusted), crate::nls::own_locale_name())
 }
 
 /// 管理器的 configure 写「UTF-8 字节数:名=值」。微软 CreateProcessW 的环境块以零分项，

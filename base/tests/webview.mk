@@ -19,5 +19,7 @@ probe%.exe: $(root)/base/tests/webview.c $(headers)
 .PHONY: state
 state: webview-state
 	./webview-state
-webview-state: $(root)/base/tests/webview-state.m $(root)/base/crates/host/src/cocoa/webview.m $(root)/base/dlls/webview/wire.h
-	clang -fobjc-arc -fblocks -Wall -Werror -framework WebKit -framework AppKit -framework Foundation $< -o $@
+cocoa = $(root)/base/crates/host/src/cocoa
+webview-state: $(root)/base/tests/webview-state.m $(cocoa)/webview_net.m $(cocoa)/webview.m $(cocoa)/webview_net.h $(root)/base/dlls/webview/wire.h
+	clang -fobjc-arc -fblocks -Wall -Werror -framework WebKit -framework AppKit -framework Foundation \
+		-framework Network -framework Security -framework UniformTypeIdentifiers $< $(cocoa)/webview_net.m -o $@

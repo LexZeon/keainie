@@ -1,0 +1,150 @@
+空设备	建表面	8000000e 0
+空设备	建虚拟表面	8000000e 0
+一代空设备	建	00000000
+一代空设备	建表面	8000000e
+工厂	空	80070057
+工厂	DXGI	00000000
+工厂	D2D	00000000
+D2D 工厂的表面	IUnknown	00000000 指针 1 偏移 有
+D2D 工厂的表面	IUnknown	EndDraw 00000000
+D2D 工厂的表面	IDXGIObject	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGIObject	EndDraw 00000000
+D2D 工厂的表面	IDXGIDeviceSubObject	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGIDeviceSubObject	EndDraw 00000000
+D2D 工厂的表面	IDXGISurface	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGISurface	EndDraw 00000000
+D2D 工厂的表面	IDXGISurface1	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGISurface1	EndDraw 00000000
+D2D 工厂的表面	IDXGISurface2	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGISurface2	EndDraw 00000000
+D2D 工厂的表面	IDXGIResource	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGIResource	EndDraw 00000000
+D2D 工厂的表面	IDXGIResource1	00000000 指针 1 偏移 有
+D2D 工厂的表面	IDXGIResource1	EndDraw 00000000
+D2D 工厂的表面	ID3D11DeviceChild	00000000 指针 1 偏移 有
+D2D 工厂的表面	ID3D11DeviceChild	EndDraw 00000000
+D2D 工厂的表面	ID3D11Resource	00000000 指针 1 偏移 有
+D2D 工厂的表面	ID3D11Resource	EndDraw 00000000
+D2D 工厂的表面	ID3D11Texture2D	00000000 指针 1 偏移 有
+D2D 工厂的表面	纹理	格式 87 层 1 张 1 采样 1 用法 0 绑定 20 处理器 0 别的 8200 够大 1
+D2D 工厂的表面	ID3D11Texture2D	EndDraw 00000000
+D2D 工厂的表面	ID3D11Texture2D1	00000000 指针 1 偏移 有
+D2D 工厂的表面	ID3D11Texture2D1	EndDraw 00000000
+D2D 工厂的表面	ID3D11Texture1D	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID3D11Texture1D	EndDraw 88980802
+D2D 工厂的表面	ID3D11Device	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID3D11Device	EndDraw 88980802
+D2D 工厂的表面	ID2D1Resource	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1Resource	EndDraw 88980802
+D2D 工厂的表面	ID2D1RenderTarget	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1RenderTarget	EndDraw 88980802
+D2D 工厂的表面	ID2D1DeviceContext	00000000 指针 1 偏移 有
+D2D 工厂的表面	ID2D1DeviceContext	EndDraw 00000000
+D2D 工厂的表面	ID2D1DeviceContext1	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1DeviceContext1	EndDraw 88980802
+D2D 工厂的表面	ID2D1Bitmap	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1Bitmap	EndDraw 88980802
+D2D 工厂的表面	ID2D1Bitmap1	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1Bitmap1	EndDraw 88980802
+D2D 工厂的表面	ID2D1Device	80004002 指针 0 偏移 零
+D2D 工厂的表面	ID2D1Device	EndDraw 88980802
+D2D 工厂的表面	IDCompositionSurface	80004002 指针 0 偏移 零
+D2D 工厂的表面	IDCompositionSurface	EndDraw 88980802
+D2D 工厂的表面	没给偏移	80070057
+D2D 工厂的表面	没给指针	80070057
+工厂	D3D11	00000000
+D3D11 工厂的表面	IUnknown	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IUnknown	EndDraw 00000000
+D3D11 工厂的表面	IDXGIObject	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGIObject	EndDraw 00000000
+D3D11 工厂的表面	IDXGIDeviceSubObject	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGIDeviceSubObject	EndDraw 00000000
+D3D11 工厂的表面	IDXGISurface	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGISurface	EndDraw 00000000
+D3D11 工厂的表面	IDXGISurface1	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGISurface1	EndDraw 00000000
+D3D11 工厂的表面	IDXGISurface2	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGISurface2	EndDraw 00000000
+D3D11 工厂的表面	IDXGIResource	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGIResource	EndDraw 00000000
+D3D11 工厂的表面	IDXGIResource1	00000000 指针 1 偏移 有
+D3D11 工厂的表面	IDXGIResource1	EndDraw 00000000
+D3D11 工厂的表面	ID3D11DeviceChild	00000000 指针 1 偏移 有
+D3D11 工厂的表面	ID3D11DeviceChild	EndDraw 00000000
+D3D11 工厂的表面	ID3D11Resource	00000000 指针 1 偏移 有
+D3D11 工厂的表面	ID3D11Resource	EndDraw 00000000
+D3D11 工厂的表面	ID3D11Texture2D	00000000 指针 1 偏移 有
+D3D11 工厂的表面	纹理	格式 87 层 1 张 1 采样 1 用法 0 绑定 20 处理器 0 别的 8200 够大 1
+D3D11 工厂的表面	ID3D11Texture2D	EndDraw 00000000
+D3D11 工厂的表面	ID3D11Texture2D1	00000000 指针 1 偏移 有
+D3D11 工厂的表面	ID3D11Texture2D1	EndDraw 00000000
+D3D11 工厂的表面	ID3D11Texture1D	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID3D11Texture1D	EndDraw 88980802
+D3D11 工厂的表面	ID3D11Device	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID3D11Device	EndDraw 88980802
+D3D11 工厂的表面	ID2D1Resource	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1Resource	EndDraw 88980802
+D3D11 工厂的表面	ID2D1RenderTarget	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1RenderTarget	EndDraw 88980802
+D3D11 工厂的表面	ID2D1DeviceContext	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1DeviceContext	EndDraw 88980802
+D3D11 工厂的表面	ID2D1DeviceContext1	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1DeviceContext1	EndDraw 88980802
+D3D11 工厂的表面	ID2D1Bitmap	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1Bitmap	EndDraw 88980802
+D3D11 工厂的表面	ID2D1Bitmap1	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1Bitmap1	EndDraw 88980802
+D3D11 工厂的表面	ID2D1Device	80004002 指针 0 偏移 零
+D3D11 工厂的表面	ID2D1Device	EndDraw 88980802
+D3D11 工厂的表面	IDCompositionSurface	80004002 指针 0 偏移 零
+D3D11 工厂的表面	IDCompositionSurface	EndDraw 88980802
+D3D11 工厂的表面	没给偏移	80070057
+D3D11 工厂的表面	没给指针	80070057
+D3D11 工厂的虚拟表面	IUnknown	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IUnknown	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGIObject	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGIObject	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGIDeviceSubObject	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGIDeviceSubObject	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGISurface	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGISurface	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGISurface1	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGISurface1	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGISurface2	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGISurface2	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGIResource	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGIResource	EndDraw 00000000
+D3D11 工厂的虚拟表面	IDXGIResource1	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	IDXGIResource1	EndDraw 00000000
+D3D11 工厂的虚拟表面	ID3D11DeviceChild	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	ID3D11DeviceChild	EndDraw 00000000
+D3D11 工厂的虚拟表面	ID3D11Resource	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	ID3D11Resource	EndDraw 00000000
+D3D11 工厂的虚拟表面	ID3D11Texture2D	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	纹理	格式 87 层 1 张 1 采样 1 用法 0 绑定 20 处理器 0 别的 8200 够大 1
+D3D11 工厂的虚拟表面	ID3D11Texture2D	EndDraw 00000000
+D3D11 工厂的虚拟表面	ID3D11Texture2D1	00000000 指针 1 偏移 有
+D3D11 工厂的虚拟表面	ID3D11Texture2D1	EndDraw 00000000
+D3D11 工厂的虚拟表面	ID3D11Texture1D	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID3D11Texture1D	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID3D11Device	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID3D11Device	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1Resource	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1Resource	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1RenderTarget	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1RenderTarget	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1DeviceContext	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1DeviceContext	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1DeviceContext1	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1DeviceContext1	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1Bitmap	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1Bitmap	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1Bitmap1	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1Bitmap1	EndDraw 88980802
+D3D11 工厂的虚拟表面	ID2D1Device	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	ID2D1Device	EndDraw 88980802
+D3D11 工厂的虚拟表面	IDCompositionSurface	80004002 指针 0 偏移 零
+D3D11 工厂的虚拟表面	IDCompositionSurface	EndDraw 88980802
+D3D11 工厂的虚拟表面	没给偏移	80070057
+D3D11 工厂的虚拟表面	没给指针	80070057
+END

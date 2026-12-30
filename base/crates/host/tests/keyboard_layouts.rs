@@ -67,10 +67,10 @@ fn to_unicode_and_key_names_write_like_windows() {
         call(&calls, "NtUserToUnicodeEx", &[vk, scan, state.as_ptr() as u64, text.as_mut_ptr() as u64, size, 0, layout])
     };
     assert_eq!(to_unicode(0x41, 0x1E, &state, &mut text, 4, US), 1);
-    assert_eq!(text, [0x41, 0, 0xA5A5, 0xA5A5], "Shift+A：大写，后面一个 0");
+    assert_eq!(text, [0x41, 0, 0, 0], "Shift+A：大写，剩下的整块清零（unipad.c）");
     text = [0xA5A5; 4];
     assert_eq!(to_unicode(0x70, 0x3B, &state, &mut text, 4, US), 0);
-    assert_eq!(text, [0, 0xA5A5, 0xA5A5, 0xA5A5], "F1 不出字也写一个 0");
+    assert_eq!(text, [0; 4], "F1 不出字也整块清零");
     let mut name = [0xA5A5u16; 8];
     let key_name = |lparam: u64, name: &mut [u16; 8], size: u64| {
         call(&calls, "NtUserGetKeyNameText", &[lparam, name.as_mut_ptr() as u64, size])

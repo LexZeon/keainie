@@ -1,0 +1,32 @@
+MinPos/normal_0_0_0	 46[77,88 210x190 14] 24 83 47[77,88 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=77,88,287,278
+MinPos/normal_0_0_2	 46[77,88 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_0_0_1	 46[77,88 210x190 15] 47[77,88 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=77,88,377,288
+MinPos/normal_0_0_3	 46[77,88 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_0_1_0	 46[11,12 210x190 14] 24 83 47[77,88 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=77,88,287,278
+MinPos/normal_0_1_2	 46[11,12 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_0_1_1	 46[11,12 210x190 15] 47[77,88 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=77,88,377,288
+MinPos/normal_0_1_3	 46[11,12 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_1_0_0	 46[32767,88 210x190 14] 24 83 47[32767,88 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=32767,88,32977,278
+MinPos/normal_1_0_2	 46[2147483647,88 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_1_0_1	 46[32767,88 210x190 15] 47[32767,88 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=32767,88,33067,288
+MinPos/normal_1_0_3	 46[2147483647,88 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_1_1_0	 46[11,12 210x190 14] 24 83 47[2147483647,88 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=2147483647,88,2147483647,278
+MinPos/normal_1_1_2	 46[11,12 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_1_1_1	 46[11,12 210x190 15] 47[2147483647,88 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=2147483647,88,2147483647,288
+MinPos/normal_1_1_3	 46[11,12 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_2_0_0	 46[77,32767 210x190 14] 24 83 47[77,32767 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=77,32767,287,32957
+MinPos/normal_2_0_2	 46[77,2147483647 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_2_0_1	 46[77,32767 210x190 15] 47[77,32767 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=77,32767,377,32967
+MinPos/normal_2_0_3	 46[77,2147483647 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_2_1_0	 46[11,12 210x190 14] 24 83 47[77,2147483647 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=77,2147483647,287,2147483647
+MinPos/normal_2_1_2	 46[11,12 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_2_1_1	 46[11,12 210x190 15] 47[77,2147483647 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=77,2147483647,377,2147483647
+MinPos/normal_2_1_3	 46[11,12 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_3_0_0	 46[-32768,-32768 210x190 14] 24 83 47[-32768,-32768 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=-32768,-32768,-32558,-32578
+MinPos/normal_3_0_2	 46[-2147483648,-2147483648 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_3_0_1	 46[-32768,-32768 210x190 15] 47[-32768,-32768 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=-32768,-32768,-32468,-32568
+MinPos/normal_3_0_3	 46[-2147483648,-2147483648 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250
+MinPos/normal_3_1_0	 46[11,12 210x190 14] 24 83 47[-2147483648,-2147483648 210x190 1c] 3 5 ok=1 iconic=0 same=0 normal=0 rect=-2147483648,-2147483648,-2147483438,-2147483458
+MinPos/normal_3_1_2	 46[11,12 210x190 16] 24 83 47[60,50 210x190 101e] 5 ok=1 iconic=0 same=0 normal=0 rect=60,50,270,240
+MinPos/normal_3_1_1	 46[11,12 210x190 15] 47[-2147483648,-2147483648 300x200 81d] 3 ok=1 iconic=0 same=0 normal=0 rect=-2147483648,-2147483648,-2147483348,-2147483448
+MinPos/normal_3_1_3	 46[11,12 210x190 17] ok=1 iconic=0 same=1 normal=1 rect=60,50,360,250

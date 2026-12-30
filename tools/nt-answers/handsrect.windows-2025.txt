@@ -1,0 +1,9 @@
+HandsRect/move_0_enter	 216.9=11,0,11,0 216.9=22,0,22,0 final=22,0,22,0
+HandsRect/move_1_enter	 216.9=11,0,11,0 216.9=22,0,22,0 final=22,0,22,0
+HandsRect/size_0_enter	 214.2=0,0,0,0 214.2=0,0,11,0 final=0,0,11,0
+HandsRect/size_1_enter	 214.2=0,0,0,0 214.2=0,0,11,0 final=0,0,11,0
+HandsRect/move_0_esc	 216.9=11,0,11,0 216.9=22,0,22,0 final=0,0,0,0
+HandsRect/move_1_esc	 216.9=11,0,11,0 216.9=22,0,22,0 final=0,0,0,0
+HandsRect/size_0_esc	 214.2=0,0,0,0 214.2=0,0,11,0 final=0,0,0,0
+HandsRect/size_1_esc	 214.2=0,0,0,0 214.2=0,0,11,0 final=0,0,0,0
+END

@@ -1,0 +1,32 @@
+keys=1 id=1
+keys=2 id=1
+line 26: v.vt == VT_LPWSTR && v.pwszVal && !wcscmp(v.pwszVal, id)
+line 91: got.vt == VT_BOOL && got.boolVal == VARIANT_TRUE
+line 27: v.vt == VT_EMPTY
+keys=1 id=1
+line 43: found == expected
+line 102: got.vt == VT_BOOL && got.boolVal == VARIANT_TRUE
+sample loaded
+tail=69 same=0
+line 176: count == sizeof(sample) - 92 && !memcmp(bytes, sample + 92, count)
+line 204: count == sizeof(sample) - 92 && !memcmp(saved, bytes + 92, count)
+opaque checked
+line 27: v.vt == VT_EMPTY
+offset=92 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=100 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=104 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=124 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=137 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=148 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=149 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+offset=153 load=00000000 get=00000000 type=31
+line 223: FAILED(hr) || FAILED(read) || got.vt == VT_EMPTY
+line 27: v.vt == VT_EMPTY
+linkprops errors=17

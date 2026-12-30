@@ -372,24 +372,33 @@ fn volume_query_rejections() -> std::io::Result<()> {
     let folder = base_host::files::wrap(dir.into(), true)?;
     let h = calls.handles.insert(Object::File(Arc::new(folder)), base_nt::file::FILE_GENERIC_READ);
     let check = volume_refusals(calls.clone(), "NtQueryVolumeInformationFile", h);
-    // 第 6、8、11、12 类原答是成功，底座没有数据时必须明确说没做。
     for class in [0, 2, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
-        for len in 0..=80 {
+        // 这几类够长就成，写几个字节照 volume_6、8、11、12（第 14 类的长短见 filefacts.c）
+        let size = match class {
+            6 => 48,
+            8 => 64,
+            11 => 28,
+            12 => 4,
+            14 => 96,
+            _ => u32::MAX,
+        };
+        for len in (0..=80).chain([96, 128]) {
+            if len >= size {
+                let (status, io, bytes) = ask(&calls, QUERY_VOLUME, h, class, len);
+                assert_eq!((status, io), (Status::SUCCESS, [0, u64::from(size)]), "第 {class} 类给 {len} 字节");
+                assert!(bytes[size as usize..].iter().all(|&b| b == 0xa5), "第 {class} 类只写自己那几个字节");
+                continue;
+            }
             let want = match class {
                 0 | 2 | 16 => Status::INVALID_INFO_CLASS,
-                6 if len >= 48 => Status::NOT_IMPLEMENTED,
-                8 if len >= 64 => Status::NOT_IMPLEMENTED,
                 9 if len >= 12 => Status::OBJECT_NAME_INVALID,
                 10 if len >= 4 => Status::INVALID_PARAMETER,
-                11 if len >= 28 => Status::NOT_IMPLEMENTED,
-                12 if len >= 4 => Status::NOT_IMPLEMENTED,
                 13 | 15 if len >= 16 => Status::INVALID_PARAMETER,
                 _ => Status::INFO_LENGTH_MISMATCH,
             };
             check(class, len, want);
         }
     }
-    check(14, 128, Status::NOT_IMPLEMENTED);
     // 非空驱动名（用 ask 的 0xa5 填充）没有答案，不能也当空名拒绝。
     let (status, io, bytes) = ask(&calls, QUERY_VOLUME, h, 9, 12);
     assert_eq!((status, io, bytes), (Status::NOT_IMPLEMENTED, [0x5a5a_5a5a_5a5a_5a5a; 2], [0xa5; 128]));

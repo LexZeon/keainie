@@ -1,0 +1,36 @@
+答 == x
+答 changed 2
+答 error mode 0: CreateProcess 1 error 0
+答   window [#32770] nodll-test.exe - System Error
+答     [Button] OK
+答     [Static] 
+答     [Static] The code execution cannot proceed because nosuch1.dll was not found. Reinstalling the program may fix this problem. 
+答   wait 0 exit c0000135 windows 1
+答 error mode 1: CreateProcess 1 error 0
+答   wait 0 exit c0000135 windows 0
+答 msvbvm60.dll       SysWOW64 1 System32 0
+答 msvcrt.dll         SysWOW64 1 System32 1
+答 mfc42.dll          SysWOW64 1 System32 1
+答 mfc42u.dll         SysWOW64 1 System32 1
+答 msvcp60.dll        SysWOW64 1 System32 1
+答 atl.dll            SysWOW64 1 System32 1
+答 comctl32.dll       SysWOW64 1 System32 1
+答 comdlg32.ocx       SysWOW64 0 System32 0
+答 mscomctl.ocx       SysWOW64 0 System32 0
+答 richtx32.ocx       SysWOW64 0 System32 0
+答 vb6chs.dll         SysWOW64 0 System32 0
+答 msvcp140.dll       SysWOW64 1 System32 1
+答 vcruntime140.dll   SysWOW64 1 System32 1
+答 mfc140u.dll        SysWOW64 1 System32 1
+答 msvcr100.dll       SysWOW64 0 System32 0
+答 msvcr71.dll        SysWOW64 0 System32 0
+答 scrrun.dll         SysWOW64 1 System32 1
+答 msxml3.dll         SysWOW64 1 System32 1
+答 msxml6.dll         SysWOW64 1 System32 1
+答 oleaut32.dll       SysWOW64 1 System32 1
+答 olepro32.dll       SysWOW64 1 System32 0
+答 asycfilt.dll       SysWOW64 1 System32 1
+答 stdole2.tlb        SysWOW64 1 System32 1
+答 msjet40.dll        SysWOW64 1 System32 0
+答 dao360.dll         SysWOW64 0 System32 0
+答 msado15.dll        SysWOW64 0 System32 0

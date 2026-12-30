@@ -10,6 +10,7 @@
 //!   往下取整：整数倍缩小和真 Windows 一样（4→1、2→1、竖着 2→1），别的比例真 Windows 用的是带负瓣的滤波（4→3 的值超出来源的范围），
 //!   还没照着做。
 //! - 负的宽高：两边都负的当都不翻（起点挪到起点 + 长度）；只有一边负的，那一边从 起点 + 长度 + 1 到 起点、翻过来（Window/stretch_mirror）。
+//!   StretchDIBits 两边都负的也各从 起点 + 长度 + 1 起（StretchRow/both、both_over）。
 //! - 来源出界：在摆正以后的坐标里裁来源，目标照比例从同一头裁掉，再在裁剩的里面重新对应（Window/stretch_rop 的 past、
 //!   stretch_mirror 的 src：来源右边出界、来源是翻过的，裁掉的还是目标右边那一截）。
 
@@ -36,17 +37,16 @@ impl Span {
     }
 }
 
-fn normalize(dst: i32, dst_len: i32, src: i32, src_len: i32) -> Option<(Span, Span, bool)> {
+fn normalize(dst: i32, dst_len: i32, src: i64, src_len: i32, dib: bool) -> Option<(Span, Span, bool)> {
     if dst_len == 0 || src_len == 0 {
         return None;
     }
     let flip = (dst_len < 0) != (src_len < 0);
-    let span = |start: i32, len: i32| {
+    let span = |start: i64, len: i32| {
         let len = i64::from(len);
-        let start = i64::from(start) + if len < 0 { len + i64::from(flip) } else { 0 };
-        Span { start, len: len.abs() }
+        Span { start: start + if len < 0 { len + i64::from(flip || dib) } else { 0 }, len: len.abs() }
     };
-    Some((span(dst, dst_len), span(src, src_len), flip))
+    Some((span(dst.into(), dst_len), span(src, src_len), flip))
 }
 
 /// Window/stretch_rop 的 past：先求交集，两头各按原比例裁。相交时裁掉的长度
@@ -83,10 +83,19 @@ fn rect([x, y]: [Span; 2]) -> Rect {
 }
 
 impl Mapping {
-    /// 两块都是左、上、宽、高。目标先加上 DC 原点，来源在知道是哪种图以后再换坐标。
+    /// 两块都是左、上、宽、高。目标先加上 DC 原点，来源的原点等 [`Self::clip_dc`] 再加。
     pub fn new(to: [i32; 4], from: [i32; 4], origin: (i32, i32)) -> Option<Self> {
-        let (mut dx, sx, horizontal) = normalize(to[0], to[2], from[0], from[2])?;
-        let (mut dy, sy, vertical) = normalize(to[1], to[3], from[1], from[3])?;
+        Self::between(to, from, from[1].into(), origin, false)
+    }
+
+    /// StretchDIBits：来源的纵坐标从图的下边数，带着高的正负先换成从上边数，再摆正（StretchRow/over_from）
+    pub fn new_dib(to: [i32; 4], from: [i32; 4], origin: (i32, i32), height: i32) -> Option<Self> {
+        Self::between(to, from, i64::from(height) - i64::from(from[1]) - i64::from(from[3]), origin, true)
+    }
+
+    fn between(to: [i32; 4], from: [i32; 4], top: i64, origin: (i32, i32), dib: bool) -> Option<Self> {
+        let (mut dx, sx, horizontal) = normalize(to[0], to[2], from[0].into(), from[2], dib)?;
+        let (mut dy, sy, vertical) = normalize(to[1], to[3], top, from[3], dib)?;
         dx.start += i64::from(origin.0);
         dy.start += i64::from(origin.1);
         Some(Self { dst: [dx, dy], src: [sx, sy], flip: [horizontal, vertical] })
@@ -108,9 +117,8 @@ impl Mapping {
         self.clip(bounds, false)
     }
 
-    /// Window/stretch_dibits 的 up_part、sc_draw_half：从图下边数，缩一格也取中点。
-    pub fn clip_dib(mut self, width: i32, height: i32) -> Option<Clipped> {
-        self.src[1].start = i64::from(height) - self.src[1].end();
+    /// Window/sc_draw_half：缩一格也取中点。
+    pub fn clip_dib(self, width: i32, height: i32) -> Option<Clipped> {
         self.clip(Rect { left: 0, top: 0, right: width, bottom: height }, true)
     }
 
@@ -496,11 +504,12 @@ mod tests {
     fn negative_sizes_and_clipping_follow_windows() {
         let s = |start, len| Span { start, len };
         // Window/stretch_mirror：目标从 8 往左 8 个是 1～8；来源从 8 往左是 1～8；两边都负的是 0～7、不翻
-        assert_eq!(normalize(8, -8, 0, 8), Some((s(1, 8), s(0, 8), true)));
-        assert_eq!(normalize(7, -8, 0, 8), Some((s(0, 8), s(0, 8), true)));
-        assert_eq!(normalize(0, 8, 8, -8), Some((s(0, 8), s(1, 8), true)));
-        assert_eq!(normalize(8, -8, 8, -8), Some((s(0, 8), s(0, 8), false)));
-        assert_eq!(normalize(0, 0, 0, 8), None);
+        assert_eq!(normalize(8, -8, 0, 8, false), Some((s(1, 8), s(0, 8), true)));
+        assert_eq!(normalize(7, -8, 0, 8, false), Some((s(0, 8), s(0, 8), true)));
+        assert_eq!(normalize(0, 8, 8, -8, false), Some((s(0, 8), s(1, 8), true)));
+        assert_eq!(normalize(8, -8, 8, -8, false), Some((s(0, 8), s(0, 8), false)));
+        assert_eq!(normalize(8, -8, 8, -8, true), Some((s(1, 8), s(1, 8), false)), "StretchRow/both");
+        assert_eq!(normalize(0, 0, 0, 8, false), None);
         // 来源 1～8 出界一点（位图宽 8）：裁成 1～7，目标从右边裁掉一点，翻过来是 7、6……1
         let (d, src) = clip_source(s(0, 8), s(1, 8), 0, 8).unwrap();
         assert_eq!((d, src), (s(0, 7), s(1, 7)));
@@ -526,13 +535,24 @@ mod tests {
                 for width in 1..=6 {
                     for (sign, other) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
                         let flip = sign != other;
-                        let origin = |x, len, direction| if direction == 1 { x } else { x + len - i32::from(flip) };
-                        let to = [origin(3, width, sign), origin(-2, width, sign), width * sign, width * sign];
                         for dib in [false, true] {
                             cases += 1;
-                            let (x, y) = if dib { (start, 4 - start - n) } else { (start - 2, start + 3) };
-                            let src = [origin(x, n, other), origin(y, n, other), n * other, n * other];
-                            let map = Mapping::new(to, src, (-1, 4)).ok_or("摆正")?;
+                            let origin = |x, len, direction| {
+                                if direction == 1 {
+                                    x
+                                } else {
+                                    x + len - i32::from(flip || dib)
+                                }
+                            };
+                            let to = [origin(3, width, sign), origin(-2, width, sign), width * sign, width * sign];
+                            let map = if dib {
+                                let (x, high) = (origin(start, n, other), n * other);
+                                Mapping::new_dib(to, [x, 4 - x - high, high, high], (-1, 4), 4)
+                            } else {
+                                let (x, y) = (origin(start - 2, n, other), origin(start + 3, n, other));
+                                Mapping::new(to, [x, y, n * other, n * other], (-1, 4))
+                            };
+                            let map = map.ok_or("摆正")?;
                             assert_eq!(map.place(), square(2, width));
                             let block = if dib { map.clip_dib(4, 4) } else { map.clip_dc((2, -3), bounds) };
                             if count == 0 {

@@ -1,0 +1,170 @@
+Facts/replace_0_0	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,20 2122=c0000022,2122
+Facts/replace_0_80	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,20 2122=c0000022,2122
+Facts/replace_0_1	 80=0,21 20=0,21 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,121 2000=0,21 2122=c0000022,2122
+Facts/replace_0_2	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,22 2122=0,122
+Facts/replace_0_4	 80=0,24 20=0,24 1=c0000022,1 2=c0000022,2 4=0,24 6=c0000022,6 22=c0000022,22 100=0,124 2000=0,24 2122=c0000022,2122
+Facts/replace_0_6	 80=0,26 20=0,26 1=c0000022,1 2=0,26 4=0,26 6=0,26 22=0,26 100=0,126 2000=0,26 2122=0,126
+Facts/replace_0_20	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,20 2122=c0000022,2122
+Facts/replace_0_100	 80=0,120 20=0,120 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,120 2122=c0000022,2122
+Facts/replace_0_2000	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,20 2122=c0000022,2122
+Facts/replace_0_22	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,22 2122=0,122
+Facts/replace_4_0	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_4_80	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_4_1	 80=0,21 20=0,21 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,121 2000=0,2021 2122=c0000022,2122
+Facts/replace_4_2	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,2022 2122=0,2122
+Facts/replace_4_4	 80=0,24 20=0,24 1=c0000022,1 2=c0000022,2 4=0,24 6=c0000022,6 22=c0000022,22 100=0,124 2000=0,2024 2122=c0000022,2122
+Facts/replace_4_6	 80=0,26 20=0,26 1=c0000022,1 2=0,26 4=0,26 6=0,26 22=0,26 100=0,126 2000=0,2026 2122=0,2126
+Facts/replace_4_20	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_4_100	 80=0,120 20=0,120 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2120 2122=c0000022,2122
+Facts/replace_4_2000	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_4_22	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,2022 2122=0,2122
+Facts/replace_5_0	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_5_80	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_5_1	 80=0,21 20=0,21 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,121 2000=0,2021 2122=c0000022,2122
+Facts/replace_5_2	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,2022 2122=0,2122
+Facts/replace_5_4	 80=0,24 20=0,24 1=c0000022,1 2=c0000022,2 4=0,24 6=c0000022,6 22=c0000022,22 100=0,124 2000=0,2024 2122=c0000022,2122
+Facts/replace_5_6	 80=0,26 20=0,26 1=c0000022,1 2=0,26 4=0,26 6=0,26 22=0,26 100=0,126 2000=0,2026 2122=0,2126
+Facts/replace_5_20	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_5_100	 80=0,120 20=0,120 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2120 2122=c0000022,2122
+Facts/replace_5_2000	 80=0,20 20=0,20 1=c0000022,1 2=c0000022,2 4=c0000022,4 6=c0000022,6 22=c0000022,22 100=0,120 2000=0,2020 2122=c0000022,2122
+Facts/replace_5_22	 80=0,22 20=0,22 1=c0000022,1 2=0,22 4=c0000022,4 6=c0000022,6 22=0,22 100=0,122 2000=0,2022 2122=0,2122
+Facts/truncate_0	e=0 attr=20
+Facts/truncate_1	e=0 attr=26
+Facts/long_255	open=2 attr=2 delete=2 rmdir=2 find=2 mkdir=0 create=0 always=0 copy=0 link=0 move=0 from=2 under=3 under_attr=3 under_make=3
+Facts/long_256	open=123 attr=123 delete=123 rmdir=123 find=87 mkdir=123 create=123 always=123 copy=123 link=123 move=123 from=123 under=3 under_attr=3 under_make=3
+Facts/long_300	open=123 attr=123 delete=123 rmdir=123 find=87 mkdir=123 create=123 always=123 copy=123 link=123 move=123 from=123 under=3 under_attr=3 under_make=3
+Facts/sparse_write	00000000 io=00000000:0 attr=220
+Facts/zero_as_write	00000000 io=00000000:0
+Facts/ranges_as_write	c0000022 io=55555555:55555555
+Facts/sparse_read	c0000022 io=55555555:55555555 attr=20
+Facts/zero_as_read	c0000022 io=55555555:55555555
+Facts/ranges_as_read	00000000 io=00000000:10
+Facts/sparse_attributes	00000000 io=00000000:0 attr=220
+Facts/zero_as_attributes	c0000022 io=55555555:55555555
+Facts/ranges_as_attributes	c0000022 io=55555555:55555555
+Facts/sparse_data	00000000 io=00000000:0 attr=220
+Facts/zero_as_data	00000000 io=00000000:0
+Facts/ranges_as_data	c0000022 io=55555555:55555555
+Facts/sparse_append	00000000 io=00000000:0 attr=220
+Facts/zero_as_append	c0000022 io=55555555:55555555
+Facts/ranges_as_append	c0000022 io=55555555:55555555
+Facts/sparse_sync	c0000022 io=55555555:55555555 attr=20
+Facts/zero_as_sync	c0000022 io=55555555:55555555
+Facts/ranges_as_sync	c0000022 io=55555555:55555555
+Facts/sparse_folder	c000000d io=55555555:55555555 attr=10
+Facts/zero_folder	c000000d io=55555555:55555555 end=0
+Facts/ranges_folder	c000000d io=55555555:55555555
+Facts/compression_folder	00000000 io=00000000:2 format=0
+Facts/ranges_empty	00000000 io=00000000:0
+Facts/ranges_plain	00000000 io=00000000:10 0+5000
+Facts/ranges_plain_part	00000000 io=00000000:10 100+200
+Facts/ranges_plain_beyond	00000000 io=00000000:0
+Facts/ranges_negative	c000000d io=55555555:55555555
+Facts/ranges_negative_length	c000000d io=55555555:55555555
+Facts/ranges_no_length	00000000 io=00000000:0
+Facts/ranges_room_0	c0000023 io=55555555:55555555
+Facts/ranges_room_15	c0000023 io=55555555:55555555
+Facts/ranges_room_16	00000000 io=00000000:10 0+4096
+Facts/zero_plain	00000000 io=00000000:0 end=5000
+Facts/zero_beyond_end	00000000 io=00000000:0 end=5000
+Facts/zero_backwards	c000000d io=55555555:55555555 end=5000
+Facts/zero_negative	c000000d io=55555555:55555555 end=5000
+Facts/zero_short	c000000d io=55555555:55555555 end=5000
+Facts/zeroed	read=5000 1111 11
+Facts/sparse_off_plain	00000000 io=00000000:0 attr=20
+Facts/sparse_on	00000000 io=00000000:0 attr=220
+Facts/sparse_again	00000000 io=00000000:0 attr=220
+Facts/ranges_two	00000000 io=00000000:20 0+65536 1048576+65536
+Facts/ranges_two_room_16	80000005 io=80000005:10 0+65536
+Facts/ranges_two_room_31	80000005 io=80000005:10 0+65536
+Facts/ranges_hole	00000000 io=00000000:0
+Facts/ranges_across	00000000 io=00000000:20 1000+64536 1048576+1000
+Facts/ranges_over_end	00000000 io=00000000:0
+Facts/sparse_sizes	end=1114112 small=1
+Facts/zero_sparse	00000000 io=00000000:0 end=1114112
+Facts/ranges_after_zero	00000000 io=00000000:10 1048576+65536
+Facts/sparse_set_attributes	attr=202
+Facts/compression	00000000 io=00000000:2 format=0
+Facts/compression_short	c000000d io=55555555:55555555
+Facts/compression_none	00000000 io=00000000:0
+Facts/sparse_off	00000000 io=00000000:0 attr=2
+Facts/sparse_replaced	e=0 attr=22
+Facts/sparse_overlapped	ok=1 e=0 got=1 n=0 event=0
+Facts/volume_6	00000000 0 0 0 ffffffffffffffff ffffffffffffffff 0
+Facts/volume_8	00000000 id=1 rest=0
+Facts/volume_11	00000000 200 1000 1000 1000 flags=b 0 0
+Facts/volume_12	00000000 1
+Facts/volume_14	00000000 total=1 free=1 unavailable=0 caller_total=1 caller_free=1 caller_unavailable=0 used=1 reserved=1,0,0,0 units=8,200
+Facts/volume_14_sums	actual=1
+Facts/pipe_alone_basic	00000000 times=0000 attr=80
+Facts/pipe_alone_standard	00000000 alloc=3000 end=0 links=1 delete=1 folder=0
+Facts/pipe_alone_internal	00000000 set=1
+Facts/pipe_alone_all	00000000 attr=80 end=0 links=1 id=1 ea=0 access=12019f at=0 mode=20 align=0 name=26
+Facts/pipe_alone_by_handle	e=0 attr=80 links=1
+Facts/pipe_server_basic	00000000 times=0000 attr=80
+Facts/pipe_server_standard	00000000 alloc=3000 end=3 links=1 delete=1 folder=0
+Facts/pipe_server_internal	00000000 set=1
+Facts/pipe_server_all	00000000 attr=80 end=3 links=1 id=1 ea=0 access=12019f at=3 mode=20 align=0 name=26
+Facts/pipe_server_by_handle	e=0 attr=80 links=1
+Facts/pipe_client_basic	00000000 times=0000 attr=80
+Facts/pipe_client_standard	00000000 alloc=3000 end=0 links=1 delete=1 folder=0
+Facts/pipe_client_internal	00000000 set=1
+Facts/pipe_client_all	00000000 attr=80 end=0 links=1 id=1 ea=0 access=12019f at=0 mode=20 align=0 name=26
+Facts/pipe_client_by_handle	e=0 attr=80 links=1
+Facts/pipe_read_basic	00000000 times=0000 attr=80
+Facts/pipe_read_standard	00000000 alloc=2000 end=0 links=1 delete=1 folder=0
+Facts/pipe_read_internal	00000000 set=1
+Facts/pipe_read_all	00000000 attr=80 end=0 links=1 id=1 ea=0 access=120189 at=0 mode=20 align=0 name=0
+Facts/pipe_read_by_handle	e=0 attr=80 links=1
+Facts/pipe_write_basic	00000000 times=0000 attr=80
+Facts/pipe_write_standard	00000000 alloc=2000 end=0 links=1 delete=1 folder=0
+Facts/pipe_write_internal	00000000 set=1
+Facts/pipe_write_all	00000000 attr=80 end=0 links=1 id=1 ea=0 access=120196 at=0 mode=20 align=0 name=0
+Facts/pipe_write_by_handle	e=0 attr=80 links=1
+Facts/pipe_root_basic	00000000 times=0000 attr=10
+Facts/pipe_root_standard	00000000 alloc=0 end=0 links=1 delete=0 folder=1
+Facts/pipe_root_internal	00000000 set=0
+Facts/pipe_root_all	00000000 attr=10 end=0 links=1 id=1 ea=0 access=120089 at=0 mode=20 align=0 name=2
+Facts/pipe_root_by_handle	e=0 attr=10 links=1
+Facts/overlapped_0	1 e=0 n=9 ex=1 e=0 n=9
+Facts/overlapped_102	1 e=1460 n=9 ex=1 e=1460 n=9
+Facts/overlapped_10c	1 e=1022 n=9 ex=1 e=1022 n=9
+Facts/overlapped_104	1 e=741 n=9 ex=1 e=741 n=9
+Facts/overlapped_40000000	1 e=698 n=9 ex=1 e=698 n=9
+Facts/overlapped_40000003	1 e=700 n=9 ex=1 e=700 n=9
+Facts/overlapped_80000005	0 e=234 n=9 ex=0 e=234 n=9
+Facts/overlapped_80000006	0 e=18 n=9 ex=0 e=18 n=9
+Facts/overlapped_c0000011	0 e=38 n=9 ex=0 e=38 n=9
+Facts/overlapped_c0000120	0 e=995 n=9 ex=0 e=995 n=9
+Facts/mask_*.?	23
+Facts/mask_*.??	73
+Facts/mask_*.???	ff
+Facts/mask_*.t??	4c
+Facts/mask_a*.?	23
+Facts/mask_*.?*	ff
+Facts/mask_*?	ff
+Facts/mask_?.*	57
+Facts/mask_??.*	df
+Facts/mask_*.*?	ff
+Facts/mask_a*.*	3f
+Facts/mask_*.	21
+Facts/mask_*..	21
+Facts/mask_a?	1
+Facts/mask_???	21
+Facts/mask_*b*.?	32
+Facts/mask_*.*.*	ff
+Facts/mask_a.?	3
+Facts/mask_a.??	13
+Facts/mask_*.b?	12
+Facts/hint_-1	set=87 query=00000000 value=2 rest=a5a5a5a5
+Facts/hint_0	set=0 query=00000000 value=0 rest=a5a5a5a5
+Facts/hint_1	set=0 query=00000000 value=1 rest=a5a5a5a5
+Facts/hint_2	set=0 query=00000000 value=2 rest=a5a5a5a5
+Facts/hint_3	set=87 query=00000000 value=2 rest=a5a5a5a5
+Facts/hint_4	set=87 query=00000000 value=2 rest=a5a5a5a5
+Facts/hint_5	set=87 query=00000000 value=2 rest=a5a5a5a5
+Facts/hint_size	4=0 3=24 0=24
+Facts/hint_read_only	0
+Facts/hint_odd	998 998
+Facts/allocation	0 end=3 short=24 read=5
+Facts/clean	1

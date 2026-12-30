@@ -136,6 +136,10 @@ impl section::Source for MacSource {
     }
 
     fn file(file: &MacFile) -> Result<MacSource, Status> {
+        // 附加流没有自己的 fd，映射不了（ADR 0402）
+        if file.stream().is_some() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
         // 安全：file 还开着
         let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if fd < 0 {

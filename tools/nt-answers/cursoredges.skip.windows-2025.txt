@@ -1,0 +1,2 @@
+Ani/draw	1 1/ff0000 1/ff0000 1/ff0000
+Ani/gdi 4 done=32 4 done=32 4

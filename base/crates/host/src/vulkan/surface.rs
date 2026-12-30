@@ -111,7 +111,8 @@ pub(super) unsafe extern "C" fn create_surface(client: usize, info: &Win32, _: u
     }
     let p = Box::into_raw(Box::new(Surface { obj: Object::new(raw, 0), instance: i, hwnd, view }));
     (*p).obj.client = p as usize;
-    *out = p as usize;
+    // 32 位程序的 64 位句柄只对齐到 4 字节（微软「x86 stack usage」），直接照八字节对齐的写，调试版当场中止
+    out.write_unaligned(p as usize);
     0
 }
 pub(super) unsafe extern "C" fn destroy_surface(client: usize, handle: usize, _: usize) {
@@ -184,7 +185,7 @@ pub(super) unsafe extern "C" fn create_swapchain(client: usize, info: &Swap, _: 
         d.obj.host, &arg, 0, &mut raw,
     );
     if status == 0 {
-        *out = wrap(raw)
+        out.write_unaligned(wrap(raw))
     }
     status
 }

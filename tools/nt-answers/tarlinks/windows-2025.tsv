@@ -1,0 +1,17 @@
+Tarlinks/after	0 l=file:a000000c:1:a.txt->"one" links=1 ld=file:a000000c:1:d->5 d/up=file:a000000c:1:..\a.txt->"one" links=1 lds=folder:a000000c:1:d\
+Tarlinks/after_through	ld/in.txt=no
+Tarlinks/before	0 l=file:a000000c:1:a.txt->"one" links=1 ld=file:a000000c:1:d->5 lds=folder:a000000c:1:d\
+Tarlinks/missing	0 none=file:a000000c:1:nope->2 none2=file:a000000c:1:sub\nope->3 last=file->"last" links=1
+Tarlinks/outside	0 out=file:a000000c:1:..\outside.txt->"outside" links=1 outd=file:a000000c:1:..\away->5 root=file:a000000c:1:\nowhere\x->3 last=file->"last" links=1
+Tarlinks/outside_more	drive=file:a000000c:0:\??\C:\nowhere\x->3 far=file:a000000c:1:..\..\..\..\..\..\..\..\..\..\..\..\..\..\nowhere->4392
+Tarlinks/through	1 outd=file:a000000c:1:..\away->5 outd/new.txt=no last=file->"last" links=1 kept=kept new=no
+Tarlinks/through_inside	1 ld=file:a000000c:1:d->5 ld/new.txt=no d/new.txt=no last=file->"last" links=1
+Tarlinks/file_over_link	0 same=file->"second" links=1 outside=outside
+Tarlinks/over	1 was.txt=file:a000000c:1:a.txt->"one" links=1 empty=file:a000000c:1:a.txt->"one" links=1 full=folder full/kept.txt=file->"kept" links=1 last=file->"last" links=1
+Tarlinks/again	1 was.txt=file:a000000c:1:a.txt->"one" links=1 a.txt=file->"one" links=1 last=file->"last" links=1
+Tarlinks/hard	1 h=file->"one" links=2 hn=no ho=no last=file->"last" links=1
+Tarlinks/hard_outside	outside
+Tarlinks/hard_more	1 h=file->"one" links=1 hd=no a.txt=no
+Tarlinks/hard_to_link	1 hl=no a.txt=file->"one" links=1
+Tarlinks/long	0 gnu=file:a000000c:1:long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\end.txt->3 pax=file:a000000c:1:long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\long-folder\end.txt->3
+Tarlinks/odd	1 utf=1 empty=no last=file->"last" links=1

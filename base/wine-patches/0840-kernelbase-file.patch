@@ -1,0 +1,217 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+照真机的答案（filefacts.c、filefacts2.c、askpack/space.c）和微软公开文档：
+CreateFileW 的 TRUNCATE_EXISTING 是打开以后再截短：要 GENERIC_WRITE，隐藏的、系统的也截得了。
+CopyFileW 盖写已有的，和 CREATE_ALWAYS 带着源件的属性一样（overcopy.c）：隐藏盖隐藏的行，盖成了旧属性留着。
+GetOverlappedResult、GetOverlappedResultEx 对成功一类的状态都答成。
+FindFirstFileW 的「*.?」只到最后一个点。
+GetFileInformationByHandle 能问管道；GetCompressedFileSizeW 对稀疏文件答真占的大小。
+SetFileInformationByHandle 能改分配量，优先级在 64 位要按 8 对齐。
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -787,6 +787,8 @@
+     DWORD error, type;
+     HANDLE seen, out;
+ 
++    /* 脱机位不跟着拷（overcopy.c 的 fresh_1000、copy_1000） */
++    attrs &= ~FILE_ATTRIBUTE_OFFLINE;
+     if (flags & COPY_FILE_FAIL_IF_EXISTS)
+         return CreateFileW( dest, GENERIC_WRITE, share, NULL, CREATE_NEW, attrs, source );
+ 
+@@ -820,18 +822,30 @@
+         SetLastError( ERROR_SHARING_VIOLATION );
+         goto failed;
+     }
+-    /* 微软 CopyFileExW：隐藏、只读的目标不能覆盖。保留 CreateFileW 对
+-     * FILE_ATTRIBUTE_NORMAL 覆盖系统文件的限制。 */
++    /* 和 CREATE_ALWAYS 带着源件的属性盖写一样（overcopy.c 的 copy_*）：只读的、隐藏或系统而源件不是的盖不了，
++     * 盖成了旧属性留着，加上源件的和存档。 */
+     if (!GetFileInformationByHandleEx( out, FileBasicInfo, &info, sizeof(info) )) goto failed;
+-    if ((info.FileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY)) ||
+-        (attrs == FILE_ATTRIBUTE_NORMAL && (info.FileAttributes & FILE_ATTRIBUTE_SYSTEM)))
++    if ((info.FileAttributes & FILE_ATTRIBUTE_READONLY) ||
++        (info.FileAttributes & ~attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+     {
+         SetLastError( ERROR_ACCESS_DENIED );
+         goto failed;
+     }
+     /* 微软 CopyFileExW 的 pbCancel。核对期间取消，还没有写入的旧稿不能随残稿删。 */
+     if (cancel && *cancel) SetLastError( ERROR_REQUEST_ABORTED );
+-    else if (SetEndOfFile( out )) goto ready;
++    else if (SetEndOfFile( out ))
++    {
++        attrs &= FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_TEMPORARY;
++        attrs |= (info.FileAttributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_ARCHIVE;
++        if (attrs != info.FileAttributes)
++        {
++            memset( &info, 0, sizeof(info) );
++            info.FileAttributes = attrs;
++            /* 内容已经清空，属性设不上也接着拷 */
++            SetFileInformationByHandle( out, FileBasicInfo, &info, sizeof(info) );
++        }
++        goto ready;
++    }
+ 
+ failed:
+     error = GetLastError();
+@@ -991,8 +1005,9 @@
+         copy2->copied = copied.QuadPart;
+         copy2_error( copy2, phase, error );
+     }
+-    /* Maintain the timestamp of source file to destination file and read-only attribute */
+-    info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
++    /* Maintain the timestamp of source file to destination file. 属性打开的时候就带上了，
++     * 这里再单设只读会冲掉存档这些（overcopy.c 的 copy_1、fresh_1） */
++    info.FileAttributes = 0;
+     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
+     if (ret && move)
+     {
+@@ -1231,7 +1246,7 @@
+         FILE_OVERWRITE_IF,  /* CREATE_ALWAYS */
+         FILE_OPEN,          /* OPEN_EXISTING */
+         FILE_OPEN_IF,       /* OPEN_ALWAYS */
+-        FILE_OVERWRITE      /* TRUNCATE_EXISTING */
++        FILE_OPEN           /* TRUNCATE_EXISTING, truncated below */
+     };
+ 
+ 
+@@ -1262,7 +1277,9 @@
+         if (!creation) creation = OPEN_EXISTING;
+     }
+ 
+-    if (creation < CREATE_NEW || creation > TRUNCATE_EXISTING)
++    /* 只有 GENERIC_WRITE 准截短，GENERIC_ALL 也不行（filefacts2.c 的 cut_*） */
++    if (creation < CREATE_NEW || creation > TRUNCATE_EXISTING ||
++        (creation == TRUNCATE_EXISTING && !(access & GENERIC_WRITE)))
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return INVALID_HANDLE_VALUE;
+@@ -1294,12 +1311,14 @@
+                            NULL, attributes & FILE_ATTRIBUTE_VALID_FLAGS, sharing,
+                            nt_disposition[creation - CREATE_NEW],
+                            get_nt_file_options( attributes, creation ), NULL, 0 );
+-    /* conopen.c 的 native_4 成功，conout_truncate 却答 c0000010。先打开，
+-     * 没有控制台时仍保留打开失败的错误（none/conout_truncate）。 */
+-    if (!status && creation == TRUNCATE_EXISTING && GetFileType( ret ) == FILE_TYPE_CHAR && is_console_handle( ret ))
++    /* 打开以后再截短：隐藏的、系统的也截得了，给的属性不算（filefacts2.c 的 cut_given_*）；
++     * 控制台、NUL 打得开截不了（conopen.c 的 conout_truncate）。带 FILE_FLAG_DELETE_ON_CLOSE 的没截成也照删
++     * （overcopy.c 的 cut_delete_1）。 */
++    if (!status && creation == TRUNCATE_EXISTING)
+     {
+-        NtClose( ret );
+-        status = STATUS_INVALID_DEVICE_REQUEST;
++        FILE_END_OF_FILE_INFORMATION eof = {{{ 0 }}};
++
++        if ((status = NtSetInformationFile( ret, &io, &eof, sizeof(eof), FileEndOfFileInformation ))) NtClose( ret );
+     }
+     if (status)
+     {
+@@ -1705,7 +1724,9 @@
+ 
+     for (i = 0; i < len; ++i)
+     {
+-        if (ret[i] == '.' && (ret[i + 1] == '*' || ret[i + 1] == '?')) ret[i] = '\"';
++        /* *.? 的星号只到最后一个点，不然什么都对得上（filefacts.c 的 mask_*） */
++        if (ret[i] == '*' && ret[i + 1] == '.' && ret[i + 2] == '?')   ret[i] = '<';
++        else if (ret[i] == '.' && (ret[i + 1] == '*' || ret[i + 1] == '?')) ret[i] = '\"';
+         else if (ret[i] == '?')                                        ret[i] = '>';
+     }
+     ret[len] = 0;
+@@ -2222,6 +2243,7 @@
+ {
+     UNICODE_STRING nt_name;
+     OBJECT_ATTRIBUTES attr;
++    FILE_COMPRESSION_INFO info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+     HANDLE handle;
+@@ -2240,8 +2262,15 @@
+     RtlFreeUnicodeString( &nt_name );
+     if (!set_ntstatus( status )) return INVALID_FILE_SIZE;
+ 
+-    /* we don't support compressed files, simply return the file size */
+-    ret = GetFileSize( handle, size_high );
++    /* 稀疏文件是真占的大小；文件夹没有这一类，是 0（filefacts2.c 的 compressed_*） */
++    if (NtQueryInformationFile( handle, &io, &info, sizeof(info), FileCompressionInformation ))
++        ret = GetFileSize( handle, size_high );
++    else
++    {
++        ret = info.CompressedFileSize.u.LowPart;
++        if (ret == INVALID_FILE_SIZE) SetLastError( 0 );
++        if (size_high) *size_high = info.CompressedFileSize.u.HighPart;
++    }
+     NtClose( handle );
+     return ret;
+ }
+@@ -3748,6 +3777,25 @@
+     NTSTATUS status;
+ 
+     status = NtQueryInformationFile( file, &io, &stat_info, sizeof(stat_info), FileStatInformation );
++    if (status == STATUS_INVALID_PARAMETER)  /* 管道没有这一类，几样分开问（filefacts.c 的 pipe_*_by_handle） */
++    {
++        FILE_BASIC_INFORMATION basic;
++        FILE_STANDARD_INFORMATION standard;
++        FILE_INTERNAL_INFORMATION internal;
++
++        if (!(status = NtQueryInformationFile( file, &io, &basic, sizeof(basic), FileBasicInformation )) &&
++            !(status = NtQueryInformationFile( file, &io, &standard, sizeof(standard), FileStandardInformation )) &&
++            !(status = NtQueryInformationFile( file, &io, &internal, sizeof(internal), FileInternalInformation )))
++        {
++            stat_info.FileAttributes = basic.FileAttributes;
++            stat_info.CreationTime   = basic.CreationTime;
++            stat_info.LastAccessTime = basic.LastAccessTime;
++            stat_info.LastWriteTime  = basic.LastWriteTime;
++            stat_info.EndOfFile      = standard.EndOfFile;
++            stat_info.NumberOfLinks  = standard.NumberOfLinks;
++            stat_info.FileId         = internal.IndexNumber;
++        }
++    }
+     if (!set_ntstatus( status )) return FALSE;
+ 
+     info->dwFileAttributes                = stat_info.FileAttributes;
+@@ -3997,7 +4045,7 @@
+ 
+     *result = overlapped->InternalHigh;
+     SetLastError( RtlNtStatusToDosError( status ));
+-    return !status || status == STATUS_PENDING;
++    return NT_SUCCESS( status );
+ }
+ 
+ 
+@@ -4041,7 +4089,7 @@
+     }
+     *result = overlapped->InternalHigh;
+     SetLastError( RtlNtStatusToDosError( status ));
+-    return !status || status == STATUS_PENDING;
++    return NT_SUCCESS( status );
+ }
+ 
+ 
+@@ -4419,7 +4467,6 @@
+     switch (class)
+     {
+     case FileNameInfo:
+-    case FileAllocationInfo:
+     case FileStreamInfo:
+     case FileIdBothDirectoryInfo:
+     case FileIdBothDirectoryRestartInfo:
+@@ -4437,6 +4484,9 @@
+     case FileEndOfFileInfo:
+         status = NtSetInformationFile( file, &io, info, size, FileEndOfFileInformation );
+         break;
++    case FileAllocationInfo:
++        status = NtSetInformationFile( file, &io, info, size, FileAllocationInformation );
++        break;
+     case FileBasicInfo:
+         status = NtSetInformationFile( file, &io, info, size, FileBasicInformation );
+         break;
+@@ -4447,6 +4497,9 @@
+         status = NtSetInformationFile( file, &io, info, size, FileDispositionInformationEx );
+         break;
+     case FileIoPriorityHintInfo:
++#ifdef _WIN64  /* 要按 8 对齐；32 位的不管（filefacts.c 的 hint_odd、askpack/space.c 的 priority） */
++        if ((ULONG_PTR)info & 7) return set_ntstatus( STATUS_DATATYPE_MISALIGNMENT );
++#endif
+         status = NtSetInformationFile( file, &io, info, size, FileIoPriorityHintInformation );
+         break;
+     case FileRenameInfo:

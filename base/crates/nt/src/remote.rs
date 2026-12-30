@@ -49,12 +49,21 @@ pub enum Kind {
     Name,
     /// 指着 COPYDATASTRUCT（文档：dwData、cbData、lpData），lpData 指着 cbData 个字节，只读
     CopyData,
-    /// 指着放一行字的地方，头一个 WORD 是放得下几个字（文档「EM_GETLINE」），一个字这么多字节，要写回
+    /// 指着这么多字节，只要写回的：那边拿到的是清了零的，原来的内容不带过去（chromium/xmsg.c 的 `both_*`、`sweep_b2`）
+    Give(u32),
+    /// 指着这么多字节，读了再写回；写不了的（常量）照样送，不写回（firefox/xctl.c 的 `em_set_rect_const`、`size_b3`）
+    Back(u32),
+    /// 指着放字的地方，第几个参数说放得下几个，一个字这么多字节。那边拿到的是清了零的，写回到头一个 0 为止，不看它答几个字；
+    /// 答 0 的只写回一个 0（xanswer.c）
+    GiveText(usize, u32),
+    /// 同上，答 0 也照样写回：文档「WM_ASKCBFORMATNAME」说做好了答 0
+    GiveName(usize, u32),
+    /// 指着放一行字的地方，头一个 WORD 是放得下几个字（文档「EM_GETLINE」），一个字这么多字节。写回同 `GiveText`
     Line(u32),
     /// 指着第几个参数说的那么多个 32 位的数，只读
     LookInts(usize),
-    /// 同上，要写回
-    OutInts(usize),
+    /// 同上，只要写回的
+    GiveInts(usize),
     /// 指着这么长的结构，头 4 个字节要正好说的是这么长（文档里各个结构的 cbSize），不对的答 [`Status::INVALID_PARAMETER`]，只读
     Sized(u32),
     /// 同上，要写回
@@ -76,7 +85,8 @@ pub enum Kind {
 pub fn message_shape(message: u32, wparam: u64, narrow: bool, keeps_text: bool) -> [Kind; 2] {
     use Kind::*;
     let text = if narrow { NarrowText } else { Text };
-    let room = |which| if narrow { Out(which) } else { OutUnits(which) };
+    let unit = if narrow { 1 } else { 2 };
+    let room = |which| GiveText(which, unit);
     let second = match message {
         // WM_SETTEXT、WM_SETTINGCHANGE、WM_DEVMODECHANGE、EM_REPLACESEL、CB_DIR、LB_DIR、LB_ADDFILE
         WM_SETTEXT | 0x1A | 0x1B | 0xC2 | 0x145 | 0x18D | 0x196 => text,
@@ -87,25 +97,26 @@ pub fn message_shape(message: u32, wparam: u64, narrow: bool, keeps_text: bool) 
         0x148 | 0x189 if keeps_text => room(MESSAGE_ROOM),
         0x148 | 0x189 => Both(8),
         // WM_GETTEXT、WM_ASKCBFORMATNAME：lParam 那一块有多长在 wParam 里
-        WM_GETTEXT | 0x30C => room(MESSAGE_WPARAM),
+        WM_GETTEXT => room(MESSAGE_WPARAM),
+        0x30C => GiveName(MESSAGE_WPARAM, unit),
         WM_COPYDATA => CopyData,
         // EM_GETSEL、SBM_GETRANGE、CB_GETEDITSEL：两个参数各指着一个 DWORD
-        0xB0 | 0xE3 | 0x140 => return [Both(4); 2],
-        0xC4 => Line(if narrow { 1 } else { 2 }),
+        0xB0 | 0xE3 | 0x140 => return [Give(4); 2],
+        0xC4 => Line(unit),
         // EM_SETTABSTOPS、LB_SETTABSTOPS；LB_GETSELITEMS
         0xCB | 0x192 => LookInts(MESSAGE_WPARAM),
-        0x191 => OutInts(MESSAGE_WPARAM),
+        0x191 => GiveInts(MESSAGE_WPARAM),
         // WM_MDIGETACTIVE 的 BOOL
-        0x229 => Both(4),
+        0x229 => Give(4),
         // STYLESTRUCT（WM_STYLECHANGING、WM_STYLECHANGED）、WM_GETDPISCALEDSIZE 的 SIZE
         0x7C | 0x2E4 => Both(8),
         0x7D => Look(8),
-        // RECT：EM_GETRECT、CB_GETDROPPEDCONTROLRECT、LB_GETITEMRECT、WM_SIZING、WM_MOVING
-        0xB2 | 0x152 | 0x198 | 0x214 | 0x216 => Both(16),
-        // 只给的（EM_SETRECT、EM_SETRECTNP、WM_DPICHANGED 的 RECT，SBM_SETSCROLLINFO 的 SCROLLINFO）：程序常拿常量给，只读的真 Windows
-        // 也收（`em_set_rect_const`）。它还把窗口过程改过的带回来（`size_b3`），这里不带
-        0xB3 | 0xB4 | 0x2E0 => Look(16),
-        0xE9 => Look(28),
+        // RECT：EM_GETRECT、CB_GETDROPPEDCONTROLRECT；LB_GETITEMRECT、WM_SIZING、WM_MOVING
+        0xB2 | 0x152 => Give(16),
+        0x198 | 0x214 | 0x216 => Both(16),
+        // 只给的（EM_SETRECT、EM_SETRECTNP、WM_DPICHANGED 的 RECT，SBM_SETSCROLLINFO 的 SCROLLINFO）：程序常拿常量给
+        0xB3 | 0xB4 | 0x2E0 => Back(16),
+        0xE9 => Back(28),
         // WM_NEXTMENU 的 MDINEXTMENU
         0x213 => Both(24),
         // SBM_GETSCROLLINFO、SBM_GETSCROLLBARINFO
@@ -196,6 +207,36 @@ pub fn needs_place(message: u32, keeps_text: bool) -> bool {
             && matches!(message, 0x143 | 0x14A | 0x14C..=0x14D | 0x158 | 0x180..=0x181 | 0x18C | 0x18F | 0x1A2)
 }
 
+/// 真 Windows 哪种参数都不替别的进程、别的线程送的（没有文档的几条，和触摸笔的 WM_POINTER*、WM_NCPOINTER*）：答 0，设这个错误码，
+/// 0 是不动（xmsg.c 的 `sweep_*`，wparams.c 的 `own_notify_*`）
+pub fn never_sent(message: u32) -> Option<u32> {
+    match message {
+        0x24B => Some(87),
+        0x341..=0x342 | 0x344 | 0x346 => Some(5),
+        0x3A
+        | 0x3C
+        | 0x5A
+        | 0x70
+        | 0x8C
+        | 0x11B
+        | 0x238..=0x23D
+        | 0x241..=0x24A
+        | 0x24C
+        | 0x24E..=0x257
+        | 0x2C8..=0x2C9
+        | 0x2E6
+        | 0x2FB
+        | 0x314
+        | 0x324..=0x325
+        | 0x329
+        | 0x32C..=0x32F
+        | 0x343
+        | 0x345
+        | 0x347 => Some(0),
+        _ => None,
+    }
+}
+
 /// 投递（PostMessage）不了的消息：参数里有指针，发的人不等，指着的内容留不住，给的是空指针也不行
 /// （文档「PostMessageW」的 ERROR_MESSAGE_SYNC_ONLY，xctl.c 的 `post_sync_only`：真 Windows 0 到 WM_USER-1 一条条答的）
 pub fn carries_pointers(message: u32) -> bool {
@@ -259,6 +300,11 @@ fn is_word(message: u32, narrow: bool) -> bool {
 /// （文档「SendNotifyMessageW」，wparams.c 的 `own_notify_*`）
 pub fn notify_error(message: u32, lparam: u64) -> Option<u32> {
     const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
+    if let Some(code) = never_sent(message) {
+        // WM_POINTER* 这一片，自己进程的窗口也说参数不对
+        let pointing = matches!(message, 0x241..=0x24F | 0x251..=0x257);
+        return Some(if pointing { 87 } else { code });
+    }
     if refuses_notify(message, lparam) {
         return Some(ERROR_MESSAGE_SYNC_ONLY);
     }
@@ -308,10 +354,18 @@ pub const NAMED_SHAPE: &[Kind] = &[Kind::Text16];
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Piece {
     pub bytes: Vec<u8>,
+    /// 在那边占多大。比 `bytes` 长的，后面是 0，不带过去
+    pub room: u32,
     pub writes: bool,
     pub points: Vec<(u32, u32)>,
     /// 在程序的哪儿（只有打包的这边知道，不交过去）
     pub home: u64,
+}
+
+impl Piece {
+    pub fn size(&self) -> usize {
+        self.bytes.len().max(self.room as usize)
+    }
 }
 
 /// 那边跑完的答案
@@ -358,8 +412,8 @@ pub struct Parcel {
 pub const COPY_AT_ONCE: u64 = 0xE000;
 /// 指着的一块最多多大：查进程、问内存的都用不到这么大
 pub const LARGEST: u64 = 0x4_0000;
-/// 字最多多长（个数，算上末尾的 0）
-const LONGEST_TEXT: usize = 0x8000;
+/// 发消息带的内容、字最多多大（xlarge.c：真 Windows 上 64 MB 的 WM_COPYDATA 也送得到）
+pub const LARGEST_SENT: u64 = 0x1000_0000;
 /// 扩展参数最多几项。文档列出来的种类一共不到十种，每种最多给一次
 const MOST_EXTENDED: u64 = 16;
 
@@ -389,11 +443,26 @@ impl Parcel {
                     0..0x1_0000 => 0,
                     _ => u16_at(head, 0).into(),
                 })?,
-                Kind::CopyData => parcel.pointing(value, 24, 16, false, memory, |head| u32_at(head, 8).into())?,
+                Kind::CopyData => parcel.copy_data(value, memory)?,
+                Kind::Give(size) => parcel.blank(value, size.into(), &[], memory)?,
+                Kind::Back(size) => {
+                    let writes = memory.can_write(value, size as usize);
+                    parcel.piece(value, size.into(), writes, memory)?
+                }
+                Kind::GiveText(which, unit) | Kind::GiveName(which, unit) => {
+                    parcel.blank(value, short(which) * u64::from(unit), &[], memory)?
+                }
+                Kind::GiveInts(which) => parcel.blank(value, short(which) * 4, &[], memory)?,
+                Kind::Line(_) if value == 0 => Argument::Value(0),
                 // 说几个的那个 WORD 自己总要跟着过去
-                Kind::Line(unit) => parcel.sized::<2>(value, true, memory, |head| {
-                    Ok((u64::from(u16::from_le_bytes(*head)) * u64::from(unit)).max(2))
-                })?,
+                Kind::Line(unit) => {
+                    let mut count = [0; 2];
+                    if !memory.read(value, &mut count) {
+                        return Err(Status::ACCESS_VIOLATION);
+                    }
+                    let length = u64::from(u16::from_le_bytes(count)) * u64::from(unit);
+                    parcel.blank(value, length.max(2), &count, memory)?
+                }
                 Kind::Sized(size) | Kind::SizedBoth(size) => {
                     let writes = matches!(kind, Kind::SizedBoth(_));
                     parcel.sized::<4>(value, writes, memory, |head| match u32::from_le_bytes(*head) {
@@ -414,8 +483,8 @@ impl Parcel {
                     }
                     place
                 }
+                Kind::LookInts(which) if short(which) == 0 => parcel.blank(value, 0, &[], memory)?,
                 Kind::LookInts(which) => parcel.piece(value, short(which) * 4, false, memory)?,
-                Kind::OutInts(which) => parcel.piece(value, short(which) * 4, true, memory)?,
                 Kind::Unmoved if value >= 0x1_0000 => return Err(Status::NOT_IMPLEMENTED),
                 Kind::Value | Kind::Thread | Kind::Unmoved => Argument::Value(value),
             };
@@ -453,13 +522,57 @@ impl Parcel {
         if length > LARGEST {
             return Err(Status::NOT_IMPLEMENTED);
         }
+        self.whole(at, length, writes, memory)
+    }
+
+    /// 同上，多大由叫的人管
+    fn whole(&mut self, at: u64, length: u64, writes: bool, memory: &impl Memory) -> Result<Argument, Status> {
         // 要写回的也先读过来：那边没写到的，写回时还是原来的
         let mut bytes = vec![0; length as usize];
         if !memory.read(at, &mut bytes) || writes && !memory.can_write(at, bytes.len()) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        self.pieces.push(Piece { bytes, writes, points: Vec::new(), home: at });
+        self.pieces.push(Piece { bytes, writes, home: at, ..Piece::default() });
         Ok(Argument::Piece(self.pieces.len() as u32 - 1))
+    }
+
+    /// 只要写回的 `length` 个字节，带过去的只有开头的 `head`。空指针照原样交；说放不下东西的也给一小块，不把这边的地址交过去，
+    /// 那边写了也不带回来（xmsg.c 的 `wparam_d_0`、`wparam_191_0`）
+    fn blank(&mut self, at: u64, length: u64, head: &[u8], memory: &impl Memory) -> Result<Argument, Status> {
+        if at == 0 {
+            return Ok(Argument::Value(0));
+        }
+        if length > LARGEST_SENT {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let writes = length > 0;
+        if writes && !memory.can_write(at, length as usize) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let room = if writes { length as u32 } else { 8 };
+        self.pieces.push(Piece { bytes: head.to_vec(), room, writes, home: at, points: Vec::new() });
+        Ok(Argument::Piece(self.pieces.len() as u32 - 1))
+    }
+
+    /// 文档「COPYDATASTRUCT」：dwData、cbData、lpData
+    fn copy_data(&mut self, at: u64, memory: &impl Memory) -> Result<Argument, Status> {
+        let outer = self.piece(at, 24, false, memory)?;
+        let Argument::Piece(index) = outer else { return Ok(outer) };
+        let head = &self.pieces[index as usize].bytes;
+        let (length, data) = (u64::from(u32_at(head, 8)), u64_at(head, 16));
+        if length > LARGEST_SENT && data != 0 {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        // 说 0 个字节的也给一小块：这边的地址在那边读不了，窗口过程可能只看指针是不是空的（xanswer.c 的 `copy_0`）
+        let inner = match (data, length) {
+            (0, _) => return Ok(outer),
+            (_, 0) => self.blank(data, 0, &[], memory)?,
+            _ => self.whole(data, length, false, memory)?,
+        };
+        if let Argument::Piece(inner) = inner {
+            self.pieces[index as usize].points.push((16, inner));
+        }
+        Ok(outer)
     }
 
     /// `at` 起的一块，多长要先看它的头 `N` 个字节。空指针照原样交过去
@@ -480,22 +593,28 @@ impl Parcel {
         self.piece(at, length(&head)?, writes, memory)
     }
 
-    /// `at` 起以 0 结尾的字，一个字 `unit` 个字节
+    /// `at` 起以 0 结尾的字，一个字 `unit` 个字节。一页一页找末尾，这一页读不全的一个字一个字读
     fn text(&mut self, at: u64, unit: usize, memory: &impl Memory) -> Result<Argument, Status> {
+        const PAGE: u64 = 0x1000;
         if at < 0x1_0000 {
             return Ok(Argument::Value(at));
         }
-        let mut length = 0;
+        let mut bytes = Vec::new();
         loop {
-            let mut one = [0; 2];
-            if !memory.read(at + (length * unit) as u64, &mut one[..unit]) {
+            let (from, here) = (bytes.len(), at + bytes.len() as u64);
+            let page = ((PAGE - here % PAGE) as usize / unit * unit).max(unit);
+            let step = if memory.can_read(here, page) { page } else { unit };
+            bytes.resize(from + step, 0);
+            if !memory.read(here, &mut bytes[from..]) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            length += 1;
-            if one == [0; 2] {
-                return self.piece(at, (length * unit) as u64, false, memory);
+            let end = from + through_end(&bytes[from..], unit);
+            if bytes[end - unit..end].iter().all(|&byte| byte == 0) {
+                bytes.truncate(end);
+                self.pieces.push(Piece { bytes, home: at, ..Piece::default() });
+                return Ok(Argument::Piece(self.pieces.len() as u32 - 1));
             }
-            if length == LONGEST_TEXT {
+            if bytes.len() as u64 > LARGEST_SENT {
                 return Err(Status::NOT_IMPLEMENTED);
             }
         }
@@ -573,12 +692,42 @@ impl Parcel {
             return false;
         }
         let Ok(again) = Parcel::pack(kinds, values, &Arrived { pieces: &self.pieces, at }) else { return false };
-        let same = |(one, two): (&Piece, &Piece)| {
-            (one.bytes.len(), one.writes, &one.points) == (two.bytes.len(), two.writes, &two.points)
+        // 程序那边写不了就不写回的（[`Kind::Back`]），少写回没事
+        let may_skip = |which: usize| {
+            let mut given = self.arguments.iter().zip(kinds);
+            given.any(|(at, kind)| *at == Argument::Piece(which as u32) && matches!(kind, Kind::Back(_)))
+        };
+        let same = |(which, (one, two)): (usize, (&Piece, &Piece))| {
+            (one.bytes.len(), one.size(), &one.points) == (two.bytes.len(), two.size(), &two.points)
+                && (one.writes == two.writes || !two.writes && may_skip(which))
         };
         again.arguments == self.arguments
             && again.pieces.len() == self.pieces.len()
-            && again.pieces.iter().zip(&self.pieces).all(same)
+            && again.pieces.iter().zip(&self.pieces).enumerate().all(same)
+    }
+
+    /// 那边跑完了、答的是 `result`（没等到的是 None），第 `which` 块现在是 `now`：要写回的。放字的只写回字，别的整块。
+    /// 没等到的不写回，只有放字的写一个 0（xanswer.c、xlate.c 的 `sent_text_0`）
+    pub fn answered(&self, kinds: &[Kind], which: usize, result: Option<i64>, now: &[u8]) -> Vec<u8> {
+        let place = self.arguments.iter().position(|argument| *argument == Argument::Piece(which as u32));
+        let length = match (place.and_then(|place| kinds.get(place)), result) {
+            (Some(Kind::Line(_)), None | Some(0)) => return vec![0; now.len().min(2)],
+            (Some(&Kind::GiveText(_, unit)), None | Some(0)) | (Some(&Kind::GiveName(_, unit)), None) => {
+                return vec![0; now.len().min(unit as usize)];
+            }
+            (_, None) => 0,
+            (Some(&(Kind::GiveText(_, unit) | Kind::GiveName(_, unit) | Kind::Line(unit))), _) => {
+                through_end(now, unit as usize)
+            }
+            _ => now.len(),
+        };
+        now[..length.min(now.len())].to_vec()
+    }
+
+    /// 等答案的时候留着的：[`Parcel::settle`] 只看要写回的那几块，别的内容不留（WM_COPYDATA 的可能很大）
+    pub fn kept(&self) -> Parcel {
+        let keep = |piece: &Piece| if piece.writes { piece.clone() } else { Piece::default() };
+        Parcel { arguments: Vec::new(), pieces: self.pieces.iter().map(keep).collect(), asker: self.asker }
     }
 
     /// 那边跑完了：`answers` 是要写回的每一块现在的内容（按 `pieces` 的次序，不写回的不在里头），`there` 是那块在那边的哪里。
@@ -597,11 +746,12 @@ impl Parcel {
             }
             if let Some(buffer) = bytes.get_mut(8..).and_then(|rest| rest.first_chunk_mut::<8>()) {
                 let offset = u64::from_le_bytes(*buffer).wrapping_sub(there);
-                if (16..piece.bytes.len() as u64).contains(&offset) {
+                if (16..piece.size() as u64).contains(&offset) {
                     *buffer = (piece.home + offset).to_le_bytes();
                 }
             }
-            if !memory.write(piece.home, &bytes) {
+            // 没等到答案的一个字节也不带回来
+            if !bytes.is_empty() && !memory.write(piece.home, &bytes) {
                 return Err(Status::ACCESS_VIOLATION);
             }
         }
@@ -632,6 +782,7 @@ impl Parcel {
                 number(&mut out, offset as usize);
                 number(&mut out, to as usize);
             }
+            number(&mut out, piece.room as usize);
             number(&mut out, piece.bytes.len());
             out.extend_from_slice(&piece.bytes);
         }
@@ -663,10 +814,11 @@ impl Parcel {
         for _ in 0..number(from)? {
             let writes = take::<1>(from)? != [0];
             let points = (0..number(from)?).map(|_| Some((number(from)?, number(from)?))).collect::<Option<_>>()?;
+            let room = number(from).filter(|&room| u64::from(room) <= LARGEST_SENT)?;
             let length = number(from)? as usize;
             let bytes = from.get(..length)?.to_vec();
             *from = &from[length..];
-            parcel.pieces.push(Piece { bytes, writes, points, home: 0 });
+            parcel.pieces.push(Piece { bytes, room, writes, points, home: 0 });
         }
         from.is_empty().then_some(parcel)
     }
@@ -683,7 +835,7 @@ impl Arrived<'_> {
         self.pieces.iter().zip(self.at).find_map(|(piece, &start)| {
             let from = usize::try_from(at.checked_sub(start)?).ok()?;
             let range = from..from.checked_add(length)?;
-            (range.end <= piece.bytes.len()).then_some((piece, range))
+            (range.end <= piece.size()).then_some((piece, range))
         })
     }
 }
@@ -694,8 +846,11 @@ impl Memory for Arrived<'_> {
         self.read(at, &mut bytes).then(|| i64::from_le_bytes(bytes))
     }
     fn read(&self, at: u64, out: &mut [u8]) -> bool {
-        let found = self.find(at, out.len());
-        found.map(|(piece, range)| out.copy_from_slice(&piece.bytes[range])).is_some()
+        let Some((piece, range)) = self.find(at, out.len()) else { return false };
+        out.fill(0);
+        let brought = piece.bytes.get(range.start..range.end.min(piece.bytes.len())).unwrap_or_default();
+        out[..brought.len()].copy_from_slice(brought);
+        true
     }
     fn can_read(&self, at: u64, len: usize) -> bool {
         self.find(at, len).is_some()
@@ -707,6 +862,12 @@ impl Memory for Arrived<'_> {
     fn write(&self, _: u64, _: &[u8]) -> bool {
         false
     }
+}
+
+/// 一个字 `unit` 个字节的字，连上头一个 0 有几个字节；没有 0 的是整块
+pub fn through_end(text: &[u8], unit: usize) -> usize {
+    let end = text.chunks(unit).position(|one| one.iter().all(|&byte| byte == 0));
+    end.map_or(text.len(), |end| (end + 1) * unit)
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
@@ -884,7 +1045,7 @@ mod tests {
         memory.put(BASE + 0x80, b"narrow\0");
         assert_eq!(pack(WM_SETTEXT, true, 0, BASE + 0x80).unwrap().pieces[0].bytes, b"narrow\0");
         let get = |narrow| pack(WM_GETTEXT, narrow, 32, BASE + 0x100).unwrap().pieces[0].clone();
-        assert_eq!([get(false), get(true)].map(|piece| (piece.bytes.len(), piece.writes)), [(64, true), (32, true)]);
+        assert_eq!([get(false), get(true)].map(|piece| (piece.size(), piece.writes)), [(64, true), (32, true)]);
         // COPYDATASTRUCT：dwData、cbData（4 个字节，后面 4 个不看）、lpData
         memory.put(BASE + 0x200, &0x77u64.to_le_bytes());
         memory.put(BASE + 0x208, &0xeeee_eeee_0000_0006u64.to_le_bytes());
@@ -938,14 +1099,14 @@ mod tests {
         let mut sizes = 0;
         // WM_NCCALCSIZE 这样要给得像样才送的（`shape_lost`），大小另外问的（xmsg.c 的 `wparam_83_0`）
         for m in (0..0x400).filter(|m| !lost.contains(m)) {
-            let (Kind::Both(size) | Kind::Look(size)) = second(m) else { continue };
+            let (Kind::Both(size) | Kind::Look(size) | Kind::Give(size) | Kind::Back(size)) = second(m) else {
+                continue;
+            };
             // 两个参数各指着一个 DWORD 的没单问大小
             if message_shape(m, 0, false, true)[0] == Kind::Value {
                 let line = line(&format!("size_{m:x}"));
                 assert!(line.contains(&format!("arrived={size} ")), "{m:#x} {size}：{line}");
-                // 只给的几样真 Windows 也带回来，这里不带（见表里）
-                let given = [0xB3, 0xB4, 0xE9, 0x2E0].contains(&m);
-                assert_eq!(line.contains("back=1,1"), matches!(second(m), Kind::Both(_)) || given, "{m:#x}：{line}");
+                assert_eq!(line.contains("back=1,1"), !matches!(second(m), Kind::Look(_)), "{m:#x}：{line}");
                 sizes += 1;
             }
         }
@@ -1023,7 +1184,7 @@ mod tests {
             Parcel::pack(&kinds, &[1, message.into(), wparam, lparam, 0, 0, 0, room], &memory)
         };
         let pieces = |parcel: Result<Parcel, Status>| {
-            parcel.map(|parcel| parcel.pieces.iter().map(|p| (p.bytes.len(), p.writes)).collect::<Vec<_>>())
+            parcel.map(|parcel| parcel.pieces.iter().map(|p| (p.size(), p.writes)).collect::<Vec<_>>())
         };
         // EM_GETSEL：两个都给、只给一个
         assert_eq!(pieces(pack(0xB0, false, 0, BASE, BASE + 4, 0)), Ok(vec![(4, true), (4, true)]));
@@ -1035,7 +1196,9 @@ mod tests {
         assert_eq!(pieces(pack(0xC4, false, 0, 1, BASE + 0x100, 0)), Ok(vec![(2, true)]));
         assert_eq!(pieces(pack(0xC4, false, 0, 1, BASE - 8, 0)), Err(Status::ACCESS_VIOLATION));
         assert_eq!(pieces(pack(0xC4, false, 0, 1, 0, 0)), Ok(vec![]));
-        // LB_GETSELITEMS、LB_SETTABSTOPS
+        // LB_GETSELITEMS、LB_SETTABSTOPS；说放不下东西的也不把这边的地址交过去
+        assert_eq!(pieces(pack(0x191, false, 0, 0, BASE, 0)), Ok(vec![(8, false)]));
+        assert_eq!(pieces(pack(0x192, false, 0, 0, BASE, 0)), Ok(vec![(8, false)]));
         assert_eq!(pieces(pack(0x191, false, 0, 5, BASE, 0)), Ok(vec![(20, true)]));
         assert_eq!(pieces(pack(0x192, false, 0, 2, BASE, 0)), Ok(vec![(8, false)]));
         // LB_ADDSTRING、CB_ADDSTRING：存字的带字，自己画的不存字的照数交，自己画又存字的带字
@@ -1188,6 +1351,7 @@ mod tests {
             pack(&[Text, NarrowText, Text, Both(8)], &[BASE + 0xa0, BASE + 0xb0, 0xc123, 0]),
             pack(&[Text16, Name], &[BASE + 0x80, BASE + 0x80]),
             pack(&[CopyData], &[BASE + 0x100]),
+            pack(&[Give(16), Value, GiveText(1, 2), Line(2), GiveInts(1)], &[BASE, 9, BASE, BASE + 0x100, BASE]),
             (reads, Parcel::copy(0x5000, 0x10, None)),
             (writes, Parcel::copy(0x5000, 3, Some(vec![1, 2, 3]))),
             (NAMED_SHAPE.to_vec(), Parcel::named(&units)),
@@ -1208,7 +1372,10 @@ mod tests {
             refused("多一个参数", &|bad| bad.arguments.push(Argument::Value(0)));
             refused("多一块", &|bad| bad.pieces.push(Piece::default()));
             for which in 0..good.pieces.len() {
-                refused("短一个字节", &|bad| _ = bad.pieces[which].bytes.pop());
+                refused("短一个字节", &|bad| match &mut bad.pieces[which] {
+                    piece if piece.room == 0 => _ = piece.bytes.pop(),
+                    piece => piece.room -= 1,
+                });
                 refused("长一个字节", &|bad| bad.pieces[which].bytes.push(0));
                 refused("写不写回反了", &|bad| bad.pieces[which].writes ^= true);
                 if !good.pieces[which].points.is_empty() {
@@ -1229,7 +1396,7 @@ mod tests {
             for (which, kind) in kinds.iter().enumerate() {
                 let long = match *kind {
                     In(size) | InWide(size) | Out(size) | OutWide(size) | OutUnits(size) => size,
-                    Extended(size) => size,
+                    Extended(size) | GiveText(size, _) | GiveName(size, _) | GiveInts(size) => size,
                     _ => continue,
                 };
                 let Argument::Value(said) = good.arguments[long] else { panic!("{which}") };
@@ -1238,6 +1405,40 @@ mod tests {
                     refused("高 32 位也算", &|bad| bad.arguments[long] = Argument::Value(said | 1 << 32));
                 }
             }
+        }
+    }
+
+    /// 只要写回的不带内容过去，那边拿到的是 0；放字的照答的写回，没等到的写一个 0（xlate.c）；写不了的常量照样送、不写回
+    #[test]
+    fn rooms_for_answers_go_over_empty() {
+        let memory = Fake::new(BASE, 0x200);
+        memory.put(BASE, &[9; 0x100]);
+        memory.put(BASE + 0x40, &[4, 0]);
+        let kinds = [Kind::Value, Kind::GiveText(0, 2), Kind::Line(2), Kind::Back(16)];
+        let packed = Parcel::pack(&kinds, &[20, BASE, BASE + 0x40, 0], &memory).unwrap();
+        assert_eq!((packed.pieces[0].bytes.len(), packed.pieces[0].size()), (0, 40));
+        assert_eq!((packed.pieces[1].bytes.clone(), packed.pieces[1].size()), (vec![4, 0], 8));
+        let now: Vec<u8> = (1..=40).collect();
+        // xanswer.c：到头一个 0 为止，答几个字不算数；答 0、没等到的只有一个 0
+        for result in [1, 3, -1, 99] {
+            assert_eq!(packed.answered(&kinds, 0, Some(result), &now), now);
+            assert_eq!(packed.answered(&kinds, 1, Some(result), &[1, 0, 2, 0, 0, 0, 3, 0]), [1, 0, 2, 0, 0, 0]);
+        }
+        for result in [Some(0), None] {
+            assert_eq!(packed.answered(&kinds, 0, result, &now), [0, 0]);
+            assert_eq!(packed.answered(&kinds, 1, result, &now), [0, 0]);
+        }
+        let named = [Kind::GiveName(1, 1), Kind::Value];
+        let packed_name = Parcel::pack(&named, &[BASE, 4], &memory).unwrap();
+        let name = |result| packed_name.answered(&named, 0, result, &[b'a', b'b', 0, b'c']);
+        assert_eq!((name(Some(0)), name(None)), (b"ab\0".to_vec(), vec![0]));
+        // 写回去的只有答的那么多，后面还是原来的
+        packed.kept().settle(vec![(0, vec![7; 8]), (0, Vec::new())], &memory).unwrap();
+        assert_eq!(memory.get(BASE, 10), [7, 7, 7, 7, 7, 7, 7, 7, 9, 9]);
+        let mut constant = Parcel::pack(&[Kind::Back(16)], &[BASE], &memory).unwrap();
+        for writes in [true, false] {
+            constant.pieces[0].writes = writes;
+            assert!(constant.fits(&[Kind::Back(16)], &[0x7000], &[0x7000]), "{writes}");
         }
     }
 

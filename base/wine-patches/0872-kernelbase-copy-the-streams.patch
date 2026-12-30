@@ -1,0 +1,261 @@
+附加流跟着文件抄（ADR 0402，BACKLOG B260）。
+CopyFile、跨盘 MoveFile：源上的附加流一起抄，盖住的目标原来的流去掉；目标的盘没有流的不抄也不算错；
+源说的是一条流的答 87。只读又带流的，写完流才设只读。没抄成的照实失败，跨盘移动时源件留着。
+抄进一条流里（CopyFileW(plain, f:in)）只动那一条，f 别的流和属性都留着；来源自己带流的答 87，什么都不动。目标上正给别人独占的流留着，不算错。
+ReplaceFile：新文件没有的流从旧文件接过来，放在改名以前做。没成又没带 REPLACEFILE_IGNORE_MERGE_ERRORS 的，两个名字都不动。
+FindFirstStreamW：文件夹上的附加流也列。
+顺带：只读又隐藏的文件抄过去，隐藏不再丢（文档「CopyFileW」：属性一起抄）。
+
+依据：微软公开文档「File Streams」「CopyFileExW」「ReplaceFileW」「FindFirstStreamW」、[MS-FSCC] FileStreamInformation；
+真 Windows Server 2025：tools/nt-answers/ads.c 的 copied、copied_over、copied_read_only、copy_stream_out、replaced、below_file、
+on_folder_read，adsuse.c 的 copy_in_*、copy_busy_target、copy_own，adsfat.c 的 fat32_copy、fat32_copied。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -927,7 +927,118 @@
+     return status;
+ }
+ 
+-/* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
++/* 文件身上有哪些流（[MS-FSCC] FileStreamInformation），用完 HeapFree。一条附加的都没有、盘不支持的是 NULL */
++static FILE_STREAM_INFORMATION *read_streams( HANDLE file )
++{
++    /* 没有附加流的只有 ::$DATA 一条，栈上就放得下 */
++    FILE_STREAM_INFORMATION *streams, one[2];
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    ULONG size = 4096;
++
++    status = NtQueryInformationFile( file, &io, one, sizeof(one), FileStreamInformation );
++    if (status != STATUS_BUFFER_OVERFLOW) return NULL;
++    for (;;)
++    {
++        if (!(streams = HeapAlloc( GetProcessHeap(), 0, size ))) return NULL;
++        status = NtQueryInformationFile( file, &io, streams, size, FileStreamInformation );
++        if (!status) return streams;
++        HeapFree( GetProcessHeap(), 0, streams );
++        if (status != STATUS_BUFFER_OVERFLOW || size >= 0x1000000) return NULL;
++        size *= 4;
++    }
++}
++
++/* 照开着的文件开它身上的一条流：改了名、给人换过的也不会开错（Ads/below_file） */
++static NTSTATUS open_stream( HANDLE file, FILE_STREAM_INFORMATION *stream, ACCESS_MASK access,
++                             ULONG disposition, ULONG options, HANDLE *out )
++{
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    IO_STATUS_BLOCK io;
++
++    name.Buffer = stream->StreamName;
++    name.Length = name.MaximumLength = stream->StreamNameLength;
++    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, file, NULL );
++    return NtCreateFile( out, access | SYNCHRONIZE, &attr, &io, NULL, 0,
++                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, disposition,
++                         options | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 );
++}
++
++/* 附加流跟着文件抄（Ads/copied、copied_over、replaced）。merge：目标自己的流留着，同名的也不动；不然先去掉。
++ * 目标的盘没有流的不抄，不算错（Adsfat/fat32_copy）。别的没抄成要说出来，不能让人以为都在。 */
++static NTSTATUS copy_streams( FILE_STREAM_INFORMATION *streams, HANDLE from, HANDLE to, BOOL merge )
++{
++    FILE_STREAM_INFORMATION *stream, *old;
++    NTSTATUS status = STATUS_SUCCESS;
++    IO_STATUS_BLOCK io;
++    HANDLE in, out;
++    char *data;
++
++#define NEXT_STREAM(s) ((s)->NextEntryOffset ? (void *)((char *)(s) + (s)->NextEntryOffset) : NULL)
++#define IS_DEFAULT_STREAM(s) ((s)->StreamNameLength > sizeof(WCHAR) && (s)->StreamName[1] == ':')
++    if (!merge && (old = read_streams( to )))
++    {
++        for (stream = old; stream && !status; stream = NEXT_STREAM( stream ))
++        {
++            if (IS_DEFAULT_STREAM( stream )) continue;
++            status = open_stream( to, stream, DELETE, FILE_OPEN, FILE_DELETE_ON_CLOSE, &out );
++            if (!status) NtClose( out );
++            /* 别人独占开着的、正在删的留着（Adsuse/copy_busy_target） */
++            else if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_SHARING_VIOLATION ||
++                     status == STATUS_DELETE_PENDING) status = STATUS_SUCCESS;
++        }
++        HeapFree( GetProcessHeap(), 0, old );
++    }
++    for (stream = streams; stream && !status; stream = NEXT_STREAM( stream ))
++    {
++        ULONG size = stream->StreamSize.QuadPart;
++
++        if (IS_DEFAULT_STREAM( stream )) continue;
++        if (stream->StreamSize.QuadPart > MAXLONG) return STATUS_DISK_FULL;
++        if (!(data = HeapAlloc( GetProcessHeap(), 0, size + 1 ))) return STATUS_NO_MEMORY;
++        if (!(status = open_stream( from, stream, GENERIC_READ, FILE_OPEN, 0, &in )))
++        {
++            /* 一次抄完：这样的流改一段就要重写整条 */
++            status = NtReadFile( in, 0, NULL, NULL, &io, data, size, NULL, NULL );
++            size = status ? 0 : io.Information;
++            if (status == STATUS_END_OF_FILE) status = STATUS_SUCCESS;
++            NtClose( in );
++        }
++        if (!status && !(status = open_stream( to, stream, GENERIC_WRITE | DELETE,
++                                               merge ? FILE_CREATE : FILE_OVERWRITE_IF, 0, &out )))
++        {
++            if (size && (status = NtWriteFile( out, 0, NULL, NULL, &io, data, size, NULL, NULL )))
++            {
++                FILE_DISPOSITION_INFORMATION gone = { TRUE };
++                NtSetInformationFile( out, &io, &gone, sizeof(gone), FileDispositionInformation );
++            }
++            NtClose( out );
++        }
++        else if (status == STATUS_OBJECT_NAME_COLLISION && merge) status = STATUS_SUCCESS;
++        else if (status == STATUS_OBJECT_NAME_INVALID)
++        {
++            HeapFree( GetProcessHeap(), 0, data );
++            return STATUS_SUCCESS;
++        }
++        HeapFree( GetProcessHeap(), 0, data );
++    }
++#undef IS_DEFAULT_STREAM
++#undef NEXT_STREAM
++    return status;
++}
++
++/* 说的是附加流，不是文件（盘符的冒号不算，f::$DATA 就是文件自己） */
++static BOOL names_a_stream( const WCHAR *path )
++{
++    const WCHAR *p, *last = path;
++
++    for (p = path; *p; p++) if (*p == '\\' || *p == '/') last = p + 1;
++    if (last == path && path[0] && path[1] == ':') last += 2;
++    return (p = wcschr( last, ':' )) && p[1] && p[1] != ':';
++}
++
++/* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。进度只报缺省流。
+  * 每次写完整块再报进度，最后一块也能取消。QUIET 后继续查调用者的取消标志。 */
+ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, DWORD flags, LPPROGRESS_ROUTINE progress,
+                        void *context, volatile BOOL *cancel, const struct copy_move *move,
+@@ -940,11 +1051,13 @@
+     IO_STATUS_BLOCK io;
+     DWORD count, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+     LARGE_INTEGER total = {0}, copied = {0};
++    FILE_STREAM_INFORMATION *streams = NULL;
+     REPARSE_DATA_BUFFER *link;
+-    BOOL ret = FALSE;
++    BOOL ret = FALSE, readonly;
+     char *buffer;
+ 
+-    if (!source || !dest)
++    /* Ads/copy_stream_out */
++    if (!source || !dest || names_a_stream( source ))
+     {
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+@@ -1006,7 +1119,17 @@
+         goto close_source;
+     }
+     if (progress || cancel || copy2) share |= FILE_SHARE_DELETE;
+-    if ((h2 = open_copy_target( dest, h1, flags, share, info.FileAttributes, cancel )) == INVALID_HANDLE_VALUE)
++    /* 只读的文件添不了流（Ads/read_only），有流要抄的最后才设只读 */
++    streams = read_streams( h1 );
++    /* 流里放不下流（Adsuse/copy_in_with_streams） */
++    if (streams && names_a_stream( dest ))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        goto prepare_failed;
++    }
++    if ((h2 = open_copy_target( dest, h1, flags, share,
++                                info.FileAttributes & ~FILE_ATTRIBUTE_READONLY,
++                                cancel )) == INVALID_HANDLE_VALUE)
+     {
+         error = GetLastError();
+         if (error == ERROR_REQUEST_ABORTED && cancel && *cancel) goto close_source;
+@@ -1074,7 +1197,8 @@
+         if (action == COPYFILE2_PROGRESS_CANCEL || (cancel && *cancel)) goto cancelled;
+         if (action == COPYFILE2_PROGRESS_STOP) goto stopped;
+     }
+-    ret = TRUE;
++    /* 抄进一条流里的，那个文件别的流不动（Adsuse/copy_in_over） */
++    ret = names_a_stream( dest ) || set_ntstatus( copy_streams( streams, h1, h2, FALSE ));
+ done:
+     error = ret ? ERROR_SUCCESS : GetLastError();
+     if (!ret && copy2)
+@@ -1084,8 +1208,15 @@
+     }
+     /* Maintain the timestamp of source file to destination file. 属性打开的时候就带上了，
+      * 这里再单设只读会冲掉存档这些（overcopy.c 的 copy_1、fresh_1） */
++    readonly = (info.FileAttributes & FILE_ATTRIBUTE_READONLY) && !names_a_stream( dest );
+     info.FileAttributes = 0;
+     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
++    /* 只读留到最后才加，别的属性留着：先加了，抄流、清掉旧流都会给拒绝（copyro.c） */
++    if (readonly && !NtQueryInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation ))
++    {
++        info.FileAttributes |= FILE_ATTRIBUTE_READONLY;
++        NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
++    }
+     if (ret && move)
+     {
+         /* 微软 MoveFileExW、MoveFileWithProgressW 的 MOVEFILE_WRITE_THROUGH 和 FlushFileBuffers。
+@@ -1102,6 +1233,7 @@
+     CloseHandle( h2 );
+ close_source:
+     if (h1 != INVALID_HANDLE_VALUE) CloseHandle( h1 );
++    HeapFree( GetProcessHeap(), 0, streams );
+     HeapFree( GetProcessHeap(), 0, buffer );
+     SetLastError( error );
+     return ret;
+@@ -2031,10 +2163,9 @@
+  */
+ HANDLE WINAPI FindFirstStreamW( const WCHAR *filename, STREAM_INFO_LEVELS level, void *data, DWORD flags )
+ {
+-    /* 微软 FindFirstStreamW、[MS-FSCC] FileStreamInformation，ADR 0367。
+-     * 用底座第 22 类的快照，普通文件有默认流，目录没有默认流。 */
++    /* 微软 FindFirstStreamW、[MS-FSCC] FileStreamInformation，ADR 0367、0402。
++     * 用底座第 22 类的快照。目录没有默认流，一条附加的都没有时答 ERROR_HANDLE_EOF。 */
+     FIND_FIRST_INFO *info;
+-    FILE_STANDARD_INFO standard;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+     DWORD size = 1024, error;
+@@ -2048,17 +2179,6 @@
+     file = CreateFileW( filename, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
+     if (file == INVALID_HANDLE_VALUE) return INVALID_HANDLE_VALUE;
+-    if (!GetFileInformationByHandleEx( file, FileStandardInfo, &standard, sizeof(standard) ))
+-    {
+-        error = GetLastError();
+-        goto failed;
+-    }
+-    if (standard.Directory)
+-    {
+-        error = ERROR_HANDLE_EOF;
+-        goto failed;
+-    }
+-
+     for (;;)
+     {
+         if (!(info = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*info) + size )))
+@@ -3442,6 +3562,7 @@
+                                             void *exclude, void *reserved )
+ {
+     HANDLE replaced_file = 0, replacement_file = 0;
++    FILE_STREAM_INFORMATION *streams;
+     FILE_BASIC_INFORMATION info;
+     IO_STATUS_BLOCK io;
+     NTSTATUS status;
+@@ -3477,6 +3598,17 @@
+     {
+         error = ERROR_UNABLE_TO_MOVE_REPLACEMENT;
+         goto done;
++    }
++    /* 新文件没有的流从旧文件那里接过来（Ads/replaced）。先做这一步，没成的两个名字都还没动 */
++    if ((streams = read_streams( replaced_file )))
++    {
++        status = copy_streams( streams, replaced_file, replacement_file, TRUE );
++        HeapFree( GetProcessHeap(), 0, streams );
++        if (status && !(flags & REPLACEFILE_IGNORE_MERGE_ERRORS))
++        {
++            error = RtlNtStatusToDosError( status );
++            goto done;
++        }
+     }
+ 
+     if (backup)

@@ -85,6 +85,13 @@ impl process::Process for MacProcess {
             MacProcess::Other(other) => other.look(),
         }
     }
+    fn spent(&self) -> Option<base_nt::info::Spent> {
+        match self {
+            MacProcess::This => None,
+            MacProcess::Child(child) => child.spent(),
+            MacProcess::Other(other) => other.spent(),
+        }
+    }
     fn keep_look(&self, look: base_nt::tuning::Look) {
         match self {
             MacProcess::This => {}
@@ -305,6 +312,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
         }
     });
     connect_sockets(&calls);
+    connect_web(&calls);
     crate::calls::clipboard::start(&calls);
     calls.watch_faults();
     let ntdll_path = ntdll;
@@ -349,6 +357,17 @@ fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
             }
         }),
     });
+}
+
+/// 网页那边有了新事件，投给它的消息窗口（ADR 0403）
+fn connect_web(calls: &Arc<Calls<Mac, Current>>) {
+    const WM_APP: u32 = 0x8000;
+    let calls = Arc::downgrade(calls);
+    crate::cocoa::webview::set_wake(Box::new(move |hwnd| {
+        if let Some(calls) = calls.upgrade() {
+            calls.post(hwnd.into(), WM_APP, 0, 0);
+        }
+    }));
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。
@@ -690,6 +709,7 @@ fn place_drives(drives: &files::Drives, base: &Path, system: &Path) -> Result<bo
     // 32 位的 dll（文档「File System Redirector」）。32 位程序说的 system32 由借来的 wow64.dll 改成它
     let narrow = crate::runtime_registry::narrow_folder(system);
     let there = narrow.is_dir();
+    crate::bundled::mount_web_view(drives, base, [("x64", system), ("x86", &narrow)]);
     if there {
         drives.mount_read_only(b'C', r"windows\syswow64", narrow);
     }
@@ -839,6 +859,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
     });
     calls.set_image(start.image);
     connect_sockets(&calls);
+    connect_web(&calls);
     crate::calls::clipboard::start(&calls);
     crate::calls::file_drop::start(&calls);
     crate::calls::dock::start(&calls);

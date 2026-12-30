@@ -261,7 +261,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let size = (p.window.width(), p.window.height());
         self.windows.with(handle, |w| {
             match bare.border {
-                Some(border) => w.update.add_border(&border.offset(-p.window.left, -p.window.top), size),
+                Some(border) => w.update.add_border(&border.seen_from(p.window.left, p.window.top), size),
                 None => w.update.owe_frame(true, size),
             }
             w.update.erase = true;

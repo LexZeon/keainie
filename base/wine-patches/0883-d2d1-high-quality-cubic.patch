@@ -1,0 +1,243 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：高质量三次插值任意倍数、任意方向都能用
+
+依据：Learn「2D affine transform effect」「Scale effect」的 High quality cubic 和 Sharpness 两段；
+核和外框照真 Windows d2dtune2/shrink 的 100 条响应（.95 到 .12 倍、三档锐度）求出：先横竖各缩一趟，
+三次核按倍数拉宽，核外段的系数是 -.5-1.5*锐度，每边读 max(4,round(2/倍数)) 点；
+剩下的平移和旋转再走一趟普通三次，不缩小时锐度不起作用（d2dtune/2DAffineTransform/8）。
+每趟最多 128 点，缩到三十二分之一以下时点与点之间隔开。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -224,7 +224,7 @@
+     } target;
+     struct d2d_shape_resources shape_resources[D2D_SHAPE_TYPE_COUNT];
+     ID3D11VertexShader *effect_vs, *transform_vs;
+-    ID3D11PixelShader *effect_copy, *effect_unorm, *effect_blur[3];
++    ID3D11PixelShader *effect_copy, *effect_unorm, *effect_blur[4];
+     struct cm_tables *color_cache[4];
+     unsigned int color_next;
+     ID3D11Buffer *vs_cb;
+--- a/dlls/d2d1/effect_blur.h
++++ b/dlls/d2d1/effect_blur.h
+@@ -78,6 +78,10 @@
+         "a*=c[5].x;for(int i=0;i<min((int)c[5].y,250);++i){float4 t=c[6+i];"
+             "a+=(readA(p+t.xy)+readA(p-t.xy))*t.z;}return a;}",
+         "if(c[5].x>0)a=straight(a);if(c[5].z>0)a=premul(c[6])*a.a;if(c[5].w>0)a=round(saturate(a)*255.0)/255.0;return a;}",
++        /* d2dtune2/shrink：三次核按倍数拉宽再归一。c[5] 是方向、倍数和核外段的系数。 */
++        "float4 t=c[5];float q=dot(p,t.xy),g=max(1,.03125/t.z),n=min(ceil(2/(t.z*g)),64),o=floor(q/g-.5)+.5,m=0;"
++            "a=0;for(int i=1-(int)n;i<=(int)n;++i){float r=(o+i)*g-q,x=min(abs(r)*t.z,2);"
++            "float w=x<1?((t.w+2)*x-t.w-3)*x*x+1:(((x-5)*x+8)*x-4)*t.w;a+=readA(p+r*t.xy)*w;m+=w;}return a/m;}",
+     };
+     struct fx_surface inputs[2] = {*in};
+     ID3D11PixelShader *ps;
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -329,6 +329,49 @@
+     return hr;
+ }
+ 
++/* 高质量三次缩小：先横竖各缩一趟，剩下的仿射再走普通三次。见 fx_shrunk。 */
++static HRESULT fx_minified(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        struct fx_surface *in, struct fx_surface *out)
++{
++    struct d2d_effect *e = j->effect;
++    D2D1_RECT_F bounds = j->args[0]->bounds, need;
++    D2D1_MATRIX_3X2_F m = fx_matrix(e,bounds), inv;
++    D2D1_POINT_2F shrunk = fx_minify(&m);
++    BOOL hard = fx_uint(e,e->kind == FX_Scale ? 3 : 1);
++    struct fx_surface from[2] = {in[0]}, to = {0}, tmp = {0};
++    struct fx_program *s;
++    unsigned int i;
++    HRESULT hr = S_OK;
++    if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
++    need = d2d_graph_transform(out->rect,&inv);
++    need = (D2D1_RECT_F){floorf(need.left*shrunk.x)-2,floorf(need.top*shrunk.y)-2,
++            ceilf(need.right*shrunk.x)+2,ceilf(need.bottom*shrunk.y)+2};
++    need = fx_intersect(need,fx_shrunk(bounds,shrunk,hard));
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++    for (i = 0; i < 2 && SUCCEEDED(hr); ++i)
++    {
++        float scale = i ? shrunk.y : shrunk.x;
++        if (scale == 1) continue;
++        to.bitmap = NULL;
++        to.rect = i ? (D2D1_RECT_F){from[0].rect.left,need.top,from[0].rect.right,need.bottom} :
++                (D2D1_RECT_F){need.left,from[0].rect.top,need.right,from[0].rect.bottom};
++        fx_blur_map(s,&to,i ? 1 : 1/scale,0,i ? 1/scale : 1,0);
++        s->c[5][i] = 1;
++        s->c[5][2] = scale;
++        s->c[5][3] = -.5f-1.5f*fx_float(e,e->kind == FX_Scale ? 4 : 3);
++        hr = fx_allocate(p,ctx,NULL,0,&to,DXGI_FORMAT_R16G16B16A16_FLOAT);
++        if (SUCCEEDED(hr)) hr = fx_blur_pass(ctx,s,3,from,&to);
++        fx_recycle(p,&tmp);
++        from[0] = tmp = to;
++    }
++    if (SUCCEEDED(hr)) hr = fx_builtin(p,ctx,j,from,out);
++    fx_recycle(p,&tmp);
++    free(s);
++    return hr;
++}
++
+ static HRESULT fx_execute(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
+ {
+     struct fx_surface *out = &j->surface, in[8] = {0}, tmp = {0};
+@@ -363,6 +406,8 @@
+     {
+         D2D1_POINT_2F grid = fx_grid(e);
+         if (grid.x != 1 || grid.y != 1) return fx_on_grid(p,ctx,j,grid,in,out);
++        if ((e->kind == FX_2DAffineTransform && fx_uint(e,0) == 5) || (e->kind == FX_Scale && fx_uint(e,2) == 5))
++            return fx_minified(p,ctx,j,in,out);
+     }
+     if (e && e->kind == FX_EdgeDetection)
+     {
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -356,6 +356,23 @@
+ 
+ /* d2ddraw 的 Crop、Morphology、DisplacementMap、ConvolveMatrix 和 2DAffineTransform。
+  * 仅按已知采样核计算外边界，其他核留待实测。 */
++/* 源图的两条轴各缩到几倍，放大时算一。缩到看不见时也留个下限。 */
++static D2D1_POINT_2F fx_minify(const D2D1_MATRIX_3X2_F *m)
++{
++    return (D2D1_POINT_2F){max(min(hypotf(m->_11,m->_12),1),1e-4f),max(min(hypotf(m->_21,m->_22),1),1e-4f)};
++}
++
++/* 高质量三次先按两轴的倍数缩小，剩下的旋转和平移另走一趟。d2dtune2/shrink 的外框：
++ * 核在源图上每边是 max(4,round(2/倍数)) 点，不缩的那条轴不动。 */
++static D2D1_RECT_F fx_shrunk(D2D1_RECT_F r, D2D1_POINT_2F s, BOOL hard)
++{
++    float x = s.x < 1 && !hard ? max(4,roundf(2/s.x))-.5f : 0, y = s.y < 1 && !hard ? max(4,roundf(2/s.y))-.5f : 0;
++    if (s.x < 1) { r.left = floorf((r.left-x)*s.x+.5f); r.right = ceilf((r.right+x)*s.x-.5f); }
++    if (s.y < 1) { r.top = floorf((r.top-y)*s.y+.5f); r.bottom = ceilf((r.bottom+y)*s.y-.5f); }
++    r.right = max(r.right,r.left+1); r.bottom = max(r.bottom,r.top+1);
++    return r;
++}
++
+ static HRESULT fx_output_bounds(struct d2d_effect *e, const D2D1_RECT_F *in, D2D1_RECT_F *out)
+ {
+     D2D1_RECT_F a = e->input_count ? in[0] : (D2D1_RECT_F){0}, b;
+@@ -413,14 +430,18 @@
+             i = fx_uint(e, e->kind == FX_Scale ? 2 : 0);
+             m = fx_matrix(e, a);
+             /* d2ddraw/2DAffineTransform/2～4、Scale/1：三次插值在像素中心外
+-             * 还读一圈。高质量缩小时先按轴合并相邻两点。 */
+-            if (i > 5 || (i == 5 && (e->kind != FX_Scale || m._11 < .5f || m._22 < .5f)))
+-                return E_NOTIMPL;
+-            x = y = fx_reach(i, FALSE);
+-            if (i == 5 && m._11 < 1) x = 3.5f;
+-            if (i == 5 && m._22 < 1) y = 3.5f;
+-            if (fx_uint(e, e->kind == FX_Scale ? 3 : 1)) x = y = 0;
+-            a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
++             * 还读一圈。 */
++            if (i > 5) return E_NOTIMPL;
++            x = fx_reach(i, fx_uint(e, e->kind == FX_Scale ? 3 : 1));
++            if (i == 5)
++            {
++                grid = fx_minify(&m);
++                a = fx_shrunk(a, grid, x == 0);
++                m._11 /= grid.x; m._12 /= grid.x;
++                m._21 /= grid.y; m._22 /= grid.y;
++                if (m._11 == 1 && m._22 == 1 && !m._12 && !m._21 && !m._31 && !m._32) break;
++            }
++            a = fx_round(d2d_graph_transform(fx_pad(a, x, x), &m));
+             break;
+         case FX_Straighten:
+             if (fx_uint(e,1)) break;
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -386,7 +386,6 @@
+         case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation: case FX_Straighten:
+             m = fx_matrix(e, bounds);
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+-            /* d2ddraw/Scale/1：高质量缩小要保留两倍采样区。 */
+             radius = fx_uint(e,e->kind == FX_Scale || e->kind == FX_Straighten ? 2 : 0);
+             /* GenerateMips 的格点相对输入原点固定，裁成不同小块会使层级错位。 */
+             if (radius == 4)
+@@ -394,8 +393,15 @@
+                 *r = bounds;
+                 break;
+             }
+-            radius = radius == 5 ? 4 : radius >= 2 ? 2 : 1;
+-            *r = fx_pad(d2d_graph_transform(out,&inv),radius,radius);
++            *r = d2d_graph_transform(out,&inv);
++            if (radius == 5)
++            {
++                D2D1_POINT_2F shrunk = fx_minify(&m);
++                *r = fx_pad(*r,2/shrunk.x+1,2/shrunk.y+1);
++                break;
++            }
++            radius = radius >= 2 ? 2 : 1;
++            *r = fx_pad(*r,radius,radius);
+             break;
+         case FX_Tile:
+             *r = fx_pad(fx_vector(e,0),1,1);
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -92,9 +92,7 @@
+ #include "effect_color.h"
+ #include "effect_photo.h"
+ 
+-/* 单像素运算只读上一步的 a，保留顺序和每步要求的去预乘、钳位、再预乘。
+- * 需要采样邻居、显式精度或独立缓存的边界由调用方拆开。 */
+-/* 几种插值共用的取样。q 是要读的位置，h、k 是横竖走一格时它的变化，t.xy 是取样的步长。 */
++/* 几种插值共用的取样。q 是要读的位置，h、k 是横竖走一格时它的变化。 */
+ static const char *fx_sampling(struct fx_program *s, unsigned int mode)
+ {
+     switch (mode)
+@@ -113,18 +111,19 @@
+             return "h/=8;k/=8;a=(readA(q-h-3*k)+readA(q+3*h-k)+readA(q-3*h+k)+readA(q+h+3*k))*.25;";
+         case 2: case 5:
+             /* Learn「2D affine transform effect」「Scale effect」，d2ddraw 的
+-             * 2DAffineTransform/2 和 Scale/1 符合 Catmull-Rom 核。步长为 2 时
+-             * 在一对像素之间采样，先做面积平均再做三次插值。 */
+-            return "float2 grid=q/t.xy-.5,f=frac(grid),g=1-f;"
++             * 2DAffineTransform/2 和 Scale/1 符合 Catmull-Rom 核。 */
++            return "float2 grid=q-.5,f=frac(grid),g=1-f;"
+                    "float2 l=-.5*f*g*g,r=-.5*g*f*f;"
+                    "float2 m=1+f*f*(1.5*f-2.5),n=1+g*g*(1.5*g-2.5);"
+                    "float4 X=float4(l.x,m.x,n.x,r.x),Y=float4(l.y,m.y,n.y,r.y);"
+                    "a=0;for(int j=0;j<4;++j)for(int i=0;i<4;++i)"
+-                   "a+=readA((floor(grid)+float2(i,j)-.5)*t.xy)*X[i]*Y[j];";
++                   "a+=readA(floor(grid)+float2(i,j)-.5)*X[i]*Y[j];";
+     }
+     return "a=readA(q);";
+ }
+ 
++/* 单像素运算只读上一步的 a，保留顺序和每步要求的去预乘、钳位、再预乘。
++ * 需要采样邻居、显式精度或独立缓存的边界由调用方拆开。 */
+ static HRESULT fx_operation(struct d2d_device_context *ctx, struct fx_program *s, struct d2d_effect *e)
+ {
+     unsigned int i, j, mode, n = s->next;
+@@ -220,7 +219,6 @@
+             v[2][3] = det;
+             if ((mode = fx_uint(e,0)) > 4) return E_NOTIMPL;
+             if (fx_uint(e,1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            v[4][0] = v[4][1] = 1;
+             /* h、k 是输出走一格时读的位置走多远。 */
+             if (FAILED(hr = fx_append(s,"float3 P=float3(p,1);float d=dot(P,w.xyz);"
+                     "float2 q=float2(dot(P,u.xyz),dot(P,v.xyz))/d,"
+@@ -238,14 +236,17 @@
+             D2D1_MATRIX_3X2_F m = fx_matrix(e,s->edge), inv;
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             mode = fx_uint(e,e->kind == FX_Scale || e->kind == FX_Straighten ? 2 : 0);
+-            if (mode > 5 || (mode == 5 && (e->kind != FX_Scale ||
+-                    m._11 < .5f || m._22 < .5f))) return E_NOTIMPL;
++            if (mode > 5) return E_NOTIMPL;
+             if (e->kind != FX_Straighten && fx_uint(e,e->kind == FX_Scale ? 3 : 1))
+                 s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = inv._11; v[0][1] = inv._21; v[0][2] = inv._31;
+             v[1][0] = inv._12; v[1][1] = inv._22; v[1][2] = inv._32;
+-            v[4][0] = mode == 5 && m._11 < 1 ? 2 : 1;
+-            v[4][1] = mode == 5 && m._22 < 1 ? 2 : 1;
++            if (mode == 5)
++            {
++                /* 输入已经先缩小过，见 fx_minified。 */
++                D2D1_POINT_2F shrunk = fx_minify(&m);
++                for (i=0; i<3; ++i) { v[0][i] *= shrunk.x; v[1][i] *= shrunk.y; }
++            }
+             if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z),"
+                     "h=float2(u.x,v.x),k=float2(u.y,v.y);"))) return hr;
+             code = fx_sampling(s,mode);

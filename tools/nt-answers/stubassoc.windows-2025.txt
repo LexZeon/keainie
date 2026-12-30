@@ -1,0 +1,10 @@
+assoc/jpg 1
+assoc/gif 1
+assoc/png 1
+assoc/no-name 1
+assoc/edge0 0 1 5
+assoc/edge1 0 2 16
+assoc/edge2 0 5 46
+assoc/edge3 0 4 1
+assoc/edge4 0 6 1
+assoc/edge5 80070002 -2 0

@@ -1004,17 +1004,17 @@ impl Watcher {
             return;
         }
         // Server 2025 Window/watch_between、watch_pending：记录按 DWORD 排，末条只交到名字末尾。
-        // 和原来一样，存下和取出时都按补齐后的长度判满。只给实际收到的记录扩容。
+        // 放不放得下也只算到名字末尾（watchroom.c：26 字节的一条，给 26 字节就收得到）。只给实际收到的记录扩容。
         let start = self.changes.len().next_multiple_of(4);
         let size = record_size(name);
-        if size > self.most.saturating_sub(start) {
+        if 12 + name.len() * 2 > self.most.saturating_sub(start) {
             self.lose();
             return;
         }
         let end = start + size;
         let capacity = self.changes.capacity();
         if end > capacity {
-            let target = (capacity * 2).max(end).min(self.most);
+            let target = (capacity * 2).min(self.most).max(end);
             if self.changes.try_reserve_exact(target - self.changes.len()).is_err() {
                 self.lose();
                 return;
@@ -1605,7 +1605,7 @@ impl Watcher {
             return None;
         }
         let mut bytes = std::mem::take(&mut self.changes);
-        if std::mem::take(&mut self.lost) || bytes.len().next_multiple_of(4) > room {
+        if std::mem::take(&mut self.lost) || bytes.len() > room {
             return Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: Vec::new() });
         }
         // FILE_NOTIFY_INFORMATION：只有末条不指向下一条。直接交出这一串，不再逐条复制名字。
@@ -2658,9 +2658,9 @@ mod tests {
         }
         assert_eq!(got.bytes, expected);
 
-        // 旧版的容量核算含末条对齐。Window/watch_room_*：放不下就整批重扫，重问时不重放。
+        // 末条不算对齐（watchroom.c）。Window/watch_room_*：放不下就整批重扫，重问时不重放。
         batch(&mut watcher);
-        assert_eq!(watcher.take(79), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
+        assert_eq!(watcher.take(77), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
         assert_eq!(watcher.take(80), None);
         watcher.push(Action::Added, &two);
         let single = watcher.take(80).ok_or("重扫后漏了新通知")?;

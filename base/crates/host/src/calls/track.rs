@@ -9,7 +9,7 @@
 use super::*;
 use base_nt::menu::{self, Item, ReplyTarget};
 use base_nt::menuplace::{self, EDGE as POPUP_EDGE};
-use base_nt::metrics::Rect;
+use base_nt::metrics::{less, plus, Rect};
 use base_nt::monitor::Monitor;
 use std::collections::HashMap;
 
@@ -95,8 +95,8 @@ impl Popup {
     fn seen(&self, k: usize) -> Option<Rect> {
         let r = *self.rects.get(k)?;
         let Some(roll) = &self.roll else { return Some(r) };
-        let r = Rect { top: r.top - roll.at, bottom: r.bottom - roll.at, ..r };
-        (r.bottom > roll.top && r.top < roll.top + roll.room).then_some(r)
+        let r = r.seen_from(0, roll.at);
+        (r.bottom > roll.top && r.top < roll.top.saturating_add(roll.room)).then_some(r)
     }
 }
 
@@ -686,9 +686,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // seen 给绘制留着整项，滚动后可能伸出窗口。先排除这一层，仍要看下面的菜单和菜单栏。
             let Some(whole) = self.windows.with(u64::from(popup.window), |w| w.window).filter(inside) else { continue };
             if let Some(roll) = &popup.roll {
-                let (above, below) = (y < roll.top, y >= roll.top + roll.room);
+                let (above, below) = (y < roll.top, y >= roll.top.saturating_add(roll.room));
                 if above || below {
-                    let edge = y < whole.top + POPUP_EDGE || y >= whole.bottom - POPUP_EDGE;
+                    let within = whole.grown(0, -POPUP_EDGE);
+                    let edge = y < within.top || y >= within.bottom;
                     return if edge { Hit::InPopup } else { Hit::Arrow(level, below) };
                 }
             }
@@ -869,17 +870,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let most = if limit == 0 { i32::MAX } else { i32::try_from(limit).unwrap_or(i32::MAX) };
         let spans: Vec<menuplace::Span> = rects.iter().map(|r| (r.1, r.3)).collect();
         let (height, room) = menuplace::fit(&spans, size.1, most.min(monitor.area.height()));
-        let at = place((size.0 + 2 * POPUP_EDGE, height), monitor);
+        let at = place((size.0.saturating_add(2 * POPUP_EDGE), height), monitor);
         let Some(window) = self.make_popup_window(t.hwnd, at) else { return false };
-        let (x, y) = (at.left + POPUP_EDGE, at.top + POPUP_EDGE + room.map_or(0, |_| menuplace::ARROW));
+        let (x, y) = plus((at.left, at.top), (POPUP_EDGE, POPUP_EDGE + room.map_or(0, |_| menuplace::ARROW)));
         let roll = room.map(|room| Roll { at: menuplace::settle(&spans, room, scrolled), spans, top: y, room });
         // 放得下的从头来（`menutall_max_445`）
         let first = roll.as_ref().map_or(0, Roll::first);
         self.icons.with_menu(menu, |m| m.scrolled = first);
-        let rects = rects
-            .into_iter()
-            .map(|(l, tp, r, b)| Rect { left: x + l, top: y + tp, right: x + r, bottom: y + b })
-            .collect();
+        let rects =
+            rects.into_iter().map(|(left, top, right, bottom)| Rect { left, top, right, bottom }.moved(x, y)).collect();
         let nocheck = style & menu::MNS_NOCHECK != 0;
         let look = Look { classic, text_left, keys_left, mark_right, lines, nocheck, either };
         let popup = Popup { menu, window, items, rects, selected: None, by_mouse: false, look, roll };
@@ -1385,12 +1384,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ex_style: WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             window: at,
             // 四边各 3（`Window/poplook_*` 的 client）
-            client: Rect {
-                left: at.left + POPUP_EDGE,
-                top: at.top + POPUP_EDGE,
-                right: at.right - POPUP_EDGE,
-                bottom: at.bottom - POPUP_EDGE,
-            },
+            client: at.grown(-POPUP_EDGE, -POPUP_EDGE),
             owner,
             thread: Self::thread_id(),
             desktop: self.desktop_id(),
@@ -1465,7 +1459,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if only.is_none() {
             let whole = Rect { left: 0, top: 0, right: at.width(), bottom: at.height() };
             pieces.push((whole, edge));
-            pieces.push((Rect { left: 1, top: 1, right: whole.right - 1, bottom: whole.bottom - 1 }, back));
+            pieces.push((whole.grown(-1, -1), back));
         }
         let mut texts = Vec::new();
         // 默认的那项是粗体（`Window/poplook_thick`、`poplook_own_thick`、`poplook_own_bold`）
@@ -1492,33 +1486,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             let Some(r) = popup.seen(k) else { continue };
-            let r = Rect {
-                left: r.left - at.left,
-                top: r.top - at.top,
-                right: r.right - at.left,
-                bottom: r.bottom - at.top,
-            };
+            let r = r.seen_from(at.left, at.top);
+            // 从项的左上角算的点
+            let put = |x: i32, y: i32| plus((r.left, r.top), (x, y));
             let selected = popup.selected == Some(k);
             // 给窗口的矩形是客户区坐标
-            let client = |l: i32, t: i32, r: i32, b: i32| Rect {
-                left: l - POPUP_EDGE,
-                top: t - POPUP_EDGE,
-                right: r - POPUP_EDGE,
-                bottom: b - POPUP_EDGE,
-            };
+            let client = |r: Rect| r.seen_from(POPUP_EDGE, POPUP_EDGE);
             if item.kind & menu::MFT_OWNERDRAW != 0 {
                 let action = if only.is_some() { ownmenu::ODA_SELECT } else { ownmenu::ODA_DRAWENTIRE };
-                let rect = client(r.left, r.top, r.right, r.bottom);
+                let rect = client(r);
                 drawn.push(ownmenu::Drawn { at: k, item: item.clone(), origin: (0, 0), rect, selected, action });
                 continue;
             }
             if item.kind & menu::MFT_SEPARATOR != 0 {
-                let line = |y: i32, side: i32| Rect {
-                    left: r.left + side,
-                    top: r.top + y,
-                    right: r.right - side,
-                    bottom: r.top + y + 1,
-                };
+                let line = |y: i32, side: i32| Rect::sized(side, y, r.width() - 2 * side, 1).moved(r.left, r.top);
                 if classic {
                     pieces.push((line(3, 1), shadow));
                     pieces.push((line(4, 1), system_color(COLOR_BTNHIGHLIGHT)));
@@ -1528,10 +1509,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 continue;
             }
             // 一块盖在底上的：项的左上角起，盖住多少
-            let on = |p: menulook::Patch, color: u32| {
-                let (left, top) = (r.left + p.0, r.top + p.1);
-                (Rect { left, top, right: left + p.2, bottom: top + p.3 }, color)
-            };
+            let on = |p: menulook::Patch, color: u32| (Rect::sized(p.0, p.1, p.2, p.3).moved(r.left, r.top), color);
             if only.is_some() {
                 pieces.push((r, back));
             }
@@ -1557,26 +1535,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (shown, _, keys) = menu::shown_text(item.text.as_deref().unwrap_or_default());
             // 字高 15（Segoe UI 9 磅）放在正中，除不尽的偏上（高 22 的 `Window/poplook_ink`、高 19 的 `Window/poplook_pic_8_0_ink`）；
             // 旧样式的字再高一个点（`Window/poplook_ink_own`）
-            let top = r.top + (r.height() - height) / 2 - i32::from(classic);
+            let top = (r.height() - height) / 2 - i32::from(classic);
             let keys = keys.map(|keys| (popup.look.keys_left.get(k).copied().unwrap_or(0), keys));
             let (texts, top) =
                 if item.state & menu::MFS_DEFAULT != 0 { (&mut bold, top - lift) } else { (&mut texts, top) };
             for (x, text) in std::iter::once((popup.look.text_left, shown)).chain(keys) {
                 if classic && gray && !selected {
-                    let at = (r.left + x + 1, top + 1);
-                    texts.push((at, text.clone(), None, system_color(COLOR_BTNHIGHLIGHT)));
+                    texts.push((put(x + 1, top + 1), text.clone(), None, system_color(COLOR_BTNHIGHLIGHT)));
                 }
-                texts.push(((r.left + x, top), text, None, color));
+                texts.push((put(x, top), text, None, color));
             }
             let ink = if classic || gray { color } else { menulook::INK };
             let mut marks = Vec::new();
             let own_mark = self.mark_picture(item).filter(|_| !popup.look.nocheck);
             if let Some((bitmap, (w, h))) = own_mark {
                 if !classic {
-                    let at = (r.left + popup.look.mark_right - w, r.top + (r.height() - h) / 2);
+                    let at = put(popup.look.mark_right - w, (r.height() - h) / 2);
                     pictures.push(Picture { at, bitmap, gray, classic, old_mark: false });
                 } else if w >= OLD_MARK && h >= OLD_MARK {
-                    let at = (r.left + OLD_MARK_LEFT, r.top + (r.height() - OLD_MARK) / 2);
+                    let at = put(OLD_MARK_LEFT, (r.height() - OLD_MARK) / 2);
                     pictures.push(Picture { at, bitmap, gray, classic, old_mark: true });
                 }
             }
@@ -1592,7 +1569,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     bitmap => {
                         if let Some((w, h)) = self.bitmap_size(bitmap as u32) {
                             let x = if item.text.is_none() { popup.look.text_left } else { column - w };
-                            let at = (r.left + x, r.top + (r.height() - h) / 2);
+                            let at = put(x, (r.height() - h) / 2);
                             pictures.push(Picture { at, bitmap: bitmap as u32, gray, classic, old_mark: false });
                         }
                     }
@@ -1631,8 +1608,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             if item.bitmap == menu::HBMMENU_CALLBACK {
                 let (w, h) = item.measured.unwrap_or_default();
-                let (left, top) = (r.left + 19 * s, r.top + 1);
-                let rect = client(left, top, left + w, top + h);
+                let rect = client(Rect::sized(19 * s, 1, w, h).moved(r.left, r.top));
                 let action = ownmenu::ODA_DRAWENTIRE;
                 drawn.push(ownmenu::Drawn { at: k, item: item.clone(), origin: (0, 0), rect, selected, action });
             }
@@ -1668,7 +1644,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 右下错一个点垫一层亮的，上面一层暗的
             let carve = |at: (i32, i32), inks: fn(u32) -> bool| {
                 for (by, color) in [(1, COLOR_BTNHIGHLIGHT), (0, COLOR_BTNSHADOW)] {
-                    let (ink, at) = (pixel(color), (at.0 + by, at.1 + by));
+                    let (ink, at) = (pixel(color), plus(at, (by, by)));
                     self.lay_bitmap((window, part), at, bitmap, most, 255, |p| if inks(p) { ink } else { 0 });
                 }
             };
@@ -1689,7 +1665,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.lay_bitmap((window, part), at, bitmap, all, menulook::GRAY_PICTURE, menulook::gray_pixel)
                 }
                 // 从项的左边画起（`Window/poplook_mark_old_gray_at_*`）
-                (true, true) => carve((at.0 - OLD_MARK_LEFT, at.1), menulook::dark_pixel),
+                (true, true) => carve(less(at, (OLD_MARK_LEFT, 0)), menulook::dark_pixel),
                 (false, _) if mono => {
                     self.lay_bitmap(
                         (window, part),

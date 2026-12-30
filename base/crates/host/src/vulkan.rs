@@ -701,10 +701,10 @@ unsafe extern "C" fn get_queue(client: usize, family: u32, index: u32, out: *mut
 unsafe extern "C" fn get_queue2(client: usize, info: &QueueInfo, out: *mut usize) {
     let d = from_client::<Device>(client);
     let queues = std::slice::from_raw_parts(d.add(1).cast::<Queue>(), (*d).count);
-    *out = queues
+    let found = queues
         .iter()
-        .find(|q| q.info.flags == info.flags && q.info.family == info.family && q.info.index == info.index)
-        .map_or(0, |q| q.obj.client);
+        .find(|q| q.info.flags == info.flags && q.info.family == info.family && q.info.index == info.index);
+    out.write_unaligned(found.map_or(0, |q| q.obj.client));
 }
 
 // VkBuffer、VkImage 直接给程序；信号量和栅栏还得让 winevulkan 的其他调用能从第一格读到宿主句柄。
@@ -714,7 +714,7 @@ macro_rules! create {
             let d = &*from_client::<Device>(client);
             let mut raw = 0;
             let status = proc_at!(d.f.$function, (usize, usize, usize, &mut usize) -> i32, ABSENT)(d.obj.host, info, 0, &mut raw);
-            if status == 0 { *out = if $wrapped { wrap(raw) } else { raw }; }
+            if status == 0 { out.write_unaligned(if $wrapped { wrap(raw) } else { raw }) }
             status
         }
     }

@@ -1,6 +1,6 @@
 # 0367　流名和 Mac 文件名分开
 
-2026-12-27，已采用，B200。接 [0157](0157-drive-letters-and-file-names.md)。
+2026-12-27，已采用，B200。接 [0157](0157-drive-letters-and-file-names.md)。没做的命名流后来由 [0402](0402-streams-on-the-file.md) 做了。
 
 ## 依据
 

@@ -1,0 +1,36 @@
+Linkpriv/mode_at_first	0 1
+Linkpriv/own_token	off
+Linkpriv/own_plain	1 0 left=1 after=off
+Linkpriv/own_allow	1 0 left=1 after=off
+Linkpriv/own_folder	1 0 left=1 after=off
+Linkpriv/own_folder_allow	1 0 left=1 after=off
+Linkpriv/own_raw_symlink	00000000 410
+Linkpriv/own_raw_junction	00000000 410
+Linkpriv/without_mode_0_token	absent
+Linkpriv/without_mode_0_plain	0 1314 left=0 after=absent
+Linkpriv/without_mode_0_allow	0 1314 left=0 after=absent
+Linkpriv/without_mode_0_folder	0 1314 left=0 after=absent
+Linkpriv/without_mode_0_folder_allow	0 1314 left=0 after=absent
+Linkpriv/without_mode_0_raw_symlink	00000000 410
+Linkpriv/without_mode_0_raw_junction	00000000 410
+Linkpriv/own_mode_0_token	off
+Linkpriv/own_mode_0_plain	1 0 left=1 after=off
+Linkpriv/own_mode_0_allow	1 0 left=1 after=off
+Linkpriv/own_mode_0_folder	1 0 left=1 after=off
+Linkpriv/own_mode_0_folder_allow	1 0 left=1 after=off
+Linkpriv/own_mode_0_raw_symlink	00000000 410
+Linkpriv/own_mode_0_raw_junction	00000000 410
+Linkpriv/without_mode_1_token	absent
+Linkpriv/without_mode_1_plain	0 1314 left=0 after=absent
+Linkpriv/without_mode_1_allow	1 0 left=1 after=absent
+Linkpriv/without_mode_1_folder	0 1314 left=0 after=absent
+Linkpriv/without_mode_1_folder_allow	1 0 left=1 after=absent
+Linkpriv/without_mode_1_raw_symlink	00000000 410
+Linkpriv/without_mode_1_raw_junction	00000000 410
+Linkpriv/own_mode_1_token	off
+Linkpriv/own_mode_1_plain	1 0 left=1 after=off
+Linkpriv/own_mode_1_allow	1 0 left=1 after=off
+Linkpriv/own_mode_1_folder	1 0 left=1 after=off
+Linkpriv/own_mode_1_folder_allow	1 0 left=1 after=off
+Linkpriv/own_mode_1_raw_symlink	00000000 410
+Linkpriv/own_mode_1_raw_junction	00000000 410

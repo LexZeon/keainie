@@ -309,12 +309,12 @@ pub fn popup_layout(items: &[Item], cells: &[Cell], style: u32) -> Layout {
                     text_row.max(highs.max().unwrap_or(mark).saturating_add(6 * s))
                 }
             };
-            out.rects.push((left, y, left + width, y + h));
+            out.rects.push((left, y, left.saturating_add(width), y.saturating_add(h)));
             out.keys_left.push(width - if classic { 22 * s } else { 23 * s } - keys.unwrap_or(0));
-            y += h;
+            y = y.saturating_add(h);
         }
-        out.size = (left + width, out.size.1.max(y));
-        left += width + column_gap;
+        out.size = (left.saturating_add(width), out.size.1.max(y));
+        left = left.saturating_add(width).saturating_add(column_gap);
         start = end;
     }
     out
@@ -739,7 +739,8 @@ impl Icons {
                     let item = &mut m.items[at];
                     item.measuring = false;
                     if item.id == id && item.data == data && item.needs_size() {
-                        item.measured = size;
+                        // 窗口答多大都有（farfuzz.c）；屏幕没有这么大的，收住了后面排版一项项加才不过头
+                        item.measured = size.map(|(w, h)| (w.clamp(0, 1 << 24), h.clamp(0, 1 << 24)));
                     }
                 });
                 if size.is_none() {

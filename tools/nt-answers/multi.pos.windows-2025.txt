@@ -1,0 +1,1 @@
+enum 0 \\.\DISPLAY1 primary=1 rect=0,0,1024,768

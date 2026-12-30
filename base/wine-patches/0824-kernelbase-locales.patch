@@ -1,0 +1,1977 @@
+kernelbase：名单上没有的地区名也认，常用地区的格式照真 Windows，加首字母大写。
+
+一、写法合规、名单上没有的地区名（sr-SP、en-CN、xx-YY）以前一律答错误 87，.NET 建这种 CultureInfo 就抛异常。真 Windows 都认：编号 0x1000，
+格式照同语言的，没见过的语言照不分地区的，国家、货币按地区码另查。用户自己的地区是这种的，编号是 LOCALE_CUSTOM_DEFAULT（0xc00），
+界面语言不跟着变。写法、名字、每一项怎么来，照 tools/nt-answers/localename.c、userlocale.c。
+二、locale.nls 照 CLDR，和真 Windows 有不少出入（de-DE 的短日期我们答 d.M.yyyy，真的是 dd.MM.yyyy）。locale_fixes.h 是 59 个常用地区里和
+tools/nt-answers/localefmt.c 的答案不一样的那些项，用到那个地区时才改；法国的千分位（补丁 0518）并进来了。
+三、LCMAP_TITLECASE 以前不做，照 tools/nt-answers/titlecase.c。
+公开文档：微软「Locale Names」「LOCALE_CUSTOM_* Constants」「LCMapStringEx」，BCP 47。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -312,6 +312,7 @@
+ static const NLS_LOCALE_LCNAME_INDEX *lcnames_index;
+ static const NLS_LOCALE_HEADER *locale_table;
+ static const WCHAR *locale_strings;
++static const NLS_LOCALE_DATA **locale_cache;  /* what get_locale_data() gives for each of them, NULL is not asked for yet */
+ static const NLS_LOCALE_DATA *system_locale;
+ static const NLS_LOCALE_DATA *user_locale;
+ 
+@@ -432,8 +433,96 @@
+       0, 0, { (DWORD_PTR)(__FILE__ ": locale_section") }
+ };
+ static CRITICAL_SECTION locale_section = { &critsect_debug, -1, 0, 0, 0, 0 };
++
++
++/* locale.nls 以外的：改过的地区（locale_fixes.h）和名单上没有的地区，结构和字都放在这一块里。
++ * 字的位置最高一位是 1，低位是从这一块开头数起的第几个。只加不减，加的时候拿着 locale_section，读的时候不用拿。 */
++#define EXTRA_STRING 0x80000000
++#define EXTRA_SIZE   0x800000  /* 先占地址，用到哪里才要到哪里 */
++
++static WCHAR *extra_strings;
++static SIZE_T extra_used, extra_committed;  /* 都是多少字节 */
++
++
++static inline const WCHAR *nls_string( DWORD pos )
++{
++    return pos & EXTRA_STRING ? extra_strings + (pos & ~EXTRA_STRING) : locale_strings + pos;
++}
++
++
++/* 要一段，八字节对齐。满了是 NULL */
++static void *extra_alloc( SIZE_T size )
++{
++    SIZE_T end = (extra_used + size + 7) & ~7;
++    void *ret;
++
++    if (end > EXTRA_SIZE) return NULL;
++    if (end > extra_committed)
++    {
++        SIZE_T commit = (end + 0x3fff) & ~0x3fff;
++
++        if (!extra_strings && !(extra_strings = VirtualAlloc( NULL, EXTRA_SIZE, MEM_RESERVE, PAGE_READWRITE ))) return NULL;
++        if (!VirtualAlloc( extra_strings, commit, MEM_COMMIT, PAGE_READWRITE )) return NULL;
++        extra_committed = commit;
++    }
++    ret = (char *)extra_strings + extra_used;
++    extra_used = end;
++    return ret;
++}
++
++
++/* 照 locale.nls 的样子放一串字：长度、字、一个 0。放不下是空的 */
++static DWORD extra_string( const WCHAR *str, UINT len )
++{
++    WCHAR *ptr = extra_alloc( (len + 2) * sizeof(WCHAR) );
+ 
++    if (!ptr) return 0;
++    ptr[0] = len;
++    memcpy( ptr + 1, str, len * sizeof(WCHAR) );
++    ptr[len + 1] = 0;
++    return EXTRA_STRING | (ptr - extra_strings);
++}
+ 
++
++#include "locale_fixes.h"
++
++/* 真 Windows 答的和 locale.nls 不一样的，换到 data 里 */
++static void fix_locale_data( NLS_LOCALE_DATA *data, const WCHAR *ptr, BOOL neutral )
++{
++    while (*ptr >= 0xf000 && *ptr < 0xf000 + ARRAY_SIZE(locale_fix_fields))
++    {
++        UINT field = *ptr++ - 0xf000, count = 0;
++        USHORT offset = locale_fix_fields[field].offset;
++        void *dst = (char *)data + offset;
++        NLS_LOCALE_DATA unused;
++        DWORD pos[24];
++
++        if (neutral && (offset == offsetof( NLS_LOCALE_DATA, sengdisplayname ) ||
++                        offset == offsetof( NLS_LOCALE_DATA, snativedisplayname ) ||
++                        offset == offsetof( NLS_LOCALE_DATA, snativelangname )))
++            dst = (char *)&unused + offset;
++
++        do
++        {
++            UINT len = wcslen( ptr );
++
++            if (locale_fix_fields[field].kind == FIX_NUMBER) *(USHORT *)dst = wcstoul( ptr, NULL, 10 );
++            else pos[count++] = extra_string( ptr, len );
++            ptr += len + 1;
++        } while (*ptr && *ptr < 0xefff && count < ARRAY_SIZE(pos));
++
++        if (locale_fix_fields[field].kind == FIX_STRING) *(UINT *)dst = pos[0];
++        if (locale_fix_fields[field].kind == FIX_ARRAY)
++        {
++            UINT list = extra_string( (const WCHAR *)pos, count * sizeof(*pos) / sizeof(WCHAR) );
++
++            if (list) *(WCHAR *)nls_string( list ) = count;
++            *(UINT *)dst = list;
++        }
++    }
++}
++
++
+ static void load_locale_nls(void)
+ {
+     struct
+@@ -473,6 +562,8 @@
+     geo_index_count = geo_header->index_count;
+     map_ptr = (const USHORT *)((char *)header + header->charmaps);
+     for (i = 0; i < NB_CHARMAPS; i++, map_ptr += *map_ptr) charmaps[i] = map_ptr + 1;
++    locale_cache = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY,
++                                    locale_table->nb_locales * sizeof(*locale_cache) );
+ }
+ 
+ 
+@@ -543,13 +634,50 @@
+ }
+ 
+ 
+-static const NLS_LOCALE_DATA *get_locale_data( UINT idx )
++/* 头一回用到一个地区：有要改的就抄一份改 */
++static const NLS_LOCALE_DATA *load_locale_data( UINT idx )
+ {
++    static UINT fixes[80], fix_count;
+     ULONG offset = locale_table->locales_offset + idx * locale_table->locale_size;
+-    return (const NLS_LOCALE_DATA *)((const char *)locale_table + offset);
++    const NLS_LOCALE_DATA *ret = (const NLS_LOCALE_DATA *)((const char *)locale_table + offset);
++    const WCHAR *name = locale_strings + ret->sname + 1;
++    NLS_LOCALE_DATA *data;
++    UINT i;
++
++    /* 只有语言的（en、zh-Hant），格式和它的默认地区一样 */
++    if (!ret->inotneutral) name = locale_strings + ret->ssortlocale + 1;
++
++    RtlEnterCriticalSection( &locale_section );
++    if (!fix_count)
++    {
++        for (i = 0; i < ARRAY_SIZE(locale_fixes); i++)
++            if (locale_fixes[i] == 0xefff && fix_count < ARRAY_SIZE(fixes)) fixes[fix_count++] = i + 1;
++    }
++    for (i = 0; i < fix_count; i++) if (!wcscmp( locale_fixes + fixes[i], name )) break;
++    if (locale_cache[idx]) ret = locale_cache[idx];
++    else
++    {
++        if (i < fix_count && (data = extra_alloc( sizeof(*data) )))
++        {
++            *data = *ret;
++            fix_locale_data( data, locale_fixes + fixes[i] + wcslen(name) + 1, !ret->inotneutral );
++            ret = data;
++        }
++        InterlockedExchangePointer( (void **)&locale_cache[idx], (void *)ret );
++    }
++    RtlLeaveCriticalSection( &locale_section );
++    return ret;
+ }
+ 
+ 
++static inline const NLS_LOCALE_DATA *get_locale_data( UINT idx )
++{
++    const NLS_LOCALE_DATA *ret = locale_cache[idx];
++
++    return ret ? ret : load_locale_data( idx );
++}
++
++
+ static const struct calendar *get_calendar_data( const NLS_LOCALE_DATA *locale, UINT id )
+ {
+     if (id == CAL_HIJRI && locale->islamic_cal[0]) id = locale->islamic_cal[0];
+@@ -583,7 +711,7 @@
+     while (min <= max)
+     {
+         int res, pos = (min + max) / 2;
+-        const WCHAR *str = locale_strings + lcnames_index[pos].name;
++        const WCHAR *str = nls_string( lcnames_index[pos].name );
+         res = compare_locale_names( name, str + 1 );
+         if (res < 0) max = pos - 1;
+         else if (res > 0) min = pos + 1;
+@@ -639,10 +767,238 @@
+ }
+ 
+ 
+-static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid )
++/* 名单上没有、写法又对的地区名（sr-SP、en-CN、xx-YY），真 Windows 也认，编号一律 0x1000，格式照同语言的，
++ * 没见过的语言照不分地区的。问回来的样子在 tools/nt-answers/localename.c。用过的都留着，一共没几个，一个一个比 */
++struct made_locale
++{
++    NLS_LOCALE_DATA     data;
++    struct made_locale *next;
++    UINT                symbol;   /* LOCALE_SCURRENCY 照地区码答，GetCurrencyFormat 却用 data 里的 */
++    UINT                country;  /* LOCALE_IDEFAULTCOUNTRY */
++};
++static struct made_locale *made_locales;
++
++
++static inline BOOL is_made_locale( const NLS_LOCALE_DATA *locale )
++{
++    return locale->ilanguage == LOCALE_CUSTOM_UNSPECIFIED && locale->sname & EXTRA_STRING;
++}
++
++
++struct locale_name
++{
++    WCHAR str[LOCALE_NAME_MAX_LENGTH];  /* 语言小写、文字头一个大写、地区大写、别的小写，中间都是减号 */
++    UINT  len;
++    UINT  language, script, region;     /* 语言多长；文字、地区从第几个字开始，0 是没有 */
++    UINT  parent;                       /* 去掉扩展或者最后一段还剩多长 */
++};
++
++/* 看写法对不对（微软「Locale Names」、BCP 47；宽严照 localename.c 的 shape_*） */
++static BOOL parse_locale_name( const WCHAR *src, struct locale_name *name )
+ {
++    UINT i, start, len = 0, digits, extension = 0;
++    BOOL wanted = FALSE;  /* 后面还得有一段 */
++
++    memset( name, 0, sizeof(*name) );
++    for (;;)
++    {
++        for (start = len, digits = 0; *src && *src != '-' && *src != '_'; src++, len++)
++        {
++            WCHAR ch = *src >= 'A' && *src <= 'Z' ? *src + 'a' - 'A' : *src;
++
++            if (ch >= '0' && ch <= '9') digits++;
++            else if (ch < 'a' || ch > 'z') return FALSE;
++            if (len >= LOCALE_NAME_MAX_LENGTH - 1) return FALSE;
++            name->str[len] = ch;
++        }
++        i = len - start;
++        if (!i || i > 8) return FALSE;
++        wanted = FALSE;
++        if (!start)
++        {
++            if (i > 3 || digits) return FALSE;
++            name->language = i;
++            wanted = i == 1;
++        }
++        else if (name->language == 1 || name->region || extension)
++        {
++            if (i == 1 && !extension) extension = start - 1;
++            if (start == 2 && i == 2 && !digits)  /* a-US */
++            {
++                name->str[2] += 'A' - 'a';
++                name->str[3] += 'A' - 'a';
++            }
++        }
++        else if (i == 1)
++        {
++            extension = start - 1;
++            wanted = TRUE;
++        }
++        else if (i == 4 && !digits && !name->script)
++        {
++            name->script = start;
++            name->str[start] += 'A' - 'a';
++        }
++        else if ((i == 2 && !digits) || (i == 3 && digits == 3))
++        {
++            name->region = start;
++            if (!digits) for (i = start; i < len; i++) name->str[i] += 'A' - 'a';
++        }
++        else return FALSE;
++
++        if (!*src) break;
++        if (len >= LOCALE_NAME_MAX_LENGTH - 1) return FALSE;
++        name->parent = len;
++        name->str[len++] = '-';
++        src++;
++    }
++    if (wanted) return FALSE;
++    if (name->language == 1) name->parent = 0;
++    else if (extension) name->parent = extension;
++    name->len = len;
++    return TRUE;
++}
++
++
++/* 照着名单上的哪一个：从后往前一段一段去掉，带文字的地区不带文字再找一遍 */
++static const NLS_LOCALE_LCNAME_INDEX *find_locale_base( const struct locale_name *name )
++{
+     const NLS_LOCALE_LCNAME_INDEX *entry;
++    WCHAR tmp[LOCALE_NAME_MAX_LENGTH];
++    UINT len = name->len;
+ 
++    if (name->language == 1) return find_lcname_entry( L"" );
++    memcpy( tmp, name->str, sizeof(tmp) );
++    for (;;)
++    {
++        tmp[len] = 0;
++        if ((entry = find_lcname_entry( tmp ))) return entry;
++        while (len && tmp[len] != '-') len--;
++        if (!len) return find_lcname_entry( L"" );
++        if (name->script && len == name->region - 1)
++        {
++            WCHAR plain[LOCALE_NAME_MAX_LENGTH];
++
++            memcpy( plain, tmp, name->script * sizeof(WCHAR) );
++            wcscpy( plain + name->script, tmp + name->region );
++            if ((entry = find_lcname_entry( plain ))) return entry;
++        }
++    }
++}
++
++
++static DWORD extra_format( const WCHAR *format, const WCHAR *str, UINT len )
++{
++    WCHAR buffer[LOCALE_NAME_MAX_LENGTH + 1];
++
++    swprintf( buffer, ARRAY_SIZE(buffer), format, (int)len, str );
++    buffer[ARRAY_SIZE(buffer) - 1] = 0;  /* 太长的截断，和真 Windows 一样 */
++    return extra_string( buffer, wcslen( buffer ));
++}
++
++
++static const NLS_LOCALE_DATA *make_locale( const WCHAR *src )
++{
++    static const WCHAR imf[] = L"International Monetary Fund";
++    const NLS_LOCALE_DATA *known, *base;
++    const NLS_LOCALE_LCNAME_INDEX *entry;
++    const struct geo_id *geo = NULL;
++    struct made_locale *made, **last;
++    struct locale_name name;
++    NLS_LOCALE_DATA *data;
++    WCHAR *region, tmp[8];
++
++    for (made = made_locales; made; made = made->next)
++        if (!compare_locale_names( src, nls_string( made->data.sname ) + 1 )) return &made->data;
++
++    if (!parse_locale_name( src, &name )) return NULL;
++    entry = find_locale_base( &name );
++    known = base = get_locale_data( entry->idx );
++    if (!known->inotneutral && (entry = find_lcname_entry( nls_string( known->ssortlocale ) + 1 )))
++        base = get_locale_data( entry->idx );
++
++    RtlEnterCriticalSection( &locale_section );
++    for (last = &made_locales; *last; last = &(*last)->next)
++        if (!wcscmp( name.str, nls_string( (*last)->data.sname ) + 1 )) break;
++    if ((made = *last) || !(made = extra_alloc( sizeof(*made) ))) goto done;
++
++    data = &made->data;
++    *data = *base;
++    data->ilanguage          = LOCALE_CUSTOM_UNSPECIFIED;
++    data->idefaultlanguage   = base->ilanguage == LANG_INVARIANT ? MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT ) : base->ilanguage;
++    data->sname              = data->ssortlocale = extra_string( name.str, name.len );
++    data->sparent            = extra_string( name.str, name.parent );
++    data->sengdisplayname    = data->snativedisplayname = extra_format( L"Unknown Locale (%.*s)", name.str, name.len );
++    data->senglanguage       = data->snativelangname = extra_format( L"Unknown Language (%.*s)", name.str,
++                                                                     name.region ? name.parent : name.len );
++    data->sabbrevlangname    = known->sabbrevlangname;
++    if (name.script) data->sscripts = extra_format( L"%.*s;", name.str + name.script, 4 );
++    if (!nls_string( known->sname )[0])
++    {
++        data->sabbrevlangname  = extra_string( L"ZZZ", 3 );
++        data->siso639langname  = data->siso639langname2 = name.language == 1 ? extra_string( L"und", 3 )
++                                                                             : extra_string( name.str, name.language );
++    }
++
++    region = name.str + name.region;
++    if (!name.region)
++    {
++        data->inotneutral      = 0;
++        data->sengcountry      = data->snativectryname = extra_string( L"Unknown Region (", 16 );
++        data->siso3166ctryname = extra_string( L"ZZ", 2 );
++        data->igeoid           = 0xf4;
++    }
++    else
++    {
++        UINT len = region[0] >= 'A' ? 2 : 3;
++
++        data->sengcountry      = data->snativectryname = extra_format( L"Unknown Region (%.*s)", region, len );
++        data->siso3166ctryname = extra_string( region, len );
++        data->igeoid           = 0x989e;  /* 全世界 */
++        lstrcpynW( tmp, region, len + 1 );
++        if (len == 2) geo = find_geo_name_entry( tmp );
++        if (geo && geo->id == data->igeoid) geo = NULL;
++    }
++    made->country = 1;
++    if (data->ireadinglayout == 2) data->ireadinglayout = 0;
++    if (!name.region || compare_locale_names( nls_string( base->siso3166ctryname ) + 1, tmp ))
++    {
++        /* 同语言没有这个地区的，和钱有关的都不照着 */
++        data->sabbrevctryname  = data->siso3166ctryname2 = extra_string( L"ZZZ", 3 );
++        data->scurrency        = made->symbol = extra_string( L"\x00a4", 1 );
++        data->sintlsymbol      = extra_string( L"XDR", 3 );
++        data->sengcurrname     = data->snativecurrname = extra_string( imf, ARRAY_SIZE(imf) - 1 );
++        data->icurrdigits      = 2;
++        data->icountry         = 1;
++        data->imeasure         = 0;
++        data->ipapersize       = 9;  /* A4 */
++        if (geo)
++        {
++            data->icountry     = geo->dialcode;
++            data->igeoid       = geo->id;
++            data->sintlsymbol  = extra_string( geo->currcode, wcslen( geo->currcode ));
++            made->symbol       = extra_string( geo->currsymbol, wcslen( geo->currsymbol ));
++        }
++    }
++    else
++    {
++        data->igeoid  = base->igeoid;
++        made->symbol  = base->scurrency;
++        made->country = base->icountry;
++    }
++    made->next = NULL;
++    InterlockedExchangePointer( (void **)last, made );
++done:
++    RtlLeaveCriticalSection( &locale_section );
++    return made ? &made->data : NULL;
++}
++
++
++/* 只找名单上的 */
++static const NLS_LOCALE_DATA *get_listed_locale( const WCHAR *name, LCID *lcid )
++{
++    const NLS_LOCALE_LCNAME_INDEX *entry;
++
+     if (name == LOCALE_NAME_USER_DEFAULT)
+     {
+         *lcid = user_lcid;
+@@ -654,11 +1010,26 @@
+         return system_locale;
+     }
+     if (!(entry = find_lcname_entry( name ))) return NULL;
+-    *lcid = entry->id;
++    *lcid = entry->id & ~0x80000000;  /* 别名（zh-Hans-CN）也是那个编号 */
+     return get_locale_data( entry->idx );
+ }
+ 
+ 
++static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid )
++{
++    const NLS_LOCALE_DATA *locale = get_listed_locale( name, lcid );
++
++    if (!locale)
++    {
++        *lcid = LOCALE_CUSTOM_UNSPECIFIED;
++        locale = make_locale( name );
++    }
++    /* 用户自己的那个另有编号（userlocale.c） */
++    if (*lcid == LOCALE_CUSTOM_UNSPECIFIED && locale && locale == user_locale) *lcid = LOCALE_CUSTOM_DEFAULT;
++    return locale;
++}
++
++
+ static const struct sortguid *get_language_sort( const WCHAR *name )
+ {
+     const NLS_LOCALE_LCNAME_INDEX *entry;
+@@ -674,23 +1045,29 @@
+     if (name == LOCALE_NAME_USER_DEFAULT)
+     {
+         if (current_locale_sort) return current_locale_sort;
+-        name = locale_strings + user_locale->sname + 1;
++        name = nls_string( user_locale->sname ) + 1;
+     }
+     else if (name[0] == '!' && !compare_locale_names( name, LOCALE_NAME_SYSTEM_DEFAULT ))
+     {
+-        name = locale_strings + system_locale->sname + 1;
++        name = nls_string( system_locale->sname ) + 1;
+     }
+ 
+     if (!(entry = find_lcname_entry( name )))
+     {
+-        WARN( "unknown locale %s\n", debugstr_w(name) );
+-        SetLastError( ERROR_INVALID_PARAMETER );
+-        return NULL;
++        struct locale_name parsed;
++
++        if (!parse_locale_name( name, &parsed ))
++        {
++            WARN( "unknown locale %s\n", debugstr_w(name) );
++            SetLastError( ERROR_INVALID_PARAMETER );
++            return NULL;
++        }
++        entry = find_locale_base( &parsed );
+     }
+     if ((ret = locale_sorts[entry - lcnames_index])) return ret;
+ 
+     lcid = entry->id;
+-    name = locale_strings + entry->name + 1;
++    name = nls_string( entry->name ) + 1;
+     locale = get_locale_data( entry->idx );
+     if (!RegOpenKeyExW( nls_key, L"Sorting\\Ids", 0, KEY_READ, &key ))
+     {
+@@ -704,7 +1081,7 @@
+                 break;
+             }
+             if (!name[0]) break;
+-            name = locale_strings + (SORTIDFROMLCID( lcid ) ? locale->sname : locale->sparent) + 1;
++            name = nls_string( SORTIDFROMLCID( lcid ) ? locale->sname : locale->sparent ) + 1;
+             if (!(locale = get_locale_by_name( name, &lcid ))) break;
+         }
+         RegCloseKey( key );
+@@ -731,18 +1108,25 @@
+     case LOCALE_SYSTEM_DEFAULT:
+         *lcid = system_lcid;
+         return system_locale;
++    case LOCALE_CUSTOM_UNSPECIFIED:
++        /* 是这个进程里头一个用过的名单上没有的地区（localename.c 的 lcid_1000） */
++        if (made_locales) return &made_locales->data;
++        /* fall through */
+     case LOCALE_NEUTRAL:
+     case LOCALE_USER_DEFAULT:
+     case LOCALE_CUSTOM_DEFAULT:
+-    case LOCALE_CUSTOM_UNSPECIFIED:
+-    case LOCALE_CUSTOM_UI_DEFAULT:
+         *lcid = user_lcid;
+         return user_locale;
+     default:
++        if (*lcid <= 0xffff && !PRIMARYLANGID( *lcid ) && *lcid != LOCALE_CUSTOM_UI_DEFAULT)
++        {
++            *lcid = user_lcid;
++            return user_locale;
++        }
+         if (!(entry = find_lcid_entry( *lcid ))) return NULL;
+         locale = get_locale_data( entry->idx );
+         if ((flags & LOCALE_ALLOW_NEUTRAL_NAMES) || locale->inotneutral) return locale;
+-        if ((name_entry = find_lcname_entry( locale_strings + locale->ssortlocale + 1 )))
++        if ((name_entry = find_lcname_entry( nls_string( locale->ssortlocale ) + 1 )))
+             locale = get_locale_data( name_entry->idx );
+         return locale;
+     }
+@@ -836,7 +1220,7 @@
+ 
+ static int locale_return_string( DWORD pos, LCTYPE type, WCHAR *buffer, int len )
+ {
+-    return locale_return_data( locale_strings + pos + 1, locale_strings[pos] + 1, type, buffer, len );
++    return locale_return_data( nls_string( pos ) + 1, *nls_string( pos ) + 1, type, buffer, len );
+ }
+ 
+ 
+@@ -900,8 +1284,8 @@
+ 
+ static int locale_return_grouping( DWORD pos, LCTYPE type, WCHAR *buffer, int len )
+ {
+-    WORD i, count = locale_strings[pos];
+-    const WCHAR *str = locale_strings + pos + 1;
++    WORD i, count = *nls_string( pos );
++    const WCHAR *str = nls_string( pos ) + 1;
+     int ret;
+ 
+     if (type & LOCALE_RETURN_NUMBER)
+@@ -936,8 +1320,8 @@
+ 
+ static int locale_return_strarray( DWORD pos, WORD idx, LCTYPE type, WCHAR *buffer, int len )
+ {
+-    const DWORD *array = (const DWORD *)(locale_strings + pos + 1);
+-    WORD count = locale_strings[pos];
++    const DWORD *array = (const DWORD *)(nls_string( pos ) + 1);
++    WORD count = *nls_string( pos );
+ 
+     return locale_return_string( idx < count ? array[idx] : 0, type, buffer, len );
+ }
+@@ -945,8 +1329,8 @@
+ 
+ static int locale_return_strarray_concat( DWORD pos, LCTYPE type, WCHAR *buffer, int len )
+ {
+-    WORD i, count = locale_strings[pos];
+-    const DWORD *array = (const DWORD *)(locale_strings + pos + 1);
++    WORD i, count = *nls_string( pos );
++    const DWORD *array = (const DWORD *)(nls_string( pos ) + 1);
+     int ret;
+ 
+     if (type & LOCALE_RETURN_NUMBER)
+@@ -954,7 +1338,7 @@
+         SetLastError( ERROR_INVALID_FLAGS );
+         return 0;
+     }
+-    for (i = 0, ret = 1; i < count; i++) ret += locale_strings[array[i]];
++    for (i = 0, ret = 1; i < count; i++) ret += *nls_string( array[i] );
+ 
+     if (!len) return ret;
+     if (ret > len)
+@@ -964,8 +1348,8 @@
+     }
+     for (i = 0; i < count; i++)
+     {
+-        memcpy( buffer, locale_strings + array[i] + 1, locale_strings[array[i]] * sizeof(WCHAR) );
+-        buffer += locale_strings[array[i]];
++        memcpy( buffer, nls_string( array[i] ) + 1, *nls_string( array[i] ) * sizeof(WCHAR) );
++        buffer += *nls_string( array[i] );
+     }
+     *buffer = 0;
+     return ret;
+@@ -1127,7 +1511,8 @@
+     {
+     case LOCALE_ILANGUAGE:
+         /* return default language for neutral locales */
+-        val = locale->inotneutral ? locale->ilanguage : locale->idefaultlanguage;
++        val = locale->inotneutral || is_made_locale( locale ) ? locale->ilanguage : locale->idefaultlanguage;
++        if (val == LOCALE_CUSTOM_UNSPECIFIED && locale == user_locale) val = LOCALE_CUSTOM_DEFAULT;
+         return locale_return_number( val, type, buffer, len );
+ 
+     case LOCALE_SLOCALIZEDDISPLAYNAME:
+@@ -1158,7 +1543,8 @@
+         return locale_return_number( locale->idefaultlanguage, type, buffer, len );
+ 
+     case LOCALE_IDEFAULTCOUNTRY:
+-        return locale_return_number( locale->icountry, type, buffer, len );
++        return locale_return_number( is_made_locale( locale ) ? ((const struct made_locale *)locale)->country
++                                                              : locale->icountry, type, buffer, len );
+ 
+     case LOCALE_IDEFAULTCODEPAGE:
+         val = locale->idefaultcodepage == CP_UTF8 ? CP_OEMCP : locale->idefaultcodepage;
+@@ -1178,9 +1564,6 @@
+ 
+     case LOCALE_STHOUSAND:
+         if ((ret = locale_return_reg_string( &entry_sthousand, type, buffer, len )) != -1) return ret;
+-        /* CLDR 49 common/main/fr.xml，latn/group。制表时窄空格换成了普通不换行空格。
+-         * 只恢复法国默认值，上面的用户自选值优先。 */
+-        if (locale->ilanguage == 0x040c) return locale_return_data( L"\x202f", 2, type, buffer, len );
+         return locale_return_string( locale->sthousand, type, buffer, len );
+ 
+     case LOCALE_SGROUPING:
+@@ -1201,7 +1584,11 @@
+ 
+     case LOCALE_SCURRENCY:
+         if ((ret = locale_return_reg_string( &entry_scurrency, type, buffer, len )) != -1) return ret;
+-        return locale_return_string( locale->scurrency, type, buffer, len );
++        if (is_made_locale( locale ))
++            return locale_return_string( ((const struct made_locale *)locale)->symbol, type, buffer, len );
++        /* en-001 这种跨国的没有符号，答 XDR */
++        return locale_return_string( *nls_string( locale->scurrency ) ? locale->scurrency : locale->sintlsymbol,
++                                     type, buffer, len );
+ 
+     case LOCALE_SINTLSYMBOL:
+         if ((ret = locale_return_reg_string( &entry_sintlsymbol, type, buffer, len )) != -1) return ret;
+@@ -1213,9 +1600,6 @@
+ 
+     case LOCALE_SMONTHOUSANDSEP:
+         if ((ret = locale_return_reg_string( &entry_smonthousandsep, type, buffer, len )) != -1) return ret;
+-        /* CLDR 49 common/main/fr.xml，latn/group。制表时窄空格换成了普通不换行空格。
+-         * 只恢复法国默认值，上面的用户自选值优先。 */
+-        if (locale->ilanguage == 0x040c) return locale_return_data( L"\x202f", 2, type, buffer, len );
+         return locale_return_string( locale->smonthousandsep, type, buffer, len );
+ 
+     case LOCALE_SMONGROUPING:
+@@ -1418,8 +1802,8 @@
+         return locale_return_number( (val >= 8), type, buffer, len );
+ 
+     case LOCALE_FONTSIGNATURE:
+-        return locale_return_data( locale_strings + locale->fontsignature + 1,
+-                                   locale_strings[locale->fontsignature], type, buffer, len );
++        return locale_return_data( nls_string( locale->fontsignature ) + 1,
++                                   *nls_string( locale->fontsignature ), type, buffer, len );
+ 
+     case LOCALE_SISO639LANGNAME:
+         return locale_return_string( locale->siso639langname, type, buffer, len );
+@@ -1568,14 +1952,14 @@
+ 
+     case LOCALE_ICALENDARTYPE:
+         if ((ret = locale_return_reg_number( &entry_icalendartype, type, buffer, len )) != -1) return ret;
+-        return locale_return_number( locale_strings[locale->scalendartype + 1], type, buffer, len );
++        return locale_return_number( nls_string( locale->scalendartype )[1], type, buffer, len );
+ 
+     case LOCALE_IPAPERSIZE:
+         if ((ret = locale_return_reg_number( &entry_ipapersize, type, buffer, len )) != -1) return ret;
+         return locale_return_number( locale->ipapersize, type, buffer, len );
+ 
+     case LOCALE_IOPTIONALCALENDAR:
+-        return locale_return_number( locale_strings[locale->scalendartype + 2], type, buffer, len );
++        return locale_return_number( nls_string( locale->scalendartype )[2], type, buffer, len );
+ 
+     case LOCALE_IFIRSTDAYOFWEEK:
+         if ((ret = locale_return_reg_number( &entry_ifirstdayofweek, type, buffer, len )) != -1) return ret;
+@@ -1634,7 +2018,7 @@
+ 
+     if (id != CAL_GREGORIAN && type != CAL_ITWODIGITYEARMAX)
+     {
+-        const USHORT *ids = locale_strings + locale->scalendartype;
++        const USHORT *ids = nls_string( locale->scalendartype );
+         for (i = 0; i < ids[0]; i++) if (ids[1 + i] == id) break;
+         if (i == ids[0]) goto invalid;
+     }
+@@ -1651,7 +2035,7 @@
+     case CAL_IYEAROFFSETRANGE:
+         if (cal->iyearoffsetrange)
+         {
+-            const DWORD *array = (const DWORD *)(locale_strings + cal->iyearoffsetrange + 1);
++            const DWORD *array = (const DWORD *)(nls_string( cal->iyearoffsetrange ) + 1);
+             const short *info = (const short *)locale_strings + array[0];
+             val = (info[5] < 0) ? -info[5] : info[5] + 1;  /* year zero */
+         }
+@@ -1661,7 +2045,7 @@
+         if (id == CAL_GREGORIAN) return locale_return_string( locale->serastring, type, buffer, len );
+         if (cal->iyearoffsetrange)
+         {
+-            const DWORD *array = (const DWORD *)(locale_strings + cal->iyearoffsetrange + 1);
++            const DWORD *array = (const DWORD *)(nls_string( cal->iyearoffsetrange ) + 1);
+             const short *info = (const short *)locale_strings + array[0];
+             val = info[1] - 1;
+         }
+@@ -1755,7 +2139,7 @@
+         if (id == CAL_GREGORIAN) return locale_return_string( locale->sabbreverastring, type, buffer, len );
+         if (cal->iyearoffsetrange)
+         {
+-            const DWORD *array = (const DWORD *)(locale_strings + cal->iyearoffsetrange + 1);
++            const DWORD *array = (const DWORD *)(nls_string( cal->iyearoffsetrange ) + 1);
+             const short *info = (const short *)locale_strings + array[0];
+             val = info[1] - 1;
+         }
+@@ -1975,7 +2359,7 @@
+     /* Update registry contents if the user locale has changed.
+      * This simulates the action of the Windows control panel. */
+ 
+-    user_locale_name = locale_strings + user_locale->sname + 1;
++    user_locale_name = nls_string( user_locale->sname ) + 1;
+     count = sizeof(bufferW);
+     if (!RegQueryValueExW( intl_key, L"LocaleName", NULL, NULL, (BYTE *)bufferW, &count ))
+     {
+@@ -4134,23 +4518,74 @@
+         }
+     }
+     return pos;
++}
++
++
++static inline BOOL is_word_break( WCHAR ch, WORD type )
++{
++    return (type & (C1_PUNCT | C1_SPACE | C1_CNTRL)) && !(type & C1_ALPHA) && ch != '\'' && ch != 0x2019;
++}
++
++
++/* 每个词头一个字母变大写，后面的变小写；后面的字母个个都是大写的（USA）不动。照 tools/nt-answers/titlecase.c：
++ * 标点、空白、控制字符隔开词，撇号不隔；数字、组合用的记号不算字母，后面的字母照样可以是头一个 */
++static int titlecase_string( const USHORT *upper, const USHORT *lower, const WCHAR *src, int srclen, WCHAR *dst, int dstlen )
++{
++    BOOL inside = FALSE, keep = FALSE;
++    int i, j, len;
++
++    if (!dstlen) return srclen;
++    for (i = 0; i < min( srclen, dstlen ); i += len)
++    {
++        WCHAR ch = src[i];
++        WORD type = get_char_type( CT_CTYPE1, ch );
++
++        len = 1;
++        if (is_word_break( ch, type ))
++        {
++            inside = keep = FALSE;
++            dst[i] = ch;
++            continue;
++        }
++        if (!inside && (type & C1_ALPHA))
++        {
++            keep = (type & (C1_UPPER | C1_LOWER)) != C1_LOWER;
++            for (j = i + 1; keep && j < srclen; j++)
++            {
++                WORD next = get_char_type( CT_CTYPE1, src[j] );
++
++                if (is_word_break( src[j], next )) break;
++                if ((next & C1_ALPHA) && (next & (C1_UPPER | C1_LOWER)) != C1_UPPER) keep = FALSE;
++            }
++        }
++        if (keep || (type & (C1_UPPER | C1_LOWER)) == (C1_UPPER | C1_LOWER)) dst[i] = ch;  /* 本来就是头大写的也不动 */
++        else
++        {
++            /* 两个字母写成一个字的有专门的头大写 */
++            if (!inside && ch >= 0x01c4 && ch <= 0x01cc) dst[i] = ch - (ch - 0x01c4) % 3 + 1;
++            else if (!inside && ch >= 0x01f1 && ch <= 0x01f3) dst[i] = 0x01f2;
++            else
++            {
++                if (i + 1 < min( srclen, dstlen ) && IS_SURROGATE_PAIR( ch, src[i + 1] )) len = 2;
++                casemap_string( inside ? lower : upper, src + i, len, dst + i, len );
++            }
++        }
++        if (type & C1_ALPHA) inside = TRUE;
++    }
++    return srclen;
+ }
+ 
+ 
+ static int lcmap_string( const struct sortguid *sortid, DWORD flags,
+                          const WCHAR *src, int srclen, WCHAR *dst, int dstlen )
+ {
+-    const USHORT *case_table = NULL;
++    const USHORT *case_table = NULL, *upper_table = NULL;
+     int ret;
+ 
+     if (flags & (LCMAP_LOWERCASE | LCMAP_UPPERCASE))
+     {
+-        if ((flags & LCMAP_TITLECASE) == LCMAP_TITLECASE)  /* FIXME */
+-        {
+-            SetLastError( ERROR_INVALID_FLAGS );
+-            return 0;
+-        }
+-        case_table = sort.casemap + (flags & LCMAP_LINGUISTIC_CASING ? sortid->casemap : 0);
++        case_table = sort.casemap + (flags & LCMAP_LINGUISTIC_CASING ? sortid->casemap : 0);
++        if ((flags & LCMAP_TITLECASE) == LCMAP_TITLECASE) upper_table = case_table + 2;
+         case_table = case_table + 2 + (flags & LCMAP_LOWERCASE ? case_table[1] : 0);
+     }
+ 
+@@ -4199,7 +4634,8 @@
+     case 0:
+         if (case_table)
+         {
+-            ret = casemap_string( case_table, src, srclen, dst, dstlen );
++            if (upper_table) ret = titlecase_string( upper_table, case_table, src, srclen, dst, dstlen );
++            else ret = casemap_string( case_table, src, srclen, dst, dstlen );
+             case_table = NULL;
+             break;
+         }
+@@ -4215,7 +4651,11 @@
+         return 0;
+     }
+ 
+-    if (dstlen && case_table) ret = casemap_string( case_table, dst, ret, dst, dstlen );
++    if (dstlen && case_table)
++    {
++        if (upper_table) ret = titlecase_string( upper_table, case_table, dst, ret, dst, dstlen );
++        else ret = casemap_string( case_table, dst, ret, dst, dstlen );
++    }
+     if (flags & LCMAP_BYTEREV) map_byterev( dst, min( dstlen, ret ), dst );
+ 
+     if (dstlen && dstlen < ret)
+@@ -4337,8 +4777,8 @@
+ 
+     if (id == ENUM_ALL_CALENDARS)
+     {
+-        count = locale_strings[locale->scalendartype];
+-        calendars = locale_strings + locale->scalendartype + 1;
++        count = *nls_string( locale->scalendartype );
++        calendars = nls_string( locale->scalendartype ) + 1;
+     }
+     else if (id <= CAL_UMALQURA)
+     {
+@@ -4386,7 +4826,7 @@
+ {
+     char buffA[256];
+ 
+-    if (str) memcpy( buffer, locale_strings + str + 1, (locale_strings[str] + 1) * sizeof(WCHAR) );
++    if (str) memcpy( buffer, nls_string( str ) + 1, (*nls_string( str ) + 1) * sizeof(WCHAR) );
+     if (exex) return ((DATEFMT_ENUMPROCEXEX)proc)( buffer, id, lparam );
+     if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
+     if (unicode) return proc( buffer );
+@@ -4416,7 +4856,7 @@
+         return FALSE;
+     }
+ 
+-    calendars = locale_strings + locale->scalendartype;
++    calendars = nls_string( locale->scalendartype );
+ 
+     switch (flags & ~LOCALE_USE_CP_ACP)
+     {
+@@ -4433,6 +4873,10 @@
+         if (!get_locale_info( locale, 0, LOCALE_SYEARMONTH, buffer, ARRAY_SIZE(buffer) )) return FALSE;
+         pos = locale->syearmonth;
+         break;
++    case DATE_MONTHDAY:
++        if (!get_locale_info( locale, 0, LOCALE_SMONTHDAY, buffer, ARRAY_SIZE(buffer) )) return FALSE;
++        pos = locale->smonthday;
++        break;
+     default:
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return FALSE;
+@@ -4444,8 +4888,8 @@
+ 
+     /* then the remaining locale data */
+ 
+-    array = (const DWORD *)(locale_strings + pos + 1);
+-    for (i = 1; ret && i < locale_strings[pos]; i++)
++    array = (const DWORD *)(nls_string( pos ) + 1);
++    for (i = 1; ret && i < *nls_string( pos ); i++)
+         ret = call_enum_date_func( proc, locale, flags, array[i], buffer, 1, unicode, ex, exex, lparam );
+ 
+     /* then the extra calendars */
+@@ -4466,9 +4910,12 @@
+         case DATE_YEARMONTH:
+             pos = cal->syearmonth;
+             break;
++        case DATE_MONTHDAY:
++            pos = cal->smonthday;
++            break;
+         }
+-        array = (const DWORD *)(locale_strings + pos + 1);
+-        for (j = 0; ret && j < locale_strings[pos]; j++)
++        array = (const DWORD *)(nls_string( pos ) + 1);
++        for (j = 0; ret && j < *nls_string( pos ); j++)
+             ret = call_enum_date_func( proc, locale, flags, array[j], buffer,
+                                        calendars[i + 1], unicode, ex, exex, lparam );
+     }
+@@ -4646,11 +5093,11 @@
+         return FALSE;
+     }
+ 
+-    array = (const DWORD *)(locale_strings + pos + 1);
+-    for (i = 0; ret && i < locale_strings[pos]; i++)
++    array = (const DWORD *)(nls_string( pos ) + 1);
++    for (i = 0; ret && i < *nls_string( pos ); i++)
+     {
+-        if (i) memcpy( buffer, locale_strings + array[i] + 1,
+-                       (locale_strings[array[i]] + 1) * sizeof(WCHAR) );
++        if (i) memcpy( buffer, nls_string( array[i] ) + 1,
++                       (*nls_string( array[i] ) + 1) * sizeof(WCHAR) );
+ 
+         if (ex) ret = ((TIMEFMT_ENUMPROCEX)proc)( buffer, lparam );
+         else if (unicode) ret = proc( buffer );
+@@ -4695,7 +5142,7 @@
+         if (SORTIDFROMLCID( lcnames_index[i].id )) continue;  /* skip alternate sorts */
+         if (flags & MUI_LANGUAGE_NAME)
+         {
+-            const WCHAR *str = locale_strings + lcnames_index[i].name;
++            const WCHAR *str = nls_string( lcnames_index[i].name );
+ 
+             if (unicode)
+             {
+@@ -4878,7 +5325,7 @@
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return 0;
+         }
+-        locale = locale_strings + entry->name + 1;
++        locale = nls_string( entry->name ) + 1;
+         break;
+     }
+ 
+@@ -4915,8 +5362,10 @@
+ LCID WINAPI DECLSPEC_HOTPATCH ConvertDefaultLocale( LCID lcid )
+ {
+     const NLS_LOCALE_DATA *locale = NlsValidateLocale( &lcid, 0 );
+-    if (locale) lcid = locale->ilanguage;
+-    return lcid;
++
++    if (!locale) return lcid;
++    if (locale->ilanguage == LOCALE_CUSTOM_UNSPECIFIED) return LOCALE_CUSTOM_DEFAULT;
++    return MAKELCID( locale->ilanguage, SORTIDFROMLCID( lcid ));
+ }
+ 
+ 
+@@ -5153,7 +5602,7 @@
+     for (i = 0; i < locale_table->nb_lcnames; i++)
+     {
+         const NLS_LOCALE_DATA *locale = get_locale_data( lcnames_index[i].idx );
+-        const WCHAR *str = locale_strings + lcnames_index[i].name;
++        const WCHAR *str = nls_string( lcnames_index[i].name );
+ 
+         if (lcnames_index[i].id & 0x80000000) continue;  /* skip aliases */
+         memcpy( buffer, str + 1, (*str + 1) * sizeof(WCHAR) );
+@@ -5215,7 +5664,7 @@
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return 0;
+         }
+-        locale = locale_strings + entry->name + 1;
++        locale = nls_string( entry->name ) + 1;
+         break;
+     }
+ 
+@@ -6416,7 +6865,11 @@
+  */
+ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultUILanguage(void)
+ {
+-    return LANGIDFROMLCID( GetUserDefaultLCID() );
++    LANGID lang;
++
++    /* 界面的语言总有自己的号，用户的地区不一定有（en-CN） */
++    if (NtQueryDefaultUILanguage( &lang )) return LANGIDFROMLCID( GetUserDefaultLCID() );
++    return lang;
+ }
+ 
+ 
+@@ -6740,8 +7193,10 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
+ {
++    struct locale_name name;
++
+     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
+-    return !!find_lcname_entry( locale );
++    return find_lcname_entry( locale ) || parse_locale_name( locale, &name );
+ }
+ 
+ 
+@@ -6882,6 +7337,11 @@
+     if (flags & LCMAP_SORTHANDLE)
+     {
+         FIXME( "LCMAP_SORTHANDLE not supported\n" );
++        return 0;
++    }
++    if ((flags & LCMAP_SORTKEY) && (flags & LCMAP_TITLECASE) == LCMAP_TITLECASE)
++    {
++        SetLastError( ERROR_INVALID_FLAGS );
+         return 0;
+     }
+     if (flags & LCMAP_SORTKEY) return get_sortkey( sortid, flags, src, srclen, (BYTE *)dst, dstlen );
+@@ -6985,7 +7445,7 @@
+             SetLastError( ERROR_INVALID_PARAMETER );
+             return 0;
+         }
+-        locale = locale_strings + entry->name + 1;
++        locale = nls_string( entry->name ) + 1;
+         break;
+     }
+ 
+@@ -7006,7 +7466,7 @@
+         SetLastError( ERROR_INVALID_PARAMETER );
+         return 0;
+     }
+-    if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
++    if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral && !is_made_locale( locale ))
+         lcid = locale->idefaultlanguage;
+     return lcid;
+ }
+@@ -7091,8 +7551,11 @@
+ {
+     LCID lcid;
+     UINT pos, datalen;
+-    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
++    struct locale_name parsed;
++    const NLS_LOCALE_DATA *locale = get_listed_locale( name, &lcid );
+ 
++    if (!locale && parse_locale_name( name, &parsed )) locale = get_locale_data( find_locale_base( &parsed )->idx );
++
+     if (!locale)
+     {
+         static const WCHAR valid[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+@@ -7109,15 +7572,15 @@
+             for (p = tmp + wcslen(tmp) - 1; p >= tmp; p--) if (*p == '-' || *p == '_') break;
+             if (p <= tmp) break;
+             *p = 0;
+-            locale = get_locale_by_name( tmp, &lcid );
++            locale = get_listed_locale( tmp, &lcid );
+         }
+     }
+ 
+     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
+-    datalen = locale_strings[pos] + 1;
++    datalen = *nls_string( pos ) + 1;
+ 
+     if (!len) return datalen;
+-    lstrcpynW( buffer, locale_strings + pos + 1, len );
++    lstrcpynW( buffer, nls_string( pos ) + 1, len );
+     if (datalen > len)
+     {
+         SetLastError( ERROR_INSUFFICIENT_BUFFER );
+@@ -7204,8 +7667,8 @@
+     case LOCALE_SINTLSYMBOL:
+         if (!set_registry_entry( &entry_sintlsymbol, data )) return FALSE;
+         /* if restoring the original value, restore the original LOCALE_SCURRENCY as well */
+-        if (!wcsicmp( data, locale_strings + user_locale->sintlsymbol + 1 ))
+-            data = locale_strings + user_locale->scurrency + 1;
++        if (!wcsicmp( data, nls_string( user_locale->sintlsymbol ) + 1 ))
++            data = nls_string( user_locale->scurrency ) + 1;
+         set_registry_entry( &entry_scurrency, data );
+         return TRUE;
+     }
+@@ -7813,6 +8276,8 @@
+     if (!format)
+     {
+         get_locale_info( locale, 0, LOCALE_SCURRENCY | flags, fmt_symbol, ARRAY_SIZE(fmt_symbol) );
++        if (is_made_locale( locale ) && (flags || locale != user_locale))
++            lstrcpynW( fmt_symbol, nls_string( locale->scurrency ) + 1, ARRAY_SIZE(fmt_symbol) );
+         get_locale_info( locale, 0, LOCALE_SMONGROUPING | flags, grouping, ARRAY_SIZE(grouping) );
+         get_locale_info( locale, 0, LOCALE_SMONDECIMALSEP | flags, fmt_decimal, ARRAY_SIZE(fmt_decimal) );
+         get_locale_info( locale, 0, LOCALE_SMONTHOUSANDSEP | flags, fmt_thousand, ARRAY_SIZE(fmt_thousand) );
+--- a/dlls/kernelbase/locale_fixes.h
++++ b/dlls/kernelbase/locale_fixes.h
+@@ -0,0 +1,911 @@
++/*
++ * What locale.nls says differently from Windows, for the locales that are used most
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++/* 每一条都是问真 Windows Server 2025 的公开接口（GetLocaleInfoEx、EnumDateFormatsExEx、EnumTimeFormatsEx）问回来的，
++ * 题是 tools/nt-answers/localefmt.c，答案在 tools/nt-answers/localefmt/windows-2025.txt；没有用微软的数据文件。
++ * 只列和 locale.nls（从 CLDR 来）不一样的。保加利亚的货币没照改：2026 年起是欧元，locale.nls 比那版 Windows 新。
++ *
++ * 写法：一个地区一段，LOCALE() 起头，后面一项一行：哪个字段，再是值，数组的一个一个写。
++ * 整张表是一串字，里面没有指针：每个进程都载入 kernelbase，有指针就得一页页改。
++ * 要加字段：加一个 F_，再在 locale_fix_fields 的同一个位置加一行。 */
++
++#define F_icurrdigits           L"\xf000"
++#define F_icurrency             L"\xf001"
++#define F_ifirstdayofweek       L"\xf002"
++#define F_inegativepercent      L"\xf003"
++#define F_inegcurr              L"\xf004"
++#define F_inegnumber            L"\xf005"
++#define F_ipositivepercent      L"\xf006"
++#define F_s1159                 L"\xf007"
++#define F_s2359                 L"\xf008"
++#define F_sabbrevdayname        L"\xf009"
++#define F_sabbrevgenitivemonth  L"\xf00a"
++#define F_sabbrevmonthname      L"\xf00b"
++#define F_scalendartype         L"\xf00c"
++#define F_sconsolefallbackname  L"\xf00d"
++#define F_scurrency             L"\xf00e"
++#define F_sdayname              L"\xf00f"
++#define F_sdecimal              L"\xf010"
++#define F_sduration             L"\xf011"
++#define F_sengcountry           L"\xf012"
++#define F_sengdisplayname       L"\xf013"
++#define F_sgenitivemonth        L"\xf014"
++#define F_skeyboardstoinstall   L"\xf015"
++#define F_slist                 L"\xf016"
++#define F_slongdate             L"\xf017"
++#define F_smondecimalsep        L"\xf018"
++#define F_smongrouping          L"\xf019"
++#define F_smonthday             L"\xf01a"
++#define F_smonthname            L"\xf01b"
++#define F_smonthousandsep       L"\xf01c"
++#define F_snativectryname       L"\xf01d"
++#define F_snativecurrname       L"\xf01e"
++#define F_snativedisplayname    L"\xf01f"
++#define F_snativelangname       L"\xf020"
++#define F_spercent              L"\xf021"
++#define F_srelativelongdate     L"\xf022"
++#define F_sscripts              L"\xf023"
++#define F_sshortdate            L"\xf024"
++#define F_sshortestam           L"\xf025"
++#define F_sshortestdayname      L"\xf026"
++#define F_sshortestpm           L"\xf027"
++#define F_sshorttime            L"\xf028"
++#define F_sthousand             L"\xf029"
++#define F_stimeformat           L"\xf02a"
++#define F_syearmonth            L"\xf02b"
++#define LOCALE(name)            L"\xefff" name L"\0"
++
++static const struct
++{
++    USHORT offset;
++    enum { FIX_NUMBER, FIX_STRING, FIX_ARRAY } kind;
++} locale_fix_fields[] =
++{
++    { offsetof( NLS_LOCALE_DATA, icurrdigits ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, icurrency ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, ifirstdayofweek ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, inegativepercent ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, inegcurr ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, inegnumber ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, ipositivepercent ), FIX_NUMBER },
++    { offsetof( NLS_LOCALE_DATA, s1159 ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, s2359 ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sabbrevdayname ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sabbrevgenitivemonth ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sabbrevmonthname ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, scalendartype ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sconsolefallbackname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, scurrency ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sdayname ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sdecimal ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sduration ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sengcountry ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sengdisplayname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sgenitivemonth ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, skeyboardstoinstall ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, slist ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, slongdate ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, smondecimalsep ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, smongrouping ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, smonthday ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, smonthname ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, smonthousandsep ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, snativectryname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, snativecurrname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, snativedisplayname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, snativelangname ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, spercent ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, srelativelongdate ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sscripts ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sshortdate ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sshortestam ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sshortestdayname ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sshortestpm ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, sshorttime ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, sthousand ), FIX_STRING },
++    { offsetof( NLS_LOCALE_DATA, stimeformat ), FIX_ARRAY },
++    { offsetof( NLS_LOCALE_DATA, syearmonth ), FIX_ARRAY },
++};
++
++static const WCHAR locale_fixes[] =
++    LOCALE( L"ar-EG" )
++    F_sconsolefallbackname L"en\0"
++    F_scurrency L"ج.م.\u200f\0"
++    F_skeyboardstoinstall L"0c01:00000401;0409:00000409\0"
++    F_snativecurrname L"جنيه\u00a0مصري\0"
++    F_spercent L"%\0"
++    F_sshortestam L"ص\0"
++    F_sshortestpm L"م\0"
++    F_srelativelongdate L"dddd، dd MMMM\0"
++    F_icurrency L"3\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM, yyyy\0" L"dddd, dd MMMM, yyyy\0"
++    F_stimeformat L"hh:mm:ss tt\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"dd MMMM\0" L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"hh:mm tt\0" L"HH:mm\0"
++    F_scalendartype L"\x01\x17\x0b\x06\x02\x09\x0a\x0c\0"
++    F_sdayname L"الأحد\0" L"الإثنين\0" L"الثلاثاء\0" L"الأربعاء\0" L"الخميس\0" L"الجمعة\0" L"السبت\0"
++    F_sabbrevdayname L"الأحد\0" L"الإثنين\0" L"الثلاثاء\0" L"الأربعاء\0" L"الخميس\0" L"الجمعة\0" L"السبت\0"
++    F_sshortestdayname L"ح\0" L"ن\0" L"ث\0" L"ر\0" L"خ\0" L"ج\0" L"س\0"
++    LOCALE( L"ar-SA" )
++    F_sconsolefallbackname L"en\0"
++    F_skeyboardstoinstall L"0401:00000401;0409:00000409\0"
++    F_snativecurrname L"ريال\u00a0سعودي\0"
++    F_spercent L"%\0"
++    F_sshortestam L"ص\0"
++    F_sshortestpm L"م\0"
++    F_srelativelongdate L"dddd، dd MMMM\0"
++    F_icurrency L"3\0"
++    F_inegativepercent L"0\0"
++    F_inegcurr L"8\0"
++    F_ipositivepercent L"0\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM, yyyy\0" L"dddd, dd MMMM, yyyy\0"
++    F_stimeformat L"hh:mm:ss tt\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"dd MMMM\0" L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"hh:mm tt\0" L"HH:mm\0"
++    F_scalendartype L"\x17\x06\x01\x02\x09\x0a\x0c\0"
++    F_sdayname L"الأحد\0" L"الإثنين\0" L"الثلاثاء\0" L"الأربعاء\0" L"الخميس\0" L"الجمعة\0" L"السبت\0"
++    F_sabbrevdayname L"الأحد\0" L"الإثنين\0" L"الثلاثاء\0" L"الأربعاء\0" L"الخميس\0" L"الجمعة\0" L"السبت\0"
++    F_sshortestdayname L"ح\0" L"ن\0" L"ث\0" L"ر\0" L"خ\0" L"ج\0" L"س\0"
++    LOCALE( L"bg-BG" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0402:00030402;0409:00020409\0"
++    F_sshortestam L"am\0"
++    F_sshortestpm L"pm\0"
++    F_sduration L"hh:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"d.M.yyyy 'г.'\0" L"dd.M.yyyy 'г.'\0" L"d.MM.yyyy 'г.'\0" L"dd.MM.yyyy 'г.'\0"
++    F_slongdate L"dd MMMM yyyy 'г.'\0" L"d MMMM yyyy 'г.'\0" L"dddd, dd MMMM yyyy 'г.'\0" L"dddd, d MMMM yyyy 'г.'\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM yyyy 'г.'\0"
++    F_smonthday L"d MMMM\0" L"d.MM\0" L"d.MM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_sabbrevdayname L"нед\0" L"пон\0" L"вт\0" L"ср\0" L"четв\0" L"пет\0" L"съб\0"
++    F_sabbrevmonthname L"яну\0" L"фев\0" L"мар\0" L"апр\0" L"май\0" L"юни\0" L"юли\0" L"авг\0" L"сеп\0" L"окт\0" L"ное\0" L"дек\0"
++    F_sabbrevgenitivemonth L"яну\0" L"фев\0" L"мар\0" L"апр\0" L"май\0" L"юни\0" L"юли\0" L"авг\0" L"сеп\0" L"окт\0" L"ное\0" L"дек\0"
++    LOCALE( L"ca-ES" )
++    F_sengdisplayname L"Catalan (Catalan)\0"
++    F_skeyboardstoinstall L"0403:0000040a\0"
++    F_snativedisplayname L"català (català)\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"d/M/yyyy\0" L"d/M/yy\0" L"d MMM yyyy\0"
++    F_slongdate L"dddd, d MMMM 'de' yyyy\0" L"d MMMM 'de' yyyy\0"
++    F_syearmonth L"MMMM 'de' yyyy\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    LOCALE( L"cs-CZ" )
++    F_skeyboardstoinstall L"0405:00000405\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"d. M. yyyy\0"
++    F_smonthday L"d. MMMM\0" L"d. M.\0"
++    LOCALE( L"da-DK" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0406:00000406;0409:00000406\0"
++    F_snativecurrname L"Dansk krone\0"
++    F_srelativelongdate L"dddd, d. MMMM\0"
++    F_sduration L"hh:mm:ss\0"
++    F_sshortdate L"dd-MM-yyyy\0" L"dd-MM-yy\0" L"yyyy-MM-dd\0" L"yyyy MM dd\0"
++    F_slongdate L"d. MMMM yyyy\0" L"dddd 'den' d. MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_smonthday L"d. MMMM\0" L"dd/MMMM\0" L"d/M\0" L"d. MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0"
++    F_sabbrevdayname L"sø\0" L"ma\0" L"ti\0" L"on\0" L"to\0" L"fr\0" L"lø\0"
++    F_sshortestdayname L"sø\0" L"ma\0" L"ti\0" L"on\0" L"to\0" L"fr\0" L"lø\0"
++    F_sabbrevmonthname L"jan\0" L"feb\0" L"mar\0" L"apr\0" L"maj\0" L"jun\0" L"jul\0" L"aug\0" L"sep\0" L"okt\0" L"nov\0" L"dec\0"
++    F_sabbrevgenitivemonth L"jan\0" L"feb\0" L"mar\0" L"apr\0" L"maj\0" L"jun\0" L"jul\0" L"aug\0" L"sep\0" L"okt\0" L"nov\0" L"dec\0"
++    LOCALE( L"de-AT" )
++    F_skeyboardstoinstall L"0c07:00000407\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0"
++    F_smonthday L"d. MMMM\0" L"d.M.\0" L"d. MMM\0"
++    F_sabbrevdayname L"So\0" L"Mo\0" L"Di\0" L"Mi\0" L"Do\0" L"Fr\0" L"Sa\0"
++    F_sshortestdayname L"So\0" L"Mo\0" L"Di\0" L"Mi\0" L"Do\0" L"Fr\0" L"Sa\0"
++    LOCALE( L"de-CH" )
++    F_skeyboardstoinstall L"0807:00000807;100C:0000100C\0"
++    F_smonthousandsep L"’\0"
++    F_sthousand L"’\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0"
++    F_smonthday L"d. MMMM\0" L"d.M.\0" L"d. MMM\0"
++    F_sabbrevdayname L"So\0" L"Mo\0" L"Di\0" L"Mi\0" L"Do\0" L"Fr\0" L"Sa\0"
++    LOCALE( L"de-DE" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0407:00000407\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"yyyy-MM-dd\0" L"dd. MMM. yyyy\0"
++    F_slongdate L"dddd, d. MMMM yyyy\0" L"d. MMMM yyyy\0" L"d. MMM. yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"HH:mm:ss' Uhr'\0"
++    F_smonthday L"d. MMMM\0" L"dd.MMMM.\0" L"d.M.\0" L"d. MMM\0"
++    F_sshorttime L"HH:mm\0" L"HH:mm' Uhr'\0"
++    F_sabbrevdayname L"So\0" L"Mo\0" L"Di\0" L"Mi\0" L"Do\0" L"Fr\0" L"Sa\0"
++    F_sshortestdayname L"So\0" L"Mo\0" L"Di\0" L"Mi\0" L"Do\0" L"Fr\0" L"Sa\0"
++    F_sabbrevmonthname L"Jan\0" L"Feb\0" L"Mrz\0" L"Apr\0" L"Mai\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Okt\0" L"Nov\0" L"Dez\0"
++    F_sabbrevgenitivemonth L"Jan\0" L"Feb\0" L"Mrz\0" L"Apr\0" L"Mai\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Okt\0" L"Nov\0" L"Dez\0"
++    LOCALE( L"el-GR" )
++    F_s1159 L"πμ\0"
++    F_s2359 L"μμ\0"
++    F_skeyboardstoinstall L"0408:00000408;0409:00000409\0"
++    F_snativecurrname L"ευρώ\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"d/M/yyyy\0" L"dd/MM/yyyy\0" L"d/M/yy\0" L"dd/MM/yy\0" L"dd/MMM/yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd, d MMMM yyyy\0" L"d MMMM yyyy\0"
++    F_stimeformat L"h:mm:ss tt\0" L"hh:mm:ss tt\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"h:mm tt\0" L"hh:mm tt\0" L"H:mm\0" L"HH:mm\0"
++    F_sabbrevdayname L"Κυρ\0" L"Δευ\0" L"Τρι\0" L"Τετ\0" L"Πεμ\0" L"Παρ\0" L"Σαβ\0"
++    F_sshortestdayname L"Κυ\0" L"Δε\0" L"Τρ\0" L"Τε\0" L"Πε\0" L"Πα\0" L"Σα\0"
++    F_sabbrevmonthname L"Ιαν\0" L"Φεβ\0" L"Μαρ\0" L"Απρ\0" L"Μαϊ\0" L"Ιουν\0" L"Ιουλ\0" L"Αυγ\0" L"Σεπ\0" L"Οκτ\0" L"Νοε\0" L"Δεκ\0"
++    F_sabbrevgenitivemonth L"Ιαν\0" L"Φεβ\0" L"Μαρ\0" L"Απρ\0" L"Μαϊ\0" L"Ιουν\0" L"Ιουλ\0" L"Αυγ\0" L"Σεπ\0" L"Οκτ\0" L"Νοε\0" L"Δεκ\0"
++    LOCALE( L"en-AU" )
++    F_s1159 L"AM\0"
++    F_s2359 L"PM\0"
++    F_skeyboardstoinstall L"0c09:00000409\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"d/MM/yyyy\0" L"d/MM/yy\0" L"d/M/yy\0" L"d/M/yyyy\0" L"dd/MM/yy\0" L"dd/MM/yyyy\0" L"dd-MMM-yy\0" L"dd-MMMM-yyyy\0" L"yyyy-MM-dd\0" L"yy/MM/dd\0" L"yyyy/MM/dd\0"
++    F_stimeformat L"h:mm:ss tt\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"h:mm tt\0" L"H:mm\0" L"HH:mm\0"
++    F_scalendartype L"\x01\x02\0"
++    F_sabbrevmonthname L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    F_sabbrevgenitivemonth L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    LOCALE( L"en-CA" )
++    F_s1159 L"AM\0"
++    F_s2359 L"PM\0"
++    F_skeyboardstoinstall L"1009:00000409\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"yyyy-MM-dd\0" L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"d/M/yy\0" L"yy-MM-dd\0" L"M/dd/yy\0" L"dd-MMM-yy\0" L"dd-MMM-yyyy\0"
++    F_slongdate L"MMMM d, yyyy\0" L"dddd, MMMM dd, yyyy\0" L"MMMM-dd-yy\0" L"d-MMM-yy\0"
++    F_stimeformat L"h:mm:ss tt\0" L"hh:mm:ss tt\0" L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"d MMMM\0" L"MMMM-dd\0" L"MM-dd\0" L"MM-dd\0"
++    F_sshorttime L"h:mm tt\0" L"hh:mm tt\0" L"HH:mm\0" L"H:mm\0"
++    F_scalendartype L"\x01\x02\0"
++    LOCALE( L"en-GB" )
++    F_s1159 L"AM\0"
++    F_s2359 L"PM\0"
++    F_skeyboardstoinstall L"0809:00000809\0"
++    F_snativecurrname L"Pound Sterling\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"d/M/yy\0" L"d.M.yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM yyyy\0" L"d MMMM yyyy\0" L"dddd, d MMMM yyyy\0" L"dddd, dd MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0" L"hh:mm:ss tt\0" L"h:mm:ss tt\0"
++    F_smonthday L"d MMMM\0" L"dd/MM\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"hh:mm tt\0" L"h:mm tt\0"
++    F_scalendartype L"\x01\x02\0"
++    F_sabbrevmonthname L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    F_sabbrevgenitivemonth L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    LOCALE( L"en-IN" )
++    F_s1159 L"AM\0"
++    F_s2359 L"PM\0"
++    F_skeyboardstoinstall L"4009:00004009\0"
++    F_snativecurrname L"Rupee\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_smongrouping L"\x03\x02\0"
++    F_icurrency L"2\0"
++    F_inegcurr L"12\0"
++    F_sshortdate L"dd-MM-yyyy\0" L"dd-MM-yy\0" L"d-M-yy\0" L"d.M.yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM yyyy\0" L"d MMMM yyyy\0" L"dddd, d MMMM, yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0" L"h.mm.ss tt\0" L"hh:mm:ss tt\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"d MMMM\0" L"MMMM d\0" L"M/d\0" L"MMM d\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"hh:mm tt\0"
++    F_scalendartype L"\x01\x02\0"
++    F_sabbrevmonthname L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    F_sabbrevgenitivemonth L"Jan\0" L"Feb\0" L"Mar\0" L"Apr\0" L"May\0" L"Jun\0" L"Jul\0" L"Aug\0" L"Sep\0" L"Oct\0" L"Nov\0" L"Dec\0"
++    LOCALE( L"en-NZ" )
++    F_skeyboardstoinstall L"1409:00001409\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"d/MM/yyyy\0" L"d/MM/yy\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_scalendartype L"\x01\x02\0"
++    LOCALE( L"en-US" )
++    F_srelativelongdate L"dddd, MMMM d\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"M/d/yyyy\0" L"M/d/yy\0" L"MM/dd/yy\0" L"MM/dd/yyyy\0" L"yy/MM/dd\0" L"yyyy-MM-dd\0" L"dd-MMM-yy\0"
++    F_slongdate L"dddd, MMMM d, yyyy\0" L"MMMM d, yyyy\0" L"dddd, d MMMM, yyyy\0" L"d MMMM, yyyy\0"
++    F_stimeformat L"h:mm:ss tt\0" L"hh:mm:ss tt\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_smonthday L"MMMM d\0" L"M/d\0" L"MMM d\0"
++    F_sshorttime L"h:mm tt\0" L"hh:mm tt\0" L"H:mm\0" L"HH:mm\0"
++    F_scalendartype L"\x01\x02\0"
++    LOCALE( L"en-ZA" )
++    F_skeyboardstoinstall L"1c09:00000409\0"
++    F_srelativelongdate L"dddd, dd MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_smonthday L"d MMMM\0" L"MM/dd\0" L"dd MMM\0"
++    F_scalendartype L"\x01\x02\0"
++    LOCALE( L"es-AR" )
++    F_skeyboardstoinstall L"2c0a:0000080a\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegativepercent L"0\0"
++    F_inegcurr L"9\0"
++    F_ipositivepercent L"0\0"
++    F_sshortdate L"d/M/yyyy\0" L"d/M/yy\0" L"d MMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0"
++    F_smonthday L"d 'de' MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0"
++    LOCALE( L"es-ES" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_sengdisplayname L"Spanish (Spain, International Sort)\0"
++    F_skeyboardstoinstall L"0c0a:0000040a\0"
++    F_snativedisplayname L"español (España, alfabetización internacional)\0"
++    F_srelativelongdate L"dddd, d' de 'MMMM\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"d/MM/yy\0" L"d/M/yy\0" L"d-M-yy\0" L"dd-MM-yy\0" L"dd.MM.yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd, d' de 'MMMM' de 'yyyy\0" L"dddd d' de 'MMMM' de 'yyyy\0" L"d' de 'MMMM' de 'yyyy\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0" L"H.mm.ss\0" L"HH.mm.ss\0" L"HH'H'mm.ss\0"
++    F_syearmonth L"MMMM' de 'yyyy\0"
++    F_smonthday L"d 'de' MMMM\0" L"d/M\0" L"d 'de' MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0" L"H.mm\0" L"HH.mm\0" L"HH'H'mm\0"
++    F_sabbrevdayname L"do.\0" L"lu.\0" L"ma.\0" L"mi.\0" L"ju.\0" L"vi.\0" L"sá.\0"
++    F_sshortestdayname L"D\0" L"L\0" L"M\0" L"X\0" L"J\0" L"V\0" L"S\0"
++    F_sabbrevmonthname L"ene.\0" L"feb.\0" L"mar.\0" L"abr.\0" L"may.\0" L"jun.\0" L"jul.\0" L"ago.\0" L"sep.\0" L"oct.\0" L"nov.\0" L"dic.\0"
++    F_sabbrevgenitivemonth L"ene.\0" L"feb.\0" L"mar.\0" L"abr.\0" L"may.\0" L"jun.\0" L"jul.\0" L"ago.\0" L"sep.\0" L"oct.\0" L"nov.\0" L"dic.\0"
++    LOCALE( L"es-MX" )
++    F_s1159 L"a. m.\0"
++    F_s2359 L"p. m.\0"
++    F_skeyboardstoinstall L"080a:0000080a\0"
++    F_slist L",\0"
++    F_snativecurrname L"Peso\0"
++    F_sshortestam L"a\0"
++    F_sshortestpm L"p\0"
++    F_srelativelongdate L"dddd, d' de 'MMMM\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MMM/yyyy\0" L"dd/MM/yy\0" L"d/MM/yy\0" L"d/M/yy\0" L"dd-MM-yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd, d' de 'MMMM' de 'yyyy\0" L"d' de 'MMMM' de 'yyyy\0"
++    F_stimeformat L"hh:mm:ss tt\0" L"h:mm:ss tt\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM' de 'yyyy\0"
++    F_smonthday L"d 'de' MMMM\0" L"dd/MMMM\0" L"dd/MM\0" L"dd/MM\0"
++    F_sshorttime L"hh:mm tt\0" L"h:mm tt\0" L"H:mm\0" L"HH:mm\0"
++    F_sabbrevdayname L"dom.\0" L"lun.\0" L"mar.\0" L"mié.\0" L"jue.\0" L"vie.\0" L"sáb.\0"
++    F_sshortestdayname L"do.\0" L"lu.\0" L"ma.\0" L"mi.\0" L"ju.\0" L"vi.\0" L"sá.\0"
++    F_sabbrevmonthname L"ene.\0" L"feb.\0" L"mar.\0" L"abr.\0" L"may.\0" L"jun.\0" L"jul.\0" L"ago.\0" L"sep.\0" L"oct.\0" L"nov.\0" L"dic.\0"
++    F_sabbrevgenitivemonth L"ene.\0" L"feb.\0" L"mar.\0" L"abr.\0" L"may.\0" L"jun.\0" L"jul.\0" L"ago.\0" L"sep.\0" L"oct.\0" L"nov.\0" L"dic.\0"
++    LOCALE( L"et-EE" )
++    F_skeyboardstoinstall L"0425:00000425\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"d. MMM yyyy\0"
++    F_smonthday L"d. MMMM\0" L"d.M\0" L"d. MMM\0"
++    LOCALE( L"fa-IR" )
++    F_s1159 L"ق.ظ\0"
++    F_s2359 L"ب.ظ\0"
++    F_sconsolefallbackname L"en\0"
++    F_scurrency L"ريال\0"
++    F_sdecimal L"/\0"
++    F_skeyboardstoinstall L"0429:00000429;0429:00050429;0409:00000409\0"
++    F_smondecimalsep L"/\0"
++    F_snativecurrname L"ریال\0"
++    F_srelativelongdate L"dddd، d MMMM\0"
++    F_sduration L"hh:mm:ss\0"
++    F_icurrdigits L"2\0"
++    F_icurrency L"1\0"
++    F_inegativepercent L"11\0"
++    F_inegcurr L"6\0"
++    F_ipositivepercent L"0\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0"
++    F_slongdate L"dddd, dd MMMM yyyy\0" L"dd MMMM yyyy\0"
++    F_stimeformat L"hh:mm:ss tt\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"d MMMM\0" L"M/d\0" L"d MMM\0"
++    F_sshorttime L"hh:mm tt\0" L"HH:mm\0"
++    F_scalendartype L"\x16\x01\x06\x02\x0c\x0b\0"
++    F_sdayname L"يكشنبه\0" L"دوشنبه\0" L"سه\u00a0شنبه\0" L"چهارشنبه\0" L"پنجشنبه\0" L"جمعه\0" L"شنبه\0"
++    F_sabbrevdayname L"يكشنبه\0" L"دوشنبه\0" L"سه\u00a0شنبه\0" L"چهارشنبه\0" L"پنجشنبه\0" L"جمعه\0" L"شنبه\0"
++    F_sshortestdayname L"ی\0" L"د\0" L"س\0" L"چ\0" L"پ\0" L"ج\0" L"ش\0"
++    F_smonthname L"ژانويه\0" L"فوريه\0" L"مارس\0" L"آوريل\0" L"مه\0" L"ژوئن\0" L"ژوئيه\0" L"اوت\0" L"سپتامبر\0" L"ا\u064fكتبر\0" L"نوامبر\0" L"دسامبر\0"
++    F_sabbrevmonthname L"ژانويه\0" L"فوريه\0" L"مارس\0" L"آوريل\0" L"مه\0" L"ژوئن\0" L"ژوئيه\0" L"اوت\0" L"سپتامبر\0" L"ا\u064fكتبر\0" L"نوامبر\0" L"دسامبر\0"
++    F_sgenitivemonth L"ژانويه\0" L"فوريه\0" L"مارس\0" L"آوريل\0" L"مه\0" L"ژوئن\0" L"ژوئيه\0" L"اوت\0" L"سپتامبر\0" L"ا\u064fكتبر\0" L"نوامبر\0" L"دسامبر\0"
++    F_sabbrevgenitivemonth L"ژانويه\0" L"فوريه\0" L"مارس\0" L"آوريل\0" L"مه\0" L"ژوئن\0" L"ژوئيه\0" L"اوت\0" L"سپتامبر\0" L"ا\u064fكتبر\0" L"نوامبر\0" L"دسامبر\0"
++    LOCALE( L"fi-FI" )
++    F_skeyboardstoinstall L"040b:0000040b\0"
++    F_sshortdate L"d.M.yyyy\0"
++    F_smonthday L"d. MMMM\0" L"d.M.\0" L"d. MMM\0"
++    F_sdayname L"sunnuntai\0" L"maanantai\0" L"tiistai\0" L"keskiviikko\0" L"torstai\0" L"perjantai\0" L"lauantai\0"
++    F_sabbrevgenitivemonth L"tammik.\0" L"helmik.\0" L"maalisk.\0" L"huhtik.\0" L"toukok.\0" L"kesäk.\0" L"heinäk.\0" L"elok.\0" L"syysk.\0" L"lokak.\0" L"marrask.\0" L"jouluk.\0"
++    LOCALE( L"fr-BE" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"080c:0000080c\0"
++    F_smonthousandsep L".\0"
++    F_sthousand L".\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd-MM-yy\0" L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"dd-MM-yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"HH.mm\0" L"HH' h 'mm\0" L"HH'h'mm\0"
++    LOCALE( L"fr-CA" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0c0c:00001009;1009:00001009\0"
++    F_snativecurrname L"Dollar canadien\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_sduration L"hh:mm:ss\0"
++    F_sshortdate L"yyyy-MM-dd\0" L"yy-MM-dd\0" L"dd-MM-yy\0" L"yy MM dd\0" L"dd/MM/yy\0" L"dd/MMM/yyyy\0"
++    F_slongdate L"d MMMM yyyy\0" L"d MMM yyyy\0" L"dddd d MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"d MMMM\0" L"MMMM-dd\0" L"M-d\0" L"MM-dd\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"HH.mm\0" L"HH' h 'mm\0" L"HH'h'mm\0"
++    F_sabbrevmonthname L"janv.\0" L"févr.\0" L"mars\0" L"avr.\0" L"mai\0" L"juin\0" L"juil.\0" L"août\0" L"sept.\0" L"oct.\0" L"nov.\0" L"déc.\0"
++    F_sabbrevgenitivemonth L"janv.\0" L"févr.\0" L"mars\0" L"avr.\0" L"mai\0" L"juin\0" L"juil.\0" L"août\0" L"sept.\0" L"oct.\0" L"nov.\0" L"déc.\0"
++    LOCALE( L"fr-CH" )
++    F_skeyboardstoinstall L"100c:0000100c;0807:00000807\0"
++    F_smonthousandsep L"\u202f\0"
++    F_sthousand L"\u202f\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"d MMM yyyy\0"
++    F_smonthday L"d MMMM\0" L"dd.MM.\0" L"d MMM\0"
++    LOCALE( L"fr-FR" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"040c:0000040c\0"
++    F_smonthousandsep L"\u202f\0"
++    F_sthousand L"\u202f\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"dd.MM.yy\0" L"dd-MM-yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd d MMMM yyyy\0" L"d MMMM yyyy\0" L"d MMM yy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"HH.mm\0" L"HH' h 'mm\0" L"HH'h'mm\0"
++    LOCALE( L"he-IL" )
++    F_sconsolefallbackname L"en\0"
++    F_skeyboardstoinstall L"040d:0002040d;0409:00000409\0"
++    F_srelativelongdate L"dddd dd MMMM\0"
++    F_sduration L"hh:mm:ss\0"
++    F_icurrency L"2\0"
++    F_inegcurr L"2\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd MMMM yyyy\0" L"dd/MM/yy\0" L"dd/MMMM/yyyy\0" L"dd-MM-yy\0" L"dd-MM-yyyy\0" L"dd-MMMM-yyyy\0" L"yyyy-MM-dd\0" L"dd 'ב'MMMM yyyy\0" L"dd MMM yy\0"
++    F_slongdate L"dddd dd MMMM yyyy\0" L"dd MMMM yyyy\0" L"dddd dd 'ב'MMMM yyyy\0" L"ddd dd 'ב'MMMM yyyy\0" L"dd 'ב'MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"hh:mm:ss tt\0"
++    F_smonthday L"dd MMMM\0" L"d בMMMM\0" L"d.M\0" L"d בMMM\0"
++    F_sshorttime L"HH:mm\0" L"hh:mm tt\0"
++    F_scalendartype L"\x01\x08\0"
++    F_sdayname L"יום\u00a0ראשון\0" L"יום\u00a0שני\0" L"יום\u00a0שלישי\0" L"יום\u00a0רביעי\0" L"יום\u00a0חמישי\0" L"יום\u00a0שישי\0" L"שבת\0"
++    F_sabbrevdayname L"יום\u00a0א\0" L"יום\u00a0ב\0" L"יום\u00a0ג\0" L"יום\u00a0ד\0" L"יום\u00a0ה\0" L"יום\u00a0ו\0" L"שבת\0"
++    F_sshortestdayname L"א\0" L"ב\0" L"ג\0" L"ד\0" L"ה\0" L"ו\0" L"ש\0"
++    F_sabbrevmonthname L"ינו\0" L"פבר\0" L"מרץ\0" L"אפר\0" L"מאי\0" L"יונ\0" L"יול\0" L"אוג\0" L"ספט\0" L"אוק\0" L"נוב\0" L"דצמ\0"
++    F_sabbrevgenitivemonth L"ינו\0" L"פבר\0" L"מרץ\0" L"אפר\0" L"מאי\0" L"יונ\0" L"יול\0" L"אוג\0" L"ספט\0" L"אוק\0" L"נוב\0" L"דצמ\0"
++    LOCALE( L"hi-IN" )
++    F_s1159 L"प\u0942र\u094dव\u093eह\u094dन\0"
++    F_s2359 L"अपर\u093eह\u094dन\0"
++    F_sconsolefallbackname L"en\0"
++    F_skeyboardstoinstall L"0439:00010439;0409:00000409\0"
++    F_snativecurrname L"र\u0941पय\u093e\0"
++    F_sshortestam L"am\0"
++    F_sshortestpm L"pm\0"
++    F_srelativelongdate L"dddd, dd MMMM\0"
++    F_inegcurr L"12\0"
++    F_sshortdate L"dd-MM-yyyy\0" L"dd-MM-yy\0" L"d-M-yy\0" L"d.M.yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM yyyy\0" L"d MMMM yyyy\0" L"dddd, d MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0" L"tt hh:mm:ss\0" L"tt h:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"dd MMMM\0" L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"tt hh:mm\0" L"tt h:mm\0"
++    F_sabbrevdayname L"रव\u093f.\0" L"स\u094bम.\0" L"म\u0902गल.\0" L"ब\u0941ध.\0" L"ग\u0941र\u0941.\0" L"श\u0941क\u094dर.\0" L"शन\u093f.\0"
++    F_sshortestdayname L"र\0" L"स\0" L"म\0" L"ब\0" L"ग\0" L"श\0" L"श\0"
++    F_smonthname L"जनवर\u0940\0" L"फरवर\u0940\0" L"म\u093eर\u094dच\0" L"अप\u094dर\u0948ल\0" L"मई\0" L"ज\u0942न\0" L"ज\u0941ल\u093eई\0" L"अगस\u094dत\0" L"स\u093fतम\u094dबर\0" L"अक\u094dत\u0942बर\0" L"नवम\u094dबर\0" L"द\u093fसम\u094dबर\0"
++    F_sabbrevmonthname L"जनवर\u0940\0" L"फरवर\u0940\0" L"म\u093eर\u094dच\0" L"अप\u094dर\u0948ल\0" L"मई\0" L"ज\u0942न\0" L"ज\u0941ल\u093eई\0" L"अगस\u094dत\0" L"स\u093fतम\u094dबर\0" L"अक\u094dत\u0942बर\0" L"नवम\u094dबर\0" L"द\u093fसम\u094dबर\0"
++    F_sgenitivemonth L"जनवर\u0940\0" L"फरवर\u0940\0" L"म\u093eर\u094dच\0" L"अप\u094dर\u0948ल\0" L"मई\0" L"ज\u0942न\0" L"ज\u0941ल\u093eई\0" L"अगस\u094dत\0" L"स\u093fतम\u094dबर\0" L"अक\u094dत\u0942बर\0" L"नवम\u094dबर\0" L"द\u093fसम\u094dबर\0"
++    F_sabbrevgenitivemonth L"जनवर\u0940\0" L"फरवर\u0940\0" L"म\u093eर\u094dच\0" L"अप\u094dर\u0948ल\0" L"मई\0" L"ज\u0942न\0" L"ज\u0941ल\u093eई\0" L"अगस\u094dत\0" L"स\u093fतम\u094dबर\0" L"अक\u094dत\u0942बर\0" L"नवम\u094dबर\0" L"द\u093fसम\u094dबर\0"
++    LOCALE( L"hr-HR" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"041a:0000041a\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegnumber L"1\0"
++    F_sshortdate L"d.M.yyyy.\0" L"d.M.yy.\0" L"d. M. yyyy.\0" L"dd.MM.yyyy.\0" L"d. M. yy.\0" L"dd.MM.yy.\0" L"dd. MM. yy.\0" L"yyyy-MM-dd\0"
++    F_slongdate L"d. MMMM yyyy.\0" L"dd. MMMM yyyy.\0" L"dddd, d. MMMM yyyy.\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM, yyyy\0"
++    F_smonthday L"d. MMMM\0" L"dd.MM.\0" L"d. MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_sshortestdayname L"ne\0" L"po\0" L"ut\0" L"sr\0" L"če\0" L"pe\0" L"su\0"
++    F_sabbrevmonthname L"sij\0" L"vlj\0" L"ožu\0" L"tra\0" L"svi\0" L"lip\0" L"srp\0" L"kol\0" L"ruj\0" L"lis\0" L"stu\0" L"pro\0"
++    F_sgenitivemonth L"siječnja\0" L"veljače\0" L"ožujka\0" L"travnja\0" L"svibnja\0" L"lipnja\0" L"srpnja\0" L"kolovoza\0" L"rujna\0" L"listopada\0" L"studenog\0" L"prosinca\0"
++    F_sabbrevgenitivemonth L"sij\0" L"vlj\0" L"ožu\0" L"tra\0" L"svi\0" L"lip\0" L"srp\0" L"kol\0" L"ruj\0" L"lis\0" L"stu\0" L"pro\0"
++    LOCALE( L"hu-HU" )
++    F_skeyboardstoinstall L"040e:0000040e\0"
++    F_srelativelongdate L"MMMM d., dddd\0"
++    F_icurrdigits L"2\0"
++    F_smonthday L"MMMM d.\0" L"M. d.\0" L"MMM d.\0"
++    LOCALE( L"id-ID" )
++    F_skeyboardstoinstall L"0421:00000409\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_sduration L"h.mm.ss\0"
++    F_icurrdigits L"2\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"d MMM yyyy\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    LOCALE( L"it-IT" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0410:00000410\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MMM/yyyy\0" L"dd/MM/yy\0" L"dd.M.yy\0" L"d/M/yy\0"
++    F_slongdate L"dddd d MMMM yyyy\0" L"d-MMM-yy\0" L"d MMMM yyyy\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshortestdayname L"do\0" L"lu\0" L"ma\0" L"me\0" L"gi\0" L"ve\0" L"sa\0"
++    LOCALE( L"ja-JP" )
++    F_scurrency L"¥\0"
++    F_skeyboardstoinstall L"0411:{03B5835F-F03C-411B-9CE2-AA23E1171E36}{A76C93D9-5523-4E90-AAFA-4DB112F9AC76}\0"
++    F_snativecurrname L"円\0"
++    F_sshortestam L"午前\0"
++    F_sshortestpm L"午後\0"
++    F_srelativelongdate L"M'月'd'日 ('ddd')'\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"yyyy/MM/dd\0" L"yy/MM/dd\0" L"yy/M/d\0" L"yyyy/M/d\0" L"yyyy-MM-dd\0"
++    F_slongdate L"yyyy'年'M'月'd'日'\0" L"yyyy'年'MM'月'dd'日'\0" L"yyyy'年'M'月'd'日 'dddd\0" L"yyyy'年'MM'月'dd'日 'dddd\0" L"yyyy'年'MMM'月'd'日'\0" L"yyyy'年'MMM'月'd'日 'dddd\0" L"yyyy'年'MMMMd'日'\0" L"yyyy'年'MMMMd'日 'dddd\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0" L"tt h:mm:ss\0" L"tt hh:mm:ss\0"
++    F_syearmonth L"yyyy'年'M'月'\0" L"yyyy'年'MMM'月'\0" L"yyyy'年'MMMM\0"
++    F_smonthday L"M月d日\0" L"MMMMd日\0" L"M/d\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0" L"tt h:mm\0" L"tt hh:mm\0"
++    F_scalendartype L"\x01\x03\x02\0"
++    F_sabbrevmonthname L"1\0" L"2\0" L"3\0" L"4\0" L"5\0" L"6\0" L"7\0" L"8\0" L"9\0" L"10\0" L"11\0" L"12\0"
++    F_sabbrevgenitivemonth L"1\0" L"2\0" L"3\0" L"4\0" L"5\0" L"6\0" L"7\0" L"8\0" L"9\0" L"10\0" L"11\0" L"12\0"
++    LOCALE( L"kk-KZ" )
++    F_skeyboardstoinstall L"043f:0000043f;0409:00000409\0"
++    F_sscripts L"Cyrl;\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"d MMMM, dddd\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"yyyy\u202f'ж'. dd MMM\0"
++    F_smonthday L"d MMMM\0" L"dd.MM\0" L"d MMM\0"
++    F_scalendartype L"\x01\x06\0"
++    LOCALE( L"ko-KR" )
++    F_s1159 L"오전\0"
++    F_s2359 L"오후\0"
++    F_skeyboardstoinstall L"0412:{A028AE76-01B1-46C2-99C4-ACD9858AE02F}{B5FE1F02-D5F2-4445-9C03-C568F23C99A1}\0"
++    F_snativecurrname L"원\0"
++    F_snativedisplayname L"한국어(대한민국)\0"
++    F_sshortestam L"오전\0"
++    F_sshortestpm L"오후\0"
++    F_srelativelongdate L"M'월' d'일' dddd\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"yyyy-MM-dd\0" L"yy-MM-dd\0" L"yy-M-d\0" L"yyyy-M-d\0"
++    F_slongdate L"yyyy'년' M'월' d'일' dddd\0" L"yyyy'년' M'월' d'일'\0" L"yy'년' M'월' d'일' dddd\0" L"yy'년' M'월' d'일'\0" L"yyyy'년' MM'월' dd'일' dddd\0" L"yyyy'년' MM'월' dd'일'\0" L"yyyy'년 'MMM'월 'd'일 'dddd\0" L"yyyy'년 'MMM'월 'd'일'\0" L"yyyy'년 'MMMM d'일 'dddd\0" L"yyyy'년 'MMMM d'일'\0"
++    F_stimeformat L"tt h:mm:ss\0" L"tt hh:mm:ss\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"yyyy'년' M'월'\0" L"yyyy'년' MMM'월'\0" L"yyyy'년' MMMM\0"
++    F_smonthday L"M월 d일\0" L"MMMM d일\0" L"M. d.\0" L"MMM d일\0"
++    F_sshorttime L"tt h:mm\0" L"tt hh:mm\0" L"H:mm\0" L"HH:mm\0"
++    F_scalendartype L"\x01\x05\x02\0"
++    F_sabbrevmonthname L"1\0" L"2\0" L"3\0" L"4\0" L"5\0" L"6\0" L"7\0" L"8\0" L"9\0" L"10\0" L"11\0" L"12\0"
++    F_sabbrevgenitivemonth L"1\0" L"2\0" L"3\0" L"4\0" L"5\0" L"6\0" L"7\0" L"8\0" L"9\0" L"10\0" L"11\0" L"12\0"
++    LOCALE( L"lt-LT" )
++    F_skeyboardstoinstall L"0427:00010427\0"
++    F_sshortestam L"a\0"
++    F_sshortestpm L"p\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"yyyy-MM-dd\0"
++    F_smonthday L"MMMM d 'd'.\0" L"MM-d\0" L"MM-dd\0"
++    LOCALE( L"lv-LV" )
++    F_skeyboardstoinstall L"0426:00020426\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"yyyy. 'gada' d. MMM\0"
++    F_smonthday L"d. MMMM\0" L"dd.MM.\0" L"d. MMM\0"
++    F_sabbrevdayname L"Svētd.\0" L"Pirmd.\0" L"Otrd.\0" L"Trešd.\0" L"Ceturtd.\0" L"Piektd.\0" L"Sestd.\0"
++    LOCALE( L"ms-MY" )
++    F_skeyboardstoinstall L"043e:00000409\0"
++    F_sscripts L"Latn;\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"d/MM/yyyy\0" L"d/MM/yy\0" L"d MMM yyyy\0"
++    F_stimeformat L"h:mm:ss\u202ftt\0" L"HH:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d-M\0" L"d MMM\0"
++    F_sshorttime L"h:mm\u202ftt\0" L"HH:mm\0"
++    LOCALE( L"nb-NO" )
++    F_skeyboardstoinstall L"0414:00000414\0"
++    F_srelativelongdate L"dddd d. MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"12\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"d. MMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"HH.mm.ss\0"
++    F_smonthday L"d. MMMM\0" L"d.M.\0" L"d. MMM\0"
++    F_sshorttime L"HH:mm\0" L"HH.mm\0"
++    F_sabbrevgenitivemonth L"jan.\0" L"feb.\0" L"mar.\0" L"apr.\0" L"mai\0" L"jun.\0" L"jul.\0" L"aug.\0" L"sep.\0" L"okt.\0" L"nov.\0" L"des.\0"
++    LOCALE( L"nl-BE" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0813:00000813\0"
++    F_snativecurrname L"euro\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"12\0"
++    F_sshortdate L"d/MM/yyyy\0" L"d/MM/yy\0" L"dd-MM-yy\0" L"dd.MM.yy\0" L"dd.MMM.yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd d MMMM yyyy\0" L"dd-MMM-yy\0" L"d MMMM yyyy\0" L"dd MMM yy\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_smonthday L"d MMMM\0" L"d-M\0" L"d MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0" L"H.mm' u.'\0"
++    LOCALE( L"nl-NL" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0413:00020409\0"
++    F_snativecurrname L"euro\0"
++    F_srelativelongdate L"dddd d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"12\0"
++    F_sshortdate L"d-M-yyyy\0" L"d-M-yy\0" L"dd-MM-yy\0" L"dd/MM/yy\0" L"dd.MM.yy\0" L"dd.MMM.yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd d MMMM yyyy\0" L"d-MMM-yy\0" L"d MMMM yyyy\0" L"d MMM yy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0" L"HH.mm.ss' uur'\0" L"HH:mm:ss' uur'\0"
++    F_smonthday L"d MMMM\0" L"d-M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"H.mm\0" L"HH.mm' uur'\0" L"HH:mm' uur'\0"
++    LOCALE( L"pl-PL" )
++    F_skeyboardstoinstall L"0415:00000415\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_smonthday L"d MMMM\0" L"d.MM\0" L"d MMM\0"
++    LOCALE( L"pt-BR" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0416:00000416\0"
++    F_snativecurrname L"Real\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"dddd, d' de 'MMMM\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"d/M/yyyy\0" L"d/M/yy\0" L"dd-MM-yy\0" L"dd-MM-yyyy\0" L"d-M-yy\0" L"d-M-yyyy\0" L"dd.MM.yy\0" L"dd.MM.yyyy\0" L"dd.MMM.yyyy\0" L"d.M.yy\0" L"d.M.yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dddd, d' de 'MMMM' de 'yyyy\0" L"d' de 'MMMM' de 'yyyy\0"
++    F_syearmonth L"MMMM' de 'yyyy\0"
++    F_smonthday L"d 'de' MMMM\0" L"dd/MMMM\0" L"d/M\0" L"d 'de' MMM\0"
++    F_sabbrevdayname L"dom\0" L"seg\0" L"ter\0" L"qua\0" L"qui\0" L"sex\0" L"sáb\0"
++    F_sshortestdayname L"D\0" L"S\0" L"T\0" L"Q\0" L"Q\0" L"S\0" L"S\0"
++    F_sabbrevmonthname L"jan\0" L"fev\0" L"mar\0" L"abr\0" L"mai\0" L"jun\0" L"jul\0" L"ago\0" L"set\0" L"out\0" L"nov\0" L"dez\0"
++    F_sabbrevgenitivemonth L"jan\0" L"fev\0" L"mar\0" L"abr\0" L"mai\0" L"jun\0" L"jul\0" L"ago\0" L"set\0" L"out\0" L"nov\0" L"dez\0"
++    LOCALE( L"pt-PT" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0816:00000816\0"
++    F_srelativelongdate L"dddd, d' de 'MMMM\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd.MM.yyyy\0" L"dd-MM-yyyy\0" L"dd/MM/yy\0" L"dd.MM.yy\0" L"dd-MM-yy\0" L"yyyy/MM/dd\0" L"yyyy.MM.dd\0" L"yyyy-MM-dd\0" L"yy/MM/dd\0" L"yy.MM.dd\0" L"yy-MM-dd\0"
++    F_slongdate L"d' de 'MMMM' de 'yyyy\0" L"dddd, d' de 'MMMM' de 'yyyy\0"
++    F_syearmonth L"MMMM' de 'yyyy\0"
++    F_smonthday L"d 'de' MMMM\0" L"d/MM\0"
++    F_sabbrevdayname L"dom\0" L"seg\0" L"ter\0" L"qua\0" L"qui\0" L"sex\0" L"sáb\0"
++    F_sshortestdayname L"D\0" L"S\0" L"T\0" L"Q\0" L"Q\0" L"S\0" L"S\0"
++    F_sabbrevmonthname L"jan\0" L"fev\0" L"mar\0" L"abr\0" L"mai\0" L"jun\0" L"jul\0" L"ago\0" L"set\0" L"out\0" L"nov\0" L"dez\0"
++    F_sabbrevgenitivemonth L"jan\0" L"fev\0" L"mar\0" L"abr\0" L"mai\0" L"jun\0" L"jul\0" L"ago\0" L"set\0" L"out\0" L"nov\0" L"dez\0"
++    LOCALE( L"ro-RO" )
++    F_skeyboardstoinstall L"0418:00010418\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_smonthday L"d MMMM\0" L"dd.MM\0" L"d MMM\0"
++    LOCALE( L"ru-RU" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0419:00000419;0409:00000409\0"
++    F_snativecurrname L"рубль\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_srelativelongdate L"dddd, d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegativepercent L"1\0"
++    F_ipositivepercent L"1\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"d.M.yy\0" L"dd-MM-yyyy\0" L"dd/MM/yy\0"
++    F_slongdate L"d MMMM yyyy 'г.'\0" L"dd MMMM yyyy 'г.'\0" L"dddd, d MMMM yyyy 'г.'\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM yyyy\0"
++    F_smonthday L"d MMMM\0" L"dd.MMMM\0" L"dd.MM\0" L"d MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_sabbrevdayname L"Вс\0" L"Пн\0" L"Вт\0" L"Ср\0" L"Чт\0" L"Пт\0" L"Сб\0"
++    F_sshortestdayname L"Вс\0" L"Пн\0" L"Вт\0" L"Ср\0" L"Чт\0" L"Пт\0" L"Сб\0"
++    F_smonthname L"Январь\0" L"Февраль\0" L"Март\0" L"Апрель\0" L"Май\0" L"Июнь\0" L"Июль\0" L"Август\0" L"Сентябрь\0" L"Октябрь\0" L"Ноябрь\0" L"Декабрь\0"
++    F_sabbrevmonthname L"янв\0" L"фев\0" L"мар\0" L"апр\0" L"май\0" L"июн\0" L"июл\0" L"авг\0" L"сен\0" L"окт\0" L"ноя\0" L"дек\0"
++    F_sabbrevgenitivemonth L"янв\0" L"фев\0" L"мар\0" L"апр\0" L"мая\0" L"июн\0" L"июл\0" L"авг\0" L"сен\0" L"окт\0" L"ноя\0" L"дек\0"
++    LOCALE( L"sk-SK" )
++    F_skeyboardstoinstall L"041b:0000041b\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"d. M. yyyy\0"
++    F_smonthday L"d. MMMM\0" L"d. M.\0"
++    LOCALE( L"sl-SI" )
++    F_skeyboardstoinstall L"0424:00000424\0"
++    F_srelativelongdate L"dddd, d. MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"d. MM. yyyy\0" L"d. MM. yy\0" L"d. MMM yyyy\0"
++    F_smonthday L"d. MMMM\0" L"d. M.\0" L"d. MMM\0"
++    LOCALE( L"sr-Cyrl-RS" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_scurrency L"дин.\0"
++    F_skeyboardstoinstall L"281a:00000c1a;0409:00020409\0"
++    F_snativecurrname L"динар\0"
++    F_snativedisplayname L"српски (Србија)\0"
++    F_snativelangname L"српски\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_sduration L"h:mm:ss\0"
++    F_icurrdigits L"2\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"dd.MM.yyyy.\0"
++    F_slongdate L"d. MMMM yyyy.\0" L"dd. MMMM yyyy.\0" L"dddd, d. MMMM yyyy.\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_smonthday L"d. MMMM\0" L"d/M\0" L"d. MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_sabbrevdayname L"нед.\0" L"пон.\0" L"ут.\0" L"ср.\0" L"чет.\0" L"пет.\0" L"суб.\0"
++    F_sabbrevmonthname L"јан.\0" L"феб.\0" L"март\0" L"апр.\0" L"мај\0" L"јун\0" L"јул\0" L"авг.\0" L"септ.\0" L"окт.\0" L"нов.\0" L"дец.\0"
++    F_sabbrevgenitivemonth L"јан.\0" L"феб.\0" L"март\0" L"апр.\0" L"мај\0" L"јун\0" L"јул\0" L"авг.\0" L"септ.\0" L"окт.\0" L"нов.\0" L"дец.\0"
++    LOCALE( L"sr-Latn-RS" )
++    F_skeyboardstoinstall L"241a:0000081a\0"
++    F_snativedisplayname L"srpski (Srbija)\0"
++    F_snativelangname L"srpski\0"
++    F_sshortestam L"AM\0"
++    F_sshortestpm L"PM\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"8\0"
++    F_sshortdate L"d.M.yyyy.\0" L"d.M.yy.\0" L"d. M. yyyy.\0"
++    F_smonthday L"d. MMMM\0" L"d. M.\0" L"d. MMM\0"
++    LOCALE( L"sv-SE" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"041d:0000041d\0"
++    F_snativecurrname L"Svensk krona\0"
++    F_sshortestam L"fm\0"
++    F_sshortestpm L"em\0"
++    F_srelativelongdate L"dddd' den 'd MMMM\0"
++    F_sshortdate L"yyyy-MM-dd\0" L"yy-MM-dd\0"
++    F_slongdate L"'den 'd MMMM yyyy\0" L"dddd' den 'd MMMM yyyy\0"
++    F_stimeformat L"HH:mm:ss\0" L"H:mm:ss\0" L"'kl 'H:mm:ss\0"
++    F_smonthday L"'den 'd MMMM\0" L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"HH:mm\0" L"H:mm\0" L"'kl 'H:mm\0"
++    F_sabbrevdayname L"sön\0" L"mån\0" L"tis\0" L"ons\0" L"tor\0" L"fre\0" L"lör\0"
++    F_sabbrevmonthname L"jan\0" L"feb\0" L"mar\0" L"apr\0" L"maj\0" L"jun\0" L"jul\0" L"aug\0" L"sep\0" L"okt\0" L"nov\0" L"dec\0"
++    F_sabbrevgenitivemonth L"jan\0" L"feb\0" L"mar\0" L"apr\0" L"maj\0" L"jun\0" L"jul\0" L"aug\0" L"sep\0" L"okt\0" L"nov\0" L"dec\0"
++    LOCALE( L"th-TH" )
++    F_sconsolefallbackname L"en\0"
++    F_skeyboardstoinstall L"041e:0000041e;0409:00000409\0"
++    F_srelativelongdate L"'ว\u0e31น'dddd'ท\u0e35\u0e48' d MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_ifirstdayofweek L"1\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"d/M/yyyy\0" L"d/M/yy\0" L"dd/MM/yy\0" L"dd/MM/yyyy\0" L"d MMM yyyy\0" L"dd MMM yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"'ว\u0e31น'dddd'ท\u0e35\u0e48' d MMMM yyyy\0" L"d MMMM yyyy\0" L"ddd d MMMM yyyy\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0" L"h:mm:ss tt\0" L"hh:mm:ss tt\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0" L"h:mm tt\0" L"hh:mm tt\0"
++    F_sdayname L"อาท\u0e34ตย\u0e4c\0" L"จ\u0e31นทร\u0e4c\0" L"อ\u0e31งคาร\0" L"พ\u0e38ธ\0" L"พฤห\u0e31สบด\u0e35\0" L"ศ\u0e38กร\u0e4c\0" L"เสาร\u0e4c\0"
++    F_sabbrevdayname L"อา.\0" L"จ.\0" L"อ.\0" L"พ.\0" L"พฤ.\0" L"ศ.\0" L"ส.\0"
++    F_sshortestdayname L"อา\0" L"จ\0" L"อ\0" L"พ\0" L"พฤ\0" L"ศ\0" L"ส\0"
++    LOCALE( L"tr-TR" )
++    F_sengcountry L"Türkiye\0"
++    F_sengdisplayname L"Turkish (Türkiye)\0"
++    F_skeyboardstoinstall L"041f:0000041f\0"
++    F_snativecurrname L"Türk Lirası\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"d.MM.yyyy\0" L"d MMM yyyy\0"
++    F_smonthday L"d MMMM\0" L"d/M\0" L"d MMM\0"
++    F_scalendartype L"\x01\x17\x06\0"
++    LOCALE( L"uk-UA" )
++    F_s1159 L"\0"
++    F_s2359 L"\0"
++    F_skeyboardstoinstall L"0422:00020422;0409:00000409\0"
++    F_snativecurrname L"гривня\0"
++    F_sshortestam L"дп\0"
++    F_sshortestpm L"пп\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd.MM.yyyy\0" L"dd.MM.yy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"d MMMM yyyy' р.'\0" L"dddd, d MMMM yyyy 'р'.\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM yyyy' р.'\0"
++    F_smonthday L"d MMMM\0" L"dd.MM\0" L"d MMM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_sdayname L"неділя\0" L"понеділок\0" L"вівторок\0" L"середа\0" L"четвер\0" L"п'ятниця\0" L"субота\0"
++    F_sabbrevdayname L"Нд\0" L"Пн\0" L"Вт\0" L"Ср\0" L"Чт\0" L"Пт\0" L"Сб\0"
++    F_sshortestdayname L"Нд\0" L"Пн\0" L"Вт\0" L"Ср\0" L"Чт\0" L"Пт\0" L"Сб\0"
++    F_sabbrevmonthname L"Січ\0" L"Лют\0" L"Бер\0" L"Кві\0" L"Тра\0" L"Чер\0" L"Лип\0" L"Сер\0" L"Вер\0" L"Жов\0" L"Лис\0" L"Гру\0"
++    F_sabbrevgenitivemonth L"січ\0" L"лют\0" L"бер\0" L"кві\0" L"тра\0" L"чер\0" L"лип\0" L"сер\0" L"вер\0" L"жов\0" L"лис\0" L"гру\0"
++    LOCALE( L"vi-VN" )
++    F_sconsolefallbackname L"en\0"
++    F_skeyboardstoinstall L"042a:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{5FB02EC5-0A77-4684-B4FA-DEF8A2195628};042a:{C2CB2CF0-AF47-413E-9780-8BC3A3C16068}{591AE943-56BE-48F6-8966-06B43915CC5A};042a:0000042a;0409:00000409\0"
++    F_snativecurrname L"Đô\u0300ng\0"
++    F_srelativelongdate L"dddd, dd MMMM\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"dd/MM/yyyy\0" L"dd/MM/yy\0" L"dd-MM-yy\0" L"dd-MM-yyyy\0" L"yyyy-MM-dd\0"
++    F_slongdate L"dd MMMM yyyy\0" L"dddd, d MMMM, yyyy\0"
++    F_stimeformat L"h:mm:ss tt\0" L"hh:mm:ss tt\0" L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"MMMM yyyy\0"
++    F_smonthday L"dd MMMM\0" L"d MMMM\0" L"dd-M\0" L"d MMM\0"
++    F_sshorttime L"h:mm tt\0" L"hh:mm tt\0" L"H:mm\0" L"HH:mm\0"
++    F_sdayname L"Chu\u0309 Nhâ\u0323t\0" L"Thư\u0301 Hai\0" L"Thư\u0301 Ba\0" L"Thư\u0301 Tư\0" L"Thư\u0301 Năm\0" L"Thư\u0301 Sa\u0301u\0" L"Thư\u0301 Ba\u0309y\0"
++    F_sabbrevdayname L"CN\0" L"T2\0" L"T3\0" L"T4\0" L"T5\0" L"T6\0" L"T7\0"
++    F_sshortestdayname L"C\0" L"H\0" L"B\0" L"T\0" L"N\0" L"S\0" L"B\0"
++    F_smonthname L"Tha\u0301ng Giêng\0" L"Tha\u0301ng Hai\0" L"Tha\u0301ng Ba\0" L"Tha\u0301ng Tư\0" L"Tha\u0301ng Năm\0" L"Tha\u0301ng Sa\u0301u\0" L"Tha\u0301ng Ba\u0309y\0" L"Tha\u0301ng Ta\u0301m\0" L"Tha\u0301ng Chi\u0301n\0" L"Tha\u0301ng Mươ\u0300i\0" L"Tha\u0301ng Mươ\u0300i Mô\u0323t\0" L"Tha\u0301ng Mươ\u0300i Hai\0"
++    F_sabbrevmonthname L"Thg1\0" L"Thg2\0" L"Thg3\0" L"Thg4\0" L"Thg5\0" L"Thg6\0" L"Thg7\0" L"Thg8\0" L"Thg9\0" L"Thg10\0" L"Thg11\0" L"Thg12\0"
++    F_sgenitivemonth L"Tha\u0301ng Giêng\0" L"Tha\u0301ng Hai\0" L"Tha\u0301ng Ba\0" L"Tha\u0301ng Tư\0" L"Tha\u0301ng Năm\0" L"Tha\u0301ng Sa\u0301u\0" L"Tha\u0301ng Ba\u0309y\0" L"Tha\u0301ng Ta\u0301m\0" L"Tha\u0301ng Chi\u0301n\0" L"Tha\u0301ng Mươ\u0300i\0" L"Tha\u0301ng Mươ\u0300i Mô\u0323t\0" L"Tha\u0301ng Mươ\u0300i Hai\0"
++    F_sabbrevgenitivemonth L"Thg1\0" L"Thg2\0" L"Thg3\0" L"Thg4\0" L"Thg5\0" L"Thg6\0" L"Thg7\0" L"Thg8\0" L"Thg9\0" L"Thg10\0" L"Thg11\0" L"Thg12\0"
++    LOCALE( L"zh-CN" )
++    F_sengdisplayname L"Chinese (Simplified, Mainland China)\0"
++    F_skeyboardstoinstall L"0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411f-A5AC-CA038EC515D7}\0"
++    F_snativedisplayname L"中文(中国)\0"
++    F_snativelangname L"中文(简体)\0"
++    F_sshortestam L"上午\0"
++    F_sshortestpm L"下午\0"
++    F_srelativelongdate L"M'月'd'日', dddd\0"
++    F_sduration L"h:mm:ss\0"
++    F_inegcurr L"2\0"
++    F_sshortdate L"yyyy/M/d\0" L"yyyy-M-d\0" L"yyyy.M.d\0" L"yyyy/MM/dd\0" L"yyyy-MM-dd\0" L"yyyy.MM.dd\0" L"yy/M/d\0" L"yy-M-d\0" L"yy.M.d\0" L"yy/MM/dd\0"
++    F_slongdate L"yyyy'年'M'月'd'日'\0" L"yyyy'年'M'月'd'日', dddd\0" L"dddd, yyyy'年'M'月'd'日'\0" L"yyyy年MMMd日\0" L"yyyy年MMMd日, dddd\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0" L"tt h:mm:ss\0" L"tt hh:mm:ss\0"
++    F_syearmonth L"yyyy'年'M'月'\0" L"yyyy'年'MMM\0" L"yyyy'年'MMMM\0" L"yyyy.M\0"
++    F_smonthday L"M月d日\0" L"MMMMdd日\0" L"M/d\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0" L"tt h:mm\0" L"tt hh:mm\0"
++    F_scalendartype L"\x01\0"
++    F_sshortestdayname L"日\0" L"一\0" L"二\0" L"三\0" L"四\0" L"五\0" L"六\0"
++    LOCALE( L"zh-HK" )
++    F_scurrency L"HK$\0"
++    F_sengcountry L"Hong Kong SAR\0"
++    F_sengdisplayname L"Chinese (Traditional, Hong Kong SAR)\0"
++    F_skeyboardstoinstall L"0404:{531FDEBF-9B4C-4A43-A2AA-960E8FCDC732}{6024B45F-5C54-11D4-B921-0080C882687E}\0"
++    F_snativectryname L"香港特別行政區\0"
++    F_snativecurrname L"港幣\0"
++    F_snativedisplayname L"中文(香港特別行政區)\0"
++    F_snativelangname L"中文(繁體)\0"
++    F_sshortestam L"上午\0"
++    F_sshortestpm L"下午\0"
++    F_srelativelongdate L"M'月'd'日'dddd\0"
++    F_sduration L"h:mm:ss\0"
++    F_sshortdate L"d/M/yyyy\0" L"d/M/yy\0" L"dd/MM/yy\0" L"yy/M/d\0" L"yy/MM/dd\0" L"yyyy/M/d\0" L"yyyy/MM/dd\0" L"yyyy-MM-dd\0"
++    F_slongdate L"yyyy'年'M'月'd'日'\0" L"yyyy'年'MM'月'dd'日'\0" L"yyyy年MMMd日\0" L"yyyy年MMMd日, dddd\0"
++    F_stimeformat L"H:mm:ss\0" L"HH:mm:ss\0"
++    F_syearmonth L"yyyy'年'M'月'\0" L"yyyy'年'MMM\0" L"yyyy'年'MMMM\0" L"yyyy.M\0"
++    F_smonthday L"M月d日\0" L"dd/MMMM\0" L"d/M\0" L"dd/MM\0"
++    F_sshorttime L"H:mm\0" L"HH:mm\0"
++    F_scalendartype L"\x01\0"
++    F_smonthname L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sabbrevmonthname L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sgenitivemonth L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sabbrevgenitivemonth L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    LOCALE( L"zh-TW" )
++    F_scurrency L"NT$\0"
++    F_skeyboardstoinstall L"0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}\0"
++    F_snativedisplayname L"中文(台灣)\0"
++    F_snativelangname L"中文(繁體)\0"
++    F_sshortestam L"上午\0"
++    F_sshortestpm L"下午\0"
++    F_srelativelongdate L"M'月'd'日'dddd\0"
++    F_inegcurr L"1\0"
++    F_sshortdate L"yyyy/M/d\0" L"yyyy/MM/dd\0" L"yyyy-MM-dd\0"
++    F_slongdate L"yyyy'年'M'月'd'日'\0" L"yyyy'年'MM'月'dd'日'\0" L"yyyy年MMMd日\0" L"dddd yyyy年MMMd日\0"
++    F_stimeformat L"tt hh:mm:ss\0" L"tt h:mm:ss\0" L"HH:mm:ss\0" L"H:mm:ss\0"
++    F_syearmonth L"yyyy'年'M'月'\0" L"yyyy'年'MMM\0" L"yyyy'年'MMMM\0"
++    F_smonthday L"M月d日\0" L"MMMMdd日\0" L"M/d\0"
++    F_sshorttime L"tt hh:mm\0" L"tt h:mm\0" L"HH:mm\0" L"H:mm\0"
++    F_scalendartype L"\x01\x02\0"
++    F_smonthname L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sabbrevmonthname L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sgenitivemonth L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0"
++    F_sabbrevgenitivemonth L"一月\0" L"二月\0" L"三月\0" L"四月\0" L"五月\0" L"六月\0" L"七月\0" L"八月\0" L"九月\0" L"十月\0" L"十一月\0" L"十二月\0";

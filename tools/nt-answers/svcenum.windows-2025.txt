@@ -1,0 +1,20 @@
+Enum/root/W/3/0 ok=0 e=234 need=456 n=0 touched=0
+Enum/root/W/3/455 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/W/3/456 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/W/3/4096 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/W/1/0 ok=1 e=57005 need=0 n=0 touched=0
+Enum/root/W/2/4096 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/W/0/4096 ok=0 e=87 need=0 n=0 touched=1
+Enum/middle/W/3/4096 ok=1 e=57005 need=0 n=2 touched=1 D:1:21 C:1:18
+Enum/leaf/W/3/0 ok=1 e=57005 need=0 n=0 touched=0
+Enum/limited/W/3/4096 ok=0 e=5 need=0 n=0 touched=1
+Enum/root/A/3/0 ok=0 e=234 need=456 n=0 touched=0
+Enum/root/A/3/455 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/A/3/456 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/A/3/4096 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/A/1/0 ok=1 e=57005 need=0 n=0 touched=0
+Enum/root/A/2/4096 ok=1 e=57005 need=0 n=3 touched=1 D:1:21 C:1:18 B:1:18
+Enum/root/A/0/4096 ok=0 e=87 need=0 n=0 touched=1
+Enum/middle/A/3/4096 ok=1 e=57005 need=0 n=2 touched=1 D:1:21 C:1:18
+Enum/leaf/A/3/0 ok=1 e=57005 need=0 n=0 touched=0
+Enum/limited/A/3/4096 ok=0 e=5 need=0 n=0 touched=1

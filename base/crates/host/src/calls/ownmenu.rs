@@ -99,10 +99,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if part.is_none() && item.sub != 0 && item.kind & menu::MFT_OWNERDRAW != 0 {
                     let color = system_color(if *selected { COLOR_HIGHLIGHTTEXT } else { COLOR_MENUTEXT });
                     let arrow = base_nt::menulook::own_arrow(rect.width(), rect.height()).into_iter();
-                    let pieces = arrow.map(|(x, y, w, h)| {
-                        let (left, top) = (rect.left + x, rect.top + y);
-                        (Rect { left, top, right: left + w, bottom: top + h }, color)
-                    });
+                    let pieces = arrow.map(|(x, y, w, h)| (Rect::sized(x, y, w, h).moved(rect.left, rect.top), color));
                     self.fill_pieces(hdc, &pieces.collect::<Vec<_>>());
                 }
             });

@@ -5,6 +5,7 @@
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
 use crate::{Event, Host, Memory, Object, Status};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// 文档「File Access Rights Constants」。
@@ -41,12 +42,15 @@ pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 /// 文档「Reparse Point Tags」：符号链接
 pub const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
 
-/// 重解析标记：盘上的重解析点只有符号链接一种，看属性就知道；不是的是 0（真 Windows 的第 35、68 类、列文件夹都这样）
-pub fn reparse_tag(attributes: u32) -> u32 {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        IO_REPARSE_TAG_SYMLINK
-    } else {
-        0
+/// 同上：目录联接（`mklink /J`）、挂在文件夹上的卷
+pub const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+/// 重解析标记：不是重解析点的是 0，是的不是符号链接就是目录联接（真 Windows 的第 35、68 类、列文件夹都这样，Mklinks/junction_handle）
+pub fn reparse_tag(attributes: u32, junction: bool) -> u32 {
+    match (attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0, junction) {
+        (false, _) => 0,
+        (true, false) => IO_REPARSE_TAG_SYMLINK,
+        (true, true) => IO_REPARSE_TAG_MOUNT_POINT,
     }
 }
 /// 文档「Standard Access Rights」
@@ -280,6 +284,10 @@ pub trait Storage {
     fn set_security(&self, _descriptor: &[u8]) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 开着的是目录联接自己
+    fn is_junction(&self) -> bool {
+        false
+    }
     /// Mac 这一边这个用户能不能写它（不是问这次打开给没给）
     fn is_writable(&self) -> bool {
         true
@@ -313,6 +321,11 @@ pub trait Storage {
     fn unlock(&self, _start: u64, _length: u64, _key: u32) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 文件身上的流，文件本身的那条在最前面，文件夹没有那条（第 22 类，ADR 0402）
+    fn streams(&self) -> Result<Vec<crate::stream::Listed>, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+
     /// 写到盘上（NtFlushBuffersFile，ADR 0242）：程序写过的真到了盘上才回来。只有盘上的普通文件做了
     fn flush(&self) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -335,6 +348,26 @@ pub trait Storage {
     /// 文件号和它所在的卷（第 6、59、68、18 类，卷的第 1 类，ADR 0294）。只有盘上的文件、文件夹做了
     fn identity(&self) -> Result<Identity, Status> {
         Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 是不是稀疏文件（FSCTL_SET_SPARSE）
+    fn set_sparse(&self, _on: bool) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 把 `[from, to)` 清成 0（FSCTL_SET_ZERO_DATA），越过文件尾的不管，文件不变长
+    fn zero(&self, _from: u64, _to: u64) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// `[from, to)` 里有数据的头 `most` 段（起点、长度），不到文件尾以后。会借用当前位置，经 [`File::in_turn`] 叫
+    fn allocated(&self, _from: u64, _to: u64, _most: usize) -> Result<Vec<(u64, u64)>, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 真占多少（第 28 类）：不稀疏的就是文件长度。会借用当前位置，同上
+    fn compressed_size(&self) -> Result<u64, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 第 6 类的内部号
+    fn internal_number(&self) -> Result<u64, Status> {
+        Ok(self.identity()?.file)
     }
     /// 设成关掉时删除、或者取消（第 13、64 类，ADR 0249），规矩见 [`dispose`]。只有盘上的文件、文件夹做了
     fn dispose(&self, _how: Dispose) -> Result<(), Status> {
@@ -444,6 +477,8 @@ pub struct File<S> {
     signal: std::sync::Arc<crate::Event>,
     /// 管道、控制台的安全描述符，跟着这一个文件对象；盘上的存在文件上（[`Storage::security`]）
     pub(crate) security: crate::security::Secured,
+    /// 读写的优先级（第 43 类），只记着
+    hint: AtomicU8,
 }
 
 impl<S> File<S> {
@@ -457,6 +492,7 @@ impl<S> File<S> {
             completion: Default::default(),
             signal: std::sync::Arc::new(crate::Event::new(false, true)),
             security: Default::default(),
+            hint: AtomicU8::new(NORMAL_HINT),
         }
     }
     /// 有异步读写没做完（真）、做完了（假，等这个句柄的要自己叫醒，[`crate::wait::changed`]）
@@ -514,6 +550,11 @@ impl<S> File<S> {
     }
     pub fn storage(&self) -> &S {
         &self.storage
+    }
+    /// 做的时候没有别的读写在用当前位置
+    pub(crate) fn in_turn<T>(&self, work: impl FnOnce(&S) -> T) -> T {
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        work(&self.storage)
     }
     /// 拿走里头的，重新包
     pub fn into_storage(self) -> S {
@@ -940,6 +981,38 @@ pub enum Drive {
     Optical,
 }
 
+/// 盘上的卷另外几类（filefacts.c 的 volume_6、8、11、12、14，文档「FILE_FS_CONTROL_INFORMATION」
+/// 「FILE_FS_OBJECTID_INFORMATION」「FILE_FS_SECTOR_SIZE_INFORMATION」「FILE_FS_FULL_SIZE_INFORMATION_EX」，[MS-FSCC] 2.5）
+fn volume_facts(class: u32, storage: &impl Storage) -> Result<Vec<u8>, Status> {
+    let bytes = |numbers: &[u64]| numbers.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    let short = |numbers: &[u32]| numbers.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    Ok(match class {
+        // 没有配额：默认的上限是没有上限
+        6 => bytes(&[0, 0, 0, u64::MAX, u64::MAX, 0]),
+        // 卷的 16 个字节的编号，由序列号和建卷的时间来，后面 48 个字节是 0
+        8 => {
+            let id = storage.identity()?;
+            bytes(&[id.volume, id.volume_created as u64, 0, 0, 0, 0, 0, 0])
+        }
+        11 => {
+            let c = storage.capacity()?;
+            let physical = c.bytes_per_sector * c.sectors_per_unit;
+            // 对齐了；自己的盘还没有寻道时间、收 TRIM。网络上的不说
+            let flags = if storage.is_remote()? { 0x3 } else { 0xf };
+            short(&[c.bytes_per_sector, physical, physical, physical, flags, 0, 0])
+        }
+        // 一份数据
+        12 => short(&[1]),
+        _ => {
+            let c = storage.capacity()?;
+            let mut out =
+                bytes(&[c.total, c.actual_free, 0, c.total, c.caller_free, 0, c.total - c.actual_free, 0, 0, 0, 0]);
+            out.extend(short(&[c.sectors_per_unit, c.bytes_per_sector]));
+            out
+        }
+    })
+}
+
 /// 卷有多大、还剩多少（文档「FILE_FS_FULL_SIZE_INFORMATION」）：前三个按分配单位（簇）数，一个簇几个扇区、一个扇区几个字节。
 /// 调用者能用的不比真剩的多，真剩的不比总的多
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -976,10 +1049,10 @@ const VOLUME_OBJECT_ID_SIZE: u32 = 64;
 /// 答的文件系统：名字照 GitHub 上真 Windows 的答 NTFS，一段名字最长 255（/attribute_20、/attribute_flags）。
 /// 属性见 [`FILE_SYSTEM_FLAGS`]
 const FILE_SYSTEM_NAME: &str = "NTFS";
-const LONGEST_NAME_PART: u32 = 255;
+pub const LONGEST_NAME_PART: u32 = 255;
 /// 文件系统的属性位（文档「GetVolumeInformationW」的 lpFileSystemFlags）：照 GitHub 上 Server 2022 的 NTFS 答
 /// （q_stat.h 第二版的 nt_flags；2025 多两位，答 0x3E72EFF）。名字说是 NTFS，属性位就照 NTFS 的；底座没做的功能
-/// （压缩、配额、加密、备用数据流这些）程序真去用时照样答「还没做」
+/// （压缩、配额、加密这些）程序真去用时照样答「还没做」
 pub const FILE_SYSTEM_FLAGS: u32 = 0x03E7_06FF;
 
 /// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h、q_capacity.h、q_stat.h）：要写的字节和答什么。
@@ -1027,14 +1100,25 @@ pub fn query_volume_with_label<H: Host>(
     if length < size {
         return Err(Status::INFO_LENGTH_MISMATCH);
     }
-    let file = match handle {
+    let (file, access) = match handle {
         // 进程的伪句柄不是文件（/current_process）；线程的没问过，照同一个道理
         CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::OBJECT_TYPE_MISMATCH),
-        handle => match handles.get(handle)?.object {
-            Object::File(file) => file,
+        handle => match handles.get(handle)? {
+            Opened { object: Object::File(file), access } => (file, access),
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
     };
+    // 文档「NtQueryVolumeInformationFile」：FileFsControlInformation 要能读；filefacts2.c 的 volume_*
+    if class == 6 && access & FILE_READ_DATA == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    match file.kind {
+        Kind::Stream(Stream::Null) if class != FILE_FS_DEVICE_INFORMATION => {
+            return Err(Status::INVALID_DEVICE_REQUEST)
+        }
+        Kind::Stream(Stream::Pipe) if matches!(class, 6 | 8 | 11 | 12 | 14) => return Err(Status::NOT_SUPPORTED),
+        _ => {}
+    }
     let fixed = |answer: Answer| {
         let mut out = vec![0; answer.size];
         answer.lay_out(&mut out);
@@ -1070,8 +1154,9 @@ pub fn query_volume_with_label<H: Host>(
         FILE_FS_SIZE_INFORMATION | FILE_FS_FULL_SIZE_INFORMATION => {
             fixed(capacity_answer(class, file.storage().capacity()?))
         }
-        // fclasses.c 用普通目录查这三类，长度够了也答 C000000D，Information 不动。
-        10 | 13 | 15 if file.is_folder() => return Err(Status::INVALID_PARAMETER),
+        6 | 8 | 11 | 12 | 14 if file.is_on_disk() => (volume_facts(class, file.storage())?, Status::SUCCESS),
+        // fclasses.c 用普通目录、volume.c 用普通文件查这三类，长度够了也答 C000000D，Information 不动。
+        10 | 13 | 15 if file.is_on_disk() => return Err(Status::INVALID_PARAMETER),
         _ => return Err(Status::NOT_IMPLEMENTED),
     })
 }
@@ -1093,7 +1178,7 @@ pub fn query_driver_path<H: Host>(handles: &Handles<Object<H>>, memory: &impl Me
     if !memory.read(call.buffer, &mut header) {
         return Status::ACCESS_VIOLATION;
     }
-    if file.is_folder() && header[4..] == [0; 4] {
+    if file.is_on_disk() && header[4..] == [0; 4] {
         Status::OBJECT_NAME_INVALID
     } else {
         Status::NOT_IMPLEMENTED
@@ -1172,6 +1257,11 @@ pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_ALL_INFORMATION: u32 = 18;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
 pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
+const FILE_COMPRESSION_INFORMATION: u32 = 28;
+/// 读写的优先级，文档「FILE_IO_PRIORITY_HINT_INFORMATION」
+const FILE_IO_PRIORITY_HINT_INFORMATION: u32 = 43;
+/// 文档「IO_PRIORITY_HINT」的 IoPriorityNormal
+const NORMAL_HINT: u8 = 2;
 pub const FILE_IS_REMOTE_DEVICE_INFORMATION: u32 = 51;
 pub const FILE_STANDARD_LINK_INFORMATION: u32 = 54;
 pub const FILE_ID_INFORMATION: u32 = 59;
@@ -1280,36 +1370,33 @@ pub fn query<H: Host>(
     if needs_read_attributes(call.class) && access & FILE_READ_ATTRIBUTES == 0 {
         return Err(Status::ACCESS_DENIED);
     }
+    // 只能写的管道问不了优先级（filefacts2.c 的 more_write）；第 44 类也要能读（infoaccess.c）
+    if matches!(call.class, FILE_IO_PRIORITY_HINT_INFORMATION | 44) && access & FILE_READ_DATA == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
     check_device_class(file.kind(), file.storage().is_pipe_device(), call.class)?;
     let refused = match call.class {
         25 | 26 | 29 | 32 | 33 | 45 | 49 | 55 | 62 | 75 => Some(Status::INVALID_PARAMETER),
+        44 if file.is_folder() => Some(Status::INVALID_PARAMETER),
         44 => Some(Status::INVALID_DEVICE_REQUEST),
         _ => None,
     };
-    if file.is_disk() {
+    if file.is_on_disk() {
         if let Some(status) = refused {
             return Err(query_error(memory, call, status));
         }
-        // [MS-FSCC] FileStreamInformation 和文档「File Streams」：普通文件的默认数据流叫 ::$DATA。
-        // 只列底座已有的这条。fclasses.c 的 query_22：32～37 字节放不下整条，Information 是 0。
-        if call.class == FILE_STREAM_INFORMATION {
-            const NAME_BYTES: u32 = DEFAULT_STREAM.len() as u32 * 2;
-            const TOTAL: u32 = 24 + NAME_BYTES;
-            if call.length < TOTAL {
-                return Err(query_error(memory, call, Status::BUFFER_OVERFLOW));
-            }
-            if !memory.can_write(call.buffer, TOTAL as usize) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let standard = file.storage().standard()?;
-            let mut out = Vec::with_capacity(TOTAL as usize);
-            out.extend_from_slice(&0u32.to_le_bytes());
-            out.extend_from_slice(&NAME_BYTES.to_le_bytes());
-            out.extend_from_slice(&standard.end_of_file.to_le_bytes());
-            out.extend_from_slice(&standard.allocation.to_le_bytes());
-            out.extend(DEFAULT_STREAM.encode_utf16().flat_map(u16::to_le_bytes));
-            return Ok((file, out));
+    }
+    // [MS-FSCC] FileStreamInformation：文件夹只有附加的（Ads/on_folder_read）。放不下的只给整条的，
+    // fclasses.c 的 query_22：32～37 字节一条都放不下，Information 是 0。
+    if file.is_on_disk() && call.class == FILE_STREAM_INFORMATION {
+        let (out, whole) = crate::stream::list(&file.storage().streams()?, call.length as usize);
+        if !memory.can_write(call.buffer, out.len()) {
+            return Err(Status::ACCESS_VIOLATION);
         }
+        if !whole {
+            return Err(query_error(memory, call, Status::BUFFER_OVERFLOW));
+        }
+        return Ok((file, out));
     }
     let bytes = answer(&file, call.class, access)?;
     Ok((file, bytes))
@@ -1322,14 +1409,24 @@ fn check_device_class(kind: Kind, device: bool, class: u32) -> Result<(), Status
         class,
         FILE_BASIC_INFORMATION | FILE_INTERNAL_INFORMATION | FILE_POSITION_INFORMATION | FILE_ALL_INFORMATION
     );
+    // filefacts2.c 的 more_*
+    let disk_only = matches!(
+        class,
+        FILE_NETWORK_OPEN_INFORMATION
+            | FILE_ATTRIBUTE_TAG_INFORMATION
+            | FILE_STANDARD_LINK_INFORMATION
+            | FILE_ID_INFORMATION
+            | FILE_STAT_INFORMATION
+            | FILE_CASE_SENSITIVE_INFORMATION
+    );
     match kind {
-        Kind::Stream(Stream::Null) if common || class == FILE_ATTRIBUTE_TAG_INFORMATION => {
+        Kind::Stream(Stream::Null) if common || disk_only || class == FILE_EA_INFORMATION => {
             Err(Status::INVALID_INFO_CLASS)
         }
         Kind::Stream(Stream::Pipe) if device && (common || class == FILE_STANDARD_INFORMATION) => {
             Err(Status::INVALID_PARAMETER)
         }
-        Kind::Stream(Stream::Pipe) if matches!(class, 21 | 22 | 25 | 26 | 28 | 32..=35) => {
+        Kind::Stream(Stream::Pipe) if disk_only || matches!(class, 21 | 22 | 25 | 26 | 28 | 32 | 33) => {
             Err(Status::INVALID_PARAMETER)
         }
         _ => Ok(()),
@@ -1387,7 +1484,8 @@ fn query_size(class: u32, wow: bool) -> Result<u32, Status> {
 }
 
 /// 基本信息要读属性的权限（/basic_without_read_attributes），当前位置不要（/position_attributes_only）；
-/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only）
+/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only），
+/// 其余几类见 infoaccess.c：每一类各拿七种权限问过
 fn needs_read_attributes(class: u32) -> bool {
     matches!(
         class,
@@ -1396,6 +1494,11 @@ fn needs_read_attributes(class: u32) -> bool {
             | FILE_ATTRIBUTE_TAG_INFORMATION
             | FILE_STAT_INFORMATION
             | FILE_ALL_INFORMATION
+            | FILE_IS_REMOTE_DEVICE_INFORMATION
+            | crate::completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION
+            | FILE_CASE_SENSITIVE_INFORMATION
+            | 25
+            | 45
     )
 }
 
@@ -1405,13 +1508,26 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
     let mut out = Vec::new();
     let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
     match class {
+        // 问数据段时借用了当前位置（[`Storage::allocated`]），等它放回来。管道的写可能占着很久，它没有位置，不等
+        FILE_POSITION_INFORMATION if file.is_disk() => put(&file.in_turn(Storage::position).to_le_bytes()),
         FILE_POSITION_INFORMATION => put(&storage.position().to_le_bytes()),
         FILE_BASIC_INFORMATION => put(&storage.basic()?),
+        // piperoot.c 的 null_device_class_5
+        FILE_STANDARD_INFORMATION if file.kind() == Kind::Stream(Stream::Null) => {
+            put(&Standard { allocation: 0, end_of_file: 0, links: 1, delete_pending: false, directory: false }.bytes());
+        }
         FILE_STANDARD_INFORMATION => put(&storage.standard()?.bytes()),
         // 微软 FILE_INFORMATION_CLASS 的 FileIsRemoteDeviceInformation，两份 fclasses 的 query_51：
-        // 是否远程只写一个字节。缺读属性权限的还要问真机。
-        FILE_IS_REMOTE_DEVICE_INFORMATION if file.is_on_disk() && access & FILE_READ_ATTRIBUTES != 0 => {
-            put(&[u8::from(storage.is_remote()?)]);
+        // 是否远程只写一个字节
+        FILE_IS_REMOTE_DEVICE_INFORMATION if file.is_on_disk() => put(&[u8::from(storage.is_remote()?)]),
+        // 文档「FILE_COMPRESSION_INFO」：真占多少、格式、三个移位数（compressioninfo.c）。文件夹没问过
+        FILE_COMPRESSION_INFORMATION if file.is_disk() => {
+            put(&file.in_turn(Storage::compressed_size)?.to_le_bytes());
+            put(&[0; 8]);
+        }
+        // 管道、NUL 不是远程的（filefacts2.c 的 more_*）
+        FILE_IS_REMOTE_DEVICE_INFORMATION if matches!(file.kind(), Kind::Stream(Stream::Pipe | Stream::Null)) => {
+            put(&[0])
         }
         // 微软 FILE_STANDARD_LINK_INFORMATION、两份 fclasses 的 query_54。两个 ULONG 后是
         // DeletePending、Directory，补到 12 字节。只准同步、只准读内容的句柄也答（LinkCount/sync、data）
@@ -1421,7 +1537,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&total.to_le_bytes());
             put(&[standard.delete_pending.into(), standard.directory.into(), 0, 0]);
         }
-        FILE_INTERNAL_INFORMATION => put(&storage.identity()?.file.to_le_bytes()),
+        FILE_INTERNAL_INFORMATION => put(&storage.internal_number()?.to_le_bytes()),
         // 没有扩展属性（/ea_file、/ea_folder）
         FILE_EA_INFORMATION => put(&0u32.to_le_bytes()),
         FILE_ACCESS_INFORMATION => put(&access.to_le_bytes()),
@@ -1429,7 +1545,13 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
         // FILE_IO_COMPLETION_NOTIFICATION_INFORMATION，fclasses.c 的 query_41：4 字节 Flags。
         crate::completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION => put(&file.completion().flags().to_le_bytes()),
         // 文件、文件夹、不经缓存打开的都答 1（/alignment_values，FILE_WORD_ALIGNMENT）
-        FILE_ALIGNMENT_INFORMATION => put(&1u32.to_le_bytes()),
+        // 管道、NUL 答 0（filefacts2.c 的 more_*）
+        FILE_ALIGNMENT_INFORMATION => {
+            let stream = matches!(file.kind(), Kind::Stream(Stream::Pipe | Stream::Null));
+            put(&u32::from(!stream).to_le_bytes());
+        }
+        // 读写的优先级（文档「FILE_IO_PRIORITY_HINT_INFORMATION」，filefacts.c 的 hint_*）：没设过是平常
+        FILE_IO_PRIORITY_HINT_INFORMATION => put(&u32::from(file.hint.load(Relaxed)).to_le_bytes()),
         // 不分大小写（Mac 的盘默认就不分；/case_folder 答 0）
         FILE_CASE_SENSITIVE_INFORMATION => put(&0u32.to_le_bytes()),
         // 4 个时间、分配量、文件尾、属性，补 4 个字节的 0；和按名字查的全部属性一样（/network_file 的 same_as_full）
@@ -1445,7 +1567,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
         FILE_ATTRIBUTE_TAG_INFORMATION => {
             let basic = storage.basic()?;
             put(&basic[32..36]);
-            put(&tag_of(&basic).to_le_bytes());
+            put(&tag_of(&basic, storage.is_junction()).to_le_bytes());
         }
         // 64 位的卷序列号，再是 16 个字节的文件号：低 8 个字节是内部号、高 8 个是 0（/id_file）
         FILE_ID_INFORMATION => {
@@ -1463,7 +1585,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.allocation.to_le_bytes());
             put(&standard.end_of_file.to_le_bytes());
             put(&basic[32..36]);
-            put(&tag_of(&basic).to_le_bytes());
+            put(&tag_of(&basic, storage.is_junction()).to_le_bytes());
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
@@ -1488,8 +1610,8 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
 }
 
 /// 基本信息的 40 个字节里那个属性对的重解析标记
-fn tag_of(basic: &[u8; 40]) -> u32 {
-    reparse_tag(u32::from_le_bytes([basic[32], basic[33], basic[34], basic[35]]))
+fn tag_of(basic: &[u8; 40], junction: bool) -> u32 {
+    reparse_tag(u32::from_le_bytes([basic[32], basic[33], basic[34], basic[35]]), junction)
 }
 
 /// 第 18 类：前 96 个字节（[`query`]）接上名字（第 9 类的样子，[`name_bytes`]），给的地方有 `room` 个字节。
@@ -1552,6 +1674,16 @@ pub fn other_setting<H: Host>(
     };
     let (file, _) =
         information_file(handles, memory, call, |_| Some(need), |at, len| memory.can_read(at, len as usize))?;
+    // 读写的优先级：很低、低、平常可以设，更高的给不了（filefacts.c 的 hint_*）。只读的句柄、管道、NUL、文件夹都行
+    if call.class == FILE_IO_PRIORITY_HINT_INFORMATION {
+        let mut wanted = [0; 4];
+        if !memory.read(call.buffer, &mut wanted) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let hint = u8::try_from(u32::from_le_bytes(wanted)).ok().filter(|hint| *hint <= NORMAL_HINT);
+        file.hint.store(hint.ok_or(Status::INVALID_PARAMETER)?, Relaxed);
+        return Ok(());
+    }
     if !file.is_disk() {
         return Err(Status::NOT_IMPLEMENTED);
     }
@@ -1586,7 +1718,12 @@ pub fn set_position<H: Host>(
     let (file, _) = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     let at = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)?;
     let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
-    file.storage().set_position(at);
+    if file.is_disk() {
+        // 不排队的话，正在问数据段的那条线程会把刚设的位置放回去
+        file.in_turn(|storage| storage.set_position(at));
+    } else {
+        file.storage().set_position(at);
+    }
     Ok(())
 }
 
@@ -1605,6 +1742,10 @@ pub fn set_end<H: Host>(
     if access & FILE_WRITE_DATA == 0 {
         return Err(Status::ACCESS_DENIED);
     }
+    // 控制台、NUL 没有文件尾（conopen.c 的 conout_truncate、filefacts2.c 的 cut_missing）
+    if matches!(file.kind(), Kind::Stream(Stream::Console(_) | Stream::Null)) {
+        return Err(Status::INVALID_DEVICE_REQUEST);
+    }
     if file.is_folder() {
         return Err(Status::INVALID_PARAMETER);
     }
@@ -1622,9 +1763,11 @@ pub fn set_end<H: Host>(
 pub const SETTABLE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000 | 0x2000 | 0x2_0000 | 0x8_0000 | 0x10_0000;
 /// 建的时候给的留得下的少几样（真 Windows Server 2025，NtCreateFile 一位一位问的）
 pub const CREATE_ATTRIBUTES: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x1000;
-/// FILE_ATTRIBUTE_DIRECTORY、FILE_ATTRIBUTE_TEMPORARY
+/// 文档「File Attribute Constants」：文件夹、临时
 const DIRECTORY: u32 = 0x10;
-const TEMPORARY: u32 = 0x100;
+pub const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+/// 文档「File Attribute Constants」：稀疏，只有 FSCTL_SET_SPARSE 改得了
+pub const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x200;
 
 /// 设基本信息时程序给的（文档「FILE_BASIC_INFORMATION」：创建、访问、写入、元数据变更 4 个时间，再是属性）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1679,7 +1822,7 @@ pub fn set_basic<H: Host>(
         return Err(Status::ACCESS_VIOLATION);
     }
     let how = basic_from(&bytes)?;
-    let wrong = if file.is_folder() { TEMPORARY } else { DIRECTORY };
+    let wrong = if file.is_folder() { FILE_ATTRIBUTE_TEMPORARY } else { DIRECTORY };
     if u32::from_le_bytes([bytes[32], bytes[33], bytes[34], bytes[35]]) & wrong != 0 {
         return Err(Status::INVALID_PARAMETER);
     }
@@ -1704,13 +1847,14 @@ pub struct Rename {
 const RENAME_NAME_AT: usize = 20;
 const RENAME_SIZE: u32 = 24;
 
-/// 名字比给的长度长（/rename_name_past_length）、没有名字（fclasses.c 的 set_10、11、65、72）都答 C000000D。
+/// 名字比给的长度长（/rename_name_past_length）、没有名字（fclasses.c 的 set_10、11、65、72）、末尾半个字
+/// （namelen.c 的 *_half）都答 C000000D。
 pub fn rename_from(bytes: &[u8]) -> Result<Rename, Status> {
     let field = |at: usize, len: usize| bytes.get(at..at + len).ok_or(Status::INFO_LENGTH_MISMATCH);
     let replace = field(0, 1)?[0] != 0;
     let root = u64::from_le_bytes(field(8, 8)?.try_into().unwrap());
     let size = u32::from_le_bytes(field(16, 4)?.try_into().unwrap()) as usize;
-    if size == 0 {
+    if size == 0 || !size.is_multiple_of(2) {
         return Err(Status::INVALID_PARAMETER);
     }
     let name = bytes.get(RENAME_NAME_AT..RENAME_NAME_AT + size).ok_or(Status::INVALID_PARAMETER)?;
@@ -1966,11 +2110,12 @@ mod tests {
     /// 真 Windows Server 2025：指着文件的链接自己 0x420、文件夹的 0x410，标记都是 A000000C；断了的链接、要的是文件夹时先答链接自己是文件
     #[test]
     fn symbolic_links_carry_their_tag_and_a_broken_one_is_a_file() {
-        assert_eq!([0x420, 0x410, 0x401].map(reparse_tag), [IO_REPARSE_TAG_SYMLINK; 3]);
-        assert_eq!([0x20, 0x10, 0x16, 0x80, 0].map(reparse_tag), [0; 5]);
+        assert_eq!([0x420, 0x410, 0x401].map(|a| reparse_tag(a, false)), [IO_REPARSE_TAG_SYMLINK; 3]);
+        assert_eq!(reparse_tag(0x410, true), IO_REPARSE_TAG_MOUNT_POINT);
+        assert_eq!([0x20, 0x10, 0x16, 0x80, 0].map(|a| reparse_tag(a, false)), [0; 5]);
         let mut basic = [0u8; 40];
         basic[32..36].copy_from_slice(&0x410u32.to_le_bytes());
-        assert_eq!(tag_of(&basic), 0xA000_000C);
+        assert_eq!(tag_of(&basic, false), 0xA000_000C);
         use Disposition::*;
         assert_eq!(dangling(Want::Folder, Create), Err(Status::OBJECT_NAME_COLLISION));
         for disposition in [Supersede, Open, OpenIf, Overwrite, OverwriteIf] {

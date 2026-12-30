@@ -1,0 +1,4 @@
+BA/answered 0
+BA/done 1
+BA/busy same
+BA/after same 4

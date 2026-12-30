@@ -1,0 +1,52 @@
+答 == x
+答 a.txt small: got 1 icon 1, color 1 bpp 32
+答     color      16x16 clear some solid some, opaque black in last row or column: no
+答     wic        16x16 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.txt large: got 1 icon 1, color 1 bpp 32
+答     color      32x32 clear some solid some, opaque black in last row or column: no
+答     wic        32x32 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 folder small: got 1 icon 1, color 1 bpp 32
+答     color      16x16 clear some solid some, opaque black in last row or column: no
+答     wic        16x16 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 folder large: got 1 icon 1, color 1 bpp 32
+答     color      32x32 clear some solid some, opaque black in last row or column: no
+答     wic        32x32 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.zip small: got 1 icon 1, color 1 bpp 32
+答     color      16x16 clear some solid some, opaque black in last row or column: no
+答     wic        16x16 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.zip large: got 1 icon 1, color 1 bpp 32
+答     color      32x32 clear some solid some, opaque black in last row or column: no
+答     wic        32x32 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.exe small: got 1 icon 1, color 1 bpp 32
+答     color      16x16 clear some solid some, opaque black in last row or column: no
+答     wic        16x16 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.exe large: got 1 icon 1, color 1 bpp 32
+答     color      32x32 clear some solid some, opaque black in last row or column: no
+答     wic        32x32 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.nosuchext small: got 1 icon 1, color 1 bpp 32
+答     color      16x16 clear some solid some, opaque black in last row or column: no
+答     wic        16x16 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 a.nosuchext large: got 1 icon 1, color 1 bpp 32
+答     color      32x32 clear some solid some, opaque black in last row or column: no
+答     wic        32x32 clear some solid some, opaque black in last row or column: no
+答     DrawIconEx on white, black in last row or column: no
+答 gdiplus from icon: format 0026200a size 16x16
+答 GetHBITMAP 0
+答 hbitmap 0 option 0 format ..0f clear some
+答 hbitmap 0 option 1 format ..10 clear some
+答 hbitmap 0 option 2 format ..0e clear some
+答 hbitmap 1 option 0 format ..0f clear some
+答 hbitmap 1 option 1 format ..10 clear some
+答 hbitmap 1 option 2 format ..0e clear some
+答 folder icon differs from .txt 1, .zip differs from unknown 1, .exe differs from unknown 1
+答 real folder same icon as folder by attributes 1
+答 icon size small 16 large 32

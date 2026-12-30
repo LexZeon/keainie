@@ -1,0 +1,5 @@
+enum 0 \\.\DISPLAY1 primary=1 rect=0,0,1024,768
+visit 0 dpi=96 top=120,100 child=137,119 pt=144,128
+menu at=144,128 popup=144,128,263,156 item=147,131,260,153
+max rect=0,0,1024,768 work=0,0,1024,720
+result errors=0 changes=0 powers=0 offers=0 menus=1

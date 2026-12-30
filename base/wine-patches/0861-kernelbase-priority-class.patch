@@ -1,0 +1,139 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 开程序时说的优先级类别管用
+
+CreateProcess 的标志里写了类别（IDLE_PRIORITY_CLASS 这六个），以前只记一句 WARN，子进程照没说的办。
+文档「CreateProcessW」的 dwCreationFlags：说了就用它，没说才看父进程的。真答案在 tools/nt-answers/chromium/secname3.c 的
+from_idle_asks_normal、from_normal_asks_high、from_normal_asks_idle 三行。照 Wine 的 winternl.h 现成的属性交给底座，不多一次来回。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -262,11 +262,12 @@
+                                    RTL_USER_PROCESS_INFORMATION *info,
+                                    HANDLE parent, USHORT machine,
+                                    const struct proc_thread_attr *handle_list,
+-                                   const struct proc_thread_attr *job_list)
++                                   const struct proc_thread_attr *job_list,
++                                   PROCESS_PRIORITY_CLASS *priority )
+ {
+     OBJECT_ATTRIBUTES process_attr, thread_attr;
+     PS_CREATE_INFO create_info;
+-    ULONG_PTR buffer[offsetof( PS_ATTRIBUTE_LIST, Attributes[9] ) / sizeof(ULONG_PTR)];
++    ULONG_PTR buffer[offsetof( PS_ATTRIBUTE_LIST, Attributes[10] ) / sizeof(ULONG_PTR)];
+     PS_ATTRIBUTE_LIST *attr = (PS_ATTRIBUTE_LIST *)buffer;
+     UNICODE_STRING nameW;
+     NTSTATUS status;
+@@ -341,6 +342,14 @@
+             attr->Attributes[pos].ReturnLength = NULL;
+             pos++;
+         }
++        if (priority->PriorityClass)
++        {
++            attr->Attributes[pos].Attribute    = PS_ATTRIBUTE_PRIORITY_CLASS;
++            attr->Attributes[pos].Size         = sizeof(*priority);
++            attr->Attributes[pos].ValuePtr     = priority;
++            attr->Attributes[pos].ReturnLength = NULL;
++            pos++;
++        }
+         attr->TotalLength = offsetof( PS_ATTRIBUTE_LIST, Attributes[pos] );
+ 
+         InitializeObjectAttributes( &process_attr, NULL, 0, NULL, psa ? psa->lpSecurityDescriptor : NULL );
+@@ -363,7 +372,7 @@
+ static NTSTATUS create_vdm_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBUTES *psa,
+                                     SECURITY_ATTRIBUTES *tsa, DWORD flags,
+                                     RTL_USER_PROCESS_PARAMETERS *params,
+-                                    RTL_USER_PROCESS_INFORMATION *info )
++                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority )
+ {
+     const WCHAR *winevdm = (is_win64 || is_wow64 ?
+                             L"C:\\windows\\syswow64\\winevdm.exe" :
+@@ -382,7 +391,7 @@
+               winevdm, params->ImagePathName.Buffer, params->CommandLine.Buffer );
+     RtlInitUnicodeString( &params->ImagePathName, winevdm );
+     RtlInitUnicodeString( &params->CommandLine, newcmdline );
+-    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL );
++    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL, priority );
+     HeapFree( GetProcessHeap(), 0, newcmdline );
+     return status;
+ }
+@@ -394,7 +403,7 @@
+ static NTSTATUS create_cmd_process( HANDLE token, HANDLE debug, SECURITY_ATTRIBUTES *psa,
+                                     SECURITY_ATTRIBUTES *tsa, DWORD flags,
+                                     RTL_USER_PROCESS_PARAMETERS *params,
+-                                    RTL_USER_PROCESS_INFORMATION *info )
++                                    RTL_USER_PROCESS_INFORMATION *info, PROCESS_PRIORITY_CLASS *priority )
+ {
+     WCHAR comspec[MAX_PATH];
+     WCHAR *newcmdline;
+@@ -411,7 +420,7 @@
+     swprintf( newcmdline, len, L"%s /s/c \"%s\"", comspec, params->CommandLine.Buffer );
+     RtlInitUnicodeString( &params->ImagePathName, comspec );
+     RtlInitUnicodeString( &params->CommandLine, newcmdline );
+-    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL );
++    status = create_nt_process( token, debug, psa, tsa, flags, params, info, 0, 0, NULL, NULL, priority );
+     RtlFreeHeap( GetProcessHeap(), 0, newcmdline );
+     return status;
+ }
+@@ -735,6 +744,7 @@
+     RTL_USER_PROCESS_PARAMETERS *params = NULL;
+     RTL_USER_PROCESS_INFORMATION rtl_info = { 0 };
+     HANDLE parent = 0, debug = 0;
++    PROCESS_PRIORITY_CLASS priority = { 0 };
+     ULONG nt_flags = 0;
+     USHORT machine = 0;
+     NTSTATUS status;
+@@ -798,8 +808,7 @@
+ 
+     /* Warn if unsupported features are used */
+ 
+-    if (flags & (IDLE_PRIORITY_CLASS | HIGH_PRIORITY_CLASS | REALTIME_PRIORITY_CLASS |
+-                 CREATE_DEFAULT_ERROR_MODE | PROFILE_USER | PROFILE_KERNEL | PROFILE_SERVER))
++    if (flags & (CREATE_DEFAULT_ERROR_MODE | PROFILE_USER | PROFILE_KERNEL | PROFILE_SERVER))
+         WARN( "(%s,...): ignoring some flags in %lx\n", debugstr_w(app_name), flags );
+ 
+     if (cur_dir)
+@@ -925,9 +934,17 @@
+     if (flags & DEBUG_ONLY_THIS_PROCESS) nt_flags |= PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT;
+     if (flags & CREATE_BREAKAWAY_FROM_JOB) nt_flags |= PROCESS_CREATE_FLAGS_BREAKAWAY;
+     if (flags & CREATE_SUSPENDED) nt_flags |= PROCESS_CREATE_FLAGS_SUSPENDED;
++
++    /* 没说类别的由系统照父进程的定 */
++    if (flags & IDLE_PRIORITY_CLASS)              priority.PriorityClass = PROCESS_PRIOCLASS_IDLE;
++    else if (flags & BELOW_NORMAL_PRIORITY_CLASS) priority.PriorityClass = PROCESS_PRIOCLASS_BELOW_NORMAL;
++    else if (flags & NORMAL_PRIORITY_CLASS)       priority.PriorityClass = PROCESS_PRIOCLASS_NORMAL;
++    else if (flags & ABOVE_NORMAL_PRIORITY_CLASS) priority.PriorityClass = PROCESS_PRIOCLASS_ABOVE_NORMAL;
++    else if (flags & HIGH_PRIORITY_CLASS)         priority.PriorityClass = PROCESS_PRIOCLASS_HIGH;
++    else if (flags & REALTIME_PRIORITY_CLASS)     priority.PriorityClass = PROCESS_PRIOCLASS_REALTIME;
+ 
+     status = create_nt_process( token, debug, process_attr, thread_attr,
+-                                nt_flags, params, &rtl_info, parent, machine, handle_list, job_list );
++                                nt_flags, params, &rtl_info, parent, machine, handle_list, job_list, &priority );
+     switch (status)
+     {
+     case STATUS_SUCCESS:
+@@ -937,7 +954,7 @@
+     case STATUS_INVALID_IMAGE_PROTECT:
+         TRACE( "starting %s as Win16/DOS binary\n", debugstr_w(app_name) );
+         status = create_vdm_process( token, debug, process_attr, thread_attr,
+-                                     nt_flags, params, &rtl_info );
++                                     nt_flags, params, &rtl_info, &priority );
+         break;
+     case STATUS_INVALID_IMAGE_NOT_MZ:
+         /* check for .com or .bat extension */
+@@ -946,13 +963,13 @@
+         {
+             TRACE( "starting %s as DOS binary\n", debugstr_w(app_name) );
+             status = create_vdm_process( token, debug, process_attr, thread_attr,
+-                                         nt_flags, params, &rtl_info );
++                                         nt_flags, params, &rtl_info, &priority );
+         }
+         else if (!wcsicmp( p, L".bat" ) || !wcsicmp( p, L".cmd" ))
+         {
+             TRACE( "starting %s as batch binary\n", debugstr_w(app_name) );
+             status = create_cmd_process( token, debug, process_attr, thread_attr,
+-                                         nt_flags, params, &rtl_info );
++                                         nt_flags, params, &rtl_info, &priority );
+         }
+         break;
+     }

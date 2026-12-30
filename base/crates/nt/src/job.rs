@@ -10,6 +10,7 @@ use crate::completion::{Packet, Port};
 use crate::process::{Process, Times};
 use crate::security::Secured;
 use crate::Status;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -47,12 +48,20 @@ const ACCOUNTING: u32 = 1;
 const LIMITS: u32 = 2;
 const PROCESS_LIST: u32 = 3;
 const UI: u32 = 4;
-const SECURITY_LIMITS: u32 = 5;
+pub const SECURITY_LIMITS: u32 = 5;
 const END_OF_JOB: u32 = 6;
 pub const PORT: u32 = 7;
 const ACCOUNTING_AND_IO: u32 = 8;
 pub const EXTENDED_LIMITS: u32 = 9;
+const GROUPS: u32 = 11;
+/// JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION
+const NOTIFY: u32 = 12;
+/// 能用哪几个处理器，一组一个 GROUP_AFFINITY
+pub const CORES: u32 = 14;
 pub const CPU_RATE: u32 = 15;
+const CONTAINER: u32 = 30;
+/// JOBOBJECT_NET_RATE_CONTROL_INFORMATION
+const NET_RATE: u32 = 32;
 
 /// 文档「JOBOBJECT_CPU_RATE_CONTROL_INFORMATION」：按万分比、权重或上下限三种方式解释第二格。
 /// 越界时的错误码、关闭时的回读值照真 Windows 的 joblimits.c
@@ -80,6 +89,78 @@ fn cpu_rate(flags: u32, value: u32) -> Result<(), Status> {
     }
 }
 
+/// 不随作业变的几类（tools/nt-answers/jobclasses.c）。除了 13（JOBOBJECT_LIMIT_VIOLATION_INFORMATION：没有哪个限额超过）、
+/// 18（冻没冻住）以外都没有公开说明，长度和内容照着真 Windows 答，不知道是什么意思。17、20、28、29 里头真 Windows 有计数，我们没数，给 0
+fn fixed(class: u32, length: u32) -> Option<Vec<u8>> {
+    let words: &[u32] = match (class, length) {
+        (SECURITY_LIMITS, 40..) => &[0; 10],
+        (10, 4) => &[0],
+        (13, 80) => &[0; 20],
+        (13, 88) => &[0; 22],
+        (16, 4) => &[0x3ffe],
+        (17 | 26 | 29 | 46, 8) => &[0; 2],
+        (18, 16) => &[0xf, 0, 0, 0],
+        (20 | 28, 40) => &[0; 10],
+        (20, 64) => &[0; 16],
+        (28 | 44, 16) => &[0; 4],
+        (48, 8) => &[0, 5],
+        (49, 8) => &[0, 8],
+        _ => return None,
+    };
+    Some(words.iter().flat_map(|w| w.to_le_bytes()).collect())
+}
+
+/// 文档「JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION」：LimitFlags 说了要的几格才记，别的归零；认不得的位不收（jobclasses.c 的 notify_*）。
+/// 真 Windows 还收长 8 个字节的一种，第四格是多出来的（notify56_*，从来是 0，还多认 0x200000 这一位）。记的是长的
+fn notification(given: &[u8]) -> Option<[u8; 56]> {
+    let long = given.len() == 56;
+    let mut all = [0; 56];
+    let tail = if long { 32 } else { 24 };
+    all[..24].copy_from_slice(&given[..24]);
+    all[32..].copy_from_slice(&given[tail..tail + 24]);
+    let flags = number(&all, 48);
+    if flags & !(0x7_0204 | if long { 0x20_0000 } else { 0 }) != 0 {
+        return None;
+    }
+    for (flag, at) in [(0x1_0000, 0), (0x2_0000, 8), (0x4, 16), (0x200, 32), (0x4_0000, 40)] {
+        if flags & flag == 0 {
+            all[at..at + 8].fill(0);
+        }
+    }
+    all[52..].fill(0);
+    Some(all)
+}
+
+/// 文档「JOBOBJECT_NET_RATE_CONTROL_INFORMATION」：要开着，要么限速、要么改 DSCP，没说要的那格归零（jobclasses.c 的 net_*）
+fn net_rate(given: &[u8]) -> Option<[u8; 16]> {
+    let flags = number(given, 8);
+    if flags & 1 == 0 || flags & 6 == 0 || flags > 7 {
+        return None;
+    }
+    let mut all = [0; 16];
+    if flags & 2 != 0 {
+        all[..8].copy_from_slice(&given[..8]);
+    }
+    all[8..12].copy_from_slice(&given[8..12]);
+    if flags & 4 != 0 {
+        all[12] = given[12];
+    }
+    Some(all)
+}
+
+/// 一串 GROUP_AFFINITY 说的是哪几个处理器，有没有这几个由问的人看。只有 0 这一组；空的那几个不算，一组不许说两遍，保留的几格不看（jobclasses.c 的 cores_*）
+pub fn cores(given: &[u8]) -> Option<u64> {
+    let mut asked = given.as_chunks::<16>().0.iter().filter_map(|one| {
+        let mask = u64::from_le_bytes(*one.first_chunk().expect("前八个字节"));
+        (mask != 0).then_some((mask, u16::from_le_bytes([one[8], one[9]])))
+    });
+    match (asked.next(), asked.next()) {
+        (None, _) => Some(0),
+        (Some((mask, 0)), None) => Some(mask),
+        _ => None,
+    }
+}
+
 /// 真 Windows classes.c 的 CL/job_* 与 nolen.c 的 NL/job_*：先验结构长度，
 /// 再看是否支持查询。通过了长度检查、还不知该填什么的类仍报未实现。
 fn query_error(class: u32, length: u32) -> Status {
@@ -90,7 +171,7 @@ fn query_error(class: u32, length: u32) -> Status {
         11 => length >= 2,
         12 => matches!(length, 48 | 56),
         13 => matches!(length, 80 | 88),
-        14 => true,
+        CORES => true,
         17 | 24 | 26 | 29 | 46 | 48 | 49 => length == 8,
         19 | 39 => false,
         20 => matches!(length, 40 | 64),
@@ -112,8 +193,8 @@ fn query_error(class: u32, length: u32) -> Status {
     match class {
         PORT | 22..=25 | 27 | 35 | 40 | 41 | 45 => Status::INVALID_INFO_CLASS,
         11 if !length.is_multiple_of(2) => Status::INVALID_PARAMETER,
-        14 if length == 0 => Status::BUFFER_TOO_SMALL,
-        14 if !length.is_multiple_of(16) => Status::INVALID_PARAMETER,
+        CORES if length == 0 => Status::BUFFER_TOO_SMALL,
+        CORES if !length.is_multiple_of(16) => Status::INVALID_PARAMETER,
         36..=38 | 50 => Status(0xc000_0509),
         42 => Status::NOT_FOUND,
         _ => Status::NOT_IMPLEMENTED,
@@ -153,7 +234,7 @@ fn set_error(class: u32, given: &[u8]) -> Status {
         37 | 40 => Status::PRIVILEGE_NOT_HELD,
         45 => Status(0xc000_0509),
         43 | 52 if given.iter().all(|&b| b == 0) => Status::INVALID_HANDLE,
-        18 | 21..=24 | 32 | 35 | 41 | 42 | 47 if given.iter().all(|&b| b == 0) => Status::INVALID_PARAMETER,
+        18 | 21..=24 | 35 | 41 | 42 | 47 if given.iter().all(|&b| b == 0) => Status::INVALID_PARAMETER,
         _ => Status::NOT_IMPLEMENTED,
     }
 }
@@ -203,6 +284,11 @@ struct State<P> {
     gone: Times,
     limits: [u8; EXTENDED_SIZE],
     cpu: [u8; 8],
+    /// 只记着，不照着办
+    notify: [u8; 56],
+    net: [u8; 16],
+    /// 只许用哪几个处理器，0 是没说。只记着，不照着办
+    cores: u64,
     ui: u32,
     end_of_job: u32,
     port: Option<(Arc<Port>, u64)>,
@@ -213,6 +299,8 @@ struct State<P> {
 /// 一个作业
 pub struct Job<P> {
     serial: u64,
+    /// 每个作业一个号（jobclasses.c 的 fresh_30、set_30），随机的（RFC 9562 第 5.4 节）
+    container: [u8; 16],
     state: Mutex<State<P>>,
 }
 
@@ -246,13 +334,23 @@ impl<P: Process> Job<P> {
             gone: Times::default(),
             limits,
             cpu: [0; 8],
+            notify: [0; 56],
+            net: [0; 16],
+            cores: 0,
             ui: 0,
             // JOB_OBJECT_TERMINATE_AT_END_OF_JOB
             end_of_job: 0,
             port: None,
             closed: false,
         };
-        Job { serial: NEXT.fetch_add(1, Ordering::Relaxed), state: Mutex::new(state) }
+        let mut container = [0; 16];
+        for half in container.as_chunks_mut::<8>().0 {
+            *half = RandomState::new().hash_one(0).to_le_bytes();
+        }
+        // GUID 的第三格头四位是版本，第四格头两位是写法
+        container[7] = container[7] & 0xf | 0x40;
+        container[8] = container[8] & 0x3f | 0x80;
+        Job { serial: NEXT.fetch_add(1, Ordering::Relaxed), container, state: Mutex::new(state) }
     }
     /// 在这个进程里是第几个作业：别的进程说起它时用
     pub fn serial(&self) -> u64 {
@@ -404,9 +502,21 @@ impl<P: Process> Job<P> {
                 out.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
                 out
             }
+            NOTIFY if length == 48 => [&state.notify[..24], &state.notify[32..]].concat(),
+            NOTIFY if length == 56 => state.notify.to_vec(),
+            NET_RATE if length == 16 => state.net.to_vec(),
+            // 一个组。处理器是 0 的是没说，问的人补上全部
+            CORES if length != 0 && length.is_multiple_of(16) => {
+                [state.cores.to_le_bytes(), 0u64.to_le_bytes()].concat()
+            }
+            CONTAINER if length == 16 => self.container.to_vec(),
+            // 后面十六个 0，再一个每个作业不同的数
+            CONTAINER if length == 36 => {
+                [&self.container[..], &[0; 16], &(self.serial as u32 * 4).to_le_bytes()].concat()
+            }
             // CL/job_11、JB/query_11_2：空作业没有处理器组号，返回的数组长 0。
-            11 if length >= 2 && length.is_multiple_of(2) && state.staying().next().is_none() => Vec::new(),
-            _ => return Err(query_error(class, length)),
+            GROUPS if length >= 2 && length.is_multiple_of(2) && state.staying().next().is_none() => Vec::new(),
+            _ => return fixed(class, length).ok_or_else(|| query_error(class, length)),
         })
     }
 
@@ -449,6 +559,35 @@ impl<P: Process> Job<P> {
                     return Err(Status::INVALID_PARAMETER);
                 }
                 self.state().end_of_job = end;
+                return Ok(0);
+            }
+            NOTIFY if matches!(given.len(), 48 | 56) => {
+                let notify = notification(given).ok_or(Status::INVALID_PARAMETER)?;
+                self.state().notify = notify;
+                return Ok(number(&notify, 48));
+            }
+            NET_RATE if given.len() == 16 => {
+                let net = net_rate(given).ok_or(Status::INVALID_PARAMETER)?;
+                self.state().net = net;
+                return Ok(number(&net, 8));
+            }
+            CORES if given.len().is_multiple_of(16) => {
+                let cores = cores(given).ok_or(Status::INVALID_PARAMETER)?;
+                self.state().cores = cores;
+                return Ok(cores as u32);
+            }
+            // 组只有 0 这一个；说了它，前面挑的处理器就不算了（jobclasses.c 的 back_14）
+            GROUPS if given.len() >= 2 && given.len().is_multiple_of(2) => {
+                if given != [0, 0] {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                self.state().cores = 0;
+                return Ok(0);
+            }
+            // 全 0 的真 Windows 收，读回来不变（jobclasses.c 的 zero_*）
+            44 | 46 | 48 | 49
+                if set_error(class, given) == Status::NOT_IMPLEMENTED && given.iter().all(|&b| b == 0) =>
+            {
                 return Ok(0);
             }
             _ => return Err(set_error(class, given)),
@@ -839,5 +978,32 @@ mod tests {
         assert_eq!((set(6, &[1, 0, 0, 0]), set(6, &[2, 0, 0, 0])), (Ok(()), Err(Status::INVALID_PARAMETER)));
         set(4, &[0xff, 0, 0, 0]).unwrap();
         assert_eq!(job.query(4, 4).unwrap(), [0xff, 0, 0, 0]);
+    }
+
+    /// 只记着的几类：没说要的格子归零，认不得的不收、不动原来的（jobclasses.c 的 notify_*、net_*、cores_*）
+    #[test]
+    fn asked_for_fields_are_kept() {
+        let job: Job<Fake> = Job::new();
+        let words = |w: &[u32]| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        let short = |flags| words(&[1, 0, 2, 0, 3, 0, 4, 0, 5, 6, flags, 7]);
+        assert_eq!(job.set(NOTIFY, &short(0x200)), Ok(0x200));
+        assert_eq!(job.query(NOTIFY, 48).unwrap(), words(&[0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0x200, 0]));
+        assert_eq!(job.query(NOTIFY, 56).unwrap(), words(&[0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0x200, 0]));
+        assert_eq!(job.set(NOTIFY, &short(0x20_0000)), Err(Status::INVALID_PARAMETER));
+        assert_eq!(number(&job.query(NOTIFY, 48).unwrap(), 40), 0x200);
+        assert_eq!(job.set(NET_RATE, &words(&[9, 0, 5, 8])), Ok(5));
+        assert_eq!(job.query(NET_RATE, 16).unwrap(), words(&[0, 0, 5, 8]));
+        assert_eq!(job.set(NET_RATE, &words(&[9, 0, 1, 8])), Err(Status::INVALID_PARAMETER));
+        let one = |mask, group| words(&[mask, 0, group, 0]);
+        assert_eq!(job.set(CORES, &one(3, 0)), Ok(3));
+        assert_eq!(job.query(CORES, 32).unwrap(), one(3, 0));
+        for bad in [one(1, 1), [one(1, 0), one(2, 0)].concat()] {
+            assert_eq!(job.set(CORES, &bad), Err(Status::INVALID_PARAMETER));
+        }
+        assert_eq!((job.set(GROUPS, &[0, 0]), job.query(CORES, 16).unwrap()), (Ok(0), one(0, 0)));
+        let id = |job: &Job<Fake>| job.query(CONTAINER, 16).unwrap();
+        assert!(id(&job) == id(&job) && id(&job) != id(&Job::new()));
+        assert_eq!(job.set(48, &[0; 8]), Ok(0));
+        assert_eq!(job.query(48, 8).unwrap(), words(&[0, 5]));
     }
 }

@@ -1,0 +1,449 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：亮度、对比度、色阶、棕褐、色键、锐化、浮雕、边缘检测、图集照真 Windows 画
+
+依据：Learn 各效果的同名页（亮度页上有公式），其余按真 Windows d2dtune 的逐点答案求出：
+Brightness 12 组、Contrast 10、Posterize 3、Sepia 7、ChromaKey 10、LuminanceToAlpha、
+Sharpen 11、Emboss 11、EdgeDetection 25 组参数都在容差内；
+d2dround2 的 Atlas、Brightness/1、3、Contrast/0、2。
+边缘检测的模糊半径就是硬边高斯的标准差，直接用模糊那几步。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_blur.h
++++ b/dlls/d2d1/effect_blur.h
+@@ -77,7 +77,7 @@
+             "a=(readA(p-h-3*k)+readA(p+3*h-k)+readA(p-3*h+k)+readA(p+h+3*k))*.25;return a;}",
+         "a*=c[5].x;for(int i=0;i<min((int)c[5].y,250);++i){float4 t=c[6+i];"
+             "a+=(readA(p+t.xy)+readA(p-t.xy))*t.z;}return a;}",
+-        "if(c[5].z>0)a=premul(c[6])*a.a;if(c[5].w>0)a=round(saturate(a)*255.0)/255.0;return a;}",
++        "if(c[5].x>0)a=straight(a);if(c[5].z>0)a=premul(c[6])*a.a;if(c[5].w>0)a=round(saturate(a)*255.0)/255.0;return a;}",
+     };
+     struct fx_surface inputs[2] = {*in};
+     ID3D11PixelShader *ps;
+@@ -99,33 +99,50 @@
+     s->c[3][1] = sy; s->c[3][2] = sy*out->rect.top+oy;
+ }
+ 
+-static HRESULT fx_blur(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
+-        struct fx_surface *in, struct fx_surface *out)
++/* 模糊要用到输入的哪一块。 */
++static D2D1_RECT_F fx_blur_need(const struct fx_axis *axis, BOOL sampled, BOOL hard, D2D1_RECT_F out, D2D1_RECT_F bounds)
+ {
+-    struct d2d_effect *e = j->effect;
+-    BOOL shadow = e->kind == FX_Shadow, hard = !shadow && fx_uint(e,2), sampled = fx_uint(e,shadow ? 2 : 1);
+-    D2D1_RECT_F bounds = j->args[0]->bounds;
++    struct fx_span x = fx_blur_span(&axis[0],sampled,hard,out.left,out.right,bounds.left,bounds.right);
++    struct fx_span y = fx_blur_span(&axis[1],sampled,hard,out.top,out.bottom,bounds.top,bounds.bottom);
++    return (D2D1_RECT_F){x.input[0],y.input[0],x.input[1],y.input[1]};
++}
++
++/* out 已经分好纹理。unpremultiply 是先去预乘再模糊，color 是阴影的颜色，round 是先舍入到八位。 */
++static HRESULT fx_smooth(struct fx_plan *p, struct d2d_device_context *ctx, const struct fx_axis *axis,
++        BOOL sampled, BOOL hard, BOOL unpremultiply, const float *color, BOOL round, D2D1_RECT_F bounds,
++        const struct fx_surface *in, struct fx_surface *out)
++{
+     DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+     struct fx_surface from = *in, to = {0}, tmp = {0};
+     struct fx_program *s;
+-    struct fx_axis axis[2];
+     struct fx_span x, y;
+     unsigned int i;
+     HRESULT hr = S_OK;
+ 
+-    fx_blur_axes(e,axis);
+     x = fx_blur_span(&axis[0],sampled,hard,out->rect.left,out->rect.right,bounds.left,bounds.right);
+     y = fx_blur_span(&axis[1],sampled,hard,out->rect.top,out->rect.bottom,bounds.top,bounds.bottom);
+     if (in->bitmap && in->bitmap->format.format == DXGI_FORMAT_R32G32B32A32_FLOAT) format = in->bitmap->format.format;
+     if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
+     fx_init(s);
++    if (unpremultiply)
++    {
++        to.rect = fx_intersect(in->rect,(D2D1_RECT_F){x.input[0],y.input[0],x.input[1],y.input[1]});
++        fx_blur_map(s,&to,1,0,1,0);
++        s->c[5][0] = 1;
++        if (FAILED(hr = fx_allocate(p,ctx,NULL,0,&to,format)) ||
++                FAILED(hr = fx_blur_pass(ctx,s,2,&from,&to))) goto done;
++        from = tmp = to;
++    }
+     if (axis[0].scale < 1 || axis[1].scale < 1)
+     {
+         if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++        to.bitmap = NULL;
+         to.rect = (D2D1_RECT_F){x.shrunk[0],y.shrunk[0],x.shrunk[1],y.shrunk[1]};
+         fx_blur_map(s,&to,1/axis[0].scale,0,1/axis[1].scale,0);
+-        if (FAILED(hr = fx_allocate(p,ctx,NULL,0,&to,format)) ||
+-                FAILED(hr = fx_blur_pass(ctx,s,sampled ? 0 : 2,&from,&to))) goto done;
++        hr = fx_allocate(p,ctx,NULL,0,&to,format);
++        if (SUCCEEDED(hr)) hr = fx_blur_pass(ctx,s,sampled ? 0 : 2,&from,&to);
++        fx_recycle(p,&tmp);
++        if (FAILED(hr)) goto done;
+         from = tmp = to;
+     }
+     for (i = 0; i < 2; ++i)
+@@ -147,14 +164,13 @@
+     }
+     s->x = s->y = hard ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_BORDER;
+     fx_blur_map(s,out,axis[0].scale/axis[0].step,.5f-.5f/axis[0].step,axis[1].scale/axis[1].step,.5f-.5f/axis[1].step);
+-    if ((s->c[5][2] = shadow)) d2d_effect_get_value(e,1,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)s->c[6],16);
+-    if (SUCCEEDED(hr = fx_allocate(p,ctx,in,1,out,j->format)))
++    if (color)
+     {
+-        /* d2dnest/twice：里层先舍入到八位再往外合成。 */
+-        s->c[5][3] = (j->scope || j->format) && (out->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+-                out->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM);
+-        hr = fx_blur_pass(ctx,s,2,&from,out);
++        s->c[5][2] = 1;
++        memcpy(s->c[6],color,16);
+     }
++    s->c[5][3] = round;
++    hr = fx_blur_pass(ctx,s,2,&from,out);
+     to.bitmap = NULL;
+ done:
+     if (FAILED(hr) && to.bitmap && to.bitmap != tmp.bitmap) fx_release(&to);
+@@ -162,3 +178,45 @@
+     free(s);
+     return hr;
+ }
++
++/* d2dtune/EdgeDetection/8、a9：半径就是硬边高斯的标准差。 */
++static void fx_edge_axes(struct d2d_effect *e, struct fx_axis *axis)
++{
++    D2D1_POINT_2F dip = fx_dip(e);
++    axis[0] = fx_blur_axis(fx_float(e,1)*dip.x,2);
++    axis[1] = fx_blur_axis(fx_float(e,1)*dip.y,2);
++}
++
++static HRESULT fx_edge_blur(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        const struct fx_surface *in, struct fx_surface *out)
++{
++    D2D1_RECT_F bounds = j->args[0]->bounds;
++    struct fx_axis axis[2];
++    HRESULT hr;
++    out->rect = fx_intersect(fx_pad(j->need,1,1),bounds);
++    fx_edge_axes(j->effect,axis);
++    if (FAILED(hr = fx_allocate(p,ctx,NULL,0,out,DXGI_FORMAT_R16G16B16A16_FLOAT))) return hr;
++    return fx_smooth(p,ctx,axis,TRUE,TRUE,fx_uint(j->effect,4) != D2D1_ALPHA_MODE_STRAIGHT,NULL,FALSE,bounds,in,out);
++}
++
++static BOOL fx_unorm8(const struct fx_surface *s)
++{
++    return s->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
++            s->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM;
++}
++
++static HRESULT fx_blur(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        struct fx_surface *in, struct fx_surface *out)
++{
++    struct d2d_effect *e = j->effect;
++    BOOL shadow = e->kind == FX_Shadow;
++    struct fx_axis axis[2];
++    float color[4];
++    HRESULT hr;
++    if (FAILED(hr = fx_allocate(p,ctx,in,1,out,j->format))) return hr;
++    if (shadow) d2d_effect_get_value(e,1,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)color,16);
++    fx_blur_axes(e,axis);
++    /* d2dnest/twice：里层先舍入到八位再往外合成。 */
++    return fx_smooth(p,ctx,axis,fx_uint(e,shadow ? 2 : 1),!shadow && fx_uint(e,2),FALSE,shadow ? color : NULL,
++            (j->scope || j->format) && fx_unorm8(out),j->args[0]->bounds,in,out);
++}
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -249,10 +249,10 @@
+     fx_init(s);
+     s->c[2][2] = out->rect.left;
+     s->c[3][2] = out->rect.top;
+-    /* d2dnest blur：按实际选定的中间纹理精度生成核，浮点输入不能提前量化。 */
+-    if (FAILED(hr = fx_allocate(p,ctx,in,2,out,j->format))) goto done;
+-    s->unorm8 = out->bitmap->format.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+-            out->bitmap->format.format == DXGI_FORMAT_R8G8B8A8_UNORM;
++    if (a->count) s->edge = a->args[0]->bounds;
++    /* 边缘检测的第二张是自己模糊出来的浮点图，不能带高输出的格式。 */
++    if (FAILED(hr = fx_allocate(p,ctx,in,j->effect->kind == FX_EdgeDetection ? 1 : 2,out,j->format))) goto done;
++    s->unorm8 = fx_unorm8(out);
+     while (count)
+         if (FAILED(hr = fx_operation(ctx,s,chain[--count]))) goto done;
+     /* d2dnest/twice、flood：逐字节复算时，内层先舍入至 UNORM 再合成才对。 */
+@@ -326,6 +326,19 @@
+     }
+     if (count) in[0] = a->args[0]->surface;
+     if (e && (e->kind == FX_GaussianBlur || e->kind == FX_Shadow)) return fx_blur(p,ctx,j,in,out);
++    if (e && e->kind == FX_EdgeDetection)
++    {
++        in[1] = in[0];
++        if (fx_float(e,1) > 0)
++        {
++            in[1].bitmap = NULL;
++            hr = fx_edge_blur(p,ctx,j,in,&in[1]);
++            tmp = in[1];
++        }
++        if (SUCCEEDED(hr)) hr = fx_builtin(p,ctx,j,in,out);
++        fx_recycle(p,&tmp);
++        return hr;
++    }
+     for (i = 1; ; ++i)
+     {
+         if (i < count) in[1] = a->args[i]->surface;
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -172,6 +172,13 @@
+     return (D2D1_POINT_2F){ctx->desc.dpiX/96,ctx->desc.dpiY/96};
+ }
+ 
++static D2D1_RECT_F fx_atlas(struct d2d_effect *e)
++{
++    D2D1_RECT_F r = fx_vector(e,0);
++    D2D1_POINT_2F dip = fx_dip(e);
++    return (D2D1_RECT_F){floorf(r.left*dip.x),floorf(r.top*dip.y),ceilf(r.right*dip.x),ceilf(r.bottom*dip.y)};
++}
++
+ /* 一个方向上的模糊：先缩到 scale 倍，再用 sigma、radius 滤，每 step 格算一个。
+  * d2dblur/bounds 和 line：速度和平衡取 2.5 倍标准差，质量取 3 倍，都是奇数个半径。
+  * 缩小从标准差 2 和 6 开始，最多缩到十分之一。 */
+@@ -343,8 +350,14 @@
+         case FX_Tint: case FX_LuminanceToAlpha: case FX_OpacityMetadata:
+         case FX_SpotDiffuse: case FX_SpotSpecular: case FX_ColorManagement:
+         case FX_RgbToHue: case FX_HueToRgb: case FX_WhiteLevelAdjustment:
+-        case FX_Contrast: case FX_HighlightsShadows:
++        case FX_Contrast: case FX_HighlightsShadows: case FX_Posterize: case FX_Sepia:
++        case FX_ChromaKey: case FX_Sharpen: case FX_Emboss: case FX_EdgeDetection:
+             break;
++        case FX_Atlas:
++            b = fx_atlas(e);
++            a = fx_intersect(a,b);
++            a = (D2D1_RECT_F){a.left-b.left,a.top-b.top,a.right-b.left,a.bottom-b.top};
++            break;
+         default:
+             return E_NOTIMPL;
+     }
+--- a/dlls/d2d1/effect_photo.h
++++ b/dlls/d2d1/effect_photo.h
+@@ -0,0 +1,128 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Learn 照片和风格化一类内建特效的同名页。页上没写公式的，按 d2dtune 的逐点真答案求出来，
++ * 每一种都在容差内和全部参数对得上。 */
++
++/* 高度图的坡度，边上一圈只用看得见的几格，再按实际用到的权重归一。
++ * h 挑红绿蓝（去过预乘）或透明度当高度，t 是图的外框。 */
++static const char fx_slope[] =
++    "float2 lo=max(-1,t.xy+.5-p),hi=min(1,t.zw-.5-p),g=0,m=0;"
++    "for(int k=-1;k<=1;++k){float n=2-abs(k);float2 o=float2(k>=lo.y&&k<=hi.y?n:0,k>=lo.x&&k<=hi.x?n:0);"
++    "g.x+=o.x*(dot(h,straight(readA(p+float2(hi.x,k))))-dot(h,straight(readA(p+float2(lo.x,k)))));"
++    "g.y+=o.y*(dot(h,straight(readA(p+float2(k,hi.y))))-dot(h,straight(readA(p+float2(k,lo.y)))));m+=o;}"
++    "g/=max(m*(hi-lo)*.5,1e-20);";
++
++static HRESULT fx_photo(struct fx_program *s, struct d2d_effect *e, float (*v)[4], const char **code)
++{
++    static const float weights[4] = {.299f,.587f,.114f,0};
++    unsigned int i, j;
++    HRESULT hr;
++    switch (e->kind)
++    {
++        case FX_Brightness:
++        {
++            /* Learn「Brightness effect」页上的公式。输入先钳到 0 到 1。 */
++            D2D1_RECT_F white = fx_vector(e,0), black = fx_vector(e,1);
++            float m = sqrtf(white.top)-sqrtf(white.left), edge = .37f*(1-m)*(1-m);
++            float slope = edge > 0 ? (sqrtf(edge)+m)*(sqrtf(edge)+m)/edge : 0;
++            float dark = black.left >= edge ? (sqrtf(black.left)+m)*(sqrtf(black.left)+m) : black.left*slope;
++            if (white.left == 1 && white.top == 1 && !black.left && !black.top) { *code = ""; break; }
++            v[0][0] = m; v[0][1] = edge; v[0][2] = slope;
++            v[0][3] = dark != white.top ? (black.top-white.top)/(dark-white.top) : 0;
++            v[1][0] = white.top;
++            *code = "float3 x=saturate(straight(a).rgb),y=sqrt(x)+u.x;y=x>=u.y?y*y:x*u.z;"
++                    "a.rgb=a.a*((y-v.x)*u.w+v.x);";
++            break;
++        }
++        case FX_Contrast:
++            /* 上下两段抛物线在正中接上，斜率连续。 */
++            v[0][0] = fx_float(e,0)*.75f;
++            v[0][1] = fx_uint(e,1);
++            if (!v[0][0] && !fx_uint(e,1)) { *code = ""; break; }
++            *code = "float3 x=straight(a).rgb;if(u.y>0)x=saturate(x);float3 y=x<.5?x:1-x;"
++                    "y+=u.x*y*(2*y-1);a.rgb=a.a*(x<.5?y:1-y);";
++            break;
++        case FX_Posterize:
++            for (i = 0; i < 3; ++i) v[0][i] = max(2,min(16,fx_uint(e,i)));
++            *code = "a.rgb=a.a*clamp(floor(straight(a).rgb*u.rgb),0,u.rgb-1)/(u.rgb-1);";
++            break;
++        case FX_Sepia:
++        {
++            float strength = fx_float(e,0);
++            v[0][0] = .12f+.08f*strength;
++            v[0][1] = .05f*strength;
++            v[0][2] = -.1f-.05f*strength;
++            /* 说输入没有预乘时，颜色原样进出。 */
++            v[0][3] = fx_uint(e,1) == D2D1_ALPHA_MODE_STRAIGHT;
++            *code = "a.rgb=dot(a.rgb,float3(.3,.52,.12))+u.rgb*(u.w>0?1:a.a);";
++            break;
++        }
++        case FX_LuminanceToAlpha:
++            *code = "a=float4(0,0,0,dot(straight(a).rgb,float3(.2126,.7152,.0722)));";
++            break;
++        case FX_ChromaKey:
++            /* 羽化时九格里每少一格就减四分之一。 */
++            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[0],12);
++            v[0][3] = fx_float(e,1);
++            v[1][0] = fx_uint(e,2);
++            v[1][1] = fx_uint(e,3);
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            *code = "a*=(distance(straight(a).rgb,u.rgb)<u.w)==(v.x>0)?1:0;if(v.y>0){float m=-5;"
++                    "for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){float4 q=readA(p+float2(i,j));"
++                    "m+=(distance(straight(q).rgb,u.rgb)<u.w)==(v.x>0)?q.a:0;}"
++                    "m=saturate(m*.25);a=float4(straight(a).rgb*m,m);}";
++            break;
++        case FX_Sharpen:
++        {
++            /* 亮度减去它自己的小半径高斯，低于阈值的按平方压下去。 */
++            float row = 0;
++            v[0][0] = fx_float(e,0);
++            v[0][1] = fx_float(e,1);
++            v[0][2] = -.5f/(.664f*.664f);
++            for (j = 0; j < 5; ++j) row += expf(v[0][2]*((int)j-2)*((int)j-2));
++            v[0][3] = 1/(row*row);
++            memcpy(v[1],weights,sizeof(weights));
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            *code = "float l=0;for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i)"
++                    "l+=dot(v,straight(readA(p+float2(i,j))))*exp((i*i+j*j)*u.z);"
++                    "a=straight(a);l=dot(v,a)-l*u.w;l*=saturate(abs(l)/max(u.y,1e-20));"
++                    "a=premul(float4(saturate(a.rgb+u.x*l),a.a));";
++            break;
++        }
++        case FX_Emboss:
++        {
++            /* 光从五十度高照下来，漫反射。 */
++            float angle = fx_float(e,1)*.01745329252f;
++            v[0][0] = cosf(angle)*.64278761f;
++            v[0][1] = sinf(angle)*.64278761f;
++            v[0][2] = .76604444f;
++            v[0][3] = fx_float(e,0);
++            memcpy(v[3],weights,sizeof(weights));
++            memcpy(v[4],&s->edge,sizeof(s->edge));
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            if (FAILED(hr = fx_append(s,"float4 h=z;")) || FAILED(hr = fx_append(s,fx_slope))) return hr;
++            *code = "g*=u.w;a=float4(saturate((u.z-dot(u.xy,g))/sqrt(1+dot(g,g))).xxx,1);";
++            break;
++        }
++        case FX_EdgeDetection:
++            /* 第二张图是先去过预乘再模糊的输入，半径为零时就是输入自己。 */
++            v[0][0] = fx_float(e,0);
++            v[0][1] = fx_uint(e,2) ? 1 : 2;
++            v[0][2] = fx_uint(e,3);
++            v[0][3] = fx_uint(e,4) != D2D1_ALPHA_MODE_STRAIGHT;
++            v[1][0] = v[0][3] && !(fx_float(e,1) > 0);
++            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            *code = "float3 x=0,y=0;for(int k=-1;k<=1;++k){float n=k?1:u.y;for(int i=-1;i<=1;i+=2){"
++                    "float4 q=readB(p+float2(i,k)),r=readB(p+float2(k,i));if(v.x>0){q=straight(q);r=straight(r);}"
++                    "x+=i*n*q.rgb;y+=i*n*r.rgb;}}x=saturate(u.x*(x*x+y*y));"
++                    "a=u.z>0?float4(((u.w>0?straight(a):a).rgb-x)*a.a,a.a):float4(x,1);";
++            break;
++        case FX_Atlas:
++            /* 照 InputRect 裁下来，再移到原点。 */
++            v[0][0] = fx_atlas(e).left;
++            v[0][1] = fx_atlas(e).top;
++            *code = "a=readA(p+u.xy);";
++            break;
++        default: return E_NOTIMPL;
++    }
++    return S_OK;
++}
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -417,15 +417,30 @@
+             break;
+         case FX_Shadow: case FX_GaussianBlur:
+         {
+-            BOOL shadow = e->kind == FX_Shadow, hard = !shadow && fx_uint(e,2), sampled = fx_uint(e,shadow ? 2 : 1);
++            BOOL shadow = e->kind == FX_Shadow;
+             struct fx_axis axis[2];
+-            struct fx_span x, y;
+             fx_blur_axes(e,axis);
+-            x = fx_blur_span(&axis[0],sampled,hard,out.left,out.right,bounds.left,bounds.right);
+-            y = fx_blur_span(&axis[1],sampled,hard,out.top,out.bottom,bounds.top,bounds.bottom);
+-            *r = (D2D1_RECT_F){x.input[0],y.input[0],x.input[1],y.input[1]};
++            *r = fx_blur_need(axis,fx_uint(e,shadow ? 2 : 1),!shadow && fx_uint(e,2),out,bounds);
+             break;
+         }
++        case FX_EdgeDetection:
++        {
++            struct fx_axis axis[2];
++            *r = fx_pad(out,1,1);
++            if (!(fx_float(e,1) > 0)) break;
++            fx_edge_axes(e,axis);
++            *r = fx_blur_need(axis,TRUE,TRUE,fx_intersect(*r,bounds),bounds);
++            break;
++        }
++        case FX_Emboss: *r = fx_pad(out,1,1); break;
++        case FX_Sharpen: *r = fx_pad(out,2,2); break;
++        case FX_ChromaKey: *r = fx_pad(out,fx_uint(e,3),fx_uint(e,3)); break;
++        case FX_Atlas:
++        {
++            D2D1_RECT_F b = fx_atlas(e);
++            *r = (D2D1_RECT_F){out.left+b.left,out.top+b.top,out.right+b.left,out.bottom+b.top};
++            break;
++        }
+         default: break;
+     }
+     return S_OK;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -35,6 +35,7 @@
+     unsigned int next;
+     D3D11_TEXTURE_ADDRESS_MODE x, y;
+     BOOL point, unorm8, anisotropic;
++    D2D1_RECT_F edge; /* 头一个输入的外框 */
+     struct cm_tables *color;
+ };
+ 
+@@ -89,6 +90,7 @@
+ };
+ 
+ #include "effect_color.h"
++#include "effect_photo.h"
+ 
+ /* 单像素运算只读上一步的 a，保留顺序和每步要求的去预乘、钳位、再预乘。
+  * 需要采样邻居、显式精度或独立缓存的边界由调用方拆开。 */
+@@ -270,22 +272,6 @@
+             v[0][0] = fx_float(e,0);
+             code = "a.rgb=lerp(dot(a.rgb,float3(0.213,0.715,0.072)),a.rgb,u.x);";
+             break;
+-        /* Learn「Brightness effect」及 d2dround2/Brightness/0、2：只移动黑点
+-         * 横坐标时，预乘域直接减去黑点乘透明度，再除以剩余区间。
+-         * 浮点负值保留。移动白点的 /1、3 不符合这条直线，另等灰阶题。 */
+-        case FX_Brightness:
+-        {
+-            D2D1_RECT_F white = fx_vector(e,0), black = fx_vector(e,1);
+-            if (white.left != 1 || white.top != 1 || black.top || !(black.left >= 0 && black.left < 1))
+-                return E_NOTIMPL;
+-            v[0][0] = black.left;
+-            code = black.left ? "a.rgb=(a.rgb-a.aaa*u.x)/(1-u.x);" : "";
+-            break;
+-        }
+-        case FX_Contrast:
+-            if (fx_float(e,0)) return E_NOTIMPL;
+-            code = fx_uint(e,1) ? "a=premul(saturate(straight(a)));" : "";
+-            break;
+         case FX_HighlightsShadows:
+             if (fx_float(e,0) || fx_float(e,1) || fx_float(e,2)) return E_NOTIMPL;
+             code = "";
+@@ -294,10 +280,7 @@
+             if (FAILED(hr = cm_operation(ctx,s,e))) return hr;
+             code = "";
+             break;
+-        /* Learn「Luminance to alpha」「Cross-fade」「Tint」「White level adjustment」。 */
+-        case FX_LuminanceToAlpha:
+-            code = "a=float4(0,0,0,dot(a.rgb,float3(.2126,.7152,.0722)));";
+-            break;
++        /* Learn「Cross-fade」「Tint」「White level adjustment」。 */
+         case FX_CrossFade:
+             v[0][0] = fx_float(e,0);
+             code = "a=lerp(b,a,u.x);";
+@@ -465,7 +448,9 @@
+                     fx_blend[mode]);
+             code = buf;
+             break;
+-        default: return E_NOTIMPL;
++        default:
++            if (FAILED(hr = fx_photo(s,e,v,&code))) return hr;
++            break;
+     }
+     if (FAILED(hr = fx_append(s,code))) return hr;
+     return fx_append(s,clamp ? "a=saturate(a);}" : "}");

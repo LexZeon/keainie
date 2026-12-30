@@ -1,0 +1,111 @@
+From: Keainie contributors
+Subject: [PATCH] services, sechost: 服务删掉、重名、开不成时照真 Windows
+
+依据 tools/nt-answers/service.c 两种位数的真答案：
+- 显示的名字和别的服务一样也建得了（same_shown）。以前答 1078，换了服务名、没换显示名的新版本装不上。
+- 删掉、句柄还没关完的，登记里写上 Start=4、DeleteFlag=1，再开答 1058（registry_deleted、start_deleted）。以前登记里看不出来，
+  这时停了环境，下次它又回来了；现在读登记时看到 DeleteFlag 就删掉。
+- 32 位程序建的，WOW64 写 0x14c（registry），读时不是 0 就算；以前写 1。
+- 开的时候退出码从 0 重来，没开成的不再显示上一回的（status_no_file）。
+- 不是服务管理器开的程序登记处理函数答 1063（handler_outside）。
+
+License: LGPL-2.1-or-later
+---
+--- a/programs/services/rpc.c
++++ b/programs/services/rpc.c
+@@ -622,12 +622,7 @@
+         return err;
+     }
+ 
+-    if (scmdatabase_find_service_by_displayname(manager->db, get_display_name(entry)))
+-    {
+-        scmdatabase_unlock(manager->db);
+-        free_service_entry(entry);
+-        return ERROR_DUPLICATE_SERVICE_NAME;
+-    }
++    /* 显示的名字可以和别的服务一样（tools/nt-answers/service.c 的 same_shown） */
+ 
+     entry->db = manager->db;
+     err = service_order(entry, NULL, NULL, TRUE);
+@@ -679,7 +674,12 @@
+     service_lock(service->service_entry);
+ 
+     if (!is_marked_for_delete(service->service_entry))
+-        err = mark_for_delete(service->service_entry);
++    {
++        mark_for_delete(service->service_entry);
++        /* 句柄还没关完就是停用的，再开答 1058；登记里也写上（tools/nt-answers/service.c 的 registry_deleted、start_deleted） */
++        service->service_entry->config.dwStartType = SERVICE_DISABLED;
++        err = save_service_config(service->service_entry);
++    }
+     else
+         err = ERROR_SERVICE_MARKED_FOR_DELETE;
+ 
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -177,7 +177,7 @@
+         }
+         else free(r);
+     }
+-    if (load_reg_dword(hKey, L"WOW64", &value) == 0 && value == 1)
++    if (load_reg_dword(hKey, L"WOW64", &value) == 0 && value)
+         entry->is_wow64 = TRUE;
+     if (load_reg_dword(hKey, L"DelayedAutoStart", &value) == 0 && value == 1)
+         entry->delayed_autostart = TRUE;
+@@ -271,8 +271,9 @@
+ 
+     if (entry->is_wow64)
+     {
+-        if ((err = reg_set_dword_value(hKey, L"WOW64", TRUE))) goto cleanup;
++        if ((err = reg_set_dword_value(hKey, L"WOW64", IMAGE_FILE_MACHINE_I386))) goto cleanup;
+     }
++    if (is_marked_for_delete(entry) && (err = reg_set_dword_value(hKey, L"DeleteFlag", TRUE))) goto cleanup;
+ 
+     if (entry->config.dwTagId)
+         err = reg_set_dword_value(hKey, L"Tag", entry->config.dwTagId);
+@@ -718,8 +719,18 @@
+         err = RegOpenKeyExW(db->root_key, szName, 0, KEY_READ, &hServiceKey);
+         if (err == ERROR_SUCCESS)
+         {
+-            err = load_service_config(hServiceKey, entry);
++            DWORD deleted = 0;
++
++            load_reg_dword(hServiceKey, L"DeleteFlag", &deleted);
++            if (!deleted) err = load_service_config(hServiceKey, entry);
+             RegCloseKey(hServiceKey);
++            if (deleted)
++            {
++                /* 上次说了删、句柄没关完就停了的，现在删掉；后面的往前挪一个 */
++                free_service_entry(entry);
++                if (!RegDeleteTreeW(db->root_key, szName)) i--;
++                continue;
++            }
+         }
+ 
+         if (err != ERROR_SUCCESS)
+@@ -1079,8 +1090,13 @@
+         CloseHandle(token);
+     }
+ 
++    /* 从头开始，上一回的退出码不留着；没开成的也看得到（tools/nt-answers/service.c 的 status_no_file） */
+     service_entry->status.dwCurrentState = SERVICE_START_PENDING;
+     service_entry->status.dwControlsAccepted = 0;
++    service_entry->status.dwWin32ExitCode = 0;
++    service_entry->status.dwServiceSpecificExitCode = 0;
++    service_entry->status.dwCheckPoint = 0;
++    service_entry->status.dwWaitHint = 2000;
+     ResetEvent(service_entry->status_changed_event);
+ 
+     scmdatabase_add_process(service_entry->db, process);
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -1646,7 +1646,8 @@
+     }
+     LeaveCriticalSection( &service_cs );
+ 
+-    if (!handle) SetLastError( ERROR_SERVICE_DOES_NOT_EXIST );
++    /* 没有连着服务管理器的（不是它开的）答 1063（tools/nt-answers/service.c 的 handler_outside） */
++    if (!handle) SetLastError( nb_services ? ERROR_SERVICE_DOES_NOT_EXIST : ERROR_FAILED_SERVICE_CONTROLLER_CONNECT );
+     return (SERVICE_STATUS_HANDLE)handle;
+ }
+ 

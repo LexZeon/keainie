@@ -1,0 +1,63 @@
+Farmonitor/clip_0	2 6,7,75,76
+Farmonitor/moved_0	1 calls 1 rect 9,7,75,73 box 2 9,7,75,73
+Farmonitor/all_0	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_100	2 -94,-93,-25,-24
+Farmonitor/moved_100	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_100	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_-100	2 106,107,175,176
+Farmonitor/moved_-100	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_-100	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_32768	2 -32762,-32761,-32693,-32692
+Farmonitor/moved_32768	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_32768	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_67108863	2 -67108857,-67108856,-67108788,-67108787
+Farmonitor/moved_67108863	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_67108863	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_134217600	2 -134217594,-134217593,-134217525,-134217524
+Farmonitor/moved_134217600	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_134217600	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_134217727	2 -134217721,-134217720,-134217652,-134217651
+Farmonitor/moved_134217727	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_134217727	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_134217728	2 134217734,134217735,134217803,134217804
+Farmonitor/moved_134217728	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_134217728	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_134217856	2 134217606,134217607,134217675,134217676
+Farmonitor/moved_134217856	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_134217856	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_-134217728	2 134217734,134217735,134217803,134217804
+Farmonitor/moved_-134217728	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_-134217728	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_268435328	2 134,135,203,204
+Farmonitor/moved_268435328	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_268435328	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_268435456	2 6,7,75,76
+Farmonitor/moved_268435456	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_268435456	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_1073741824	2 6,7,75,76
+Farmonitor/moved_1073741824	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_1073741824	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_2147483520	2 134,135,203,204
+Farmonitor/moved_2147483520	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_2147483520	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_2147483647	2 7,8,76,77
+Farmonitor/moved_2147483647	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_2147483647	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_-2147483648	2 6,7,75,76
+Farmonitor/moved_-2147483648	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_-2147483648	1 calls 1 rect 6,7,75,76 box 2 6,7,75,76
+Farmonitor/clip_twice	2 3,4,35,36
+Farmonitor/some_twice	1 calls 1 rect 10,12,40,50 box 2 10,12,40,50
+Farmonitor/all_twice	1 calls 1 rect 6,8,70,72 box 2 6,8,70,72
+Farmonitor/clip_window	2 5,4,35,36
+Farmonitor/some_window	1 calls 1 rect 10,12,30,33 box 2 10,12,30,33
+Farmonitor/all_window	1 calls 1 rect 0,1,30,33 box 2 0,1,30,33
+Farmonitor/clip_world	2 3,4,35,36
+Farmonitor/some_world	1 calls 1 rect 16,12,40,50 box 2 16,12,40,50
+Farmonitor/all_world	1 calls 1 rect 16,12,80,76 box 2 16,12,80,76
+Farmonitor/clip_turn	3 3,4,35,36
+Farmonitor/some_turn	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_turn	1 calls 1 rect 44,3,76,35 box 2 44,3,76,35
+Farmonitor/clip_rtl	2 3,4,35,36
+Farmonitor/some_rtl	1 calls 0 rect 0,0,0,0 box 0 0,0,0,0
+Farmonitor/all_rtl	1 calls 1 rect 45,4,77,36 box 2 45,4,77,36

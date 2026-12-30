@@ -7,7 +7,7 @@
 
 ## 接口和边界
 
-微软 [WebView2 Win32 接口](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/) 和 SDK 的 WebView2.idl 给出了调用次序、接口号、参数和回调约定。只替换动态装入的 WebView2Loader.dll，两个位数各一份。程序名、用户装在哪里都不参与判断。不接静态链进去的加载器，不仿照浏览器的私有进程协议。只提取用到的接口定义，[BSD 声明](../../base/dlls/webview/LICENSE.txt)随源码和运行时。
+微软 [WebView2 Win32 接口](https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/) 和 SDK 的 WebView2.idl 给出了调用次序、接口号、参数和回调约定。只替换动态装入的 WebView2Loader.dll，两个位数各一份。程序名、用户装在哪里都不参与判断。静态链进程序的加载器当时没有接，后来接了，见 [0403](0403-webview2-sites.md)。不仿照浏览器的私有进程协议。只提取用到的接口定义，[BSD 声明](../../base/dlls/webview/LICENSE.txt)随源码和运行时。
 
 [线程模型](https://learn.microsoft.com/microsoft-edge/webview2/concepts/threading-model)要求回到创建控件的 STA。由 DLL 建消息窗口，异步任务只往窗口排唤醒消息，处理器留在 DLL 里。调用事件处理器前暂借引用，调用后重新查名单。由 STA 轮询取回网页事件，遇到能取消的导航先留着 WebKit 的决定函数，等 STA 答。关闭时撤掉委托、拒绝还在等的请求、释放事件引用。不能让 Mac 主线程同步等 Windows 的窗口过程。
 
@@ -19,6 +19,8 @@
 
 依据 Controller、NSResponder 和 WKContentWorld，网页接住的鼠标和键盘事件只交给 AppKit。用独立脚本世界监听文档就绪、全屏和常用表单的 Tab 边界。宿主有机会先在 MoveFocusRequested 里接走焦点。标题监听 WKWebView.title 的变化，完成时也读一次。
 
-[WKURLSchemeHandler](https://developer.apple.com/documentation/webkit/wkurlschemehandler) 用在 WebKit 没有接管的方案上。把宿主明确映射的 HTTPS 主文档和宿主指定的 C 盘文件分成两种方案，文件页只给同目录资源。页内相对链接沿用新方案。控件向宿主还原网址，网页脚本看到的来源仍然变了。不做代理、不签证书、不改系统信任、不接管真站的证书检查。没有通用的 HTTPS 子资源拦截。
+[WKURLSchemeHandler](https://developer.apple.com/documentation/webkit/wkurlschemehandler) 用在 WebKit 没有接管的方案上。把宿主明确映射的 HTTPS 主文档和宿主指定的 C 盘文件分成两种方案，文件页只给同目录资源。页内相对链接沿用新方案。控件向宿主还原网址，网页脚本看到的来源仍然变了。不改系统信任、不接管真站的证书检查。
+
+2026-12-30 起宿主答的内容和映射的文件夹改走本机代理，来源就是原来的网址，子资源也都问宿主，见 [0403](0403-webview2-sites.md)。自定义方案只剩宿主指定的磁盘文件在用。
 
 [WKWebsiteDataStore.nonPersistent()](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/nonpersistent()) 每个规范化的 userDataFolder 一份，限当前进程。最后一个视图关闭就从共用表移走，旧操作还在收尾也不交给新会话。公开接口没有让我们指定任意目录来放完整的网站数据。先不落盘，不借用默认存储。权限和下载只试了送事件后拒绝，授权、持久化和可靠的定位、通知权限边界要另验。

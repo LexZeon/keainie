@@ -1,0 +1,6 @@
+Create/0	00000000 0
+Create/first	D:P(A;;KA;;;SY)(A;;KA;;;WD)
+Create/1	00000000 2
+Create/again	D:P(A;;KA;;;SY)(A;;KA;;;WD)
+Create/child	D:P(A;;KA;;;SY)(A;;KA;;;WD)
+Create/end	0 0 0

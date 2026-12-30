@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// ADR 0351。用委托替身和临时下载目录，绝不创建 WKWebView、窗口或网络请求。
+// ADR 0351。用委托替身和临时下载目录，绝不创建 WKWebView、窗口，也不连外面。
 #import "../crates/host/src/cocoa/webview.m"
 #include <stdio.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 @interface TestPage : NSObject
 @property(copy) void (^pdf)(NSData *,NSError *);
@@ -10,6 +13,7 @@
 @property(copy) void (^snapshot)(NSImage *,NSError *);
 @end
 @implementation TestPage
+- (id)window { return nil; }
 - (id)loadRequest:(NSURLRequest *)r { self.request=r; return self; }
 - (void)createPDFWithConfiguration:(id)config completionHandler:(void (^)(NSData *,NSError *))reply { self.pdf=reply; }
 - (void)evaluateJavaScript:(NSString *)script completionHandler:(void (^)(id,NSError *))reply { self.result=reply; }
@@ -50,15 +54,17 @@
 - (id)request { return [NSURLRequest requestWithURL:[NSURL URLWithString:@"about:blank"]]; }
 @end
 
+static NSData *utf8(NSString *s) { return [s dataUsingEncoding:NSUTF8StringEncoding]; }
 static KWeb *view(KJar *jar) {
     KWeb *s=[KWeb new];
-    s.jar=jar;
+    s.jar=jar ?: [KJar new];
     s.requests=[NSMutableDictionary dictionary]; s.downloads=[NSMutableDictionary dictionary];
     s.downloadDirs=[NSMutableDictionary dictionary]; s.destinations=[NSMutableDictionary dictionary];
     s.events=[NSMutableArray array];
     s.dialogs=[NSMutableDictionary dictionary];
     s.replies=[NSMutableDictionary dictionary];
     s.choices=[NSMutableDictionary dictionary];
+    s.asks=[NSMutableDictionary dictionary];
     s.flags=127;
     return s;
 }
@@ -112,12 +118,12 @@ static void cookies(void) {
     jar.store=(id)store; jar.queue=[NSMutableArray array];
     KWeb *s=view(jar);
     Packet get={.op=GetJar,.tag=7};
-    CHECK(act(s,&get,@[@""]));
+    CHECK(act(s,&get,(@[@"",@"",@"",@""])));
     for (int i=0;i<512;i++) [s push:Received tag:0 value:0 fields:@[]];
     store.result(@[]); store.result=nil;
     const Packet *p=s.events.lastObject.bytes;
     CHECK(s.events.count==512 && p->op==JarEnd && p->tag==7 && !p->value);
-    CHECK(!act(s,&get,@[@""]));
+    CHECK(!act(s,&get,(@[@"",@"",@"",@""])));
 }
 static void messages(void) {
     // SDK IsWebMessageEnabled、AreHostObjectsAllowed 和 WKScriptMessageHandlerWithReply。
@@ -139,9 +145,9 @@ static void messages(void) {
     s.flags=127;
     m.body=@[@"message",[@"x" stringByPaddingToLength:60001 withString:@"x" startingAtIndex:0]]; post();
     m.body=@[@"message"]; post();
-    CHECK(s.events.count==1 && replies==6);
+    CHECK(s.events.count==2 && replies==6);
     m.body=@[@"call",@"calc",@"run",@"a",@1]; post();
-    CHECK(s.events.count==2 && s.replies.count==1 && replies==6);
+    CHECK(s.events.count==3 && s.replies.count==1 && replies==6);
     [s close];
     CHECK(replies==7 && !s.replies.count && !s.events.count);
 }
@@ -164,8 +170,30 @@ static void pressure(void) {
     KWeb *s=view(nil);
     TestPage *page=[TestPage new];
     s.page=(id)page;
-    NSString *big=[@"x" stringByPaddingToLength:60001 withString:@"x" startingAtIndex:0];
-    CHECK(![s push:Received tag:0 value:0 fields:@[big]]);
+    NSString *big=[@"x" stringByPaddingToLength:200001 withString:@"x" startingAtIndex:0];
+    // 一次带不下的整包，一片一片交出去再拼回来（ADR 0403）。
+    CHECK([s push:Received tag:9 value:0 fields:@[big]]);
+    NSData *whole=s.events.firstObject;
+    s.tid=3; views=[@{@1:s} mutableCopy];
+    NSMutableData *joined=[NSMutableData data], *part=[NSMutableData dataWithLength:WV_REPLY];
+    Packet poll={.op=Poll,.view=1};
+    for (uint32_t n;(n=keainie_web(&poll,sizeof(poll),part.mutableBytes,WV_REPLY,nil,1,3));) {
+        const Packet *q=part.bytes;
+        CHECK(q->op==Part && q->tag==whole.length && q->value==joined.length);
+        [joined appendBytes:q->text length:n-sizeof(Packet)];
+    }
+    CHECK([joined isEqual:whole] && !s.events.count);
+    // 反过来，切成两片送进来的一条命令。
+    NSMutableData *set=[NSMutableData dataWithLength:sizeof(Packet)+8];
+    ((Packet *)set.mutableBytes)->op=WatchMenu; ((Packet *)set.mutableBytes)->view=1; ((Packet *)set.mutableBytes)->value=1;
+    for (int i=0;i<2;i++) {
+        NSMutableData *piece=[NSMutableData dataWithLength:sizeof(Packet)];
+        *(Packet *)piece.mutableBytes=(Packet){.op=Piece,.view=1,.tag=(uint32_t)set.length,.value=i?40:0};
+        [piece appendData:[set subdataWithRange:i?NSMakeRange(40,set.length-40):NSMakeRange(0,40)]];
+        CHECK(!s.watchMenu && keainie_web(piece.bytes,piece.length,NULL,0,nil,1,3)==1);
+    }
+    CHECK(s.watchMenu);
+    views=nil;
     CHECK(![s push:Received tag:0 value:0 fields:@[@"a\0b"]]);
     Packet bad={.op=Json};
     CHECK(!act(s,&bad,@[@"{"]));
@@ -179,7 +207,7 @@ static void pressure(void) {
     CHECK(s.events.count==512);
     if (s.events.count==512) {
         const Packet *p=s.events[510].bytes,*q=s.events[511].bytes;
-        CHECK(p->op==Evaluated && p->tag==1 && p->text[0]=='n');
+        CHECK(p->op==Evaluated && p->tag==1 && p->text[0]=='"');
         CHECK(q->op==PreviewEnd && q->tag==2 && !q->value);
     }
     CHECK(!act(s,&script,@[@"1"]));
@@ -221,18 +249,22 @@ static void transport(void) {
     CHECK(cancelled==1 && [page.request.URL.path isEqual:@"/b"] && !page.request.HTTPBody);
     CHECK([[page.request valueForHTTPHeaderField:@"X"] isEqual:@"two"]);
     s.replacement=nil;
-    s.requests[@5]=page.request; s.choices[@5]=^(BOOL allow){ if (!allow) cancelled++; };
     Packet supply={.op=SupplyResponse,.tag=5,.value=201};
-    CHECK(act(s,&supply,(@[@"Created",@"",@"Content-Type: text/plain\r\n",@"610062"])));
-    CHECK(cancelled==2 && [page.request.URL.scheme isEqual:@"keainie-response"]);
-    CHECK(s.synthetic.statusCode==201 && [encoded(s.payload) isEqual:@"610062"]);
+    // ADR 0403：放行原来那次导航，回答记着。这里用磁盘文件那条路取，不开监听。
+    __block int allowed=0;
+    NSURLRequest *disk=[NSURLRequest requestWithURL:[NSURL URLWithString:@"keainie-file://c/test"]];
+    s.requests[@5]=disk; s.choices[@5]=^(BOOL allow){ allowed+=allow; };
+    s.blob=[NSData dataWithBytes:"a\0b" length:3];
+    CHECK(act(s,&supply,(@[@"Created",@"",@"Content-Type: text/plain\r\n",@""])));
+    CHECK(allowed==1 && s.given.code==201 && [encoded(s.given.body) isEqual:@"610062"] && [s.given.url isEqual:disk.URL]);
     CHECK(!act(s,&supply,(@[@"Created",@"",@"",@""])));
-    TestTask *task=[TestTask new]; task.request=page.request;
+    s.active=5; s.allowedLocal=disk.URL;
+    TestTask *task=[TestTask new]; task.request=disk;
     [s webView:(id)page startURLSchemeTask:(id)task];
     CHECK(task.response.statusCode==201 && [encoded(task.data) isEqual:@"610062"] && task.success==1 && !task.failed);
     const Packet *received=s.events.lastObject.bytes;
     CHECK(received && received->op==ResponseReceived && received->value==201 && received->tag==5);
-    TestTask *again=[TestTask new]; again.request=page.request;
+    TestTask *again=[TestTask new]; again.request=disk;
     [s webView:(id)page startURLSchemeTask:(id)again];
     CHECK(!again.success && again.failed==1 && !again.data);
     NSURLResponse *response=[[NSURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://example.invalid/"]
@@ -242,11 +274,11 @@ static void transport(void) {
         completionHandler:^(NSURL *dest){ if (!dest) cancelled++; }];
     CHECK(s.reserved==1 && s.downloads.count==1);
     CHECK([s download:@(s.serial) save:NO]);
-    CHECK(!s.reserved && !s.downloads.count && cancelled==3 && ![s download:@(s.serial) save:NO]);
+    CHECK(!s.reserved && !s.downloads.count && cancelled==2 && ![s download:@(s.serial) save:NO]);
     [s download:download decideDestinationUsingResponse:response suggestedFilename:@"file.txt"
         completionHandler:^(NSURL *dest){ if (!dest) cancelled++; }];
     [s webViewWebContentProcessDidTerminate:(id)page];
-    CHECK(!s.reserved && !s.downloads.count && cancelled==4 && !s.synthetic);
+    CHECK(!s.reserved && !s.downloads.count && cancelled==3 && !s.given);
     s.page=nil; [s close];
     if (!failures) puts("替身通过，POST、同源改写、跨站拒绝、替换响应、下载取消、PDF 分块和满队列");
 }
@@ -438,8 +470,111 @@ static void nextDownload(void) {
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:first.URLByDeletingLastPathComponent.path]);
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:second.URLByDeletingLastPathComponent.path]);
 }
+static void names(void) {
+    // ADR 0403。认领哪些主机、往代理送哪些域名、IP 地址怎么换名，全是算出来的，不开监听。
+    KJar *jar=[KJar new];
+    KWeb *s=view(jar);
+    views=[@{@1:s} mutableCopy];
+    jar.taken=[NSMutableSet setWithObject:@"wails.app"];
+    jar.names=[NSSet setWithObjects:@"0.0.0.1",@"localhost",nil];
+    s.filters=@[@"https://0.0.0.1/*",@"http://tauri.*",@"https://*.cdn.example.com/x/*",@"https://dev.example:8443/*",@"file:///*",@"*.js"];
+    struct { NSString *host; int port; KClaim want; } rows[]={{@"0.0.0.1.localhost",443,ClaimSecure},{@"0.0.0.10.localhost",443,ClaimNone},
+        {@"0.0.0.10",443,ClaimNone},{@"tauri.localhost",80,ClaimPlain},{@"tauri.example",80,ClaimNone},{@"a.cdn.example.com",443,ClaimSecure},
+        {@"example.com",443,ClaimNone},{@"dev.example",8443,ClaimSecure},{@"dev.example",443,ClaimNone},{@"wails.app",80,ClaimPlain}};
+    for (unsigned i=0;i<sizeof(rows)/sizeof(*rows);i++) {
+        KClaim got=[jar claim:rows[i].host port:rows[i].port];
+        if (got!=rows[i].want) { printf("认领 %s:%d 答 %d\n",rows[i].host.UTF8String,rows[i].port,got); failures++; }
+    }
+    CHECK([tail(@"*.cdn.example.com") isEqual:@"cdn.example.com"] && [tail(@"tauri.*") isEqual:@"localhost"] && [tail(@"a*.com") isEqual:@"localhost"]);
+    CHECK([[jar toPage:@"<a href='https://0.0.0.1/x'>https:\\/\\/0.0.0.1 https://0.0.0.10/ http://localhost:5/"] isEqual:
+        @"<a href='https://0.0.0.1.localhost/x'>https:\\/\\/0.0.0.1.localhost https://0.0.0.10/ http://localhost.localhost:5/"]);
+    CHECK([[jar toHost:@"[\"https://0.0.0.1.localhost/x\"]"] isEqual:@"[\"https://0.0.0.1/x\"]"]);
+    CHECK([[jar pageURL:[NSURL URLWithString:@"https://0.0.0.1/a?b#c"]].absoluteString isEqual:@"https://0.0.0.1.localhost/a?b#c"]);
+    CHECK([external([NSURL URLWithString:@"https://0.0.0.1.localhost/a"]) isEqual:@"https://0.0.0.1/a"] &&
+        [external([NSURL URLWithString:@"http://tauri.localhost/a"]) isEqual:@"http://tauri.localhost/a"]);
+    // 用户代理上的记号：只垫括号外的空格，六十四扇各不相同，压掉多的空格就是原样；没有空格可垫的不动。
+    NSMutableSet *marks=[NSMutableSet set];
+    for (unsigned i=0;i<64;i++) {
+        NSString *sent=marked(@WV_AGENT,i);
+        [marks addObject:sent];
+        CHECK([sent containsString:@"(Macintosh; Intel Mac OS X 10_15_7)"] && [sent hasSuffix:@"(KHTML, like Gecko)"]);
+        CHECK([[sent stringByReplacingOccurrencesOfString:@" +" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0,sent.length)] isEqual:@WV_AGENT]);
+    }
+    CHECK(marks.count==64 && [marks containsObject:@WV_AGENT] && [marked(@"App/1",1) isEqual:@"App/1"]);
+    views=nil;
+    // 超长的安全策略放进 <meta>，放的位置不能让它失效：注释、引号里的「>」、没有 <head>、前面的 BOM。
+    NSString *longest=[@"script-src 'self'" stringByPaddingToLength:16385 withString:@" 'a'" startingAtIndex:0];
+    struct { NSString *before,*after; } pages[]={{@"<!doctype html>\n<!-- <head> --><HTML lang=\"a>b\"><head class='x>y'>",@"<script>1</script>"},
+        {@"\u00EF\u00BB\u00BF<!DOCTYPE html>",@"<script>1</script><head>"},{@"",@"<header><head>"},{@"<html>",@"<body>"},{@"",@""}};
+    for (unsigned i=0;i<sizeof(pages)/sizeof(*pages);i++) {
+        NSMutableArray *headers=[@[@[@"X",longest],@[@"content-security-policy",[longest stringByAppendingString:@"; frame-ancestors \"&, img-src *"]]] mutableCopy];
+        NSData *page=[[pages[i].before stringByAppendingString:pages[i].after] dataUsingEncoding:NSISOLatin1StringEncoding];
+        NSString *made=[[NSString alloc] initWithData:movePolicy(page,headers) encoding:NSISOLatin1StringEncoding];
+        NSString *want=[NSString stringWithFormat:@"%@<meta http-equiv=\"Content-Security-Policy\" content=\"%@; frame-ancestors &quot;&amp;\">"
+            @"<meta http-equiv=\"Content-Security-Policy\" content=\" img-src *\">%@",pages[i].before,longest,pages[i].after];
+        CHECK([made isEqual:want]);
+        CHECK([headers[0][1] isEqual:longest] && [headers[1][1] isEqual:@" frame-ancestors \"&"]);
+        headers=[@[@[@"Content-Security-Policy",@"script-src 'self'"]] mutableCopy];
+        CHECK(movePolicy(page,headers)==page);
+    }
+    if (!failures) puts("认领主机、换名、安全策略和分片通过");
+}
+// 往代理送一段，收到 want 或对方关了为止。主线程在这中间照常转。
+static NSString *talk(int port,NSString *text,NSString *want) {
+    __block NSMutableString *got=[NSMutableString string];
+    __block BOOL over=NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{
+        int fd=socket(AF_INET,SOCK_STREAM,0);
+        struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(port),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+        setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&(struct timeval){3,0},sizeof(struct timeval));
+        if (!connect(fd,(void *)&a,sizeof(a))) {
+            write(fd,text.UTF8String,strlen(text.UTF8String));
+            char b[2048];
+            for (ssize_t n;(n=read(fd,b,sizeof(b)))>0;) {
+                [got appendString:[[NSString alloc] initWithBytes:b length:n encoding:NSISOLatin1StringEncoding]];
+                if ([got containsString:want]) break;
+            }
+        }
+        close(fd);
+        dispatch_async(dispatch_get_main_queue(),^{ over=YES; });
+    });
+    while (!over) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    return got;
+}
+static void proxy(void) {
+    // ADR 0403：只听本机回环，没有口令的一样也问不到宿主。
+    KNet *net=[[KNet alloc] initWithStore:nil];
+    CHECK(net);
+    int port=[[net valueForKey:@"port"] intValue];
+    __block int asked=0, claimed=0;
+    net.claim=^(NSString *host,int p){ claimed++; return [host isEqual:@"app.localhost"]?ClaimPlain:ClaimNone; };
+    net.serve=^(KAsk *ask){
+        asked++;
+        CHECK([ask.url.absoluteString isEqual:@"http://app.localhost/a?b"] && [[ask header:@"x-one"] isEqual:@"1"] && ![ask header:@"Host"]);
+        [ask status:200 reason:@"OK" headers:@[@[@"X-Two",@"2"]] length:2]; [ask write:utf8(@"hi")]; [ask end];
+    };
+    NSString *(^start)(NSString *,NSString *)=^(NSString *host,NSString *token){
+        NSString *pass=[utf8([@"k:" stringByAppendingString:token]) base64EncodedStringWithOptions:0];
+        return [NSString stringWithFormat:@"CONNECT %@ HTTP/1.1\r\nProxy-Authorization: Basic %@\r\n\r\n",host,pass];
+    };
+    NSString *token=[net valueForKey:@"token"], *get=@"GET /a?b HTTP/1.1\r\nHost: app.localhost\r\nX-One: 1\r\n\r\n";
+    CHECK([talk(port,@"CONNECT app.localhost:80 HTTP/1.1\r\n\r\n",@"\r\n\r\n") hasPrefix:@"HTTP/1.1 407 "]);
+    CHECK([talk(port,start(@"app.localhost:80",NSUUID.UUID.UUIDString),@"\r\n\r\n") hasPrefix:@"HTTP/1.1 407 "]);
+    CHECK([talk(port,start(@"app.localhost:80",token.lowercaseString),@"\r\n\r\n") hasPrefix:@"HTTP/1.1 407 "]);
+    CHECK([talk(port,get,@"\r\n\r\n") hasPrefix:@"HTTP/1.1 407 "]);
+    CHECK(!asked && !claimed);
+    NSString *got=talk(port,[start(@"app.localhost:80",token) stringByAppendingString:get],@"\r\n\r\nhi");
+    CHECK([got hasPrefix:@"HTTP/1.1 200 "] && [got hasSuffix:@"X-Two: 2\r\nContent-Length: 2\r\n\r\nhi"] && asked==1);
+    // 不归宿主答的原样转过去，宿主看不到。对面用另一份代理顶，它回的就是 407。
+    KNet *far=[[KNet alloc] initWithStore:nil];
+    got=talk(port,[start([NSString stringWithFormat:@"127.0.0.1:%@",[far valueForKey:@"port"]],token) stringByAppendingString:get],@"realm=\"k\"\r\nContent-Length: 0");
+    CHECK([got containsString:@"HTTP/1.1 407 "] && asked==1);
+    [far close]; [net close];
+    if (!failures) puts("代理只认口令，不归宿主答的原样转过去");
+}
 int main(void) {
     @autoreleasepool {
+        names(); proxy();
         sessions(); messages(); certificate(); terminated(); deferrals(); pressure(); cookies(); transport();
         movedDownload(YES); movedDownload(NO); cancelDownload(NO); cancelDownload(YES);
         replacedDuringCancel(NO); replacedDuringCancel(YES); linkedDownload();

@@ -1,0 +1,58 @@
+MetaStop/plain	open=0 draw=0 ff0000,00ff00,0000ff,ffffff list=0 1:100,4001:16,400a:16,400a:16,4004:0,27:16,25:4,4c:92,25:4,4002:0,e:12 play=0 ff0000,00ff00,0000ff,ffffff
+MetaStop/same_good	open=0 draw=0 ff0000,00ff00,0000ff,ffffff list=0 1:100,4001:16,400a:16,401e:0,400a:16,4004:0,27:16,25:4,4c:92,25:4,4002:0,e:12 play=0 ff0000,00ff00,0000ff,ffffff
+MetaStop/same_data_long	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_data_4	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_long	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_past	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_0	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_4	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_8	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_13	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_size_14	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_both_past	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/same_both_1	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16,401e:1 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_good	open=0 draw=0 ff0000,00ff00,0000ff,ffffff list=0 1:100,4001:16,400a:16,401e:0,400a:16,4004:0,27:16,25:4,4c:92,25:4,4002:0,e:12 play=0 ff0000,00ff00,0000ff,ffffff
+MetaStop/next_data_long	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_data_4	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_long	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_past	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_0	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_4	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_8	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_13	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_size_14	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_both_past	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/next_both_1	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16,401e:1 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/pad_16_0	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/pad_12_4	open=0 draw=9 ff0000,ffffff,ffffff,ffffff list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/stop_1	open=0 list=9 1:100 play=9 ffffff,ffffff,ffffff,ffffff
+MetaStop/stop_2	open=0 list=9 1:100,4001:16 play=9 ffffff,ffffff,ffffff,ffffff
+MetaStop/stop_3	open=0 list=9 1:100,4001:16,400a:16 play=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/stop_4	open=0 list=9 1:100,4001:16,400a:16,400a:16 play=9 ff0000,00ff00,ffffff,ffffff
+MetaStop/stop_5	open=0 list=9 1:100,4001:16,400a:16,400a:16,4004:0 play=9 ff0000,00ff00,ffffff,ffffff
+MetaStop/stop_6	open=0 list=9 1:100,4001:16,400a:16,400a:16,4004:0,27:16 play=9 ff0000,00ff00,ffffff,ffffff
+MetaStop/stop_7	open=0 list=9 1:100,4001:16,400a:16,400a:16,4004:0,27:16,25:4 play=9 ff0000,00ff00,ffffff,ffffff
+MetaStop/stop_8	open=0 list=9 1:100,4001:16,400a:16,400a:16,4004:0,27:16,25:4,4c:92 play=9 ff0000,00ff00,0000ff,ffffff
+MetaStop/tail_0	open=0 draw=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/tail_4	open=0 draw=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/tail_8	open=0 draw=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/tail_12	open=0 draw=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/tail_16	open=0 draw=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/tail_20	open=0 draw=9 ff0000,ffffff,ffffff,ffffff
+MetaStop/whole	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_2_same	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_2_apart	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_3_same	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_3_apart	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_more	open=0 draw=0 ffffff,00ff00,ffffff,ffffff list=0 1:100,4001:16,401a:32,400a:16,4002:0,e:12 play=0 ffffff,00ff00,ffffff,ffffff
+MetaStop/split_less	open=0 draw=0 ffffff,00ff00,ffffff,ffffff list=0 1:100,4001:16,4008/500:88,401a:32,400a:16,4002:0,e:12 play=0 ffffff,00ff00,ffffff,ffffff
+MetaStop/split_between	open=0 draw=0 ff0000,00ff00,ffffff,ffffff list=0 1:100,4001:16,401e:0,4008/500:92,401a:32,400a:16,4002:0,e:12 play=0 ff0000,00ff00,ffffff,ffffff
+MetaStop/split_other	open=0 draw=0 ffffff,00ff00,ffffff,ffffff list=0 1:100,4001:16,401a:32,400a:16,4002:0,e:12 play=0 ffffff,00ff00,ffffff,ffffff
+MetaStop/split_missing	open=0 draw=0 ffffff,00ff00,ffffff,ffffff list=0 1:100,4001:16,401a:32,400a:16,4002:0,e:12 play=0 ffffff,00ff00,ffffff,ffffff
+MetaStop/split_missing_3	open=0 draw=0 ffffff,00ff00,ffffff,ffffff list=0 1:100,4001:16,401a:32,400a:16,4002:0,e:12 play=0 ffffff,00ff00,ffffff,ffffff
+MetaStop/big_16	record=0 draw=0 emf=0 |32 |1152 4008/500:1096,1084,dbc01002 |16
+MetaStop/big_16_list	list=0 1:100,4001:16,4008/500:1084,401b:40,4002:0,e:12
+MetaStop/big_16_draw	draw=0 painted=1
+MetaStop/big_200	record=0 draw=0 emf=0 |32 |65024 4008/8500:65020,65008,217ac |65024 4008/8500:65020,65008,217ac |7208 4008/8500:7140,7128,217ac |16
+MetaStop/big_200_list	list=0 1:100,4001:16,4008/500:137132,401b:52,4002:0,e:12
+MetaStop/big_200_draw	draw=0 painted=1

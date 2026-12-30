@@ -1,0 +1,21 @@
+sem_max1: 0/0 0/0 0/0 C0000047/-1 woke=0,0 left=0
+sem_max3: 0/0 0/0 C0000047/0 woke=0,0,0,0 left=0
+barge_event: mine=102 his=0
+barge_semaphore: mine=102 his=0
+barge_mutex: mine=102 later=0 his=0
+barge_event_20: kept=0
+set_reset: prev=0,0 woke=0
+set_suspend: count=0 second=102 first=0 left=102
+set_terminate: second=102 left=102
+second_then_first: woke=1 e=0 f=102
+set_then_apc: woke=0 ran=0 left=102
+four: prev=0,0,0,0 woke=0,0,0,0 left=102
+all_first_ready: all=102 one=0 left=102
+all_first_not_ready: all=102 one=0 left=102
+all_second: one=0 all=102 left=102
+message_twice: prev=0,0 woke=0,0 left=102
+message_first: message=0 one=102 left=102
+pulse_set_pulse: prev=0,0,0 woke=0,0,0 left=102
+in_turn: 1,2,3,4
+apart: event=0,0 semaphore=0/0,0/0 got=22 left=102,102
+END

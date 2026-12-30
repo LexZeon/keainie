@@ -28,6 +28,9 @@ attempt to subtract with overflow
 首版题误把 IntersectClipRect 的返回值当成 GetClipBox 的种类。照 Window/clip_intersect 的 `answer=3 box=2` 改题，旧底座再跑六组都过。
 第一次回调答 FALSE，另给一块碰不到的，再枚举两侧，检查原 DC 裁剪仍在。普通回调 24 行、接缝计数和总结果各 6 行，改前后逐字相同。
 
+**2026-12-30 更正**：下面这段平移视口的是照文档推的，推错了。真 Windows 上枚举显示器一概不看视口、缩放、旋转、从右往左，
+给的矩形和回调收到的都从窗口里的像素量（[farmonitor.c](../../tools/nt-answers/farmonitor.c)，63 行）。代码和 multi.c 都改过来了，下面的留作当时的记录。
+
 改后再用 SetViewportOrgEx 平移两轴 2147483520，传入的逻辑矩形反向挪同样距离。
 两种位数各跑 1,2、2,1、left-up 三组，分别 1、1、2 条接缝。平移后共 16 次回调。
 每次回调都问 GetClipBox 和 PtVisible，检查左上、右下最后一点以及紧挨四条边的外侧。以下节选自 64 位。

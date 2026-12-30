@@ -17,7 +17,7 @@ trap 'rm -rf "${work:?}"' EXIT
 source=$(sed -n 's/^srcdir *= *//p' "$build/Makefile" | head -1)
 case $source in /*) ;; *) source=$build/$source ;; esac
 [ -d "$source/dlls" ] || { echo "找不到编译树的源码：$source" >&2; exit 2; }
-export build libs how work
+export build source libs how work
 export SOURCE_DATE_EPOCH=1 # strip 把现在几点写进文件头，两份跨过一秒就会比出不一样
 
 one() {
@@ -41,6 +41,14 @@ one() {
                 printf 'installed\t%s\t%s\n' "$arch" "$name" && continue
         fi
         printf 'different\t%s\t%s\n' "$arch" "$name"
+    done
+    # 跟着库走的清单（winevulkan.json）不用编，直接和源码比
+    for file in "$source/$module"/*.json; do
+        [ -f "$file" ] || continue
+        there=$libs/$arch-windows/${file##*/}
+        cmp -s "$file" "$there" && continue
+        if [ "$how" = --install ]; then cp "$file" "$there" && printf 'installed\t%s\t%s\n' "$arch" "${file##*/}" && continue; fi
+        printf 'different\t%s\t%s\n' "$arch" "${file##*/}"
     done
     # 没编出来，成品里却有：放着的是没打补丁的
     for file in "$libs/$arch-windows/${module##*/}"{,.dll,.exe}; do

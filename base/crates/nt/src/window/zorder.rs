@@ -3,7 +3,7 @@
 //! 出题在 tools/nt-answers/w_zorder.h、w_zorder2.h）。SetWindowPos 说把一个窗口摆到谁下面，先列出要跟着动的（[`Windows::plan`]）：
 //! 有主人的窗口总在主人上面，动一个，主人和主人的别的弹窗一起动；再一个个落下（[`Windows::put`]）。
 
-use super::{Slot, Windows, CHILD_Z, HWND_TOP, WS_EX_TOPMOST, WS_VISIBLE};
+use super::{Slot, Windows, CHILD_Z, GW_HWNDNEXT, GW_HWNDPREV, HWND_TOP, WS_EX_TOPMOST, WS_VISIBLE};
 use crate::desk::{Card, Z_STEP};
 
 /// 文档「SetWindowPos」的 hWndInsertAfter：最下面、置顶、取消置顶（[`HWND_TOP`] 在 [`crate::window`]）。都只看低 32 位
@@ -211,6 +211,32 @@ impl Windows {
                 self.ranked_everywhere(0, beside).into_iter().map(|((topmost, _), w)| (w, topmost)).collect()
             }
             Some(_) => self.siblings(u64::from(hwnd)).into_iter().map(|w| (w, self.is_topmost(w))).collect(),
+        }
+    }
+
+    /// 照 `m` 落下会不会变，只看不动，同 [`shift`]。看两边挨着谁就知道的不抄整份次序：兄弟几千个的也问得起
+    pub fn turns(&self, m: Move) -> bool {
+        !m.stay && m.after != m.hwnd && self.turns_beside(m).unwrap_or_else(|| shift(&mut self.order(m.hwnd), m))
+    }
+
+    /// 只看挨着的两扇答 [`Windows::turns`]；有置顶的、摆到别的顶层窗口下面的说不准，答 None
+    fn turns_beside(&self, m: Move) -> Option<bool> {
+        let plain = |w: u32| !self.is_topmost(w);
+        let beside = |relation| self.relative_in_table(m.hwnd.into(), relation).filter(|&w| plain(w));
+        if m.topmost.is_some() || !plain(m.hwnd) || !plain(m.after) {
+            return None;
+        }
+        match m.after {
+            HWND_BOTTOM => Some(beside(GW_HWNDNEXT)? != 0),
+            HWND_TOP => match beside(GW_HWNDPREV)? {
+                0 => beside(GW_HWNDNEXT).map(|_| false),
+                _ => Some(true),
+            },
+            after => {
+                let parent = |w: u32| self.see(w.into(), |w| w.parent).filter(|&parent| parent != 0);
+                (parent(after)? == parent(m.hwnd)?).then_some(())?;
+                Some(beside(GW_HWNDPREV)? != after)
+            }
         }
     }
 

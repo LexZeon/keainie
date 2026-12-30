@@ -1,0 +1,3007 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: 组件、注册、存储、远程调用、证书的 HRESULT 也有字
+
+FormatMessage 拿这些号去问，以前答没有，软件的报错框里只剩一串十六进制数。0600 里写过、当时没有真答案撤下来的
+270 条，现在有了：tools/nt-answers/askpack/messages.c 说这些号真 Windows 都有字，逐个收回来。
+名称和含义据 [MS-ERREF] 2.1.1 HRESULT Values；中英文都是自己写的短句，不抄原文，其他语言由 wmc 沿用英文。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/kernelbase/winerror.mc
++++ b/dlls/kernelbase/winerror.mc
+@@ -18,7 +18,13 @@
+ 
+ LanguageNames=(ENU=0x409:winerr)
+ SeverityNames=(CoError=0x2:STATUS_SEVERITY_COERROR)
+-FacilityNames=(Trust=0xb:FACILITY_CERT)
++FacilityNames=(Trust=0xb:FACILITY_CERT
++               RpcCall=0x1
++               Dispatch=0x2
++               Storage=0x3
++               Itf=0x4
++               Component=0x8
++               Security=0x9)
+ 
+ MessageId=0
+ SymbolicName=ERROR_SUCCESS
+@@ -16499,4 +16505,1894 @@
+ SymbolicName=E_FAIL
+ Language=ENU
+ Call failed.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Null
++SymbolicName=E_PENDING
++Language=ENU
++Result still pending.
++.
++MessageId=0x4002
++Severity=CoError
++Facility=Null
++SymbolicName=E_NOINTERFACE
++Language=ENU
++Object lacks the requested interface.
++.
++MessageId=0x4003
++Severity=CoError
++Facility=Null
++SymbolicName=E_POINTER
++Language=ENU
++Bad pointer argument.
++.
++MessageId=0x4004
++Severity=CoError
++Facility=Null
++SymbolicName=E_ABORT
++Language=ENU
++Operation aborted before completion.
++.
++MessageId=0x4006
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_TLS
++Language=ENU
++COM could not set up thread storage.
++.
++MessageId=0x4007
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_SHARED_ALLOCATOR
++Language=ENU
++COM shared allocator unavailable.
++.
++MessageId=0x4008
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_MEMORY_ALLOCATOR
++Language=ENU
++COM memory allocator unavailable.
++.
++MessageId=0x4009
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_CLASS_CACHE
++Language=ENU
++COM class cache unavailable.
++.
++MessageId=0x400a
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_RPC_CHANNEL
++Language=ENU
++COM could not open its RPC channel.
++.
++MessageId=0x4012
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_INIT_ONLY_SINGLE_THREADED
++Language=ENU
++Only single-threaded initialization is available.
++.
++MessageId=0x4013
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_CANT_REMOTE
++Language=ENU
++Object cannot be activated remotely.
++.
++MessageId=0x4014
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_BAD_SERVER_NAME
++Language=ENU
++Check the server name.
++.
++MessageId=0x4015
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_WRONG_SERVER_IDENTITY
++Language=ENU
++Server identity differs from registration.
++.
++MessageId=0x4016
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_OLE1DDE_DISABLED
++Language=ENU
++OLE 1 DDE support is off.
++.
++MessageId=0x4017
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_RUNAS_SYNTAX
++Language=ENU
++Malformed RunAs setting.
++.
++MessageId=0x4018
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_CREATEPROCESS_FAILURE
++Language=ENU
++COM could not launch a process.
++.
++MessageId=0x4019
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_RUNAS_CREATEPROCESS_FAILURE
++Language=ENU
++Process launch under RunAs failed.
++.
++MessageId=0x401a
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_RUNAS_LOGON_FAILURE
++Language=ENU
++RunAs sign-in unsuccessful.
++.
++MessageId=0x401b
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_LAUNCH_PERMSSION_DENIED
++Language=ENU
++No permission to launch this server.
++.
++MessageId=0x401c
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_START_SERVICE_FAILURE
++Language=ENU
++COM could not start the service.
++.
++MessageId=0x401d
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_REMOTE_COMMUNICATION_FAILURE
++Language=ENU
++Cannot communicate with remote server.
++.
++MessageId=0x401e
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_SERVER_START_TIMEOUT
++Language=ENU
++Server startup took too long.
++.
++MessageId=0x401f
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_CLSREG_INCONSISTENT
++Language=ENU
++Class registrations disagree.
++.
++MessageId=0x4020
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_IIDREG_INCONSISTENT
++Language=ENU
++Interface registrations disagree.
++.
++MessageId=0x4021
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_NOT_SUPPORTED
++Language=ENU
++COM does not support this operation.
++.
++MessageId=0x4022
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_RELOAD_DLL
++Language=ENU
++Reload the component library.
++.
++MessageId=0x4023
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_MSI_ERROR
++Language=ENU
++Installer failed during activation.
++.
++MessageId=0x4024
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_ATTEMPT_TO_CREATE_OUTSIDE_CLIENT_CONTEXT
++Language=ENU
++Activation outside client context refused.
++.
++MessageId=0x4025
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_SERVER_PAUSED
++Language=ENU
++COM activation paused on server.
++.
++MessageId=0x4026
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_SERVER_NOT_PAUSED
++Language=ENU
++COM activation not paused on server.
++.
++MessageId=0x4027
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_CLASS_DISABLED
++Language=ENU
++Activation disabled for this class.
++.
++MessageId=0x4028
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_CLRNOTAVAILABLE
++Language=ENU
++Runtime for managed code unavailable.
++.
++MessageId=0x4029
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_ASYNC_WORK_REJECTED
++Language=ENU
++Asynchronous work refused.
++.
++MessageId=0x402a
++Severity=CoError
++Facility=Null
++SymbolicName=CO_E_SERVER_INIT_TIMEOUT
++Language=ENU
++Server initialization took too long.
++.
++MessageId=0xffff
++Severity=CoError
++Facility=Null
++SymbolicName=E_UNEXPECTED
++Language=ENU
++Unexpected component failure.
++.
++MessageId=0x1
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CALL_REJECTED
++Language=ENU
++Recipient refused the call.
++.
++MessageId=0x2
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CALL_CANCELED
++Language=ENU
++RPC request canceled.
++.
++MessageId=0x3
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CANTPOST_INSENDCALL
++Language=ENU
++Cannot post while processing a sent call.
++.
++MessageId=0x4
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CANTCALLOUT_INASYNCCALL
++Language=ENU
++Cannot call out during asynchronous dispatch.
++.
++MessageId=0x5
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CANTCALLOUT_INEXTERNALCALL
++Language=ENU
++Cannot call out during this external call.
++.
++MessageId=0x6
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CONNECTION_TERMINATED
++Language=ENU
++RPC connection ended.
++.
++MessageId=0x7
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVER_DIED
++Language=ENU
++Server exited during the call.
++.
++MessageId=0x8
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CLIENT_DIED
++Language=ENU
++Client exited during the call.
++.
++MessageId=0x9
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_DATAPACKET
++Language=ENU
++Malformed RPC packet.
++.
++MessageId=0xa
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CANTTRANSMIT_CALL
++Language=ENU
++RPC request could not be sent.
++.
++MessageId=0xb
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CLIENT_CANTMARSHAL_DATA
++Language=ENU
++Client could not pack call data.
++.
++MessageId=0xc
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CLIENT_CANTUNMARSHAL_DATA
++Language=ENU
++Client could not unpack reply.
++.
++MessageId=0xd
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVER_CANTMARSHAL_DATA
++Language=ENU
++Server could not pack reply.
++.
++MessageId=0xe
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVER_CANTUNMARSHAL_DATA
++Language=ENU
++Server could not unpack call.
++.
++MessageId=0xf
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_DATA
++Language=ENU
++Bad RPC payload.
++.
++MessageId=0x10
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_PARAMETER
++Language=ENU
++Bad RPC argument.
++.
++MessageId=0x12
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVER_DIED_DNE
++Language=ENU
++Server exited before running the call.
++.
++MessageId=0x100
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SYS_CALL_FAILED
++Language=ENU
++RPC system call failed.
++.
++MessageId=0x101
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_OUT_OF_RESOURCES
++Language=ENU
++RPC resources exhausted.
++.
++MessageId=0x103
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_NOT_REGISTERED
++Language=ENU
++RPC interface registration missing.
++.
++MessageId=0x104
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_FAULT
++Language=ENU
++RPC raised an exception.
++.
++MessageId=0x105
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVERFAULT
++Language=ENU
++Server raised an exception.
++.
++MessageId=0x106
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CHANGED_MODE
++Language=ENU
++Thread already uses a different COM apartment model.
++.
++MessageId=0x107
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALIDMETHOD
++Language=ENU
++Unknown RPC method.
++.
++MessageId=0x108
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_DISCONNECTED
++Language=ENU
++Object disconnected from clients.
++.
++MessageId=0x109
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_RETRY
++Language=ENU
++Retry the RPC request.
++.
++MessageId=0x10a
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVERCALL_RETRYLATER
++Language=ENU
++Server busy, retry later.
++.
++MessageId=0x10b
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_SERVERCALL_REJECTED
++Language=ENU
++Server declined the call.
++.
++MessageId=0x10c
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_CALLDATA
++Language=ENU
++Malformed call data.
++.
++MessageId=0x10d
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CANTCALLOUT_ININPUTSYNCCALL
++Language=ENU
++Cannot call out while handling synchronous input.
++.
++MessageId=0x10e
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_WRONG_THREAD
++Language=ENU
++Interface belongs to another thread.
++.
++MessageId=0x10f
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_THREAD_NOT_INIT
++Language=ENU
++Initialize COM on this thread first.
++.
++MessageId=0x110
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_VERSION_MISMATCH
++Language=ENU
++RPC versions differ.
++.
++MessageId=0x111
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_HEADER
++Language=ENU
++Bad RPC header.
++.
++MessageId=0x112
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_EXTENSION
++Language=ENU
++Bad RPC extension.
++.
++MessageId=0x113
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_IPID
++Language=ENU
++Bad interface pointer identifier.
++.
++MessageId=0x114
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_OBJECT
++Language=ENU
++Bad RPC object.
++.
++MessageId=0x117
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_CALL_COMPLETE
++Language=ENU
++RPC call already finished.
++.
++MessageId=0x118
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_UNSECURE_CALL
++Language=ENU
++Call lacks security protection.
++.
++MessageId=0x119
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_TOO_LATE
++Language=ENU
++COM security settings already fixed.
++.
++MessageId=0x11a
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_NO_GOOD_SECURITY_PACKAGES
++Language=ENU
++No suitable RPC security package.
++.
++MessageId=0x11b
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_ACCESS_DENIED
++Language=ENU
++RPC access refused.
++.
++MessageId=0x11c
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_REMOTE_DISABLED
++Language=ENU
++Remote calls disabled.
++.
++MessageId=0x11d
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_INVALID_OBJREF
++Language=ENU
++Malformed object reference.
++.
++MessageId=0x11e
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_NO_CONTEXT
++Language=ENU
++No call context available.
++.
++MessageId=0x11f
++Severity=CoError
++Facility=RpcCall
++SymbolicName=RPC_E_TIMEOUT
++Language=ENU
++RPC deadline expired.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_UNKNOWNINTERFACE
++Language=ENU
++Unknown automation interface.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_MEMBERNOTFOUND
++Language=ENU
++Method or property missing.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_PARAMNOTFOUND
++Language=ENU
++Automation parameter missing.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_TYPEMISMATCH
++Language=ENU
++Argument has the wrong type.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_UNKNOWNNAME
++Language=ENU
++Automation name not recognized.
++.
++MessageId=0x7
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_NONAMEDARGS
++Language=ENU
++Pass arguments by position.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_BADVARTYPE
++Language=ENU
++Bad variant type.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_EXCEPTION
++Language=ENU
++Automation call raised an exception.
++.
++MessageId=0xa
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_OVERFLOW
++Language=ENU
++Value exceeds target type range.
++.
++MessageId=0xb
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_BADINDEX
++Language=ENU
++Index outside collection.
++.
++MessageId=0xc
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_UNKNOWNLCID
++Language=ENU
++Unknown automation locale.
++.
++MessageId=0xd
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_ARRAYISLOCKED
++Language=ENU
++Unlock the array first.
++.
++MessageId=0xe
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_BADPARAMCOUNT
++Language=ENU
++Argument count does not match.
++.
++MessageId=0xf
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_PARAMNOTOPTIONAL
++Language=ENU
++Required argument omitted.
++.
++MessageId=0x10
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_BADCALLEE
++Language=ENU
++Invalid automation target.
++.
++MessageId=0x11
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_NOTACOLLECTION
++Language=ENU
++Target has no collection.
++.
++MessageId=0x12
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_DIVBYZERO
++Language=ENU
++Divisor is zero.
++.
++MessageId=0x13
++Severity=CoError
++Facility=Dispatch
++SymbolicName=DISP_E_BUFFERTOOSMALL
++Language=ENU
++Automation buffer needs more space.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDFUNCTION
++Language=ENU
++Storage rejects this operation.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_FILENOTFOUND
++Language=ENU
++Storage file missing.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_PATHNOTFOUND
++Language=ENU
++Storage path missing.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_TOOMANYOPENFILES
++Language=ENU
++Storage open-file limit reached.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_ACCESSDENIED
++Language=ENU
++Storage access refused.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDHANDLE
++Language=ENU
++Bad storage handle.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INSUFFICIENTMEMORY
++Language=ENU
++Storage needs more memory.
++.
++MessageId=0x9
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDPOINTER
++Language=ENU
++Bad storage pointer.
++.
++MessageId=0x12
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_NOMOREFILES
++Language=ENU
++End of storage file list.
++.
++MessageId=0x13
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_DISKISWRITEPROTECTED
++Language=ENU
++Cannot write to protected disk.
++.
++MessageId=0x19
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_SEEKERROR
++Language=ENU
++Cannot seek in storage.
++.
++MessageId=0x1d
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_WRITEFAULT
++Language=ENU
++Cannot write storage data.
++.
++MessageId=0x1e
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_READFAULT
++Language=ENU
++Cannot read storage data.
++.
++MessageId=0x20
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_SHAREVIOLATION
++Language=ENU
++Conflicting storage sharing modes.
++.
++MessageId=0x21
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_LOCKVIOLATION
++Language=ENU
++Storage range locked.
++.
++MessageId=0x50
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_FILEALREADYEXISTS
++Language=ENU
++Storage file name taken.
++.
++MessageId=0x57
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDPARAMETER
++Language=ENU
++Bad storage argument.
++.
++MessageId=0x70
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_MEDIUMFULL
++Language=ENU
++No space left on storage medium.
++.
++MessageId=0xfb
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDHEADER
++Language=ENU
++Bad compound file header.
++.
++MessageId=0xfc
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDNAME
++Language=ENU
++Bad storage element name.
++.
++MessageId=0xfd
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_UNKNOWN
++Language=ENU
++Unidentified storage failure.
++.
++MessageId=0xfe
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_UNIMPLEMENTEDFUNCTION
++Language=ENU
++Storage function unavailable.
++.
++MessageId=0xff
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INVALIDFLAG
++Language=ENU
++Bad storage flags.
++.
++MessageId=0x100
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_INUSE
++Language=ENU
++Storage object busy.
++.
++MessageId=0x101
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_NOTCURRENT
++Language=ENU
++Storage copy out of date.
++.
++MessageId=0x102
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_REVERTED
++Language=ENU
++Parent storage reverted.
++.
++MessageId=0x103
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_CANTSAVE
++Language=ENU
++Cannot save storage changes.
++.
++MessageId=0x104
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_OLDFORMAT
++Language=ENU
++Storage format too old.
++.
++MessageId=0x105
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_OLDDLL
++Language=ENU
++Storage library too old.
++.
++MessageId=0x109
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_DOCFILECORRUPT
++Language=ENU
++Damaged compound file.
++.
++MessageId=0x111
++Severity=CoError
++Facility=Storage
++SymbolicName=STG_E_DOCFILETOOLARGE
++Language=ENU
++Compound file exceeds size limit.
++.
++MessageId=0x110
++Severity=CoError
++Facility=Itf
++SymbolicName=CLASS_E_NOAGGREGATION
++Language=ENU
++Class does not allow aggregation.
++.
++MessageId=0x111
++Severity=CoError
++Facility=Itf
++SymbolicName=CLASS_E_CLASSNOTAVAILABLE
++Language=ENU
++Factory cannot supply this class.
++.
++MessageId=0x112
++Severity=CoError
++Facility=Itf
++SymbolicName=CLASS_E_NOTLICENSED
++Language=ENU
++No license for this class.
++.
++MessageId=0x150
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_READREGDB
++Language=ENU
++Cannot read COM registrations.
++.
++MessageId=0x151
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_WRITEREGDB
++Language=ENU
++Cannot update COM registrations.
++.
++MessageId=0x152
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_KEYMISSING
++Language=ENU
++Missing COM registry key.
++.
++MessageId=0x153
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_INVALIDVALUE
++Language=ENU
++Bad COM registry value.
++.
++MessageId=0x154
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_CLASSNOTREG
++Language=ENU
++No registration for this class.
++.
++MessageId=0x155
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_IIDNOTREG
++Language=ENU
++No registration for this interface.
++.
++MessageId=0x156
++Severity=CoError
++Facility=Itf
++SymbolicName=REGDB_E_BADTHREADINGMODEL
++Language=ENU
++Unsupported registered threading model.
++.
++MessageId=0x1f0
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_NOTINITIALIZED
++Language=ENU
++Initialize COM before using this object.
++.
++MessageId=0x1f1
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_ALREADYINITIALIZED
++Language=ENU
++COM initialization already done.
++.
++MessageId=0x1f2
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_CANTDETERMINECLASS
++Language=ENU
++Cannot identify object class.
++.
++MessageId=0x1f3
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_CLASSSTRING
++Language=ENU
++Malformed class identifier.
++.
++MessageId=0x1f4
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_IIDSTRING
++Language=ENU
++Malformed interface identifier.
++.
++MessageId=0x1f5
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_APPNOTFOUND
++Language=ENU
++Registered application missing.
++.
++MessageId=0x1f6
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_APPSINGLEUSE
++Language=ENU
++Application accepts only one client.
++.
++MessageId=0x1f7
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_ERRORINAPP
++Language=ENU
++Component application failed.
++.
++MessageId=0x1f8
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_DLLNOTFOUND
++Language=ENU
++Component library missing.
++.
++MessageId=0x1f9
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_ERRORINDLL
++Language=ENU
++Component library reported an error.
++.
++MessageId=0x1fa
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_WRONGOSFORAPP
++Language=ENU
++Application needs a different operating system.
++.
++MessageId=0x1fb
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_OBJNOTREG
++Language=ENU
++Object registration missing.
++.
++MessageId=0x1fc
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_OBJISREG
++Language=ENU
++Object registered previously.
++.
++MessageId=0x1fd
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_OBJNOTCONNECTED
++Language=ENU
++Object has no connection.
++.
++MessageId=0x1fe
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_APPDIDNTREG
++Language=ENU
++Application did not register its class.
++.
++MessageId=0x1ff
++Severity=CoError
++Facility=Itf
++SymbolicName=CO_E_RELEASED
++Language=ENU
++Object released before completion.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_CLASS_CREATE_FAILED
++Language=ENU
++Cannot create class object.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_SCM_ERROR
++Language=ENU
++COM service manager failed.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_SCM_RPC_FAILURE
++Language=ENU
++Cannot call COM service manager.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_BAD_PATH
++Language=ENU
++Invalid server executable path.
++.
++MessageId=0x5
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_SERVER_EXEC_FAILURE
++Language=ENU
++COM server failed to launch.
++.
++MessageId=0x6
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_OBJSRV_RPC_FAILURE
++Language=ENU
++Object server RPC failed.
++.
++MessageId=0x8
++Severity=CoError
++Facility=Component
++SymbolicName=CO_E_SERVER_STOPPING
++Language=ENU
++COM server shutting down.
++.
++MessageId=0x300
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INSUFFICIENT_MEMORY
++Language=ENU
++Security provider needs more memory.
++.
++MessageId=0x301
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INVALID_HANDLE
++Language=ENU
++Bad security context handle.
++.
++MessageId=0x302
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_UNSUPPORTED_FUNCTION
++Language=ENU
++Security package lacks this function.
++.
++MessageId=0x303
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_TARGET_UNKNOWN
++Language=ENU
++Security target not recognized.
++.
++MessageId=0x304
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INTERNAL_ERROR
++Language=ENU
++Security provider internal fault.
++.
++MessageId=0x305
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SECPKG_NOT_FOUND
++Language=ENU
++Requested security package missing.
++.
++MessageId=0x306
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NOT_OWNER
++Language=ENU
++Caller does not own these credentials.
++.
++MessageId=0x307
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CANNOT_INSTALL
++Language=ENU
++Cannot install security package.
++.
++MessageId=0x308
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INVALID_TOKEN
++Language=ENU
++Malformed security token.
++.
++MessageId=0x309
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CANNOT_PACK
++Language=ENU
++Cannot pack security data.
++.
++MessageId=0x30a
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_QOP_NOT_SUPPORTED
++Language=ENU
++Requested protection level unavailable.
++.
++MessageId=0x30b
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_IMPERSONATION
++Language=ENU
++Security context cannot impersonate.
++.
++MessageId=0x30c
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_LOGON_DENIED
++Language=ENU
++Security provider refused sign-in.
++.
++MessageId=0x30d
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_UNKNOWN_CREDENTIALS
++Language=ENU
++Credentials not recognized.
++.
++MessageId=0x30e
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_CREDENTIALS
++Language=ENU
++No credentials available for this operation.
++.
++MessageId=0x30f
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_MESSAGE_ALTERED
++Language=ENU
++Message changed after signing.
++.
++MessageId=0x310
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_OUT_OF_SEQUENCE
++Language=ENU
++Protected messages out of order.
++.
++MessageId=0x311
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_AUTHENTICATING_AUTHORITY
++Language=ENU
++Cannot reach an authentication authority.
++.
++MessageId=0x316
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_BAD_PKGID
++Language=ENU
++Bad security package identifier.
++.
++MessageId=0x317
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CONTEXT_EXPIRED
++Language=ENU
++Security context lifetime ended.
++.
++MessageId=0x318
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INCOMPLETE_MESSAGE
++Language=ENU
++More input needed to complete message.
++.
++MessageId=0x320
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INCOMPLETE_CREDENTIALS
++Language=ENU
++More credentials needed.
++.
++MessageId=0x321
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_BUFFER_TOO_SMALL
++Language=ENU
++Security buffer needs more room.
++.
++MessageId=0x322
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_WRONG_PRINCIPAL
++Language=ENU
++Target principal name differs.
++.
++MessageId=0x324
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_TIME_SKEW
++Language=ENU
++Clocks too far apart for authentication.
++.
++MessageId=0x325
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_UNTRUSTED_ROOT
++Language=ENU
++Peer certificate has an untrusted root.
++.
++MessageId=0x326
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_ILLEGAL_MESSAGE
++Language=ENU
++Peer sent an invalid security message.
++.
++MessageId=0x327
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CERT_UNKNOWN
++Language=ENU
++Peer certificate could not be verified.
++.
++MessageId=0x328
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CERT_EXPIRED
++Language=ENU
++Peer certificate expired.
++.
++MessageId=0x329
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_ENCRYPT_FAILURE
++Language=ENU
++Cannot protect outgoing message.
++.
++MessageId=0x330
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_DECRYPT_FAILURE
++Language=ENU
++Cannot decrypt incoming message.
++.
++MessageId=0x331
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_ALGORITHM_MISMATCH
++Language=ENU
++Peers share no suitable algorithm.
++.
++MessageId=0x332
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SECURITY_QOS_FAILED
++Language=ENU
++Requested security guarantees unavailable.
++.
++MessageId=0x333
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_UNFINISHED_CONTEXT_DELETED
++Language=ENU
++Security context deleted during negotiation.
++.
++MessageId=0x334
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_TGT_REPLY
++Language=ENU
++Missing ticket-granting ticket reply.
++.
++MessageId=0x335
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_IP_ADDRESSES
++Language=ENU
++No address for authentication.
++.
++MessageId=0x336
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_WRONG_CREDENTIAL_HANDLE
++Language=ENU
++Credential handle has the wrong type.
++.
++MessageId=0x337
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CRYPTO_SYSTEM_INVALID
++Language=ENU
++Unsupported cryptographic system.
++.
++MessageId=0x338
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_MAX_REFERRALS_EXCEEDED
++Language=ENU
++Authentication referral limit reached.
++.
++MessageId=0x339
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_MUST_BE_KDC
++Language=ENU
++Key distribution service required.
+ .
++MessageId=0x33a
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_STRONG_CRYPTO_NOT_SUPPORTED
++Language=ENU
++Stronger protection unavailable.
++.
++MessageId=0x33b
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_TOO_MANY_PRINCIPALS
++Language=ENU
++Ticket server returned several principal names.
++.
++MessageId=0x33c
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_PA_DATA
++Language=ENU
++Missing preauthentication data.
++.
++MessageId=0x33d
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_PKINIT_NAME_MISMATCH
++Language=ENU
++Certificate principal name differs.
++.
++MessageId=0x33e
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SMARTCARD_LOGON_REQUIRED
++Language=ENU
++Sign in with a smart card.
++.
++MessageId=0x33f
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SHUTDOWN_IN_PROGRESS
++Language=ENU
++Security service stopping.
++.
++MessageId=0x340
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_KDC_INVALID_REQUEST
++Language=ENU
++Key distribution request rejected.
++.
++MessageId=0x341
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_KDC_UNABLE_TO_REFER
++Language=ENU
++Key distribution center cannot refer request.
++.
++MessageId=0x342
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_KDC_UNKNOWN_ETYPE
++Language=ENU
++Unknown ticket encryption type.
++.
++MessageId=0x343
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_UNSUPPORTED_PREAUTH
++Language=ENU
++Preauthentication method unavailable.
++.
++MessageId=0x345
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_DELEGATION_REQUIRED
++Language=ENU
++Security context needs delegation.
++.
++MessageId=0x346
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_BAD_BINDINGS
++Language=ENU
++Channel bindings disagree.
++.
++MessageId=0x347
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_MULTIPLE_ACCOUNTS
++Language=ENU
++Several accounts match this identity.
++.
++MessageId=0x348
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_KERB_KEY
++Language=ENU
++Required ticket key missing.
++.
++MessageId=0x349
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CERT_WRONG_USAGE
++Language=ENU
++Certificate usage incompatible with authentication.
++.
++MessageId=0x350
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_DOWNGRADE_DETECTED
++Language=ENU
++Authentication downgrade detected.
++.
++MessageId=0x351
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SMARTCARD_CERT_REVOKED
++Language=ENU
++Smart card certificate listed as revoked.
++.
++MessageId=0x352
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_ISSUING_CA_UNTRUSTED
++Language=ENU
++Smart card issuer not trusted.
++.
++MessageId=0x353
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_REVOCATION_OFFLINE_C
++Language=ENU
++Cannot reach client certificate revocation service.
++.
++MessageId=0x354
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_PKINIT_CLIENT_FAILURE
++Language=ENU
++Client certificate authentication failed.
++.
++MessageId=0x355
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_SMARTCARD_CERT_EXPIRED
++Language=ENU
++Smart card certificate outside validity period.
++.
++MessageId=0x356
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_NO_S4U_PROT_SUPPORT
++Language=ENU
++Protocol transition unavailable.
++.
++MessageId=0x357
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_CROSSREALM_DELEGATION_FAILURE
++Language=ENU
++Delegation across realms unsuccessful.
++.
++MessageId=0x358
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_REVOCATION_OFFLINE_KDC
++Language=ENU
++Cannot check ticket server certificate revocation.
++.
++MessageId=0x359
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_ISSUING_CA_UNTRUSTED_KDC
++Language=ENU
++Ticket server certificate issuer not trusted.
++.
++MessageId=0x35a
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_KDC_CERT_EXPIRED
++Language=ENU
++Ticket server certificate expired.
++.
++MessageId=0x35b
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_KDC_CERT_REVOKED
++Language=ENU
++Ticket server certificate revoked.
++.
++MessageId=0x35d
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_INVALID_PARAMETER
++Language=ENU
++Bad security provider argument.
++.
++MessageId=0x35e
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_DELEGATION_POLICY
++Language=ENU
++Policy restricts credential delegation.
++.
++MessageId=0x35f
++Severity=CoError
++Facility=Security
++SymbolicName=SEC_E_POLICY_NLTM_ONLY
++Language=ENU
++Policy forbids delegation with NTLM alone.
++.
++MessageId=0x2004
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NOT_FOUND
++Language=ENU
++Requested certificate or property missing.
++.
++MessageId=0x2005
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_EXISTS
++Language=ENU
++Certificate entry already present.
++.
++MessageId=0x2010
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_REVOKED
++Language=ENU
++Certificate listed as revoked.
++.
++MessageId=0x2011
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_REVOCATION_DLL
++Language=ENU
++Revocation library unavailable.
++.
++MessageId=0x2012
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NO_REVOCATION_CHECK
++Language=ENU
++No way to check revocation.
++.
++MessageId=0x2013
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_REVOCATION_OFFLINE
++Language=ENU
++Revocation server unreachable.
++.
++MessageId=0x2014
++Severity=CoError
++Facility=Security
++SymbolicName=CRYPT_E_NOT_IN_REVOCATION_DATABASE
++Language=ENU
++No entry in revocation database.
++.
++MessageId=0x6001
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_SYSTEM_ERROR
++Language=ENU
++Trust check hit a system error.
++.
++MessageId=0x6002
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_NO_SIGNER_CERT
++Language=ENU
++Missing signer certificate.
++.
++MessageId=0x6003
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_COUNTER_SIGNER
++Language=ENU
++Countersignature check failed.
++.
++MessageId=0x6004
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_CERT_SIGNATURE
++Language=ENU
++Certificate signature check failed.
++.
++MessageId=0x6005
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_TIME_STAMP
++Language=ENU
++Signature timestamp rejected.
++.
++MessageId=0x6010
++Severity=CoError
++Facility=Security
++SymbolicName=TRUST_E_BAD_DIGEST
++Language=ENU
++Signed data and digest disagree.
++.
++MessageId=0x1
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_PROVIDER_UNKNOWN
++Language=ENU
++Trust provider not recognized.
++.
++MessageId=0x2
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_ACTION_UNKNOWN
++Language=ENU
++Unknown trust action.
++.
++MessageId=0x3
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_SUBJECT_FORM_UNKNOWN
++Language=ENU
++Trust provider cannot read this subject format.
++.
++MessageId=0x4
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_SUBJECT_NOT_TRUSTED
++Language=ENU
++Trust check rejected the subject.
++.
++MessageId=0x101
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_EXPIRED
++Language=ENU
++Certificate outside its validity period.
++.
++MessageId=0x102
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_VALIDITYPERIODNESTING
++Language=ENU
++Certificate validity exceeds issuer dates.
++.
++MessageId=0x103
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_ROLE
++Language=ENU
++Certificate role not allowed.
++.
++MessageId=0x104
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_PATHLENCONST
++Language=ENU
++Certificate path exceeds permitted depth.
++.
++MessageId=0x105
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_CRITICAL
++Language=ENU
++Unhandled critical certificate extension.
++.
++MessageId=0x106
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_PURPOSE
++Language=ENU
++Certificate purpose not permitted.
++.
++MessageId=0x107
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_ISSUERCHAINING
++Language=ENU
++Certificate issuer does not match chain.
++.
++MessageId=0x108
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_MALFORMED
++Language=ENU
++Cannot parse certificate.
++.
++MessageId=0x109
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_UNTRUSTEDROOT
++Language=ENU
++Certificate chain ends at an untrusted root.
++.
++MessageId=0x10a
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_CHAINING
++Language=ENU
++Cannot complete certificate chain.
++.
++MessageId=0x10b
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_FAIL
++Language=ENU
++Trust evaluation failed.
++.
++MessageId=0x10c
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_REVOKED
++Language=ENU
++Issuer revoked this certificate.
++.
++MessageId=0x10d
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_UNTRUSTEDTESTROOT
++Language=ENU
++Test root not trusted.
++.
++MessageId=0x10e
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_REVOCATION_FAILURE
++Language=ENU
++Certificate revocation status unknown.
++.
++MessageId=0x10f
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_CN_NO_MATCH
++Language=ENU
++Name does not match certificate.
++.
++MessageId=0x110
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_WRONG_USAGE
++Language=ENU
++Certificate unsuitable for this use.
++.
++MessageId=0x111
++Severity=CoError
++Facility=Trust
++SymbolicName=TRUST_E_EXPLICIT_DISTRUST
++Language=ENU
++Explicitly marked as untrusted.
++.
++MessageId=0x112
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_UNTRUSTEDCA
++Language=ENU
++Issuing authority not trusted.
++.
++MessageId=0x113
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_INVALID_POLICY
++Language=ENU
++Certificate policy check failed.
++.
++MessageId=0x114
++Severity=CoError
++Facility=Trust
++SymbolicName=CERT_E_INVALID_NAME
++Language=ENU
++Certificate name constraints violated.
++.
+--- a/po/zh_CN.po
++++ b/po/zh_CN.po
+@@ -30025,3 +30025,1083 @@
+ #: dlls/kernelbase/winerror.mc
+ msgid "The name conflicts with IPsec policy.\n"
+ msgstr "名称与网络安全策略冲突。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Result still pending.\n"
++msgstr "结果尚未就绪。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object lacks the requested interface.\n"
++msgstr "对象不支持所请求的接口。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad pointer argument.\n"
++msgstr "传入的指针无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Operation aborted before completion.\n"
++msgstr "操作中途终止。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM could not set up thread storage.\n"
++msgstr "组件无法初始化线程本地存储。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM shared allocator unavailable.\n"
++msgstr "组件无法初始化共享分配器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM memory allocator unavailable.\n"
++msgstr "组件无法初始化内存分配器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM class cache unavailable.\n"
++msgstr "组件无法初始化类缓存。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM could not open its RPC channel.\n"
++msgstr "组件无法建立远程调用通道。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Only single-threaded initialization is available.\n"
++msgstr "只支持单线程初始化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object cannot be activated remotely.\n"
++msgstr "不能远程激活此对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Check the server name.\n"
++msgstr "请检查服务器名。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server identity differs from registration.\n"
++msgstr "服务器身份与登记不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "OLE 1 DDE support is off.\n"
++msgstr "旧版对象链接的数据交换功能已关闭。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed RunAs setting.\n"
++msgstr "运行身份设置格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM could not launch a process.\n"
++msgstr "组件无法创建进程。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Process launch under RunAs failed.\n"
++msgstr "无法以指定身份启动进程。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RunAs sign-in unsuccessful.\n"
++msgstr "指定的运行身份登录失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No permission to launch this server.\n"
++msgstr "无权启动此服务器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM could not start the service.\n"
++msgstr "组件无法启动服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot communicate with remote server.\n"
++msgstr "无法与远程服务器通信。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server startup took too long.\n"
++msgstr "服务器启动超时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Class registrations disagree.\n"
++msgstr "类注册信息不一致。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Interface registrations disagree.\n"
++msgstr "接口注册信息不一致。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM does not support this operation.\n"
++msgstr "组件不支持此操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Reload the component library.\n"
++msgstr "需要重新载入组件库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Installer failed during activation.\n"
++msgstr "激活组件时安装程序出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Activation outside client context refused.\n"
++msgstr "不能在客户端上下文外激活。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM activation paused on server.\n"
++msgstr "服务器已暂停组件激活。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM activation not paused on server.\n"
++msgstr "服务器未暂停组件激活。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Activation disabled for this class.\n"
++msgstr "此类已禁用激活。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Runtime for managed code unavailable.\n"
++msgstr "托管运行时不可用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Asynchronous work refused.\n"
++msgstr "异步任务被拒绝。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server initialization took too long.\n"
++msgstr "服务器初始化超时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unexpected component failure.\n"
++msgstr "组件发生意外错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Recipient refused the call.\n"
++msgstr "接收方拒绝调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC request canceled.\n"
++msgstr "远程调用已取消。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot post while processing a sent call.\n"
++msgstr "处理同步调用时不能投递。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot call out during asynchronous dispatch.\n"
++msgstr "异步分派期间不能向外调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot call out during this external call.\n"
++msgstr "外部调用期间不能向外调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC connection ended.\n"
++msgstr "远程调用连接已终止。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server exited during the call.\n"
++msgstr "调用过程中服务器退出。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Client exited during the call.\n"
++msgstr "调用过程中客户端退出。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed RPC packet.\n"
++msgstr "远程调用数据包格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC request could not be sent.\n"
++msgstr "无法发送远程调用请求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Client could not pack call data.\n"
++msgstr "客户端无法封装调用数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Client could not unpack reply.\n"
++msgstr "客户端无法解开返回数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server could not pack reply.\n"
++msgstr "服务器无法封装返回数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server could not unpack call.\n"
++msgstr "服务器无法解开调用数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad RPC payload.\n"
++msgstr "远程调用数据无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad RPC argument.\n"
++msgstr "远程调用参数无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server exited before running the call.\n"
++msgstr "服务器在执行调用前退出。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC system call failed.\n"
++msgstr "远程调用所需的系统调用失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC resources exhausted.\n"
++msgstr "远程调用资源不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC interface registration missing.\n"
++msgstr "远程调用接口未登记。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC raised an exception.\n"
++msgstr "远程调用发生异常。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server raised an exception.\n"
++msgstr "服务器发生异常。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Thread already uses a different COM apartment model.\n"
++msgstr "线程已选择另一种组件单元模型。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unknown RPC method.\n"
++msgstr "远程方法无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object disconnected from clients.\n"
++msgstr "对象已与客户端断开。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Retry the RPC request.\n"
++msgstr "请重试远程调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server busy, retry later.\n"
++msgstr "服务器正忙，请稍后重试。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Server declined the call.\n"
++msgstr "服务器拒绝调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed call data.\n"
++msgstr "调用数据格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot call out while handling synchronous input.\n"
++msgstr "同步处理输入时不能向外调用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Interface belongs to another thread.\n"
++msgstr "接口属于另一线程。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Initialize COM on this thread first.\n"
++msgstr "请先在当前线程初始化组件库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC versions differ.\n"
++msgstr "远程调用版本不一致。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad RPC header.\n"
++msgstr "远程调用头无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad RPC extension.\n"
++msgstr "远程调用扩展无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad interface pointer identifier.\n"
++msgstr "接口指针标识符无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad RPC object.\n"
++msgstr "远程调用对象无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC call already finished.\n"
++msgstr "远程调用已完成。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Call lacks security protection.\n"
++msgstr "调用未受安全保护。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM security settings already fixed.\n"
++msgstr "组件安全设置已确定。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No suitable RPC security package.\n"
++msgstr "没有适用的远程调用安全包。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC access refused.\n"
++msgstr "远程调用访问被拒绝。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Remote calls disabled.\n"
++msgstr "远程调用已禁用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed object reference.\n"
++msgstr "对象引用格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No call context available.\n"
++msgstr "没有可用的调用上下文。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "RPC deadline expired.\n"
++msgstr "远程调用超时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unknown automation interface.\n"
++msgstr "自动化接口未知。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Method or property missing.\n"
++msgstr "找不到方法或属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Automation parameter missing.\n"
++msgstr "找不到自动化参数。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Argument has the wrong type.\n"
++msgstr "实参类型不匹配。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Automation name not recognized.\n"
++msgstr "无法识别自动化名称。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Pass arguments by position.\n"
++msgstr "只接受按位置传参。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad variant type.\n"
++msgstr "变体类型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Automation call raised an exception.\n"
++msgstr "自动化调用发生异常。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Value exceeds target type range.\n"
++msgstr "值超出目标类型范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Index outside collection.\n"
++msgstr "索引超出集合范围。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unknown automation locale.\n"
++msgstr "自动化区域标识未知。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unlock the array first.\n"
++msgstr "请先解锁数组。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Argument count does not match.\n"
++msgstr "参数个数不对。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Required argument omitted.\n"
++msgstr "缺少必填参数。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Invalid automation target.\n"
++msgstr "自动化调用目标无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Target has no collection.\n"
++msgstr "对象没有集合。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Divisor is zero.\n"
++msgstr "除数为零。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Automation buffer needs more space.\n"
++msgstr "自动化缓冲区太小。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage rejects this operation.\n"
++msgstr "存储不支持此操作。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage file missing.\n"
++msgstr "找不到存储文件。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage path missing.\n"
++msgstr "找不到存储路径。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage open-file limit reached.\n"
++msgstr "存储打开的文件数已达上限。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage access refused.\n"
++msgstr "存储访问被拒绝。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad storage handle.\n"
++msgstr "存储句柄无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage needs more memory.\n"
++msgstr "存储操作内存不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad storage pointer.\n"
++msgstr "存储指针无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "End of storage file list.\n"
++msgstr "存储文件已列完。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot write to protected disk.\n"
++msgstr "磁盘有写保护。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot seek in storage.\n"
++msgstr "存储定位失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot write storage data.\n"
++msgstr "存储写入失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot read storage data.\n"
++msgstr "存储读取失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Conflicting storage sharing modes.\n"
++msgstr "存储共享方式冲突。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage range locked.\n"
++msgstr "存储区域已锁定。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage file name taken.\n"
++msgstr "存储文件已存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad storage argument.\n"
++msgstr "存储参数无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No space left on storage medium.\n"
++msgstr "存储介质已满。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad compound file header.\n"
++msgstr "复合文件头无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad storage element name.\n"
++msgstr "存储元素名无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unidentified storage failure.\n"
++msgstr "存储发生未知错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage function unavailable.\n"
++msgstr "存储功能尚未实现。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad storage flags.\n"
++msgstr "存储标志无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage object busy.\n"
++msgstr "存储对象正在使用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage copy out of date.\n"
++msgstr "存储副本已过时。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Parent storage reverted.\n"
++msgstr "上级存储已回滚。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot save storage changes.\n"
++msgstr "存储更改无法保存。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage format too old.\n"
++msgstr "存储格式太旧。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Storage library too old.\n"
++msgstr "存储库版本太旧。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Damaged compound file.\n"
++msgstr "复合文件已损坏。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Compound file exceeds size limit.\n"
++msgstr "复合文件过大。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Class does not allow aggregation.\n"
++msgstr "类不支持聚合。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Factory cannot supply this class.\n"
++msgstr "类工厂无法提供此类。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No license for this class.\n"
++msgstr "此类未获许可。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot read COM registrations.\n"
++msgstr "无法读取组件注册信息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot update COM registrations.\n"
++msgstr "无法写入组件注册信息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Missing COM registry key.\n"
++msgstr "缺少组件注册项。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad COM registry value.\n"
++msgstr "组件注册值无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No registration for this class.\n"
++msgstr "此类尚未注册。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No registration for this interface.\n"
++msgstr "此接口尚未注册。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unsupported registered threading model.\n"
++msgstr "注册的线程模型无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Initialize COM before using this object.\n"
++msgstr "使用此对象前请初始化组件库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM initialization already done.\n"
++msgstr "组件库已经初始化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot identify object class.\n"
++msgstr "无法判断对象的类。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed class identifier.\n"
++msgstr "类标识符格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed interface identifier.\n"
++msgstr "接口标识符格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Registered application missing.\n"
++msgstr "找不到已注册的应用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Application accepts only one client.\n"
++msgstr "应用只接受一个客户端。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Component application failed.\n"
++msgstr "组件应用出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Component library missing.\n"
++msgstr "找不到组件动态库。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Component library reported an error.\n"
++msgstr "组件动态库出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Application needs a different operating system.\n"
++msgstr "应用与操作系统不兼容。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object registration missing.\n"
++msgstr "对象未注册。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object registered previously.\n"
++msgstr "对象已注册。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object has no connection.\n"
++msgstr "对象未连接。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Application did not register its class.\n"
++msgstr "应用未注册其类。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object released before completion.\n"
++msgstr "对象已提前释放。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot create class object.\n"
++msgstr "无法创建类对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM service manager failed.\n"
++msgstr "组件服务管理器出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot call COM service manager.\n"
++msgstr "无法调用组件服务管理器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Invalid server executable path.\n"
++msgstr "服务器程序路径无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM server failed to launch.\n"
++msgstr "组件服务器启动失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Object server RPC failed.\n"
++msgstr "对象服务器远程调用失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "COM server shutting down.\n"
++msgstr "组件服务器正在退出。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security provider needs more memory.\n"
++msgstr "安全提供程序内存不足。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad security context handle.\n"
++msgstr "安全上下文句柄无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security package lacks this function.\n"
++msgstr "安全包不支持此功能。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security target not recognized.\n"
++msgstr "无法识别安全目标。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security provider internal fault.\n"
++msgstr "安全提供程序内部出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Requested security package missing.\n"
++msgstr "找不到请求的安全包。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Caller does not own these credentials.\n"
++msgstr "凭据不属于调用方。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot install security package.\n"
++msgstr "无法安装安全包。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Malformed security token.\n"
++msgstr "安全令牌无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot pack security data.\n"
++msgstr "无法封装安全数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Requested protection level unavailable.\n"
++msgstr "无法提供所需保护级别。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security context cannot impersonate.\n"
++msgstr "安全上下文不支持模拟。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security provider refused sign-in.\n"
++msgstr "安全提供程序拒绝登录。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Credentials not recognized.\n"
++msgstr "无法识别凭据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No credentials available for this operation.\n"
++msgstr "此操作没有可用凭据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Message changed after signing.\n"
++msgstr "签名后消息发生变化。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Protected messages out of order.\n"
++msgstr "受保护的消息顺序错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot reach an authentication authority.\n"
++msgstr "无法联系身份验证机构。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad security package identifier.\n"
++msgstr "安全包标识无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security context lifetime ended.\n"
++msgstr "安全上下文已过期。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "More input needed to complete message.\n"
++msgstr "消息不完整，需要更多数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "More credentials needed.\n"
++msgstr "凭据不完整。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security buffer needs more room.\n"
++msgstr "安全缓冲区过小。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Target principal name differs.\n"
++msgstr "目标主体名称不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Clocks too far apart for authentication.\n"
++msgstr "双方时钟偏差过大，无法验证身份。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Peer certificate has an untrusted root.\n"
++msgstr "对端证书的根不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Peer sent an invalid security message.\n"
++msgstr "对端发来无效的安全消息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Peer certificate could not be verified.\n"
++msgstr "无法验证对端证书。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Peer certificate expired.\n"
++msgstr "对端证书已过期。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot protect outgoing message.\n"
++msgstr "无法加密外发消息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot decrypt incoming message.\n"
++msgstr "无法解密收到的消息。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Peers share no suitable algorithm.\n"
++msgstr "双方没有共同支持的算法。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Requested security guarantees unavailable.\n"
++msgstr "无法满足安全质量要求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security context deleted during negotiation.\n"
++msgstr "安全上下文在协商完成前被删除。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Missing ticket-granting ticket reply.\n"
++msgstr "未收到授票票据响应。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No address for authentication.\n"
++msgstr "没有可用于身份验证的网络地址。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Credential handle has the wrong type.\n"
++msgstr "凭据句柄类型不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unsupported cryptographic system.\n"
++msgstr "不支持此密码系统。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Authentication referral limit reached.\n"
++msgstr "身份验证转介次数过多。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Key distribution service required.\n"
++msgstr "需要密钥分发服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Stronger protection unavailable.\n"
++msgstr "不支持更强的加密方式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Ticket server returned several principal names.\n"
++msgstr "票据服务器返回多个主体名。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Missing preauthentication data.\n"
++msgstr "缺少预身份验证数据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate principal name differs.\n"
++msgstr "证书主体名称不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Sign in with a smart card.\n"
++msgstr "需要使用智能卡登录。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security service stopping.\n"
++msgstr "安全服务正在关闭。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Key distribution request rejected.\n"
++msgstr "密钥分发请求无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Key distribution center cannot refer request.\n"
++msgstr "密钥分发中心无法转介请求。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unknown ticket encryption type.\n"
++msgstr "票据加密类型未知。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Preauthentication method unavailable.\n"
++msgstr "不支持此预身份验证方法。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Security context needs delegation.\n"
++msgstr "安全上下文需要委派。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Channel bindings disagree.\n"
++msgstr "通道绑定不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Several accounts match this identity.\n"
++msgstr "多个帐户匹配此身份。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Required ticket key missing.\n"
++msgstr "缺少所需的票据密钥。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate usage incompatible with authentication.\n"
++msgstr "证书用途不适用于此身份验证。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Authentication downgrade detected.\n"
++msgstr "检测到身份验证降级。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Smart card certificate listed as revoked.\n"
++msgstr "智能卡证书已吊销。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Smart card issuer not trusted.\n"
++msgstr "智能卡证书颁发机构不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot reach client certificate revocation service.\n"
++msgstr "无法联系客户端证书吊销检查服务。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Client certificate authentication failed.\n"
++msgstr "客户端证书身份验证失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Smart card certificate outside validity period.\n"
++msgstr "智能卡证书不在有效期内。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Protocol transition unavailable.\n"
++msgstr "不支持协议转换。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Delegation across realms unsuccessful.\n"
++msgstr "跨领域委派失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot check ticket server certificate revocation.\n"
++msgstr "无法检查票据服务器证书吊销状态。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Ticket server certificate issuer not trusted.\n"
++msgstr "票据服务器证书颁发机构不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Ticket server certificate expired.\n"
++msgstr "票据服务器证书已过期。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Ticket server certificate revoked.\n"
++msgstr "票据服务器证书已吊销。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Bad security provider argument.\n"
++msgstr "安全提供程序参数无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Policy restricts credential delegation.\n"
++msgstr "策略限制凭据委派。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Policy forbids delegation with NTLM alone.\n"
++msgstr "策略禁止仅凭 NTLM 验证委派凭据。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Requested certificate or property missing.\n"
++msgstr "找不到所需证书或属性。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate entry already present.\n"
++msgstr "证书项已存在。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate listed as revoked.\n"
++msgstr "证书已列入吊销清单。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Revocation library unavailable.\n"
++msgstr "吊销检查库不可用。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No way to check revocation.\n"
++msgstr "无法检查吊销状态。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Revocation server unreachable.\n"
++msgstr "无法连接吊销检查服务器。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "No entry in revocation database.\n"
++msgstr "吊销数据库中没有记录。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Trust check hit a system error.\n"
++msgstr "验证信任时系统出错。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Missing signer certificate.\n"
++msgstr "缺少签名者证书。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Countersignature check failed.\n"
++msgstr "副署验证失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate signature check failed.\n"
++msgstr "证书签名验证失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Signature timestamp rejected.\n"
++msgstr "签名时间戳无效。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Signed data and digest disagree.\n"
++msgstr "签名数据与摘要不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Trust provider not recognized.\n"
++msgstr "无法识别信任提供程序。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unknown trust action.\n"
++msgstr "信任操作未知。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Trust provider cannot read this subject format.\n"
++msgstr "信任提供程序不识别此对象格式。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Trust check rejected the subject.\n"
++msgstr "信任检查拒绝了此对象。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate outside its validity period.\n"
++msgstr "证书不在有效期内。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate validity exceeds issuer dates.\n"
++msgstr "证书有效期超出颁发者的有效期。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate role not allowed.\n"
++msgstr "证书角色不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate path exceeds permitted depth.\n"
++msgstr "证书链超出允许深度。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Unhandled critical certificate extension.\n"
++msgstr "无法处理证书的关键扩展。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate purpose not permitted.\n"
++msgstr "证书目的不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate issuer does not match chain.\n"
++msgstr "证书颁发者与证书链不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot parse certificate.\n"
++msgstr "证书格式错误。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate chain ends at an untrusted root.\n"
++msgstr "证书链的根不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Cannot complete certificate chain.\n"
++msgstr "无法建立完整证书链。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Trust evaluation failed.\n"
++msgstr "信任评估失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Issuer revoked this certificate.\n"
++msgstr "颁发者已吊销证书。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Test root not trusted.\n"
++msgstr "测试根证书不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate revocation status unknown.\n"
++msgstr "无法确定证书是否已吊销。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Name does not match certificate.\n"
++msgstr "名称与证书不符。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate unsuitable for this use.\n"
++msgstr "证书不适用于此用途。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Explicitly marked as untrusted.\n"
++msgstr "已明确标为不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Issuing authority not trusted.\n"
++msgstr "证书颁发机构不受信任。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate policy check failed.\n"
++msgstr "证书策略检查失败。\n"
++
++#: dlls/kernelbase/winerror.mc
++msgid "Certificate name constraints violated.\n"
++msgstr "证书名称违反限制。\n"

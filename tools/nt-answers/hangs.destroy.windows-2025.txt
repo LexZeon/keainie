@@ -1,0 +1,5 @@
+hung slow=1 live=0
+abort=0 out=0 error=beef ms=0
+destroy=1 ms=3890 child=1
+awake child=0 destroy=3 cancel=0
+END

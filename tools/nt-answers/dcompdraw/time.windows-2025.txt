@@ -1,0 +1,19 @@
+等	没有新提交	立刻 1
+等	空提交	立刻 1
+等	挪一点	立刻 0
+等	挪一点等两回	立刻 0
+等	重画	立刻 0
+等	重画不等	立刻 1
+等	DwmFlush	立刻 0
+等	提交了再 DwmFlush	立刻 0
+合成时钟	有没有	1
+等	合成时钟	立刻 0
+合成时钟	事件	0
+合成时钟	零毫秒	258
+合成时钟	没响的事件	1
+导出	DCompositionBoostCompositorClock	1
+导出	DCompositionGetFrameId	1
+导出	DCompositionGetStatistics	1
+导出	DCompositionGetTargetStatistics	1
+导出	DCompositionAttachMouseWheelToHwnd	1
+END

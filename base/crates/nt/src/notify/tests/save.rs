@@ -60,7 +60,7 @@ fn save_records_or_a_rescan() {
         watcher.most = room;
         watcher.check_saves(&[saved()], &after());
         let actual = watcher.take(4096);
-        if room < 64 {
+        if room < 62 {
             assert_eq!(actual, Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }), "{room}");
         } else {
             let answer = actual.expect("整次覆盖放得下");
@@ -290,7 +290,7 @@ fn repeated_save_room_and_limit() {
     assert!(!watcher.is_ready() && watcher.can_check_saves(std::slice::from_ref(&next)));
     watcher.check_saves(&[next], &[file("doc", last + 1), file("other", 8)]);
     assert_eq!(read(&mut watcher), ["1:稿.tmp", "2:doc", "4:稿.tmp", "5:doc"]);
-    for room in [0, 64, 88, 132, 263] {
+    for room in [0, 64, 88, 132, 261] {
         let mut watcher = before(FILE_NAME, false);
         watcher.most = room;
         watcher.check_saves(&three(), &final_names());
@@ -592,7 +592,7 @@ fn rotate_avoids_other_pending_names_and_old_numbers() {
 fn rotate_overflow_and_recovery() {
     let drafts = ["稿.tmp", "乙.tmp", "终.tmp"];
     let saves = rotating(drafts);
-    for room in [0, 88, 132, 216, 263] {
+    for room in [0, 88, 132, 216, 261] {
         let mut w = before(FILE_NAME, false);
         w.most = room;
         w.check_saves(&saves, &final_names());

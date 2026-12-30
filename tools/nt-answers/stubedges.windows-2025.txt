@@ -1,0 +1,10 @@
+ip/short 0 2 24 192.0.2.0
+ip/host 87 0 77 0.0.0.0
+ip/long 87 0 77 0.0.0.0
+rect 1 dead 0 0 27093 20320 0 0 1024 768
+screen 0 0 1024 768
+url/ambiguous 0 1 0
+url/small 0 68
+wts/remote 1 1
+pidl/write 0 6 020000000000
+pidl/read 0 1

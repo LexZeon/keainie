@@ -10,6 +10,7 @@
 //! - `frames <秒>`：有 Metal 图层的窗口最近这么久画得多快，一行一个：`frames <进程号> <句柄> <张数> <每秒几张> <最长隔几毫秒> <一百次里最慢的一次>`
 //! - `say <随便什么字>`：直接送字，和程序用 SendInput 的 KEYEVENTF_UNICODE 送的一样，中文、表情都行
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
+//! - `js <句柄，0 是随便哪扇> <一段>`：在网页控件（ADR 0403）里跑，`return` 的写成 JSON 答回来。键鼠到不了网页，靠它点和看
 //! - `command left|right down|up`：按着再送 key 或点击，和 Mac 窗口走同一套转换
 //! - `inactive`：像 applicationDidResignActive: 一样松开按着的普通键和借的 Ctrl
 //! - `screens 1,2|2,1|wide|2|left-up`：换显示器替身；`resume`：模拟睡去、自动恢复和屏幕醒来
@@ -461,6 +462,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             [how @ ("wheel" | "hwheel"), n] => {
                 deliver(MacInput::Wheel { delta: n.parse::<i32>().ok()?.checked_mul(120)?, across: *how == "hwheel" });
                 String::new()
+            }
+            ["js", hwnd, ..] => {
+                let code = line.trim_start().strip_prefix("js")?.trim_start().strip_prefix(hwnd)?;
+                match crate::cocoa::webview::script(u32::from_str_radix(hwnd, 16).ok()?, code) {
+                    Some(said) => format!("js {}\n", said.replace('\n', " ")),
+                    None => String::new(),
+                }
             }
             ["hotkey", mods, vk] => {
                 self.stage_hotkey(u32::from_str_radix(mods, 16).ok()?, u32::from_str_radix(vk, 16).ok()?);

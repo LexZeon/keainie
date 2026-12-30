@@ -14,6 +14,8 @@ OpenGL 的选择和复测后来移到 [Mac 版 Mesa](mesagl.md)。下表保留�
 | ImHex 1.38、WezTerm 20240203，走 Zink | 都开得了，画面对。WezTerm 要先拿掉自带的 conpty.dll（B152） |
 | 小画面一千帧 | 苹果的 OpenGL 4.3 到 6.2 毫秒，Zink 12.0（32 位）、26.1（64 位） |
 
+**自带 `vulkan-1.dll` 的程序照登记表找驱动**：清单随运行时带着，登记随包带走（补丁 0812），32 位另修了两处，见 [dcomp-avalonia.md](dcomp-avalonia.md)。
+
 从沙盒里跑不出、到真显卡上才照出来的三处，都不是哪款软件的事：
 
 - **调试扩展总要叫得到**：Zink 不查有没有就叫 `vkSetDebugUtilsObjectNameEXT`。Windows 上这两个调试扩展由装载器自己带着，

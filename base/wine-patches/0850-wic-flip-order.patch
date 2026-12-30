@@ -1,0 +1,71 @@
+From: Keainie contributors
+Subject: [PATCH] windowscodecs：翻过来取图照解码器的行序，不再把同一张图解三遍
+
+PNG、JPEG 只能从头往下解。上下翻以前一行一行倒着向来源要，CreateBitmapFromSource 又从上往下
+分批，等于每批都往回退，解码器从头再解。现在上下翻从来源的头一行起取，来源是翻转器的整块交给它一次取
+（它自己按来源行序分批，暂存还是至多 1 MiB）。真 Windows 只读一遍文件：
+tools/nt-answers/rough/wicrough.windows-2025.txt 的 flip、half、right 各行，times 从 3 变 1。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/windowscodecs/fliprotate.c
++++ b/dlls/windowscodecs/fliprotate.c
+@@ -234,10 +234,11 @@
+         if (!This->flip_y)
+             return IWICBitmapSource_CopyPixels(This->source, &rect, cbStride, cbBufferSize, pbBuffer);
+ 
+-        /* 只上下翻时可以逐行直接写入，末行不能把填充也算进可写长度。 */
++        /* 只上下翻时可以逐行直接写入，末行不能把填充也算进可写长度。照来源的行序取，
++         * 从目标的末行往上放：解码器往回取要从头再解（rough/wicrough 的 flip_copy，真 Windows 只读一遍文件）。 */
+         block = rect;
+         block.Height = 1;
+-        for (y = 0; y < rect.Height; ++y)
++        for (y = rect.Height; y--;)
+         {
+             block.Y = height - 1 - rect.Y - y;
+             hr = IWICBitmapSource_CopyPixels(This->source, &block, used, used, pbBuffer + y * cbStride);
+@@ -365,6 +366,11 @@
+     FlipRotator_Initialize
+ };
+ 
++BOOL is_flip_rotator(IWICBitmapSource *source)
++{
++    return (const void *)source->lpVtbl == &FlipRotator_Vtbl;
++}
++
+ HRESULT FlipRotator_Create(IWICBitmapFlipRotator **fliprotator)
+ {
+     FlipRotator *This;
+--- a/dlls/windowscodecs/bitmap.c
++++ b/dlls/windowscodecs/bitmap.c
+@@ -491,7 +491,12 @@
+     UINT columns = 8 * (limit / bitmap->bpp);
+     WICRect part;
+     HRESULT hr;
++    /* 翻过来的来源自己照解码器的行序分批、直接写进目标。这里再从上往下分批，等于让解码器倒着取，
++     * 每批都从头再解（rough/wicrough 的 flip_bitmap、half_bitmap、right_bitmap，真 Windows 只读一遍文件）。 */
++    const BOOL whole = is_flip_rotator(source);
+ 
++    if (whole) rows = bitmap->height;
++
+     for (row = 0; row < bitmap->height; row += part.Height)
+     {
+         BYTE *data = bitmap->data + row * bitmap->stride;
+@@ -499,7 +504,7 @@
+         part.Y = y + row;
+         part.Height = min(rows, bitmap->height - row);
+         /* 自定义格式若连八个像素也放不下，仍按完整单行取，保证前进。 */
+-        if (bitmap->stride <= limit || !columns)
++        if (bitmap->stride <= limit || !columns || whole)
+         {
+             part.X = x;
+             part.Width = bitmap->width;
+--- a/dlls/windowscodecs/wincodecs_private.h
++++ b/dlls/windowscodecs/wincodecs_private.h
+@@ -166,6 +166,7 @@
+     IWICBitmap **ppIBitmap);
+ extern HRESULT BitmapScaler_Create(IWICBitmapScaler **scaler);
+ extern HRESULT FlipRotator_Create(IWICBitmapFlipRotator **fliprotator);
++extern BOOL is_flip_rotator(IWICBitmapSource *source);
+ extern HRESULT PaletteImpl_Create(IWICPalette **palette);
+ extern HRESULT StreamImpl_Create(IWICStream **stream);
+ extern HRESULT ColorContext_Create(IWICColorContext **context);

@@ -1,0 +1,122 @@
+shlwapi：把外壳的项目编号写进流、从流里读回来；网址纠错放不下就截短。
+
+IStream_WritePidl、IStream_ReadPidl 以前没做，一调就中止。先写四个字节的总长，再写整串。读的时候流是外来的，每一项都要落在
+说好的长度里、正好以两个零收尾，内容边读边要，不照它说的长度一次要一大块。
+UrlFixupW 放不下时截短、照样答成功。
+
+依据：微软「IStream_WritePidl」「IStream_ReadPidl」「UrlFixupW」，stubedges.c、netstring.c 的真答案。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/shlwapi/istream.c
++++ b/dlls/shlwapi/istream.c
+@@ -74,3 +74,70 @@
+   }
+   return bRet;
+ }
++
++/*************************************************************************
++ * IStream_WritePidl  [SHLWAPI.513]
++ *
++ * Keainie: 微软「IStream_WritePidl」。先写四个字节的总长（带结尾的两个零），再写整串（stubedges.c 的 pidl/write）。
++ */
++HRESULT WINAPI IStream_WritePidl( IStream *stream, PCUIDLIST_RELATIVE pidl )
++{
++    ULONG size = sizeof(USHORT), written;
++    const BYTE *p;
++    HRESULT hr;
++
++    TRACE( "%p, %p\n", stream, pidl );
++
++    if (!stream || !pidl) return E_INVALIDARG;
++    for (p = (const BYTE *)pidl; *(const UNALIGNED USHORT *)p; p += *(const UNALIGNED USHORT *)p)
++        size += *(const UNALIGNED USHORT *)p;
++    if (FAILED(hr = IStream_Write( stream, &size, sizeof(size), &written ))) return hr;
++    if (written != sizeof(size)) return STG_E_WRITEFAULT;
++    if (FAILED(hr = IStream_Write( stream, pidl, size, &written ))) return hr;
++    return written == size ? S_OK : STG_E_WRITEFAULT;
++}
++
++/*************************************************************************
++ * IStream_ReadPidl  [SHLWAPI.512]
++ *
++ * Keainie: 微软「IStream_ReadPidl」，IStream_WritePidl 写的那种。流是外来的：每一项都要落在说好的长度里、正好以两个零收尾，
++ * 内容边读边要，不照它说的长度一次要一大块。
++ */
++HRESULT WINAPI IStream_ReadPidl( IStream *stream, ITEMIDLIST **out )
++{
++    ULONG size, got, have = 0, room = 0, at = 0;
++    BYTE *data = NULL, *more;
++    HRESULT hr;
++
++    TRACE( "%p, %p\n", stream, out );
++
++    if (!out) return E_INVALIDARG;
++    *out = NULL;
++    if (!stream) return E_INVALIDARG;
++    if (FAILED(hr = IStream_Read( stream, &size, sizeof(size), &got ))) return hr;
++    if (got != sizeof(size) || size < sizeof(USHORT)) return E_FAIL;
++
++    while (have < size)
++    {
++        room = min( size, max( 4096, room * 2 ) );
++        if (!(more = CoTaskMemRealloc( data, room ))) { hr = E_OUTOFMEMORY; goto failed; }
++        data = more;
++        if (FAILED(hr = IStream_Read( stream, data + have, room - have, &got ))) goto failed;
++        if (got != room - have) { hr = E_FAIL; goto failed; }
++        have = room;
++    }
++    hr = E_FAIL;
++    while (size - at >= sizeof(USHORT) && *(UNALIGNED USHORT *)(data + at))
++    {
++        USHORT cb = *(UNALIGNED USHORT *)(data + at);
++        if (cb < sizeof(USHORT) || cb > size - at) goto failed;
++        at += cb;
++    }
++    if (size - at != sizeof(USHORT)) goto failed;
++    *out = (ITEMIDLIST *)data;
++    return S_OK;
++
++failed:
++    CoTaskMemFree( data );
++    return hr;
++}
+--- a/dlls/shlwapi/shlwapi.spec
++++ b/dlls/shlwapi/shlwapi.spec
+@@ -505,8 +505,8 @@
+ 509 stdcall -noname IUnknown_OnFocusChangeIS(ptr ptr long)
+ 510 stub -noname SHLockSharedEx
+ 511 stub -noname PathFileExistsDefExtAndAttributesW
+-512 stub -ordinal IStream_ReadPidl
+-513 stub -ordinal IStream_WritePidl
++512 stdcall IStream_ReadPidl(ptr ptr)
++513 stdcall IStream_WritePidl(ptr ptr)
+ 514 stdcall -noname IUnknown_ProfferService(ptr ptr ptr ptr)
+ 515 stdcall -ordinal SHGetViewStatePropertyBag(ptr wstr long ptr ptr)
+ 516 stdcall -noname SKGetValueW(long wstr wstr ptr ptr ptr)
+--- a/dlls/kernelbase/path.c
++++ b/dlls/kernelbase/path.c
+@@ -4453,15 +4453,19 @@
+     }
+     if (!prefix)
+     {
+-        if (length >= maxChars) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+-        if (translatedUrl != url) memcpy(translatedUrl, url, (length + 1) * sizeof(WCHAR));
++        /* 放不下的截短，照样答成功（stubedges.c 的 url/small、netstring.c） */
++        length = min(length, maxChars - 1);
++        if (translatedUrl != url) memmove(translatedUrl, url, length * sizeof(WCHAR));
++        translatedUrl[length] = 0;
+         return S_OK;
+     }
+     start = wcslen(prefix);
+-    end = wcslen(suffix) + 1;
+-    if (start + end > maxChars) return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    end = wcslen(suffix);
++    start = min(start, maxChars - 1);
++    end = min(end, maxChars - 1 - start);
+     memmove(translatedUrl + start, suffix, end * sizeof(WCHAR));
+     memcpy(translatedUrl, prefix, start * sizeof(WCHAR));
++    translatedUrl[start + end] = 0;
+     return S_OK;
+ }
+ 

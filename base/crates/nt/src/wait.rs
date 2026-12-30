@@ -64,7 +64,7 @@ pub fn wait_for_single<H: Host>(
 }
 
 /// 文档「WaitForSingleObject」、NtPulseEvent/two_waiters_auto：等一个事件或信号量，一直等，不接 APC。
-/// 再查时 None 还没等到，Some(true) 拿到了，Some(false) 是脉冲放行，没有用掉 SetEvent 的点名。
+/// 触发时当场归了它的（ADR 0400）不用再查。再查时 None 还没等到，Some(true) 拿到了，Some(false) 是脉冲放行，没有用掉 SetEvent 的点名。
 pub fn until_signaled(
     mut seen: u64,
     key: usize,
@@ -77,7 +77,9 @@ pub fn until_signaled(
         if nobody(seen) {
             return Status::NOT_IMPLEMENTED;
         }
-        waiting.sleep(seen, None, &[key], Mode::Any);
+        if waiting.sleep(seen, None, &[key], Mode::Any).is_some() {
+            return Status::SUCCESS;
+        }
         seen = generation();
         if let Some(taken) = check() {
             if taken {
@@ -122,7 +124,8 @@ fn set_elsewhere<H: Host>(object: &Object<H>) -> bool {
 }
 
 /// 等这个句柄时睡着等什么（[`wait_for_change_on`]）：变了会用 [`changed_at`] 说自己的那几种（事件、信号量、互斥体、计时器、
-/// 完成端口）是它自己；别的、句柄不对的是空的（什么变了都醒）
+/// 完成端口）是它自己；线程、进程结束时叫醒所有人（[`changed`]），也只记自己，别的东西变了不用陪着醒。
+/// 不能等的、句柄不对的是空的（什么变了都醒）
 pub fn key<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Vec<usize> {
     handles.get(handle).ok().and_then(|opened| object_key(&opened.object)).into_iter().collect()
 }
@@ -135,6 +138,9 @@ fn object_key<H: Host>(object: &Object<H>) -> Option<usize> {
         Object::Timer(t) => Some(key_of(&**t)),
         Object::Completion(c) => Some(key_of(&**c)),
         Object::File(f) => Some(key_of(&**f.signal())),
+        Object::Thread(t) => Some(key_of(&**t)),
+        Object::Process(p) => Some(key_of(&**p)),
+        Object::Job(j) => Some(key_of(&**j)),
         _ => None,
     }
 }
@@ -369,6 +375,10 @@ impl<H: Host> Many<H> {
                 waiting.taken(key);
             }
         }
+    }
+    /// 触发时当场归了这条线程的是 `key`（[`Waiting::sleep`]）：答要答的状态。同一样给了两次的答前面那个
+    pub fn given(&self, key: usize) -> u32 {
+        self.objects.iter().position(|object| object_key(object) == Some(key)).unwrap_or_default() as u32
     }
     /// 睡着时等什么（[`key`]）：有一个说不清的就是空的（什么变了都醒）
     pub fn keys(&self) -> Vec<usize> {

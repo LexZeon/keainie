@@ -123,7 +123,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.edit_clipped(&dc, target, r, |s, local| {
             if let Some(corners) = &skewed {
                 // `local` 的左上角在设备坐标哪里，[`draw_icon_skewed`] 照设备坐标算
-                let at = Rect { left: r.left - dx, top: r.top - dy, right: r.right - dx, bottom: r.bottom - dy };
+                let at = r.seen_from(dx, dy);
                 let before = s.read(local);
                 if let Some(brush) = &brush {
                     s.brush(local, &[], brush, from, 0xf0);
@@ -134,7 +134,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let inside = |i: usize| {
                         let (x, y) =
                             (at.left + (i % at.width() as usize) as i32, at.top + (i / at.width() as usize) as i32);
-                        base_nt::blend::skewed(corners, (icon.width, icon.height), x * 16, y * 16).is_some()
+                        base_nt::blend::skewed(
+                            corners,
+                            (icon.width, icon.height),
+                            x.saturating_mul(16),
+                            y.saturating_mul(16),
+                        )
+                        .is_some()
                     };
                     for (i, (new, old)) in dst.iter_mut().zip(&before).enumerate() {
                         if !inside(i) {
@@ -149,7 +155,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 s.brush(local, &[], brush, from, 0xf0);
             }
             let mut dst = s.read(local);
-            draw_icon(&icon, flags, &offset(&place, local.left - r.left, local.top - r.top), &local, &mut dst);
+            let (by_x, by_y) = r.local((local.left, local.top));
+            draw_icon(&icon, flags, &offset(&place, by_x, by_y), &local, &mut dst);
             s.blt(local, &dst, 0, SRCCOPY);
         });
         if let Target::Canvas(top) = target {

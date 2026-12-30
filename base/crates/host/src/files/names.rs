@@ -1577,6 +1577,11 @@ pub(super) fn steady(fd: RawFd, device: u64) -> bool {
 }
 
 fn persistent(fd: RawFd) -> bool {
+    capable(fd, libc::VOL_CAPABILITIES_FORMAT, libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS)
+}
+
+/// `fd` 所在的盘有没有这一样（`man getattrlist` 的 ATTR_VOL_CAPABILITIES）；问不出来的当没有
+pub(super) fn capable(fd: RawFd, group: usize, bit: u32) -> bool {
     // 答的是 4 个字节的长度，挨着 vol_capabilities_attr_t：4 组有什么、4 组答得出什么
     let mut out = [0u32; 9];
     // 安全：attrlist 清零后只填要的，out 是自己的内存
@@ -1586,9 +1591,8 @@ fn persistent(fd: RawFd) -> bool {
         list.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES;
         libc::fgetattrlist(fd, (&raw mut list).cast(), out.as_mut_ptr().cast(), std::mem::size_of_val(&out), 0)
     };
-    let bit = libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS;
-    let format = 1 + libc::VOL_CAPABILITIES_FORMAT;
-    done == 0 && out[format] & bit != 0 && out[format + 4] & bit != 0
+    let at = 1 + group;
+    done == 0 && out[at] & bit != 0 && out[at + 4] & bit != 0
 }
 
 /// `path` 上现在的是什么（不跟符号链接，规矩 8）。没有的 None。名字自己的号还要核对（[`Live::sure`]）

@@ -109,7 +109,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.job(a.handle(0), job::JOB_OBJECT_QUERY)?.answer(class, length)
             };
             // CL/job_*：通过结构长度检查后才发现类不可查，也回写传入的长度。空数组询长给一个组的大小。
-            let (bytes, short) = answer.map_err(|status| {
+            let (mut bytes, short) = answer.map_err(|status| {
                 let size = match (class, status) {
                     (14, Status::BUFFER_TOO_SMALL) => 16,
                     (11 | 14, Status::INVALID_PARAMETER)
@@ -125,8 +125,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     Status::ACCESS_VIOLATION
                 }
             })?;
+            // 没挑过处理器的是全部
+            if class == job::CORES && bytes[..8] == [0; 8] {
+                bytes[..8].copy_from_slice(&self.machine.affinity().to_le_bytes());
+            }
+            // 这一类只写四十个字节，报的是给的长度（CL/job_5）
+            let size = if class == job::SECURITY_LIMITS { length } else { bytes.len() as u32 };
             let written = (bytes.is_empty() || self.memory.write(a.get(2), &bytes))
-                && (a.get(4) == 0 || self.memory.write(a.get(4), &(bytes.len() as u32).to_le_bytes()));
+                && (a.get(4) == 0 || self.memory.write(a.get(4), &size.to_le_bytes()));
             match written {
                 false => Err(Status::ACCESS_VIOLATION),
                 true if short => Err(Status::BUFFER_OVERFLOW),
@@ -145,6 +151,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let mut given = vec![0; length.min(1 << 12) as usize];
             if !self.memory.read(a.get(2), &mut given) {
                 return Err(Status::ACCESS_VIOLATION);
+            }
+            // 挑的处理器得是有的（jobclasses.c 的 cores_far）
+            if class == job::CORES && job::cores(&given).is_some_and(|mask| mask & !self.machine.affinity() != 0) {
+                return Err(Status::INVALID_PARAMETER);
             }
             if class != job::PORT {
                 let ignored = job.set(class, &given)?;

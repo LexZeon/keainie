@@ -1,0 +1,7 @@
+PreDeleteItem item=1 flags=00000282
+PostDeleteItem item=1 hr=80270027 result=0
+PreDeleteItem item=2 flags=00000282
+PostDeleteItem item=2 hr=00270008 result=1
+FinishOperations hr=00000000
+PerformOperations hr=00000000 GetAnyOperationsAborted hr=00000000 aborted=1
+exists first=1 second=0

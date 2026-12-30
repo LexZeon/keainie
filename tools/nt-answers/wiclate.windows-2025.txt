@@ -1,0 +1,3 @@
+WicLate/png	 first=00000000 middle=00000000 last=00000000 result=30/first
+WicLate/jpeg	 first=00000000 middle=00000000 last=00000000 result=30/first
+WicLate/tiff	 first=00000000 middle=00000000 last=00000000 result=30/last

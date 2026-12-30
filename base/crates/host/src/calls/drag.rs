@@ -161,7 +161,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let here = self.window_point(hwnd, point);
             let limit = |p| base_nt::metrics::point_in(p, original_scale, units);
-            let asked = zoom::dragged(anchor, edge, (here.0 - start.0, here.1 - start.1), limit(least), limit(most));
+            let asked = zoom::dragged(anchor, edge, base_nt::metrics::less(here, start), limit(least), limit(most));
             if asked != now {
                 now = self.drag_step(capture, parent, edge, asked, full);
                 // WM_DPICHANGED 里程序可以另选大小。下一步从实际落点接着拖，松手时不能再套旧倍数。

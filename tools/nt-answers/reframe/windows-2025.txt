@@ -6,6 +6,13 @@ Reframe/dialog_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 late
 Reframe/popup_thick_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/0,0,0,0 frame=7,7+406x316/1,1,1,1
 Reframe/popup_pump	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=0,0+420x330/1,1,1,0 frame=0,0+420x330/1,1,1,0
 Reframe/add_thick_pump	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=3,26+414x301/0,0,0,0 frame=7,7+406x316/1,1,1,1
+Reframe/thick_none_pump	 start=7,7+406x316/0,0,0,0 styled=7,7+406x316/0,0,0,0 later=0,0+420x330/1,1,1,1 frame=0,0+420x330/1,1,1,0
+Reframe/thick_border_pump	 start=7,7+406x316/0,0,0,0 styled=7,7+406x316/0,0,0,0 later=1,1+418x328/1,1,1,1 frame=1,1+418x328/1,1,1,0
+Reframe/caption_none_pump	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=0,0+420x330/1,1,1,0 frame=0,0+420x330/1,1,1,0
+Reframe/caption_border_pump	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=1,1+418x328/1,1,1,0 frame=1,1+418x328/1,1,1,0
+Reframe/dialog_none_pump	 start=3,3+414x324/0,0,0,0 styled=3,3+414x324/0,0,0,0 later=3,3+414x324/0,0,0,0 frame=0,0+420x330/1,1,1,1
+Reframe/none_thick_pump	 start=0,0+420x330/0,0,0,0 styled=0,0+420x330/0,0,0,0 later=7,7+406x316/1,1,1,1 frame=7,7+406x316/1,1,1,0
+Reframe/none_caption_pump	 start=0,0+420x330/0,0,0,0 styled=0,0+420x330/0,0,0,0 later=0,0+420x330/0,0,0,0 frame=3,26+414x301/1,1,1,1
 Reframe/plain_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
 Reframe/menu_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
 Reframe/drop_menu_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
@@ -14,3 +21,10 @@ Reframe/dialog_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 lat
 Reframe/popup_thick_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=8,31+404x291/1,0,1,0 frame=7,7+406x316/1,1,1,1
 Reframe/popup_shift	 start=8,31+404x291/0,0,0,0 styled=8,31+404x291/0,0,0,0 later=0,0+420x330/2,1,2,0 frame=0,0+420x330/1,1,1,0
 Reframe/add_thick_shift	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=3,26+414x301/1,0,1,0 frame=7,7+406x316/1,1,1,1
+Reframe/thick_none_shift	 start=7,7+406x316/0,0,0,0 styled=7,7+406x316/0,0,0,0 later=0,0+420x330/2,1,2,1 frame=0,0+420x330/1,1,1,0
+Reframe/thick_border_shift	 start=7,7+406x316/0,0,0,0 styled=7,7+406x316/0,0,0,0 later=1,1+418x328/2,1,2,1 frame=1,1+418x328/1,1,1,0
+Reframe/caption_none_shift	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=0,0+420x330/2,1,2,0 frame=0,0+420x330/1,1,1,0
+Reframe/caption_border_shift	 start=3,26+414x301/0,0,0,0 styled=3,26+414x301/0,0,0,0 later=1,1+418x328/2,1,2,0 frame=1,1+418x328/1,1,1,0
+Reframe/dialog_none_shift	 start=3,3+414x324/0,0,0,0 styled=3,3+414x324/0,0,0,0 later=3,3+414x324/1,0,1,0 frame=0,0+420x330/1,1,1,1
+Reframe/none_thick_shift	 start=0,0+420x330/0,0,0,0 styled=0,0+420x330/0,0,0,0 later=7,7+406x316/2,1,2,1 frame=7,7+406x316/1,1,1,0
+Reframe/none_caption_shift	 start=0,0+420x330/0,0,0,0 styled=0,0+420x330/0,0,0,0 later=0,0+420x330/1,0,1,0 frame=3,26+414x301/1,1,1,1

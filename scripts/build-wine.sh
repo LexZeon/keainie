@@ -167,6 +167,8 @@ make -C "$build" -j"$jobs" -s > "$work/make.log" 2>&1 || { grep -E "error:|\*\*\
 log "安装到 $prefix"
 rm -rf "$prefix"
 make -C "$build" -s install-lib > "$work/install.log" 2>&1 || { tail -30 "$work/install.log"; exit 1; }
+# Vulkan 的驱动清单跟着运行时走：底座里系统库那个夹写不进去，winevulkan.dll 登记时只认已经在的这份
+for bits in x86_64 i386; do cp "$src/dlls/winevulkan/winevulkan.json" "$prefix/lib/wine/$bits-windows/"; done
 cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
 # Mono（.NET）和 Gecko（网页控件）也用 Gcenx 构建里的同一份（版本要和 Wine 要求的一致，keainie 启动时会核对）。
 # APFS 上 cp -c 是克隆，不多占空间。和 keainie runtime install 的做法一样。

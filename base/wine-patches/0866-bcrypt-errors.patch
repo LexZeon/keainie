@@ -1,0 +1,156 @@
+From: Keainie contributors
+Subject: [PATCH] bcrypt: RSA 解不开、封不下、初始向量长度不对时答对错误码和长度
+
+程序拿坏数据、错的钥匙解 RSA，真 Windows 答 STATUS_INVALID_PARAMETER，这边答内部错误，
+拿它当「密码不对、钥匙不对」的分不清。另外：封不下、标签长度不对也先告诉要多长；CBC 的初始向量
+长度不对是 STATUS_INVALID_BUFFER_SIZE；AES 的 CFB 只收 1 和 16；KMAC、GMAC 不再套 HMAC；
+RC4、XTS-AES 的钥匙长度；ECDSA 不收 curve25519。
+
+依据 tools/nt-answers/crypt3/windows-2025.tsv 的 rsa、sig、cipher、auth、hash、curve。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -765,7 +765,7 @@
+             return get_aes_property( alg->mode, prop, buf, size, ret_size );
+         if (!wcscmp( prop, BCRYPT_KEY_LENGTHS ))
+         {
+-            BCRYPT_KEY_LENGTHS_STRUCT lengths = {256,512,256};
++            BCRYPT_KEY_LENGTHS_STRUCT lengths = {256,512,128};
+             *ret_size = sizeof(lengths);
+             if (buf && size < *ret_size) return STATUS_BUFFER_TOO_SMALL;
+             if (buf) memcpy( buf, &lengths, sizeof(lengths) );
+@@ -923,8 +923,9 @@
+                 alg->curve_id = ECC_CURVE_P521R1;
+                 return STATUS_SUCCESS;
+             }
+-            if (alg->id == ALG_ID_ECDH && !wcscmp( (WCHAR *)value, L"curve25519" ))
++            if (!wcscmp( (WCHAR *)value, L"curve25519" ))
+             {
++                if (alg->id != ALG_ID_ECDH) return STATUS_NOT_SUPPORTED;
+                 alg->curve_id = ECC_CURVE_X25519;
+                 return STATUS_SUCCESS;
+             }
+@@ -966,6 +967,9 @@
+     if (is_symmetric_key( key ) && key->u.s.mode == CHAIN_MODE_CFB && !wcscmp( prop, L"MessageBlockLength" ))
+     {
+         if (!value || size != 4 || !*(ULONG *)value || *(ULONG *)value > key->u.s.block_size) return STATUS_INVALID_PARAMETER;
++        /* crypt3.c 的 cipher AES ChainingModeCFB：AES 只有一个字节和整块两种 */
++        if (key->alg_id == ALG_ID_AES && *(ULONG *)value != 1 && *(ULONG *)value != key->u.s.block_size)
++            return STATUS_INVALID_PARAMETER;
+         key->u.s.feedback = *(ULONG *)value;
+         return STATUS_SUCCESS;
+     }
+@@ -1123,7 +1127,7 @@
+         [ALG_ID_ECDH_P256] = {256,256,0}, [ALG_ID_ECDSA_P256] = {256,256,0},
+         [ALG_ID_ECDH_P384] = {384,384,0}, [ALG_ID_ECDSA_P384] = {384,384,0},
+         [ALG_ID_ECDH_P521] = {521,521,0}, [ALG_ID_ECDSA_P521] = {521,521,0},
+-        [ALG_ID_CHACHA] = {256,256,0}, [ALG_ID_RC2] = {16,128,8},
++        [ALG_ID_CHACHA] = {256,256,0}, [ALG_ID_RC2] = {16,128,8}, [ALG_ID_RC4] = {8,512,8},
+         [ALG_ID_HKDF] = {0,16384,8}, [ALG_ID_COUNTER] = {0,16384,8}
+     };
+     enum alg_id id = alg->id;
+@@ -1274,6 +1278,9 @@
+     const struct ltc_hash_descriptor *desc = (xof( alg->id ) || alg->id == ALG_ID_CMAC || alg->id == ALG_ID_GMAC) ? NULL : get_hash_descriptor( alg->id );
+ 
+     if (!secret && secret_len) return STATUS_INVALID_PARAMETER;
++    /* crypt3.c 的 hash KMAC128 1、AES-GMAC 1：本来就带钥匙的不再套一层 HMAC */
++    if ((alg->flags & BCRYPT_ALG_HANDLE_HMAC_FLAG) && ((alg->id >= ALG_ID_KMAC128 && xof( alg->id )) || alg->id == ALG_ID_GMAC))
++        return STATUS_NOT_SUPPORTED;
+     if (alg->id == ALG_ID_CMAC || alg->id == ALG_ID_GMAC)
+     {
+         /* crypt/windows-2025.tsv，没给钥匙时不能创建 CMAC。 */
+@@ -1834,9 +1841,9 @@
+     if ((key->alg_id != ALG_ID_AES && !chacha) || flags || !b || b->cbSize != sizeof(*b) || b->dwInfoVersion != BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION ||
+         !b->pbNonce || !b->pbTag || (b->cbAuthData && !b->pbAuthData)) return STATUS_INVALID_PARAMETER;
+     size = b->cbTag;
++    *result = len; /* 标签长度不对也先说要多长，crypt3.c 的 auth */
+     if (size > 16 || (ccm ? size < 4 || (size & 1) : size < (chacha ? 16 : 12))) return STATUS_INVALID_PARAMETER;
+     if (ccm ? b->cbNonce < 7 || b->cbNonce > 13 : b->cbNonce != 12) return STATUS_INVALID_PARAMETER;
+-    *result = len;
+     if (input && !output) return STATUS_SUCCESS;
+     if (capacity < len) return STATUS_BUFFER_TOO_SMALL;
+     if (!input) input = &dummy;
+@@ -1928,9 +1935,9 @@
+         key->alg_id == ALG_ID_TDES2 || (key->alg_id == ALG_ID_3DES && key->u.s.mode == CHAIN_MODE_ECB) ||
+         (key->u.s.mode == CHAIN_MODE_CFB && (key->alg_id != ALG_ID_AES || key->u.s.feedback)))
+         return local_cipher( key, input, input_len, iv, iv_len, output, output_len, ret_len, flags, TRUE );
+-    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_PARAMETER;
+ 
+     *ret_len = input_len;
++    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_BUFFER_SIZE;
+ 
+     if (input_len & (key->u.s.block_size - 1)) return STATUS_INVALID_BUFFER_SIZE;
+     if (!output) return STATUS_SUCCESS;
+@@ -2113,9 +2120,9 @@
+         key->alg_id == ALG_ID_TDES2 || (key->alg_id == ALG_ID_3DES && key->u.s.mode == CHAIN_MODE_ECB) ||
+         (key->u.s.mode == CHAIN_MODE_CFB && (key->alg_id != ALG_ID_AES || key->u.s.feedback)))
+         return local_cipher( key, input, input_len, iv, iv_len, output, output_len, ret_len, flags, FALSE );
+-    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_PARAMETER;
+ 
+     *ret_len = input_len;
++    if (iv && key->u.s.mode != CHAIN_MODE_ECB && iv_len != key->u.s.block_size) return STATUS_INVALID_BUFFER_SIZE;
+ 
+     if ((flags & BCRYPT_BLOCK_PADDING) && input_len > MAXDWORD - key->u.s.block_size) return STATUS_INVALID_BUFFER_SIZE;
+     if (flags & BCRYPT_BLOCK_PADDING)
+@@ -3020,11 +3027,11 @@
+     else if (!wcscmp( pad->pszAlgId, BCRYPT_SHA512_ALGORITHM )) idx = find_hash( "sha512" );
+     else return STATUS_NOT_SUPPORTED;
+     if (idx < 0 || rng_index < 0) return STATUS_NOT_SUPPORTED;
++    if (written) *written = mod;
+     if (len != hash_descriptor[idx].hashsize || mod < len + 2 || pad->cbSalt > mod - len - 2)
+         return STATUS_INVALID_PARAMETER;
+     if (written)
+     {
+-        *written = mod;
+         if (!signature) return STATUS_SUCCESS;
+         if (size < mod) return STATUS_BUFFER_TOO_SMALL;
+     }
+@@ -3049,11 +3056,12 @@
+     UCHAR *tmp;
+ 
+     if (!input || !written || (!pad->pbLabel && pad->cbLabel) || n < 42 ||
+-        (decrypt ? len != n : len > n - 42)) return STATUS_INVALID_PARAMETER;
++        (decrypt && len != n)) return STATUS_INVALID_PARAMETER;
+     if (idx < 0 || rng_index < 0) return STATUS_NOT_SUPPORTED;
+     if (!decrypt)
+     {
+         *written = n;
++        if (len > n - 42) return STATUS_INVALID_PARAMETER;
+         if (!output) return STATUS_SUCCESS;
+         if (size < n) return STATUS_BUFFER_TOO_SMALL;
+     }
+@@ -3065,7 +3073,7 @@
+         else
+             err = rsa_encrypt_key( input, len, tmp, &got, pad->pbLabel, pad->cbLabel, NULL, rng_index, idx, &rsa );
+         rsa_free( &rsa );
+-        if (err || (decrypt && !valid) || got > n) status = STATUS_UNSUCCESSFUL;
++        if (err || (decrypt && !valid) || got > n) status = STATUS_INVALID_PARAMETER;
+         else
+         {
+             *written = got;
+--- a/dlls/bcrypt/gnutls.c
++++ b/dlls/bcrypt/gnutls.c
+@@ -2891,7 +2891,8 @@
+     if ((ret = pgnutls_privkey_decrypt_data( key_data(params->key)->a.privkey, 0, &e, &d )))
+     {
+         pgnutls_perror( ret );
+-        return STATUS_INTERNAL_ERROR;
++        /* 数据坏了、钥匙不对都是参数不对，crypt3.c 的 rsa */
++        return params->key->alg_id == ALG_ID_RSA ? STATUS_INVALID_PARAMETER : STATUS_INTERNAL_ERROR;
+     }
+ 
+     *params->ret_len = d.size;
+@@ -2967,7 +2968,10 @@
+     if ((ret = pgnutls_pubkey_encrypt_data(key_data(params->key)->a.pubkey, 0, &d, &e)))
+     {
+         pgnutls_perror( ret );
+-        return STATUS_INTERNAL_ERROR;
++        if (params->key->alg_id != ALG_ID_RSA) return STATUS_INTERNAL_ERROR;
++        /* 要封的太长，crypt3.c 的 rsa 1024 SHA512 */
++        *params->ret_len = len_from_bitlen( params->key->u.a.bitlen );
++        return STATUS_INVALID_PARAMETER;
+     }
+ 
+     *params->ret_len = e.size;

@@ -82,9 +82,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn fill_path_with(&self, flat: &Dc, path: &Path) {
         use crate::wine::dc_attr;
         let Some(brush) = self.inside_of(flat.brush, flat) else { return };
-        let Some((_, (_, oy), on)) = self.pixels_of(flat) else { return };
+        let Some((_, (ox, oy), on)) = self.pixels_of(flat) else { return };
+        let on = on.seen_from(ox, oy);
         let winding = self.attr_word(flat, dc_attr::POLY_FILL_MODE) == WINDING;
-        let region = Region::outline(&path.polygons(), winding, (on.top - oy, on.bottom - oy));
+        let region = Region::outline(&path.polygons(), winding, (on.top, on.bottom));
         let rop = pen_line::ternary_of(self.attr_word(flat, dc_attr::ROP_MODE)).unwrap_or(0xf0);
         self.paint_region(flat, &region, &brush, rop);
     }

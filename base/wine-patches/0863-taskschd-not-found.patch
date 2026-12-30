@@ -1,0 +1,29 @@
+From: Keainie contributors
+Subject: [PATCH] taskschd: 没有的文件夹、任务一律答 80070002
+
+安装、卸载和自动更新先问一句计划任务在不在，拿 80070002（找不到）当「还没登记」，别的错当真出错。
+以前文件夹不在时答 80070003。真 Windows 不管少一层还是少几层、问的是文件夹还是任务、查、更新还是删，都答 80070002
+（tools/nt-answers/taskmiss.c、taskrough.c）。
+
+License: LGPL-2.1-or-later
+---
+--- a/dlls/taskschd/folder.c
++++ b/dlls/taskschd/folder.c
+@@ -68,7 +68,7 @@
+     }
+     else err = RegOpenKeyExW(root, path, 0, KEY_READ | KEY_WRITE, key);
+     RegCloseKey(root);
+-    return HRESULT_FROM_WIN32(err == ERROR_FILE_NOT_FOUND ? ERROR_PATH_NOT_FOUND : err);
++    return HRESULT_FROM_WIN32(err); /* 少一层、少几层都是 ERROR_FILE_NOT_FOUND（tools/nt-answers/taskmiss.c） */
+ }
+ 
+ /* 微软 ITaskFolder::RegisterTask、schtasks。登记「文件夹\任务名」时，还没有的文件夹一起建好，
+@@ -85,7 +85,7 @@
+     if (!(copy = wcsdup(path))) return E_OUTOFMEMORY;
+     copy[*name - path - 1] = 0;
+     hr = task_folder(copy, FALSE, key);
+-    if (create && hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) hr = task_folder(copy, TRUE, key);
++    if (create && hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) hr = task_folder(copy, TRUE, key);
+     free(copy);
+     return hr;
+ }

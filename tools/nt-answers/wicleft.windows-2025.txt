@@ -1,0 +1,10 @@
+ico 256x256 BGRA=ok
+png frames=1 metadata=ok
+jpeg frames=1 metadata=ok
+tiff frames=1 metadata=ok
+gif frames=4 metadata=ok
+gray bad=198 first=1,11,22,32
+bgr bad=772 first=0,11,24,29
+rgb bad=774 first=0,11,24,29
+cmyk bad=323 first=19,57,94,131
+errors=4

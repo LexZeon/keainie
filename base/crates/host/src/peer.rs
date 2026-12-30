@@ -22,6 +22,7 @@ use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
 use base_nt::duplicate::{Elsewhere, ReplyWait, PROCESS_ALL_ACCESS};
 use base_nt::handles::{Handle, HandleFlags, Handles, Lent, NameHold, Opened, CURRENT_PROCESS};
+use base_nt::info::Spent;
 use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
@@ -128,15 +129,15 @@ const ASK_AGAIN: u8 = 25;
 /// 有看得见的窗口、又不是硬停的 → 0，它得先问（[`LEAVE`]）。这条连接也留着，断开就是作罢
 const FAREWELL: u8 = 24;
 
-/// 一条消息最长多少（只有先预留的共享内存提交过哪些段是变长的）
-const MOST: usize = 1 << 20;
+/// 一条消息最长多少：替程序发窗口消息的带着它的内容，再加一点别的
+const MOST: usize = base_nt::remote::LARGEST_SENT as usize + (1 << 20);
 /// 那边多久不答就不等了
 const WITHIN_TIME: Duration = Duration::from_secs(20);
 /// 问怎么跑的，等不了那么久：结束它以前也问，它要是停住了，不能让结束它的人跟着等
 const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-13";
+const FOLDER: &str = "p-14";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -401,7 +402,8 @@ fn ended(process: &MacProcess) -> Option<Ended> {
     use base_nt::process::Process;
     let exit = process.exit_code()?;
     let image = process.image().unwrap_or_default();
-    Some(Ended { exit, look: process.look(), image, parent: process.parent() })
+    let spent = process.spent().unwrap_or_default();
+    Some(Ended { exit, look: process.look(), spent, image, parent: process.parent() })
 }
 
 /// 别的进程交过去是什么样：没结束的先替那边连上去，那边接的时候它走没走都一样。它正在结束、连不上了的，等退出码到了交最后的样子
@@ -522,8 +524,8 @@ pub struct Other {
     /// 映像的路径，那边启动时记下的
     image: String,
     exit: Mutex<Option<u32>>,
-    /// 最后知道的怎么跑
-    look: Mutex<Look>,
+    /// 最后知道的怎么跑、一共用过多少
+    look: Mutex<(Look, Spent)>,
     /// 最近问到的四个时间：结束以后问不到了，留着最后一次的
     times: Mutex<base_nt::process::Times>,
 }
@@ -546,8 +548,8 @@ impl Other {
     }
     /// 已经结束了的，也记进 `open`（[`OPEN`]）
     fn ended(open: &mut Vec<Weak<Other>>, mac: u32, ended: Ended) -> Arc<Other> {
-        let Ended { exit, look, image, parent } = ended;
-        let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new(look), Mutex::default());
+        let Ended { exit, look, spent, image, parent } = ended;
+        let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new((look, spent)), Mutex::default());
         let (watched, line) = (Mutex::default(), Line::default());
         let other = Arc::new(Other { mac, peb: 0, watched, line, parent, image, exit, look, times });
         open.push(Arc::downgrade(&other));
@@ -572,7 +574,7 @@ impl Other {
                 parent,
                 image: image.into(),
                 exit: Mutex::default(),
-                look: Mutex::new(Look::NEW),
+                look: Mutex::default(),
                 times: Mutex::new(crate::progman::times()),
             })
         };
@@ -597,14 +599,15 @@ impl Other {
             (_, Told::Over(ended)) => return Some(Other::ended(&mut open, mac, ended)),
         };
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
-        let (exit, look, times) = (Mutex::new(None), Mutex::new(look), Mutex::new(times));
+        let (exit, look, times) = (Mutex::new(None), Mutex::new((look, Spent::default())), Mutex::new(times));
         let watched = Mutex::new(Some(Arc::clone(&line)));
         let other = Arc::new(Other { mac, peb, watched, line: Line::default(), parent, image, exit, look, times });
         let mine = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
             let told = receive(&line).ok().flatten().and_then(|(body, _)| Told::read(&body));
-            let last = if let Some(Told::Over(ended)) = told { Some((ended.exit, ended.look)) } else { None };
+            let last =
+                if let Some(Told::Over(ended)) = told { Some((ended.exit, (ended.look, ended.spent))) } else { None };
             let code = last.map_or(1, |(code, _)| code);
             if let Some(other) = mine.upgrade() {
                 // 它没来得及收的窗口、交的前台，在看得到它结束以前弄好
@@ -648,19 +651,23 @@ impl Other {
     /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
     pub fn look(&self) -> Look {
         if self.exit_code().is_none() && !crate::progman::system(self.mac) {
-            if let Some((look, _)) = ask_about(self.mac) {
+            if let Some((look, _, spent)) = ask_about(self.mac) {
                 // 问的当口结束了的，那时交来的才是最后的
                 let exit = lock(&self.exit);
                 if exit.is_none() {
-                    *lock(&self.look) = look;
+                    *lock(&self.look) = (look, spent);
                 }
             }
         }
-        *lock(&self.look)
+        lock(&self.look).0
+    }
+    /// 结束了的一共用过多少
+    pub fn spent(&self) -> Option<Spent> {
+        self.exit_code().map(|_| lock(&self.look).1)
     }
     /// 结束了以后换的（[`base_nt::process::Process::keep_look`]）
     pub fn keep_look(&self, look: Look) {
-        *lock(&self.look) = look;
+        lock(&self.look).0 = look;
     }
     pub fn times(&self) -> base_nt::process::Times {
         let there = self.exit_code().is_none() && !crate::progman::system(self.mac);
@@ -718,14 +725,14 @@ fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, Told)> {
     Ok((line, told))
 }
 
-/// 问 `mac` 怎么跑、映像的路径。连不上、没答的（不是底座的进程，已经没了）是 `None`
-pub(crate) fn ask_about(mac: u32) -> Option<(Look, String)> {
+/// 问 `mac` 怎么跑、映像的路径、到现在用过多少。连不上、没答的（不是底座的进程，已经没了）是 `None`
+pub(crate) fn ask_about(mac: u32) -> Option<(Look, String, Spent)> {
     let line = connect(mac).ok()?;
     line.set_read_timeout(Some(ABOUT_WITHIN)).ok()?;
     send(&line, &[ABOUT], None).ok()?;
     let (body, _) = receive(&line).ok()??;
     let mut answer = Fields(&body);
-    Some((answer.look()?, answer.string()?))
+    Some((answer.look()?, answer.string()?, answer.spent()?))
 }
 
 /// 进程号是 `mac` 的进程的映像：结束了、句柄还开着的也答得出（chromium/secname3.c 的 `ended_all`、secname5.c 的 `sibling_over`）
@@ -742,7 +749,7 @@ pub(crate) fn image_of(mac: u32) -> Option<String> {
         let other = open.iter().rev().filter_map(Weak::upgrade).find(|other| other.mac == mac);
         other.map(|other| other.image.clone())
     };
-    ask_about(mac).map(|(_, image)| image).or_else(kept)
+    ask_about(mac).map(|(_, image, _)| image).or_else(kept)
 }
 
 /// 等着这个进程结束的连接（[`WATCH`]）：一格放 fd 加一，0 是空的；满了再接一块。退出时在信号处理里也要看，所以不用锁；
@@ -797,10 +804,10 @@ static EXIT: AtomicU64 = AtomicU64::new(0);
 static REST: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// 往等着的连接上说结束了，和 [`send`] 送 [`Told::Over`] 一字不差。信号处理里也能调：前一半在栈上拼，后一半是 [`REST`]
-fn say_over(fd: RawFd, code: u32, look: Look) {
+fn say_over(fd: RawFd, code: u32) {
     let rest = REST.get().map_or(&[][..], Vec::as_slice);
-    let words = crate::child::last_words(code, look);
-    let mut head = [0u8; 25];
+    let words = crate::child::last_words(code, base_nt::tuning::PROCESS.look(), crate::usage::spent());
+    let mut head = [0u8; 5 + crate::child::LAST];
     head[..4].copy_from_slice(&((1 + words.len() + rest.len()) as u32).to_le_bytes());
     head[4] = OVER;
     head[5..].copy_from_slice(&words);
@@ -824,7 +831,6 @@ pub(crate) fn leaving() -> bool {
 /// 这个进程要结束了：退出码、最后怎么跑交给等着的，套接字文件删掉。信号处理里也能调
 pub fn report_exit(code: u32) {
     EXIT.store(u64::from(code) + 1, Ordering::SeqCst);
-    let look = base_nt::tuning::PROCESS.look();
     LEAVING.store(true, Ordering::SeqCst);
     let mut block = Some(&WATCHERS);
     while let Some(watchers) = block {
@@ -832,7 +838,7 @@ pub fn report_exit(code: u32) {
             let fd = watcher.load(Ordering::SeqCst) - 1;
             if fd >= 0 {
                 // 安全：看到它还在格子里，就没人会关（[`LEAVING`]）；写不进去（那边没了）不管
-                say_over(fd, code, look);
+                say_over(fd, code);
             }
         }
         block = watchers.next();
@@ -850,7 +856,7 @@ fn watch(line: UnixStream, about: About) {
     let sent = match EXIT.load(Ordering::SeqCst) {
         0 => send(&line, &Told::Running(about).body().0, None).is_ok(),
         code => {
-            say_over(line.as_raw_fd(), (code - 1) as u32, base_nt::tuning::PROCESS.look());
+            say_over(line.as_raw_fd(), (code - 1) as u32);
             true
         }
     };
@@ -1241,6 +1247,7 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
             }
             Some(ABOUT) => {
                 let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
+                let about = about.spent(crate::usage::spent());
                 if send(&line, &about.0, None).is_err() {
                     return;
                 }
@@ -2888,7 +2895,13 @@ mod tests {
         assert_eq!(base_nt::process::Process::image(&*handed).as_deref(), Some("Z:\\雪.exe"));
         // 交的时候已经连不上、退出码还没到手的：等到了再交
         let asked = std::cell::Cell::new(0);
-        let over = Ended { exit: 7, look: Look::NEW, image: "Z:\\a.exe".into(), parent: 8 };
+        let over = Ended {
+            exit: 7,
+            look: Look::NEW,
+            spent: Spent { faults: 9, ..Spent::default() },
+            image: "Z:\\a.exe".into(),
+            parent: 8,
+        };
         let later = || (asked.replace(asked.get() + 1) == 3).then(|| over.clone());
         assert!(matches!(pack_other(mac, later), Ok((What::Process(_, Some(ended)), None)) if ended == over));
     }

@@ -106,6 +106,7 @@ pub mod socket;
 pub mod space;
 pub mod standin;
 pub mod start;
+pub mod stream;
 pub mod stretch;
 pub mod system_keys;
 pub mod thread;
@@ -245,6 +246,8 @@ impl Status {
     /// 文件锁（[MS-ERREF]，ADR 0242）：读写碰到别人锁住的地方、锁不上、解开没锁的
     pub const SHARING_VIOLATION: Status = Status(0xC000_0043);
     pub const FILE_LOCK_CONFLICT: Status = Status(0xC000_0054);
+    /// 盘上的东西读坏了
+    pub const FILE_CORRUPT: Status = Status(0xC000_0102);
     pub const LOCK_NOT_GRANTED: Status = Status(0xC000_0055);
     pub const RANGE_NOT_LOCKED: Status = Status(0xC000_007E);
     pub const NOT_COMMITTED: Status = Status(0xC000_002D);
@@ -260,6 +263,8 @@ impl Status {
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
     pub const INVALID_USER_BUFFER: Status = Status(0xC000_00E8);
+    /// 没有这个共享（GetLastError 67；链接指着共享的，Mklinks/share）
+    pub const BAD_NETWORK_NAME: Status = Status(0xC000_00CC);
     /// 读到了文件末尾，一个字节都没读到（文档「NtReadFile」）
     pub const END_OF_FILE: Status = Status(0xC000_0011);
     pub const UNSUCCESSFUL: Status = Status(0xC000_0001);
@@ -330,6 +335,10 @@ impl Status {
     pub const REPARSE_POINT_NOT_RESOLVED: Status = Status(0xC000_0280);
     /// 照符号链接自己的句柄再开一次、没说要链接自己（[MS-ERREF] 的 STATUS_IO_REPARSE_DATA_INVALID，ReOpenFile 看到的是 4392）
     pub const IO_REPARSE_DATA_INVALID: Status = Status(0xC000_0278);
+    /// 设、去掉重解析点给的标签不行（Mklinks/set_tag_0，GetLastError 4393）
+    pub const IO_REPARSE_TAG_INVALID: Status = Status(0xC000_0276);
+    /// 已经是另一种标签的（Mklinks/set_other_tag、delete_wrong_tag，GetLastError 4394）
+    pub const IO_REPARSE_TAG_MISMATCH: Status = Status(0xC000_0277);
     /// 带了 OBJ_DONT_REPARSE，路上有链接（[MS-ERREF] 的 STATUS_REPARSE_POINT_ENCOUNTERED）
     pub const REPARSE_POINT_ENCOUNTERED: Status = Status(0xC000_050B);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
@@ -502,6 +511,11 @@ impl Event {
     /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
     /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
     pub fn set(&self) -> bool {
+        if self.auto_reset && self.link.is_none() {
+            if let Some(was) = self.set_one() {
+                return was;
+            }
+        }
         let mut was = if self.auto_reset {
             let _gate = self.gate();
             self.set.fetch_or(SET, Ordering::AcqRel)
@@ -511,15 +525,26 @@ impl Event {
         if was & MOVED != 0 {
             was = self.moved.wait().set().into();
         }
-        // 文档「SetEvent」：已经触发的再设一次没有效果。共用的照 ADR 0288 通知。
-        if self.auto_reset && !self.is_shared() {
-            if was & SET == 0 {
-                crate::wait::released(crate::wait::key_of(self));
-            }
-        } else {
-            changed(crate::wait::key_of(self), self.link.as_ref());
-        }
+        changed(crate::wait::key_of(self), self.link.as_ref());
         was & SET != 0
+    }
+    /// 自动重置的、只在这个进程里的：有人排着就当场归他，状态一直是没触发；没有才记成触发了（ADR 0400）。
+    /// 搬走了的答 None
+    fn set_one(&self) -> Option<bool> {
+        let gate = self.gate();
+        let word = self.set.load(Ordering::Acquire);
+        if word & MOVED != 0 {
+            return None;
+        }
+        // 文档「SetEvent」：已经触发的再设一次没有效果
+        if word & SET != 0 {
+            return Some(true);
+        }
+        let set = |left| left > 0 && self.set.fetch_or(SET, Ordering::AcqRel) & SET == 0;
+        let calls = crate::wait::hand(crate::wait::key_of(self), 1, None, set);
+        drop(gate);
+        calls.wake();
+        Some(false)
     }
     /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
     pub fn reset(&self) -> bool {
@@ -538,6 +563,18 @@ impl Event {
     pub fn pulse(&self) -> bool {
         let gate = self.auto_reset.then(|| self.gate());
         let was = self.set.fetch_and(!SET, Ordering::AcqRel);
+        if self.auto_reset && was & MOVED == 0 {
+            let mut left = 0;
+            let calls = crate::wait::hand(crate::wait::key_of(self), 1, None, |n| {
+                left = n;
+                false
+            });
+            if left == 0 {
+                drop(gate);
+                calls.wake();
+                return was & SET != 0;
+            }
+        }
         self.pulses.fire(self.auto_reset);
         drop(gate);
         // 搬走了的：这个进程里等着的登记在这里，状态在那边
@@ -796,27 +833,32 @@ impl Semaphore {
         if n <= 0 {
             return Err(Status::INVALID_PARAMETER);
         }
-        let was = {
-            let gate = self.gate();
-            if let Some(there) = self.moved.get() {
-                drop(gate);
-                there.release(n as u32)?
-            } else {
-                let was = self.now();
-                let now = i64::from(was) + i64::from(n);
-                if now > i64::from(self.max) {
-                    return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
-                }
-                self.put(now as i32);
-                was
-            }
-        };
-        // 文档「ReleaseSemaphore」：增加几个就能多过几条。共用的照 ADR 0288 通知。
-        if self.is_shared() {
-            changed(crate::wait::key_of(self), self.link.as_ref());
+        let gate = self.gate();
+        let was = if let Some(there) = self.moved.get() {
+            drop(gate);
+            there.release(n as u32)?
         } else {
-            crate::wait::semaphore_released(self, n as usize);
-        }
+            let was = self.now();
+            if i64::from(was) + i64::from(n) > i64::from(self.max) {
+                return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+            }
+            if self.link.is_none() {
+                // 文档「ReleaseSemaphore」：放几个就多过几条。排着的当场拿走，剩下的才加到计数上（ADR 0400）
+                let add = |left| {
+                    self.put(was + left as i32);
+                    left > 0
+                };
+                let calls = crate::wait::hand(crate::wait::key_of(self), n as usize, None, add);
+                drop(gate);
+                calls.wake();
+                return Ok(was);
+            }
+            self.put(was + n);
+            drop(gate);
+            was
+        };
+        // 共用的照 ADR 0288 通知
+        changed(crate::wait::key_of(self), self.link.as_ref());
         Ok(was)
     }
     /// 等它：计数大于 0 就等到，减 1

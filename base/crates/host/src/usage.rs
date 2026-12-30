@@ -4,7 +4,7 @@
 //! 用的都是苹果公开的接口：`task_info` 的 MACH_TASK_BASIC_INFO、`host_statistics64` 的 HOST_VM_INFO64、`host_page_size`
 //! （mach/task_info.h、mach/host_info.h、mach/mach_host.h），`getrusage`（man getrusage），`sysctl` 的 vm.swapusage（man sysctl）。
 
-use base_nt::info::{Memory, PAGE};
+use base_nt::info::{Memory, Spent, PAGE};
 use std::sync::OnceLock;
 
 unsafe extern "C" {
@@ -43,6 +43,12 @@ pub fn this_process() -> (u64, u64, u64) {
     }
     let (resident, peak) = (task.resident_size, task.resident_size_max);
     (resident, peak.max(resident), faults)
+}
+
+/// 这个进程到现在一共用过多少，结束时交给拿着它句柄的。只问 Mac、读原子变量，信号处理里也能调
+pub(crate) fn spent() -> Spent {
+    let (_, resident_peak, faults) = this_process();
+    Spent { resident_peak, faults, traffic: base_nt::traffic::TRAFFIC.counters() }
 }
 
 /// 整台机器的内存，4 KB 一页。`physical` 是物理内存有几页。

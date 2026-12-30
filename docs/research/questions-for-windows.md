@@ -2151,6 +2151,9 @@ gdiplock.exe --reuse > reuse.txt
 
 ## self-d-093（B200）
 
+已答（2026-12-30，两种位数一样）：只要还映射着，按名字盖写都拒绝，NtCreateFile 答 C0000243，CreateFileW 答 1224，长度不变，状态块不动；
+全放掉以后能截到零。答案在 [mapresize/windows-2025.txt](../../tools/nt-answers/mapresize/windows-2025.txt)，底座已照做。
+
 据 [q_section.h](../../tools/nt-answers/q_section.h) 的 file_smaller 和 [q_eof.h](../../tools/nt-answers/q_eof.h) 的 eof_mapped_shrink，
 小映射保留原文件，按句柄截短已有映射的文件会失败。原卷没问按另一个硬链接名覆盖，不能照搬改尾的状态码。
 

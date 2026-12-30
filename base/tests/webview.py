@@ -28,7 +28,7 @@ close refs 0
 
 
 FAKE = EXPECTED.replace('cancel completed', 'fake key popup permission download close-request\ncancel completed')
-FAKE = FAKE.replace('close refs', 'fake reload back forward stop\nfake dialog deferral certificate denied\nfake tier 2 HRESULT 31\n'
+FAKE = FAKE.replace('close refs', 'fake reload back forward stop\nfake dialog deferral certificate denied\nfake tier 2 works\n'
                     'fake post headers response binary deferral menu\nfake download new folder overwrite cancel swap\n'
                     'fake download replaced cancel occupied empty\n'
                     'fake download bytes pdf overwrite failure\nfake pdf swapped success=0 failed=1\nclose refs')

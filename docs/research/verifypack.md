@@ -13,7 +13,7 @@ tools/night-verify.sh web
 tools/night-verify.sh check
 ~~~
 
-也可把参数写成跨进程、真显卡、网页真引擎、整套检查。各组独立，组内两路，240 秒含编译。跨进程和显卡组中小题最多同时两份，跑完帮另一路跑专项。检查组串行编 Rust 和 Swift，另一路跑脚本。单项失败继续，整组到时余项报未运行。只打印失败项和汇总。当前 cross 71、gpu 25、web 4、check 34 项。总数按表中的脚本、批次或专项计，同一项内有一份不合格就算这项未过。全过退出 0，未过退出 1，参数不对退出 2。可先跑 `tools/night-verify.sh --self-test`。
+也可把参数写成跨进程、真显卡、网页真引擎、整套检查。各组独立，组内两路，240 秒含编译。跨进程和显卡组中小题最多同时两份，跑完帮另一路跑专项。检查组串行编 Rust 和 Swift，另一路跑脚本。单项失败继续，整组到时余项报未运行。只打印失败项和汇总。当前 cross 71、gpu 25、web 5、check 34 项。总数按表中的脚本、批次或专项计，同一项内有一份不合格就算这项未过。全过退出 0，未过退出 1，参数不对退出 2。可先跑 `tools/night-verify.sh --self-test`。
 
 每次在 target-cx 新建临时目录。测试用无窗口单屏、虚拟打印、自己的回收目录和打开替身。命名板另起名字。服务和续装沿用本项的短临时目录，网页的测试家也放在本项内。只清本轮目录，保留 Cargo 缓存。网络题用本机回环和临时证书。Unix 套接字路径受 103 字节限制，过深可能开不了进程间服务。预备种子要另复制 rt/lib，按 target-cx 和库目录合计小于 1600 MiB 预留临时盘与并行题空间，放不下就把这项报未过，不清旧缓存。旧 rt 的 DLL 不随 Rust 构建更新，尤其注意 ws2_32、msi、shell32、taskschd、d2d1、prntvpt、windowscodecs 和 wmphoto。
 
@@ -28,7 +28,7 @@ tools/night-verify.sh check
 | hangs、msgspeed，a002、005～008、010、013、014、018、022、023、027 | cross、check | hangs --far 分禁用和直接销毁，查无响应、醒来后销毁及 END，events、hidpi、postdrop、msgall、taskpaint，farchild 底为 0 改逐行核对，键鼠 33 行，计时器和消息队列单测 |
 | a004、009、016、024～026，keys，salvage-a-4 | cross、check | ctlbytes 另对 MDIClient，ansimap、menuedge、layouts 只读默认布局，langtype、langfmt、XAML 类和边界两种位数，菜单和控件单测。补题不据此判真机结果 |
 | firsthour4、salvage-a-1、salvage-b-1～3 及两次重收 b1、salvage-c-1 及重收，d066、067、070、071、077 | cross、check | panels-pe.py 用选择替身，drag-receipt、drag-formats 用 Foundation 替身，剪贴板、固定盘符、盘根冲突、RTF 走宿主回归。named_board 另跑两架构 |
-| webmore、salvage-a-1、salvage-b-1、salvage-c-1 及重收 | web | webview.py --real 先核 SDK、启动成本和替身，再验两个 WKWebView 本地页及子窗截图。另跑接口分档、JS 消息和保存状态 |
+| webmore、salvage-a-1、salvage-b-1、salvage-c-1 及重收 | web | webview.py --real 先核 SDK、启动成本和替身，再验两个 WKWebView 本地页及子窗截图。再问设置项、每一样请求和静态加载器（webview-more.py，两种位数）。另跑接口分档、JS 消息和保存状态 |
 | d2dgeom、fxthree | gpu | 64、32 位各验 d2daa、dash、geomdraw、draw、round2、props。沿用 d2dscore，geomdraw 须 19 行。另核三卷像素容差。range 和 round3 暂只验硬件上下文和 END |
 | printlast、anim | gpu | print2d 各 163 行，print-preview.sh 比状态和 PDF，uianim.sh 比稳定字段、计时器事件和第二卷次序 |
 | wicleft，b006、009、017、025、026 | cross、gpu | wic、wic2 登记分数，wicleft.sh 双位数测隔行、错误流、大图和随机输入 |

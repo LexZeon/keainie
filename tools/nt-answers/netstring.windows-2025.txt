@@ -1,0 +1,46 @@
+Net/4/10/8	e=0 format=2 prefix=8 port=0 0a000000
+Net/4/192.168/16	e=0 format=2 prefix=16 port=0 c0a80000
+Net/4/192.0.2/24	e=0 format=2 prefix=24 port=0 c0000200
+Net/4/192.0.2/16	e=87 format=0 prefix=77 port=7777 
+Net/4/192.0/24	e=0 format=2 prefix=24 port=0 c0000000
+Net/4/0/0	e=0 format=2 prefix=0 port=0 00000000
+Net/4/1.2.3.4/32	e=0 format=2 prefix=32 port=0 01020304
+Net/4/1.2.3.4/31	e=0 format=2 prefix=31 port=0 01020304
+Net/4/192.0.2.0/24	e=0 format=2 prefix=24 port=0 c0000200
+Net/4/192.0.2.128/25	e=0 format=2 prefix=25 port=0 c0000280
+Net/4/192.0.2.0/024	e=0 format=2 prefix=24 port=0 c0000200
+Net/4/192.0.2.0/	e=87 format=0 prefix=77 port=7777 
+Net/4/192.0.2.0	e=87 format=0 prefix=77 port=7777 
+Net/4/0x0a.0.0.0/8	e=87 format=0 prefix=77 port=7777 
+Net/4/192.0.2.0/-1	e=87 format=0 prefix=77 port=7777 
+Net/4/192.0.2.0/2 4	e=87 format=0 prefix=77 port=7777 
+Net/4//8	e=87 format=0 prefix=77 port=7777 
+Net/4/10./8	e=87 format=0 prefix=77 port=7777 
+Net/4/256/8	e=87 format=0 prefix=77 port=7777 
+Net/80/2001:db8::/32	e=0 format=3 prefix=32 port=0 20010db8000000000000000000000000
+Net/80/2001:db8::1/32	e=87 format=0 prefix=77 port=7777 
+Net/80/2001:db8::1/128	e=0 format=3 prefix=128 port=0 20010db8000000000000000000000001
+Net/80/2001:db8/32	e=87 format=0 prefix=77 port=7777 
+Net/80/::/0	e=0 format=3 prefix=0 port=0 00000000000000000000000000000000
+Net/80/2001:db8::/129	e=87 format=0 prefix=77 port=7777 
+Net/80/fe80::%1/64	e=87 format=0 prefix=77 port=7777 
+Net/84/192.0.2/24	e=0 format=2 prefix=24 port=0 c0000200
+Fix/htp://example.test/63	hr=0 out=[hcp://example.test] kept=1
+Fix/httpp://example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/htttp://example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/http:/example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/http:example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/http//example.test/63	hr=1 out=[] kept=1
+Fix/ttp://example.test/63	hr=0 out=[ftp://example.test] kept=1
+Fix/hhtp://example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/htps://example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/fttp://example.test/63	hr=0 out=[ftp://example.test] kept=1
+Fix/ht://example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/mail:a@example.test/63	hr=0 out=[mailto:a@example.test] kept=1
+Fix/example.test/63	hr=1 out=[] kept=1
+Fix/http:\\example.test/63	hr=0 out=[http://example.test] kept=1
+Fix/xyz://example.test/63	hr=1 out=[] kept=1
+Fix/htp://example.test/4	hr=0 out=[hcp] kept=1
+Fix/htp://example.test/19	hr=0 out=[hcp://example.test] kept=1
+Fix/htp://example.test/20	hr=0 out=[hcp://example.test] kept=1
+Fix/http://example.test/5	hr=0 out=[http] kept=1

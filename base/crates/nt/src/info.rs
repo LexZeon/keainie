@@ -288,6 +288,30 @@ pub struct Usage {
     pub faults: u64,
 }
 
+/// 到现在一共用过多少：程序结束了、句柄还开着的，开它的那个照样查得到（tools/nt-answers/gonemem.c 的 `*_gone_*`）
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    pub resident_peak: u64,
+    pub faults: u64,
+    /// [`crate::traffic::Traffic::counters`]
+    pub traffic: [u64; 6],
+}
+
+impl Spent {
+    pub fn to_words(self) -> [u64; 8] {
+        let [a, b, c, d, e, f] = self.traffic;
+        [self.resident_peak, self.faults, a, b, c, d, e, f]
+    }
+    pub fn from_words([resident_peak, faults, a, b, c, d, e, f]: [u64; 8]) -> Spent {
+        Spent { resident_peak, faults, traffic: [a, b, c, d, e, f] }
+    }
+    /// 结束以后的内存计数：地址都还了，在内存里的只剩一点点（`*_gone_memory` 的 now=K），记成一页
+    pub fn usage(self) -> Usage {
+        let Spent { resident_peak, faults, .. } = self;
+        Usage { reserved: 0, reserved_peak: 0, resident: PAGE, resident_peak, faults }
+    }
+}
+
 /// 内存计数（第 3 类）：kernel32 的 GlobalMemoryStatusEx 用它（Wine 的 kernelbase），文档「NtQueryInformationProcess」没写。
 /// 格子的次序照文档「PROCESS_MEMORY_COUNTERS structure」去掉开头的 cb（和 Wine 的 include/winternl.h 的 VM_COUNTERS 一样）：
 /// 虚拟大小的峰值、虚拟大小、缺页次数（ULONG，后面空 4 个字节）、工作集的峰值、工作集、4 个内存池用量、

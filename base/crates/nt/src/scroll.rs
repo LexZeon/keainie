@@ -147,8 +147,8 @@ impl Bar {
             self.min = info.min;
             self.max = info.max.max(info.min);
         }
-        let range = (i64::from(self.max) - i64::from(self.min) + 1).min(i64::from(u32::MAX)) as u32;
-        self.page = self.page.min(range);
+        // 差得 32 位装不下的，真机绕过来再取绝对值（farpos.c 的 bar_0_*、bar_1_*）
+        self.page = self.page.min(self.max.wrapping_sub(self.min).unsigned_abs().saturating_add(1));
         if info.mask & SIF_POS != 0 {
             self.pos = info.pos;
         }
@@ -190,6 +190,10 @@ impl Bar {
     pub fn layout(&self, length: i32) -> Layout {
         let arrow = ARROW.min(length / 2);
         let track = length - 2 * arrow;
+        // 范围 32 位装不下的没有滑块（farpos.c 的 bar_0_*、bar_1_*）
+        if self.max.checked_sub(self.min).is_none() {
+            return Layout { length, arrow, start: 0, end: 0 };
+        }
         let range = i64::from(self.max) - i64::from(self.min) + 1;
         let size = if self.page == 0 {
             ARROW
@@ -365,6 +369,16 @@ mod tests {
         assert_eq!(bar.track, 30, "拖动位置跟着位置");
     }
 
+    /// 真 Windows 2025 的 farpos.c（bar_0_*、bar_2_*）：范围 32 位装不下的，页照绕回来的量夹，没有滑块
+    #[test]
+    fn a_range_too_wide_has_no_thumb() {
+        let mut bar = Bar::default();
+        assert_eq!(bar.set(&all(i32::MIN, i32::MAX, 0x8000_0000, 5)), 5);
+        assert_eq!((bar.page, bar.layout(200).start, bar.layout(200).end), (2, 0, 0));
+        bar.set(&all(-32769, 0x800_0000, u32::MAX, 0));
+        assert_eq!(bar.page, 134_250_498);
+    }
+
     /// SetScrollRange、SetScrollPos（`Window/scroll_pos`：范围 0～49、页 10，设 40 答以前的 20）
     #[test]
     fn the_old_functions_go_through_the_same_rules() {
@@ -426,16 +440,14 @@ mod tests {
         );
     }
 
-    /// 微软 SCROLLINFO、SetScrollInfo：页是 UINT。最后一页从 max - (page - 1) 开始。
+    /// 微软 SCROLLINFO、SetScrollInfo：页是 UINT。最后一页从 max - (page - 1) 开始。范围装不下的见 `a_range_too_wide_has_no_thumb`
     #[test]
     fn large_pages_keep_the_last_position_in_range() {
         let mut bar = Bar::default();
         for (min, max, page, last) in [
             (0, i32::MAX, 0x8000_0000, 0),
             (i32::MIN, -1, 0x8000_0000, i32::MIN),
-            (i32::MIN, i32::MAX, 0x8000_0001, -1),
-            (i32::MIN, i32::MAX, u32::MAX, i32::MIN + 1),
-            (-100, i32::MAX, 0, i32::MAX),
+            (-100, i32::MAX - 100, 0, i32::MAX - 100),
         ] {
             assert_eq!(bar.set(&all(min, max, page, max)), last);
             assert_eq!((bar.track, bar.page, bar.needed()), (last, page, last > min));
@@ -459,12 +471,13 @@ mod tests {
     #[test]
     fn dragging_across_zero_does_not_wrap() {
         let mut bar = Bar::default();
-        bar.set(&all(i32::MIN, i32::MAX, 1, i32::MIN));
+        const HALF: i32 = 1 << 30;
+        bar.set(&all(-HALF, HALF - 1, 1, -HALF));
         let layout = bar.layout(204);
         assert_eq!(bar.dragged(&layout, 81), 0);
-        assert_eq!(bar.dragged(&layout, 162), i32::MAX);
-        for page in [0, 1, 65537, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff] {
-            bar.set(&all(i32::MIN, i32::MAX, page, 0));
+        assert_eq!(bar.dragged(&layout, 162), HALF - 1);
+        for page in [0, 1, 65537, 0x3fff_ffff, 0x4000_0000, 0x7fff_ffff] {
+            bar.set(&all(-HALF, HALF - 1, page, 0));
             let layout = bar.layout(1024);
             if layout.room() > 0 {
                 let mut previous = bar.min;

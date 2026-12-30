@@ -126,15 +126,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let sized = chosen.sized();
         let ((down, thick), (up, bar)) = chosen.main.face.lines(sized);
-        let mut line = |top: i32, thick: i32| {
-            let [l, t, r, b] = [cell.left, top, cell.right, top + thick].map(|v| f64::from(v) * PIXEL);
+        let mut line = |down: i32, thick: i32| {
+            let top = f64::from(placed.baseline) + f64::from(down);
+            let [l, t, r, b] =
+                [f64::from(cell.left), top, f64::from(cell.right), top + f64::from(thick)].map(|v| v * PIXEL);
             path.lines(&[(l, t), (r, t), (r, b), (l, b)], true);
         };
         if sized.underline && cell.right > cell.left {
-            line(placed.baseline + down, thick);
+            line(down, thick);
         }
         if sized.strike_out && cell.right > cell.left {
-            line(placed.baseline - up, bar);
+            line(-up, bar);
         }
         self.trace(dc, path);
     }
@@ -292,20 +294,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 一条路盖住哪些点（文档「PathToRegion」）：照 DC 的填充模式（SetPolyFillMode），没合上的也当合上。空的路径、太大的
-    /// （[`Path::is_too_big`]）答 None
-    fn inside_path(&self, dc: &Dc, path: &Path) -> Option<Region> {
+    /// （[`Path::is_too_big`]）答 None。只算 `rows` 那些行
+    fn inside_path(&self, dc: &Dc, path: &Path, rows: (i32, i32)) -> Option<Region> {
         if path.is_empty() || path.is_too_big() {
             return None;
         }
         let winding = self.attr_word(dc, crate::wine::dc_attr::POLY_FILL_MODE) == WINDING;
-        Some(Region::outline(&path.polygons(), winding, (i32::MIN, i32::MAX)))
+        Some(Region::outline(&path.polygons(), winding, rows))
     }
 
     /// `NtGdiPathToRegion(DC)`（文档「PathToRegion」）：答新区域（设备坐标）；空的、太大的路径答 0、不设错误码
     /// （`Window/path_clip_line`、`hugepath_rect_*`）
     pub(crate) fn path_to_region(&self, a: &Arguments) -> Status {
         let Some((dc, path)) = self.take_path(a) else { return Status(0) };
-        Status(self.inside_path(&dc, &path).and_then(|region| self.make_region(region)).unwrap_or(0))
+        Status(
+            self.inside_path(&dc, &path, (i32::MIN, i32::MAX)).and_then(|region| self.make_region(region)).unwrap_or(0),
+        )
     }
 
     /// `NtGdiSelectClipPath(DC, 合法)`（文档「SelectClipPath」）：拿路径盖住的地方裁，合法同 ExtSelectClipRgn
@@ -319,7 +323,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let Some((dc, path)) = self.take_path(a) else { return Status(0) };
-        let Some(given) = self.inside_path(&dc, &path) else { return Status(0) };
+        let Some(given) = self.inside_path(&dc, &path, self.clip_rows(&dc)) else { return Status(0) };
         Status(u32::from(self.select_device_clip(&dc, given, mode).is_some()))
     }
 }

@@ -40,7 +40,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         if let Some((_, (x, y), _)) = self.base_pixels(dc) {
-            self.note_drawn(dc, offset(&r, -x, -y));
+            self.note_drawn(dc, r.seen_from(x, y));
         }
     }
 

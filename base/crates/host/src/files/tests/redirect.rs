@@ -69,7 +69,7 @@ fn attempt(drives: &Drives, asked: Asked, open: Open, empty: bool, remove: bool)
     }
     let found = find_to_open(drives, asked, open, false)?;
     let name = OpenName { drives, asked, itself: false };
-    open_existing_with(&found, open, empty, remove, true, Some(name)).map(|f| f.is_some())
+    open_existing_with(&found, open, empty, remove, Some(PLAIN), Some(name)).map(|f| f.is_some())
 }
 
 fn run(alias: bool) -> io::Result<()> {

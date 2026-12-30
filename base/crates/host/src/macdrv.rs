@@ -12,7 +12,8 @@
 //! | 9 | 64 | `macdrv_view_release_metal_view(Metal 视图)` |
 //!
 //! 这张表的布局是 DXMT 和 Wine 的 Mac 驱动之间私下的约定，不是公开接口：哪天 DXMT 的表多一项、挪一格，拿错函数就直接崩，还很难查。
-//! 所以底座先认 winemetal.so 是哪一版（Mach-O 的 LC_UUID，每次编出来都不一样），对过布局的才填表；
+//! 所以底座先认布局，对过的才填表：我们编的 winemetal.so 导出一个记号 [`MARK`]（patches/dxmt/0018，旁边有断言看着布局）；
+//! 没有记号的老版认 Mach-O 的 LC_UUID，每次编出来都不一样，只认 [`KNOWN`] 那几份。
 //! 不认得的表一直空着，DXMT 见了空的就说建不了 Metal 视图（不崩），底座在标准错误里说这版还没对过。
 
 use std::ffi::c_void;
@@ -31,7 +32,12 @@ pub struct Functions([AtomicPtr<c_void>; 24]);
 #[used]
 pub static macdrv_functions: Functions = Functions([const { AtomicPtr::new(std::ptr::null_mut()) }; 24]);
 
-/// 对过表的布局的 DXMT：winemetal.so 的 LC_UUID 和说明。都是 v0.81（winemetal_unix.c:1671–1682 的表，用前 9 项）
+/// winemetal.so 导出的记号：一个 32 位的数，窗口表和窗口记录是第几种布局
+pub const MARK: &std::ffi::CStr = c"keainie_window_table";
+/// 上面那张表和 [`Record`] 的布局
+const LAYOUT: u32 = 1;
+
+/// 没有记号、对过表的布局的 DXMT：winemetal.so 的 LC_UUID 和说明。都是 v0.81（winemetal_unix.c:1671–1682 的表，用前 9 项）
 const KNOWN: [([u8; 16], &str); 3] = [
     (
         [0xC2, 0x13, 0xE1, 0x42, 0x92, 0xEF, 0x36, 0x2A, 0xAF, 0x54, 0xA1, 0x71, 0xCD, 0xC1, 0xA5, 0x64],
@@ -52,9 +58,14 @@ pub fn recognised(uuid: &[u8; 16]) -> Option<&'static str> {
     KNOWN.iter().find(|(known, _)| known == uuid).map(|(_, name)| *name)
 }
 
+/// 这份 winemetal.so 要的表是不是底座给的这一种：有记号的只看记号，没有的看 UUID
+pub fn fits(mark: Option<u32>, uuid: Option<&[u8; 16]>) -> bool {
+    mark.map_or_else(|| uuid.and_then(recognised).is_some(), |mark| mark == LAYOUT)
+}
+
 /// 装上了一个 unix 库：是对过的 DXMT 就填表；叫 winemetal.so 却不认得的，说一声（ADR 0238）
-pub fn library_loaded(file_name: &str, uuid: Option<[u8; 16]>) {
-    if uuid.as_ref().and_then(recognised).is_some() {
+pub fn library_loaded(file_name: &str, mark: Option<u32>, uuid: Option<[u8; 16]>) {
+    if fits(mark, uuid.as_ref()) {
         offer();
     } else if file_name == "winemetal.so" {
         let uuid = uuid.map_or_else(|| "没有".into(), |u| u.iter().map(|b| format!("{b:02X}")).collect::<String>());

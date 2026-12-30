@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! B131。真 Windows 的 WakeOne/auto、auto_twice、manual 和 q_waitmany.h 的 any_auto_both、all_not_reserved。
-//! 两人已经在等时连发两次，第二次的前值还要问真机（eventpair.c）。按「ZwSetEvent」核对前值和总数，不指定谁先醒。
+//! 两人已经在等时连发两次，两次的前值都是 0，两人各得一份（eventpair.c、handoff.c，ADR 0400）。
 //! ADR 0333 的睡法按进程装一次，单放一份，免得别的题的广播叫醒这里的线程。
 #![cfg(target_os = "macos")]
 
@@ -104,7 +104,7 @@ fn pair(case: Case) {
         let first = start(0);
         let second = start(1);
         assert_eq!(set(&calls, event), 0);
-        // 任意一个的被第二项点名，回来时第一项也有了。取走第一项后，要把第二项交给另一人。
+        // 任意一个的已经归了第二项，再触发第一项也不改，第一项留着（handoff.c 的 second_then_first）。
         if matches!(case, Case::Any) {
             assert_eq!(set(&calls, other), 0);
         }
@@ -114,26 +114,28 @@ fn pair(case: Case) {
             let wakes = count();
             first.go.send(()).unwrap();
             second.go.send(()).unwrap();
-            // SetEvent：第二次看到已经触发就没有新的一份。不补发，按前值核对总数，前值本身留给真机。
             let mut results = [(); 2].map(|_| done.recv_timeout(LIMIT).expect("没有按时收到等待结果"));
             results.sort_by_key(|&(id, _)| id);
             let [(_, a), (_, b)] = results;
             let success = if matches!(case, Case::Mixed) { Status(1) } else { Status::SUCCESS };
             eprintln!("{case:?} prev=0,{prev} 点名={wakes:?} 等待结果={},{}", a.0, b.0);
-            assert!(a == success || a == Status::TIMEOUT);
-            assert!(b == Status::SUCCESS || b == Status::TIMEOUT);
-            assert_eq!(wakes.iter().sum::<usize>(), 1 + usize::from(prev == 0));
-            assert_eq!(wakes, [usize::from(a == success), usize::from(b == Status::SUCCESS)]);
+            assert_eq!((prev, a, b), (0, success, Status::SUCCESS));
+            assert_eq!(wakes, [1, 1]);
             return;
         }
-        // ADR 0333：全都要的也会起来看，但不占那一份。先排的先点名只核底座自己的次序。
-        let expected = if matches!(case, Case::Manual | Case::All) { [1, 1] } else { [1, 0] };
+        // ADR 0400：全都要的不占那一份，归了别人、东西没触发着，也就不必起来看。
+        let expected = match case {
+            Case::Manual => [1, 1],
+            Case::All => [0, 1],
+            _ => [1, 0],
+        };
         assert_eq!(count(), expected, "{case:?}");
         first.go.send(()).unwrap();
         second.go.send(()).unwrap();
         let take = || {
             let (id, result) = done.recv_timeout(LIMIT).expect("没有及时叫醒，不能等到时限再查");
-            assert_eq!(result, Status::SUCCESS, "{case:?}，线程 {id}");
+            let second = matches!(case, Case::Any) && id == 0;
+            assert_eq!(result, if second { Status(1) } else { Status::SUCCESS }, "{case:?}，线程 {id}");
             id
         };
         let who = take();
@@ -141,7 +143,10 @@ fn pair(case: Case) {
             assert_eq!(who, 1, "还缺一项的不能截住单等");
             assert_eq!(set(&calls, other), 0);
         }
-        if matches!(case, Case::Spaced | Case::All) {
+        if matches!(case, Case::Any) {
+            assert_eq!(wait_one(&calls, other, NOW), Status::SUCCESS, "没归人的那一份留着");
+        }
+        if matches!(case, Case::Spaced | Case::All | Case::Any) {
             assert_eq!(wait_one(&calls, event, NOW), Status::TIMEOUT);
             assert_eq!(set(&calls, event), 0);
         }

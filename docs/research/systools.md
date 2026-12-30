@@ -27,7 +27,7 @@
 | [timeout](https://learn.microsoft.com/windows-server/administration/windows-commands/timeout) | 有，重定向下 /t 0 和 /t 0 /nobreak 都得 101 | 沿用。缺交互控制台对照，留真机对照 |
 | [choice](https://learn.microsoft.com/windows-server/administration/windows-commands/choice) | 缺 | /c /n /cs /m /t /d，选项从 1 数，非法 255。测了零等待、大小写和重定向，按要求不响铃 |
 | [clip](https://learn.microsoft.com/windows-server/administration/windows-commands/clip) | 缺 | 从文件或管道读，写 CF_UNICODETEXT。无头命名板同进程读回 UTF-8、UTF-16LE、GBK。跨进程没读到 |
-| [tar](https://learn.microsoft.com/windows/tar/) | 缺 | ustar、部分 pax、gzip 和 ZIP。-cf、-czf、-caf、-tf、-xf、-C、-v、-f -，按文件头认压缩包。建包、列包、解包成功 0，已有的普通文件覆盖；坏档、越界拒绝 1，链接跳过、其余照解、答 1 |
+| [tar](https://learn.microsoft.com/windows/tar/) | 缺 | ustar、部分 pax、gzip 和 ZIP。-cf、-czf、-caf、-tf、-xf、-C、-v、-f -，按文件头认压缩包。建包、列包、解包成功 0，已有的普通文件覆盖；坏档、越界拒绝 1，链接真建（[ADR 0401](../adr/0401-real-links.md)），建不成的跳过、其余照解、答 1 |
 | [curl](https://learn.microsoft.com/windows/curl/) | 缺 | 单地址 file、HTTP(S) GET 和 HEAD。离线 -fsSL、-o、缺源 37、写失败 23、不支持协议 1。HTTP(S) 尚未联机验 |
 | [powercfg](https://learn.microsoft.com/windows-hardware/design/device-experiences/powercfg-command-line-options) | 缺 | /a 按环境答 S1～S4，/aliases 列三种常用方案别名。/list、/getactivescheme 调到底座仍报未实现 1 |
 | [netsh](https://learn.microsoft.com/windows-server/administration/windows-commands/netsh-interface) | /? 得 0 却空 | interface show interface、interface ipv4 或 ipv6 show interfaces 或 addresses。本地只读，查不到指定接口 1，不配置代理、防火墙或网卡 |
@@ -46,11 +46,11 @@
   编解码走 [CryptBinaryToStringA](https://learn.microsoft.com/windows/win32/api/wincrypt/nf-wincrypt-cryptbinarytostringa) 和 [CryptStringToBinaryA](https://learn.microsoft.com/windows/win32/api/wincrypt/nf-wincrypt-cryptstringtobinarya)，上限 64 MiB。证书首尾见 [Key Vault 示例](https://learn.microsoft.com/azure/key-vault/certificates/certificate-scenarios)。省略摘要算法、完整错误值留真机题，不读证书库。
 - tar 格式照 [tar(5)](https://man.freebsd.org/cgi/man.cgi?query=tar&sektion=5)。读写 ustar，局部 pax 头支持 path、size 和 mtime（只还原到秒），UTF-8 路径限 256 字节。
   git archive 开头的全局头跳过，GNU 的长名字头认得。以前这两样、包里有一条链接、或者解过一遍再解，都是整包不解。
-  底座还建不出符号链接，包里的链接报名字后跳过，其余文件照解，末了答 1，脚本知道没解全。ZIP 里有链接的仍整包拒绝。
+  包里的符号链接、硬链接照真 Windows 的 tar 建（`tools/nt-answers/tarlinks.c`，17 行对 16）。建不成的、要经过链接往里放的报名字后跳过，其余文件照解，末了答 1，脚本知道没解全。ZIP 里有链接的仍整包拒绝，建包遇到链接也拒绝。
   按 [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html)、[RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html) 和 [PKWARE APPNOTE](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) 读写单成员 gzip 和单卷 ZIP（存放或 Deflate），不外调宿主。
   按 [tar(1)](https://man.freebsd.org/cgi/man.cgi?query=tar&sektion=1) 用 `-f -` 从标准输入读或写到标准输出。用文件重定向验了 curl 的输出交给 tar，真实管道待验。
   标准输入、gzip 的 tar 流各限 256 MiB，ZIP 的内容连同基本 tar 头和对齐也限 256 MiB。解压先用环境里的临时文件核长度、校验和、路径和类型，关句柄即删除。
-  只解普通文件和目录，拒绝越界、链接、覆盖、加密、ZIP64、未知扩展和 7z。写入时遇到包内重名、磁盘错误等，不回滚之前已写的条目。
+  只解普通文件、目录和 tar 里的链接，拒绝越界、覆盖、加密、ZIP64、未知扩展和 7z。写入时遇到包内重名、磁盘错误等，不回滚之前已写的条目。
   用 Python tarfile、zipfile、gzip 和 zlib 双向对照内容。独立抽测 x64 用 13 个自建文件对照 gzip，另读 0～9 级和五种压缩策略生成的数据。
 - curl 按 [选项](https://curl.se/docs/manpage.html) 和 [退出值](https://everything.curl.dev/cmdline/exitcode.html) 接 WinHTTP，只直连。没有外调 Mac 命令、自动认证、上传、跳过证书校验或读写系统代理。联机、跳转和证书错误仍须外验。
 - [电源方案](https://learn.microsoft.com/windows/win32/power/power-setting-guids) 的别名和实际安装的方案分开。PowerGetActiveScheme 等仍是[空桩](stubs.md)。netsh、powercfg 和任务列表只做部分字段，列宽、语言和顺序还没有真机比对。计划任务没有计时服务，下一次运行时间留空。

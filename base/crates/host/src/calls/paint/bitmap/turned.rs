@@ -74,10 +74,10 @@ impl Turned {
         let all = self.width(laid);
         let ink = || Some(picked.shape(laid.1, &self.grown(), outline::GGO_METRICS)?.ink());
         let Some((a, b)) = (laid.1 != 0 || laid.2 != 0).then(ink).flatten() else {
-            return [0, all.max(0), all - all.max(0)];
+            return [0, all.max(0), all.min(0)];
         };
         let [a, b] = [a, b].map(|v| logical(f64::from(v), self.way.scale.0));
-        [a, b, all - a - b]
+        [a, b, all.saturating_sub(a).saturating_sub(b)]
     }
 
     /// 选的字号到设备的像素放大了多少，还没转
@@ -273,22 +273,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY
             && self.has_grays(dc);
         let glyphs = self.turned_glyphs(turned, run, base, seen, smooth);
-        let boxes = glyphs.iter().map(|((x, y), m, _)| Rect {
-            left: x + m.left,
-            top: y - m.top,
-            right: x + m.left + m.width,
-            bottom: y - m.top + m.height,
-        });
+        let boxes = glyphs.iter().map(|((x, y), m, _)| Rect::sized(m.left, -m.top, m.width, m.height).moved(*x, *y));
         let all = fills.iter().map(|(region, _)| region.bounds()).chain(boxes).filter(|r| !is_empty(r));
         let Some(bounds) = all.reduce(|a, b| a.union(b)) else { return Status(1) };
         self.plot_on(&flat, bounds, 0xf0, |plot: &mut Plot| {
             for (region, color) in &fills {
                 region.rects().iter().for_each(|r| plot.fill(*r, *color));
             }
-            for ((left, top), m, shape) in &glyphs {
+            for (at, m, shape) in &glyphs {
                 let dots = shape.coverage(m, smooth);
-                for (y, row) in (top - m.top..).zip(dots.chunks_exact(m.width as usize)) {
-                    for (x, &cover) in (left + m.left..).zip(row) {
+                let (left, top) = base_nt::metrics::plus(*at, (m.left, -m.top));
+                for (y, row) in (top..).zip(dots.chunks_exact(m.width as usize)) {
+                    for (x, &cover) in (left..).zip(row) {
                         if cover != 0 && clip.is_none_or(|c| c.contains(x, y)) {
                             plot.cover(x, y, fore, cover);
                         }

@@ -13,18 +13,41 @@ use std::path::{Path, PathBuf};
 /// 程序看到的系统语言：照 Mac 的首选语言（系统设置「语言与地区」排第一的那个，[`base_nt::language`]），认不得的是英语。
 /// 环境变量 `KEAINIE_BASE_LANG`（「en-US」这样的）给了照它：和真 Windows 对答案时用，那几台是英语的
 pub fn own_language() -> u16 {
-    static OWN: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    *OWN.get_or_init(|| {
+    own().0
+}
+
+/// 用户的地区没有语言号的话叫什么（[`base_nt::language::name_without_id`]）
+pub fn own_locale_name() -> Option<&'static str> {
+    own().1.as_deref()
+}
+
+fn own() -> &'static (u16, Option<String>) {
+    static OWN: std::sync::OnceLock<(u16, Option<String>)> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| {
         let asked = std::env::var("KEAINIE_BASE_LANG").ok().filter(|l| !l.is_empty());
-        asked
-            .or_else(|| match STAMP.get() {
-                Some(stamp) => remembered(&settings()?, stamp, mac_language),
-                None => mac_language(),
-            })
-            .and_then(|l| base_nt::language::language_id(&l))
-            .unwrap_or(base_nt::language::ENGLISH)
+        let tag = asked.or_else(|| match STAMP.get() {
+            Some(stamp) => remembered(&settings()?, stamp, mac_language),
+            None => mac_language(),
+        });
+        let tag = tag.unwrap_or_default();
+        let id = base_nt::language::language_id(&tag).unwrap_or(base_nt::language::ENGLISH);
+        (id, base_nt::language::name_without_id(&tag))
     })
 }
+
+/// 借来的 ntdll、kernelbase 从这个环境变量知道用户的地区叫什么（Wine 自己的办法：没有语言号的地区，
+/// NtQueryDefaultLocale 答 [`UNLISTED`]，名字放在这里）。每个进程起来都照眼下的补上，开子进程的人没给也不少
+pub fn with_locale(mut environment: Vec<String>, name: Option<&str>) -> Vec<String> {
+    const VARIABLE: &str = "WINEUSERLOCALE";
+    if let Some(name) = name {
+        environment.retain(|one| one.split_once('=').is_none_or(|(n, _)| !n.eq_ignore_ascii_case(VARIABLE)));
+        environment.push(format!("{VARIABLE}={name}"));
+    }
+    environment
+}
+
+/// 文档「LOCALE_CUSTOM_* Constants」的 LOCALE_CUSTOM_UNSPECIFIED
+const UNLISTED: u32 = 0x1000;
 
 /// 上回问到的语言记在哪（[`keep_language_in`]）
 static STAMP: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -124,6 +147,7 @@ fn locale_slot(user: bool) -> &'static std::sync::atomic::AtomicU32 {
 /// 默认区域：设过的，没设过（或设的是 0）答 [`own_language`]
 pub fn default_locale(user: bool) -> u32 {
     match locale_slot(user).load(std::sync::atomic::Ordering::Relaxed) {
+        0 if user && own_locale_name().is_some() => UNLISTED,
         0 => own_language().into(),
         lcid => lcid,
     }
@@ -457,13 +481,21 @@ mod locale_tests {
     }
 
     #[test]
+    fn only_a_locale_without_an_id_is_named_in_the_environment() {
+        let given = vec!["A=1".to_string(), "wineuserlocale=en-DE".into()];
+        assert_eq!(with_locale(given.clone(), None), given);
+        assert_eq!(with_locale(given, Some("en-CN")), ["A=1", "WINEUSERLOCALE=en-CN"]);
+    }
+
+    #[test]
     fn default_locales_start_at_the_system_language_and_keep_what_was_set() {
         let own = u32::from(own_language());
-        assert_eq!(default_locale(true), own);
+        let person = if own_locale_name().is_some() { UNLISTED } else { own };
+        assert_eq!(default_locale(true), person);
         set_default_locale(true, 0x0416);
         assert_eq!(default_locale(true), 0x0416);
         assert_eq!(default_locale(false), own, "系统的没动");
         set_default_locale(true, 0);
-        assert_eq!(default_locale(true), own);
+        assert_eq!(default_locale(true), person);
     }
 }

@@ -5,6 +5,7 @@
 
 use super::*;
 use base_nt::caret::{Carets, Flip, Look};
+use base_nt::metrics::{less, plus};
 use base_nt::win_event::*;
 
 /// 文档「CreateCaret」：hBitmap 给 1 是灰的
@@ -37,7 +38,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     look => {
                         for y in r.top..r.bottom {
                             for x in r.left..r.right {
-                                let (cx, cy) = (x - dx - whole.left, y - dy - whole.top);
+                                let (cx, cy) = whole.local(less((x, y), (dx, dy)));
                                 let mask = match look {
                                     Look::Bitmap(pixels) => {
                                         pixels.get((cy * width + cx) as usize).copied().unwrap_or(0) & 0xff_ffff
@@ -231,8 +232,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn caret_back(&self, hwnd: u32, (dx, dy): (i32, i32)) {
         if (dx, dy) != (0, 0) {
             // ScrollWindowEx 进来时已换成窗口单位。
-            let (x, y) = self.with_caret(|c| c.pos());
-            if let Ok(flips) = self.with_caret(|c| c.place(x + dx, y + dy, counter(), Self::blink_time())) {
+            let (x, y) = plus(self.with_caret(|c| c.pos()), (dx, dy));
+            if let Ok(flips) = self.with_caret(|c| c.place(x, y, counter(), Self::blink_time())) {
                 self.flip_all(flips.into_iter().flatten());
             }
         }

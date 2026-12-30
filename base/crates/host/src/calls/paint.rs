@@ -290,7 +290,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn monitor_dc(&self, hdc: u64, screen: Rect) -> Option<u32> {
         let dc = self.find_dc(hdc)?;
         let ((left, top), _) = self.dc_place(&dc)?;
-        self.new_dc(dc.window, dc.whole, Some(offset(&screen, -left, -top)), false)
+        self.new_dc(dc.window, dc.whole, Some(screen.seen_from(left, top)), false)
     }
 
     pub(crate) fn drop_monitor_dc(&self, handle: u32) {
@@ -593,7 +593,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if is_empty(&part) {
                     continue;
                 }
-                let r = offset(&part, -dest.left, -dest.top);
+                let r = part.seen_from(dest.left, dest.top);
                 self.edit(bitmap::Target::Canvas(top), r, |surface, _| {
                     let sample = |v: i32, origin: i32| {
                         (i64::from(v) * i64::from(from)).div_euclid(i64::from(to)) - i64::from(origin)
@@ -828,8 +828,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let there = intersect(&intersect(&offset(&surface.bounds(), was.left, was.top), &was), &now);
         if !is_empty(&there) {
             let mut pixels = Vec::new();
-            surface.read_whole(offset(&there, -was.left, -was.top), 0, &mut pixels);
-            next.blt(offset(&there, -now.left, -now.top), &pixels, 0, 0xcc);
+            surface.read_whole(there.seen_from(was.left, was.top), 0, &mut pixels);
+            next.blt(there.seen_from(now.left, now.top), &pixels, 0, 0xcc);
         }
         next.touch(next.bounds());
         *surface = next;
@@ -1048,7 +1048,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let apart = clips && !matches!(edge, Edge::Whole);
         let (own, parts) = base_nt::paint::share(inside, apart, &children);
         self.windows.with(u64::from(hwnd), |w| {
-            w.off_card().update.invalidate_region(&own.offset(-client.left, -client.top), true)
+            w.off_card().update.invalidate_region(&own.seen_from(client.left, client.top), true)
         });
         self.sync_paint(hwnd);
         if let Some(at_once) = &mut at_once {
@@ -1060,11 +1060,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (left, top) = (child.window.left, child.window.top);
             let size = (child.window.width(), child.window.height());
             self.windows.with(u64::from(child.hwnd), |w| match edge {
-                Edge::Own => w.update.add_border(&part.offset(-left, -top), size),
+                Edge::Own => w.update.add_border(&part.seen_from(left, top), size),
                 // MovePaint 和 MoveKidClip 的 kid_plain_partly_off_back：原来已欠整个
                 // 客户区，移回来又露出一截边框，WM_NCPAINT 给 1。只露出一条的仍给区域。
                 Edge::Same(_) if w.update.covers(w.client) => w.update.owe_whole_frame(),
-                Edge::Same(region) => w.update.add_border(&region.offset(-left, -top), size),
+                Edge::Same(region) => w.update.add_border(&region.seen_from(left, top), size),
                 Edge::Whole => w.update.owe_frame(true, size),
             });
             self.expose(child.hwnd, &part, but, edge, at_once.as_deref_mut().filter(|_| clips));
@@ -1146,13 +1146,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 发 WM_ERASEBKGND（wParam 是一个画在客户区上的 DC，只画在 `clip`、`region` 里，都是客户区坐标），答窗口过程答的；窗口没了答 None。
-    /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
     fn send_erase_in(&self, hwnd: u32, clip: Rect, region: Option<&Region>) -> Option<i64> {
         let hdc = self.client_dc(hwnd, Some(clip), region);
-        let answer = self.send(hwnd, base_nt::window::WM_ERASEBKGND, hdc.map_or(0, u64::from), 0);
+        let answer = self.send_erase(hwnd, hdc.unwrap_or(0));
         if let Some(hdc) = hdc {
             self.finish_drawing(hdc.into());
         }
+        answer
+    }
+
+    /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
+    fn send_erase(&self, hwnd: u32, hdc: u32) -> Option<i64> {
+        let answer = self.send(hwnd, base_nt::window::WM_ERASEBKGND, hdc.into(), 0);
         if let Some(answer) = answer {
             self.windows.with(u64::from(hwnd), |w| w.off_card().update.unerased = answer == 0);
         }
@@ -1184,7 +1189,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(_) => (client.left, client.top),
                 None => return 1,
             };
-            self.brush_on(&dc, offset(&client, -x, -y), &brush, 0xf0);
+            self.brush_on(&dc, client.seen_from(x, y), &brush, 0xf0);
         }
         1
     }
@@ -1199,7 +1204,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// `r`（画的那块像素的坐标）左上角在 DC 的设备坐标里是哪儿；`to` 是 [`Self::pixels_of`] 答的偏移（带着挪过的原点，图案不跟它走）
     fn device_of(dc: &Dc, to: (i32, i32), r: &Rect) -> (i32, i32) {
-        (r.left - to.0.wrapping_sub(dc.shift.0), r.top - to.1.wrapping_sub(dc.shift.1))
+        base_nt::metrics::less((r.left, r.top), (to.0.wrapping_sub(dc.shift.0), to.1.wrapping_sub(dc.shift.1)))
     }
 
     /// 画刷的颜色：实心的答颜色（DC 画刷答 DC 属性里的），空画刷、认不得的答 None
@@ -1374,12 +1379,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let hdc = self.client_dc(full, Some(asked), Some(&region))?;
         // 看得见的那块在屏幕上，答的是客户区坐标
         let seen = self.find_dc(u64::from(hdc)).map(|dc| self.system_region(&dc).bounds()).unwrap_or_default();
-        if update.erases() && !is_empty(&seen) && self.send_erase_in(full, asked, Some(&region)).is_none() {
+        // 擦背景和画用同一个 DC：程序擦的时候改的颜色、字体、原点，画的时候还在（EraseDc/common_*）
+        if update.erases() && !is_empty(&seen) && self.send_erase(full, hdc).is_none() {
             self.finish_drawing(hdc.into());
             return None;
         }
         let (erase, client) = self.windows.with(hwnd, |w| (w.update.unerased, w.client))?;
-        let paint = if is_empty(&seen) { Rect::default() } else { offset(&seen, -client.left, -client.top) };
+        let paint = if is_empty(&seen) { Rect::default() } else { seen.seen_from(client.left, client.top) };
         Some((hdc, paint, erase))
     }
 
@@ -1423,7 +1429,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let look = |w: &mut base_nt::window::Held| {
-            let window = offset(&w.window, -w.client.left, -w.client.top);
+            let window = w.window.seen_from(w.client.left, w.client.top);
             (w.update.asked(w.window, w.client), w.update.owes_border(), window)
         };
         let Some((rect, border, window)) = self.windows.with(hwnd, look) else { return Status(0) };
@@ -1459,7 +1465,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             left = intersect(&left, &area);
             parent = above;
         }
-        Some(if is_empty(&left) { Rect::default() } else { offset(&left, -client.left, -client.top) })
+        Some(if is_empty(&left) { Rect::default() } else { left.seen_from(client.left, client.top) })
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；
@@ -1560,8 +1566,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let at = |i: usize| a.get(i) as u32 as i32;
         let (left, top, width, height, rop) = (at(1), at(2), at(3), at(4), (a.get(5) as u32 >> 16) as u8);
-        let (x0, x1) = (left.min(left.saturating_add(width)), left.max(left.saturating_add(width)));
-        let (y0, y1) = (top.min(top.saturating_add(height)), top.max(top.saturating_add(height)));
+        // 另一头照真机绕圈（farshape.c 的 patblt_w_*、patblt_x_*）
+        let (right, bottom) = (left.wrapping_add(width), top.wrapping_add(height));
+        let (x0, x1, y0, y1) = (left.min(right), left.max(right), top.min(bottom), top.max(bottom));
         if uses_source(rop) {
             self.not_done("NtGdiPatBlt", a.get(5) as u32, Some("要来源的光栅操作"));
             return Status(0);

@@ -473,7 +473,7 @@ struct Registered {
     seed: Option<Vec<u8>>,
     /// 没登记上、下回再叫也许就行的：装不进来、没轮到、子进程没正常结束
     missing: Vec<Dll>,
-    /// 叫过了、自己答登记不成的，再叫也一样（现在的 winevulkan.dll 每次都是）
+    /// 叫过了、自己答登记不成的，再叫也一样
     refused: Vec<Dll>,
 }
 
@@ -1499,13 +1499,13 @@ mod tests {
     /// 每个 dll 都要有交代：说登记好了的、自己答不成的算；装不进来的、没轮到的不算。头一样是真的 regsvr32 说的
     #[test]
     fn every_dll_has_to_be_accounted_for() {
-        let names = || ["shell32.dll", "cryptdlg.dll", "winevulkan.dll", "l3codecx.ax"].map(high).to_vec();
+        let names = || ["shell32.dll", "cryptdlg.dll", "refuses.dll", "l3codecx.ax"].map(high).to_vec();
         let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\r\n\
                     底座：不装 unix 库 /x/winegstreamer.so\n\
                     regsvr32: Successfully registered DLL 'C:\\windows\\system32\\cryptdlg.dll'\n\
-                    regsvr32: Failed to register DLL 'C:\\windows\\system32\\winevulkan.dll'\n\
+                    regsvr32: Failed to register DLL 'C:\\windows\\system32\\refuses.dll'\n\
                     regsvr32: 'DllRegisterServer' not implemented in DLL 'C:\\windows\\system32\\l3codecx.ax'\n";
-        let refused = ["winevulkan.dll", "l3codecx.ax"].map(high).to_vec();
+        let refused = ["refuses.dll", "l3codecx.ax"].map(high).to_vec();
         assert_eq!(sort_out(names(), said), (Vec::new(), refused));
         // 装不进 cryptdlg.dll，regsvr32 当场退出
         let said = "regsvr32: Successfully registered DLL 'C:\\windows\\system32\\shell32.dll'\n\
@@ -1543,7 +1543,7 @@ mod tests {
         let registered = |seed: &[u8], missing: &[&str]| Registered {
             seed: (!seed.is_empty()).then(|| seed.to_vec()),
             missing: missing.iter().map(|name| high(name)).collect(),
-            refused: vec![high("winevulkan.dll")],
+            refused: vec![high("refuses.dll")],
         };
         let scripts = build(&system, &of(user), false).0;
         // 没跑成（被杀、卡住）：只有脚本的；只跑了一半：用那一半的；又没跑成：还用那一半的

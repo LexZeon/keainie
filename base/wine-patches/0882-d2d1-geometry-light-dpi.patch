@@ -1,0 +1,697 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：拉直、三维透视、光锥、色温、渐晕，长度随 DPI
+
+依据：Learn 各效果的同名页，页上没写的按真 Windows 的逐点答案求出。
+三维透视依次绕 X、Y、Z 转，第三行是 1-z/深度（d2dtune/3DPerspectiveTransform 14 组）；
+三维变换接上五种插值，硬边只画四边形里面；拉直绕图的中心转，要保持大小时放大到盖满（Straighten 12 组）。
+光锥外再用一度收到零，边角一圈的坡度和浮雕同一套核（SpotDiffuse、SpotSpecular 各 16 组）。
+渐晕是圆角矩形的距离过 smoothstep（d2dtune2/vignette 13 组、d2dtune/Vignette 14 组）；
+色温页上没有公式，按 d2dtune2/white 的 369 组增益配三次多项式，相对误差不到 .0025。
+裁剪、平移、窗口、位移、卷积核和光源位置按 DPI 换成像素（d2dblur/dpi、d2dtune2/scaled）；
+光照、锐化、卷积在 KernelUnitLength 不是一个像素时先缩到一格一像素，算完再放大。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -249,7 +249,7 @@
+     fx_init(s);
+     s->c[2][2] = out->rect.left;
+     s->c[3][2] = out->rect.top;
+-    if (a->count) s->edge = a->args[0]->bounds;
++    if (a->count) s->edge = fx_coarse(a->args[0]->bounds,fx_grid(j->effect),0);
+     /* 边缘检测的第二张是自己模糊出来的浮点图，不能带高输出的格式。 */
+     if (FAILED(hr = fx_allocate(p,ctx,in,j->effect->kind == FX_EdgeDetection ? 1 : 2,out,j->format))) goto done;
+     s->unorm8 = fx_unorm8(out);
+@@ -296,6 +296,39 @@
+ 
+ /* Learn「Composite effect」「ID2D1BlendTransform」：从第一张开始，后一个输入
+  * 作为源。逐对合成，不把合成图的输入数限制为着色器的采样口数。 */
++/* 一格不是一个像素的那几种：缩到格子上，算完再放大。见 fx_grid。 */
++static HRESULT fx_on_grid(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        D2D1_POINT_2F grid, struct fx_surface *in, struct fx_surface *out)
++{
++    D2D1_POINT_2F pad = fx_neighbours(j->effect);
++    D2D1_RECT_F edge = fx_coarse(j->args[0]->bounds,grid,0), grown = edge;
++    BOOL soft = j->effect->kind == FX_ConvolveMatrix && !fx_uint(j->effect,9);
++    struct fx_surface from[2] = {0}, to = {0};
++    struct fx_program *s;
++    HRESULT hr;
++    if (soft) grown = fx_pad(edge,pad.x,pad.y);
++    to.rect = fx_intersect(fx_coarse(out->rect,grid,1),grown);
++    from[0].rect = fx_intersect(fx_pad(to.rect,pad.x,pad.y),edge);
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++    fx_blur_map(s,from,grid.x,0,grid.y,0);
++    if (SUCCEEDED(hr = fx_allocate(p,ctx,NULL,0,from,DXGI_FORMAT_R16G16B16A16_FLOAT)) &&
++            SUCCEEDED(hr = fx_blur_pass(ctx,s,2,in,from)) &&
++            SUCCEEDED(hr = fx_builtin(p,ctx,j,from,&to)) &&
++            SUCCEEDED(hr = fx_allocate(p,ctx,in,1,out,j->format)))
++    {
++        if (soft) s->x = s->y = D3D11_TEXTURE_ADDRESS_BORDER;
++        fx_blur_map(s,out,1/grid.x,0,1/grid.y,0);
++        s->c[5][3] = (j->scope || j->format) && fx_unorm8(out);
++        hr = fx_blur_pass(ctx,s,2,&to,out);
++    }
++    fx_recycle(p,from);
++    fx_recycle(p,&to);
++    free(s);
++    return hr;
++}
++
+ static HRESULT fx_execute(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j)
+ {
+     struct fx_surface *out = &j->surface, in[8] = {0}, tmp = {0};
+@@ -326,6 +359,11 @@
+     }
+     if (count) in[0] = a->args[0]->surface;
+     if (e && (e->kind == FX_GaussianBlur || e->kind == FX_Shadow)) return fx_blur(p,ctx,j,in,out);
++    if (e)
++    {
++        D2D1_POINT_2F grid = fx_grid(e);
++        if (grid.x != 1 || grid.y != 1) return fx_on_grid(p,ctx,j,grid,in,out);
++    }
+     if (e && e->kind == FX_EdgeDetection)
+     {
+         in[1] = in[0];
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -80,35 +80,78 @@
+     return hr;
+ }
+ 
++/* Learn 各效果页写明用 DIP 的属性，画时按上下文当时的 DPI 换成像素。
++ * d2dblur/dpi 先改 DPI 和后改 DPI 答得一样。 */
++static D2D1_POINT_2F fx_dip(struct d2d_effect *e)
++{
++    const struct d2d_device_context *ctx = e->effect_context->device_context;
++    if (ctx->drawing_state.unitMode != D2D1_UNIT_MODE_DIPS) return (D2D1_POINT_2F){1,1};
++    return (D2D1_POINT_2F){ctx->desc.dpiX/96,ctx->desc.dpiY/96};
++}
++
+ /* Learn「3D transform effect」：输入点为 (x,y,0,1)，行向量右乘，再除以 w。
+- * 只需保存 x、y、w 三个分量的系数。跨过投影平面的裁剪还没有实测。 */
++ * 只需保存 x、y、w 三个分量的系数，这里进出都是像素。跨过投影平面的裁剪还没有实测。 */
+ struct fx_projection { float x[3], y[3], w[3]; };
+ 
++/* 在平面 i、j 里转：行向量右乘，i 转向 j。 */
++static void fx_turn(struct fx_projection *p, unsigned int i, unsigned int j, float degrees)
++{
++    float (*m)[3] = (float (*)[3])p, c = cosf(degrees*.01745329252f), s = sinf(degrees*.01745329252f);
++    unsigned int k;
++    for (k=0; k<3; ++k)
++    {
++        float a = m[i][k], b = m[j][k];
++        m[i][k] = a*c-b*s;
++        m[j][k] = a*s+b*c;
++    }
++}
++
+ static HRESULT fx_projection(struct d2d_effect *e, struct fx_projection *p)
+ {
+-    if (fx_uint(e,0) > 1 || fx_uint(e,1)) return E_NOTIMPL;
++    D2D1_POINT_2F dip = fx_dip(e);
+     if (e->kind == FX_3DTransform)
+     {
+         float m[16];
+         HRESULT hr = d2d_effect_get_value(e,2,D2D1_PROPERTY_TYPE_MATRIX_4X4,(BYTE *)m,sizeof(m));
+         if (FAILED(hr)) return hr;
+-        *p = (struct fx_projection){{m[0],m[4],m[12]},{m[1],m[5],m[13]},{m[3],m[7],m[15]}};
++        *p = (struct fx_projection){{m[0],m[4]*dip.x/dip.y,m[12]*dip.x},{m[1]*dip.y/dip.x,m[5],m[13]*dip.y},
++                {m[3]/dip.x,m[7]/dip.y,m[15]}};
+     }
+     else
+     {
+-        /* Learn「3D perspective transform effect」：平面内绕旋转中心转动，
+-         * 局部偏移在旋转前，全局偏移在旋转后。非零深度偏移和多轴顺序待问。 */
+-        D2D1_RECT_F local = fx_vector(e,4), global = fx_vector(e,5);
++        /* Learn「3D perspective transform effect」：平面先移 LocalOffset，绕旋转中心转，
++         * 再移 GlobalOffset，最后从 PerspectiveOrigin 投影。d2dtune 的 14 组：依次绕 X、Y、Z 转，
++         * 第三行先放深度 z，最后变成 1-z/Depth。 */
++        D2D1_RECT_F local = fx_vector(e,4), global = fx_vector(e,5), eye = fx_vector(e,3);
+         D2D1_RECT_F pivot = fx_vector(e,6), angle = fx_vector(e,7);
+-        float rad = angle.right*.01745329252f, c = cosf(rad), s = sinf(rad);
+-        float dx = local.left-pivot.left, dy = local.top-pivot.top;
+-        if (angle.left || angle.top || local.right || global.right || !(fx_float(e,2)>0)) return E_NOTIMPL;
+-        *p = (struct fx_projection){{c,-s,c*dx-s*dy+pivot.left+global.left},
+-                {s,c,s*dx+c*dy+pivot.top+global.top},{0,0,1}};
++        float depth = fx_float(e,2);
++        unsigned int i;
++        if (!(depth>0)) return E_NOTIMPL;
++        *p = (struct fx_projection){{1/dip.x,0,local.left-pivot.left},{0,1/dip.y,local.top-pivot.top},
++                {0,0,local.right-pivot.right}};
++        fx_turn(p,1,2,angle.left);
++        fx_turn(p,2,0,angle.top);
++        fx_turn(p,0,1,angle.right);
++        p->x[2] += pivot.left+global.left-eye.left;
++        p->y[2] += pivot.top+global.top-eye.top;
++        p->w[2] += pivot.right+global.right;
++        for (i=0; i<3; ++i) p->w[i] = (i==2)-p->w[i]/depth;
++        for (i=0; i<3; ++i)
++        {
++            p->x[i] = (p->x[i]+eye.left*p->w[i])*dip.x;
++            p->y[i] = (p->y[i]+eye.top*p->w[i])*dip.y;
++        }
+     }
+     return S_OK;
+ }
+ 
++/* 各种插值在像素中心外还读多远。硬边不往外读。多重采样是一格（d2dtune/Straighten/8）。 */
++static float fx_reach(UINT mode, BOOL hard)
++{
++    static const float reach[] = {0,.5f,1.5f,1,1.5f,1.5f};
++    return hard ? 0 : reach[min(mode,5)];
++}
++
+ static float fx_dot(const float *v, float x, float y)
+ {
+     return v[0]*x+v[1]*y+v[2];
+@@ -121,7 +164,7 @@
+     unsigned int i;
+     HRESULT hr;
+     if (FAILED(hr = fx_projection(e,&p))) return hr;
+-    if (fx_uint(e,0)) a = fx_pad(a,.5f,.5f);
++    a = fx_pad(a,fx_reach(fx_uint(e,0),fx_uint(e,1)),fx_reach(fx_uint(e,0),fx_uint(e,1)));
+     for (i=0; i<4; ++i)
+     {
+         float x = i & 1 ? a.right : a.left, y = i & 2 ? a.bottom : a.top;
+@@ -137,8 +180,9 @@
+     return S_OK;
+ }
+ 
+-static D2D1_MATRIX_3X2_F fx_matrix(struct d2d_effect *e)
++static D2D1_MATRIX_3X2_F fx_matrix(struct d2d_effect *e, D2D1_RECT_F bounds)
+ {
++    D2D1_POINT_2F dip = fx_dip(e);
+     D2D1_MATRIX_3X2_F m;
+     if (e->kind == FX_DpiCompensation)
+     {
+@@ -156,22 +200,77 @@
+     {
+         D2D1_RECT_F s = fx_vector(e, 0), c = fx_vector(e, 1);
+         m._11 = s.left; m._22 = s.top; m._12 = m._21 = 0;
+-        m._31 = c.left * (1-s.left); m._32 = c.top * (1-s.top);
++        m._31 = dip.x * c.left * (1-s.left); m._32 = dip.y * c.top * (1-s.top);
+     }
++    else if (e->kind == FX_Straighten)
++    {
++        /* d2dtune/Straighten：绕图的中心转。要保持大小时放大到转过的图刚好盖满原来的框。 */
++        float angle = fx_float(e,0)*.01745329252f, c = cosf(angle), s = sinf(angle), zoom = 1;
++        float w = bounds.right-bounds.left, h = bounds.bottom-bounds.top;
++        float x = (bounds.left+bounds.right)/2, y = (bounds.top+bounds.bottom)/2;
++        if (fx_uint(e,1)) zoom = max(w*fabsf(c)+h*fabsf(s),0) / max(w,1e-20f);
++        if (fx_uint(e,1)) zoom = max(zoom,(w*fabsf(s)+h*fabsf(c)) / max(h,1e-20f));
++        c *= zoom; s *= zoom;
++        m = (D2D1_MATRIX_3X2_F){{{c,s,-s,c,x-x*c+y*s,y-x*s-y*c}}};
++    }
+     else
++    {
+         d2d_effect_get_value(e, 2, D2D1_PROPERTY_TYPE_MATRIX_3X2, (BYTE *)&m, sizeof(m));
++        m._12 *= dip.y/dip.x; m._21 *= dip.x/dip.y;
++        m._31 *= dip.x; m._32 *= dip.y;
++    }
+     return m;
+ }
+ 
+-/* Learn 各效果页写明用 DIP 的属性，画时按上下文当时的 DPI 换成像素。
+- * d2dblur/dpi 先改 DPI 和后改 DPI 答得一样。 */
+-static D2D1_POINT_2F fx_dip(struct d2d_effect *e)
++static D2D1_RECT_F fx_scale(struct d2d_effect *e, D2D1_RECT_F r)
+ {
+-    const struct d2d_device_context *ctx = e->effect_context->device_context;
+-    if (ctx->drawing_state.unitMode != D2D1_UNIT_MODE_DIPS) return (D2D1_POINT_2F){1,1};
+-    return (D2D1_POINT_2F){ctx->desc.dpiX/96,ctx->desc.dpiY/96};
++    D2D1_POINT_2F dip = fx_dip(e);
++    return (D2D1_RECT_F){r.left*dip.x, r.top*dip.y, r.right*dip.x, r.bottom*dip.y};
+ }
+ 
++/* 形态学的窗口往四边各多大。d2dtune2/scaled/Morphology：偶数的窗口右下多一格。 */
++static D2D1_RECT_F fx_window(struct d2d_effect *e)
++{
++    D2D1_POINT_2F dip = fx_dip(e);
++    float w = max(1,roundf(fx_uint(e,1)*dip.x)), h = max(1,roundf(fx_uint(e,2)*dip.y));
++    return (D2D1_RECT_F){-floorf((w-1)/2), -floorf((h-1)/2), floorf(w/2), floorf(h/2)};
++}
++
++static BOOL fx_lighting(const struct d2d_effect *e, unsigned int *unit)
++{
++    switch (e->kind)
++    {
++        case FX_PointDiffuse: *unit = 4; return TRUE;
++        case FX_PointSpecular: case FX_DistantDiffuse: *unit = 5; return TRUE;
++        case FX_DistantSpecular: *unit = 6; return TRUE;
++        case FX_SpotDiffuse: *unit = 7; return TRUE;
++        case FX_SpotSpecular: *unit = 8; return TRUE;
++        default: return FALSE;
++    }
++}
++
++/* Learn 几种光照和卷积的 KernelUnitLength：先把图缩放到一格一个像素，算完再放大回来。
++ * d2dtune2 的 scaled 组：锐化和浮雕没有这个属性，也按 DIP 走同一条路。 */
++static D2D1_POINT_2F fx_grid(struct d2d_effect *e)
++{
++    D2D1_RECT_F unit = {1,1};
++    D2D1_POINT_2F dip;
++    unsigned int i;
++    if (fx_lighting(e,&i)) unit = fx_vector(e,i);
++    else if (e->kind == FX_ConvolveMatrix) unit = fx_vector(e,0);
++    else if (e->kind != FX_Sharpen && e->kind != FX_Emboss) return (D2D1_POINT_2F){1,1};
++    dip = fx_dip(e);
++    return (D2D1_POINT_2F){max(unit.left*dip.x,.01f),max(unit.top*dip.y,.01f)};
++}
++
++/* 换到格子上，往外取整再多留 pad 格。 */
++static D2D1_RECT_F fx_coarse(D2D1_RECT_F r, D2D1_POINT_2F grid, float pad)
++{
++    if (grid.x == 1 && grid.y == 1) return r;
++    return (D2D1_RECT_F){floorf(r.left/grid.x)-pad, floorf(r.top/grid.y)-pad,
++            ceilf(r.right/grid.x)+pad, ceilf(r.bottom/grid.y)+pad};
++}
++
+ static D2D1_RECT_F fx_atlas(struct d2d_effect *e)
+ {
+     D2D1_RECT_F r = fx_vector(e,0);
+@@ -260,6 +359,7 @@
+ static HRESULT fx_output_bounds(struct d2d_effect *e, const D2D1_RECT_F *in, D2D1_RECT_F *out)
+ {
+     D2D1_RECT_F a = e->input_count ? in[0] : (D2D1_RECT_F){0}, b;
++    D2D1_POINT_2F dip = fx_dip(e), grid;
+     D2D1_MATRIX_3X2_F m;
+     float x, y;
+     unsigned int i;
+@@ -285,40 +385,49 @@
+         }
+         case FX_Turbulence:
+             a = fx_vector(e, 0); b = fx_vector(e, 1);
+-            a.right = a.left + b.left; a.bottom = a.top + b.top;
++            a = fx_scale(e, (D2D1_RECT_F){a.left, a.top, a.left+b.left, a.top+b.top});
+             break;
+         case FX_Crop:
+-            b = fx_vector(e, 0);
++            b = fx_scale(e, fx_vector(e, 0));
+             b = (D2D1_RECT_F){floorf(b.left), floorf(b.top), ceilf(b.right), ceilf(b.bottom)};
+             a = fx_intersect(a, b);
+             break;
+         case FX_Morphology:
+-            x = fx_uint(e, 0) ? 1 : -1;
+-            a = fx_pad(a, x * (fx_uint(e, 1) / 2), x * (fx_uint(e, 2) / 2));
++            b = fx_window(e);
++            if (fx_uint(e, 0)) a = (D2D1_RECT_F){a.left+b.left, a.top+b.top, a.right+b.right, a.bottom+b.bottom};
++            else a = fx_intersect((D2D1_RECT_F){a.left+b.right, a.top+b.bottom, a.right+b.left, a.bottom+b.top}, a);
+             break;
+         case FX_DisplacementMap:
+-            x = ceilf(fabsf(fx_float(e, 0)) / 2);
+-            a = fx_pad(a, x, x);
++            a = fx_pad(a, ceilf(fabsf(fx_float(e, 0)) * dip.x / 2), ceilf(fabsf(fx_float(e, 0)) * dip.y / 2));
+             break;
+         case FX_ConvolveMatrix:
+-            if (!fx_uint(e, 9)) a = fx_pad(a, fx_uint(e, 2)/2, fx_uint(e, 3)/2);
++            /* 放大时边上再多一个像素。 */
++            grid = fx_grid(e);
++            if (!fx_uint(e, 9)) a = fx_pad(a, ceilf(fx_uint(e, 2)/2*grid.x)+(grid.x != 1),
++                    ceilf(fx_uint(e, 3)/2*grid.y)+(grid.y != 1));
+             break;
+         case FX_Histogram:
+             a = (D2D1_RECT_F){0};
+             break;
+         case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+             i = fx_uint(e, e->kind == FX_Scale ? 2 : 0);
+-            m = fx_matrix(e);
++            m = fx_matrix(e, a);
+             /* d2ddraw/2DAffineTransform/2～4、Scale/1：三次插值在像素中心外
+              * 还读一圈。高质量缩小时先按轴合并相邻两点。 */
+             if (i > 5 || (i == 5 && (e->kind != FX_Scale || m._11 < .5f || m._22 < .5f)))
+                 return E_NOTIMPL;
+-            x = y = i >= 2 ? 1.5f : i ? .5f : 0;
++            x = y = fx_reach(i, FALSE);
+             if (i == 5 && m._11 < 1) x = 3.5f;
+             if (i == 5 && m._22 < 1) y = 3.5f;
+             if (fx_uint(e, e->kind == FX_Scale ? 3 : 1)) x = y = 0;
+             a = fx_round(d2d_graph_transform(fx_pad(a, x, y), &m));
+             break;
++        case FX_Straighten:
++            if (fx_uint(e,1)) break;
++            m = fx_matrix(e, a);
++            x = fx_reach(fx_uint(e,2), FALSE);
++            a = fx_round(d2d_graph_transform(fx_pad(a, x, x), &m));
++            break;
+         case FX_Shadow: case FX_GaussianBlur:
+             *out = a;
+             return fx_blur_bounds(e,out);
+@@ -352,6 +461,7 @@
+         case FX_RgbToHue: case FX_HueToRgb: case FX_WhiteLevelAdjustment:
+         case FX_Contrast: case FX_HighlightsShadows: case FX_Posterize: case FX_Sepia:
+         case FX_ChromaKey: case FX_Sharpen: case FX_Emboss: case FX_EdgeDetection:
++        case FX_TemperatureTint: case FX_Vignette:
+             break;
+         case FX_Atlas:
+             b = fx_atlas(e);
+--- a/dlls/d2d1/effect_photo.h
++++ b/dlls/d2d1/effect_photo.h
+@@ -11,6 +11,31 @@
+     "g.y+=o.y*(dot(h,straight(readA(p+float2(k,hi.y))))-dot(h,straight(readA(p+float2(k,lo.y)))));m+=o;}"
+     "g/=max(m*(hi-lo)*.5,1e-20);";
+ 
++/* Learn「Temperature and tint effect」没写公式。d2dtune2/white 的 369 组真答案：三个通道各乘一个增益，
++ * 绿的恒为一；增益当成线性 sRGB 颜色看，温度不变时它在 CIE 1960 的 uv 平面上随色调走直线。
++ * 起点和步子按温度的正负各配一条三次多项式，相对误差不到 .0025。 */
++static void fx_white_balance(float t, float tint, float gain[3])
++{
++    static const float fit[2][2][6] = {
++        {{.039021f,.014304f,.00030283f,-.010137f,-.002433f,.0011462f},
++         {.052533f,-.02374f,-.0058039f,.0073379f,-.00096944f,-.0017395f}},
++        {{.019119f,.0036221f,-.00044232f,-.010123f,.0023362f,.00033217f},
++         {.026322f,-.0033335f,-.0004589f,.0073291f,.0032111f,-.00050159f}}};
++    float uv[2] = {.197840f,.312219f}, x, z, green;
++    unsigned int i;
++    for (i = 0; i < 2; ++i)
++    {
++        const float *k = fit[t > 0][i];
++        uv[i] += t*(k[0]+t*(k[1]+t*k[2])) + tint*(k[3]+t*(k[4]+t*k[5]));
++    }
++    x = 1.5f*uv[0]/uv[1];
++    z = (4-uv[0]-10*uv[1])/(2*uv[1]);
++    green = -.9689f*x+1.8758f+.0415f*z;
++    gain[0] = (3.2406f*x-1.5372f-.4986f*z)/green;
++    gain[1] = 1;
++    gain[2] = (.0557f*x-.204f+1.057f*z)/green;
++}
++
+ static HRESULT fx_photo(struct fx_program *s, struct d2d_effect *e, float (*v)[4], const char **code)
+ {
+     static const float weights[4] = {.299f,.587f,.114f,0};
+@@ -116,6 +141,24 @@
+                     "x+=i*n*q.rgb;y+=i*n*r.rgb;}}x=saturate(u.x*(x*x+y*y));"
+                     "a=u.z>0?float4(((u.w>0?straight(a):a).rgb-x)*a.a,a.a):float4(x,1);";
+             break;
++        case FX_TemperatureTint:
++            fx_white_balance(fx_float(e,0),fx_float(e,1),v[0]);
++            *code = "a.rgb*=u.rgb;";
++            break;
++        case FX_Vignette:
++        {
++            /* d2dtune2/vignette：从边往里 w.x 个像素以内是圆角矩形的距离，过一遍 smoothstep。
++             * 四个分量都直接往 Color 走，不看预乘。 */
++            D2D1_RECT_F color = fx_vector(e,0);
++            float size = fx_float(e,1)*.5f*min(s->edge.right-s->edge.left,s->edge.bottom-s->edge.top);
++            if (!(size>0)) { *code = ""; break; }
++            memcpy(v[0],&color,sizeof(color));
++            v[1][0] = size;
++            v[1][1] = .75f*(1-fx_float(e,2));
++            memcpy(v[4],&s->edge,sizeof(s->edge));
++            *code = "a=lerp(a,u,smoothstep(0,1,length(max(v.x-min(p-t.xy,t.zw-p),0))/v.x-v.y));";
++            break;
++        }
+         case FX_Atlas:
+             /* 照 InputRect 裁下来，再移到原点。 */
+             v[0][0] = fx_atlas(e).left;
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -361,6 +361,13 @@
+     fx_border_axis(&r.left,&r.right,bounds.left,bounds.right,x);
+     fx_border_axis(&r.top,&r.bottom,bounds.top,bounds.bottom,y);
+     return r;
++}
++
++/* 在格子上算一格要读旁边几格。 */
++static D2D1_POINT_2F fx_neighbours(struct d2d_effect *e)
++{
++    if (e->kind == FX_ConvolveMatrix) return (D2D1_POINT_2F){fx_uint(e,2)/2,fx_uint(e,3)/2};
++    return e->kind == FX_Sharpen ? (D2D1_POINT_2F){2,2} : (D2D1_POINT_2F){1,1};
+ }
+ 
+ /* Learn「MapOutputRectToInputRects」：逆变换后为滤波保留邻域。
+@@ -376,11 +383,11 @@
+             /* 逆投影在包围盒内也可能跨过无穷远，先保留整张有限输入。 */
+             *r = bounds;
+             break;
+-        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
+-            m = fx_matrix(e);
++        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation: case FX_Straighten:
++            m = fx_matrix(e, bounds);
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+             /* d2ddraw/Scale/1：高质量缩小要保留两倍采样区。 */
+-            radius = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
++            radius = fx_uint(e,e->kind == FX_Scale || e->kind == FX_Straighten ? 2 : 0);
+             /* GenerateMips 的格点相对输入原点固定，裁成不同小块会使层级错位。 */
+             if (radius == 4)
+             {
+@@ -397,18 +404,23 @@
+             *r = fx_border_region(out,bounds,fx_uint(e,0),fx_uint(e,1));
+             break;
+         case FX_Morphology:
+-            *r = fx_pad(out,fx_uint(e,1)/2,fx_uint(e,2)/2);
++        {
++            D2D1_RECT_F b = fx_window(e);
++            *r = (D2D1_RECT_F){out.left-b.right,out.top-b.bottom,out.right-b.left,out.bottom-b.top};
+             break;
+-        case FX_ConvolveMatrix:
+-            *r = fx_pad(out,fx_uint(e,2)/2,fx_uint(e,3)/2);
+-            break;
++        }
++        case FX_ConvolveMatrix: case FX_Emboss: case FX_Sharpen:
+         case FX_SpotDiffuse: case FX_SpotSpecular:
+         case FX_DistantDiffuse: case FX_PointDiffuse:
+         case FX_DistantSpecular: case FX_PointSpecular:
+-            *r = fx_pad(out,1,1);
++        {
++            D2D1_POINT_2F grid = fx_grid(e), pad = fx_neighbours(e);
++            *r = fx_pad(fx_coarse(out,grid,1),pad.x,pad.y);
++            *r = (D2D1_RECT_F){r->left*grid.x,r->top*grid.y,r->right*grid.x,r->bottom*grid.y};
+             break;
++        }
+         case FX_DisplacementMap:
+-            radius = input ? 0 : ceilf(.5f*fabsf(fx_float(e,0)))+1;
++            radius = input ? 0 : ceilf(.5f*fabsf(fx_float(e,0))*max(fx_dip(e).x,fx_dip(e).y))+1;
+             *r = fx_pad(out,radius,radius);
+             break;
+         case FX_DirectionalBlur:
+@@ -432,8 +444,6 @@
+             *r = fx_blur_need(axis,TRUE,TRUE,fx_intersect(*r,bounds),bounds);
+             break;
+         }
+-        case FX_Emboss: *r = fx_pad(out,1,1); break;
+-        case FX_Sharpen: *r = fx_pad(out,2,2); break;
+         case FX_ChromaKey: *r = fx_pad(out,fx_uint(e,3),fx_uint(e,3)); break;
+         case FX_Atlas:
+         {
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -94,12 +94,44 @@
+ 
+ /* 单像素运算只读上一步的 a，保留顺序和每步要求的去预乘、钳位、再预乘。
+  * 需要采样邻居、显式精度或独立缓存的边界由调用方拆开。 */
++/* 几种插值共用的取样。q 是要读的位置，h、k 是横竖走一格时它的变化，t.xy 是取样的步长。 */
++static const char *fx_sampling(struct fx_program *s, unsigned int mode)
++{
++    switch (mode)
++    {
++        case 0:
++            s->point = TRUE;
++            break;
++        case 4:
++            /* Learn「2D affine transform effect」「Scale effect」与 d2ddraw/2DAffineTransform/4。
++             * 由逆变换后的坐标导数决定采样方向与层级，不能用固定第零层的 readA。 */
++            s->anisotropic = TRUE;
++            return "a=A.Sample(sam,(q-c[0].xy)/c[0].zw);";
++        case 3:
++            /* Learn「D3D11_STANDARD_MULTISAMPLE_PATTERN」的四个位置。
++             * d2ddraw/2DAffineTransform/3 证实要在输出空间取偏移再逆变换。 */
++            return "h/=8;k/=8;a=(readA(q-h-3*k)+readA(q+3*h-k)+readA(q-3*h+k)+readA(q+h+3*k))*.25;";
++        case 2: case 5:
++            /* Learn「2D affine transform effect」「Scale effect」，d2ddraw 的
++             * 2DAffineTransform/2 和 Scale/1 符合 Catmull-Rom 核。步长为 2 时
++             * 在一对像素之间采样，先做面积平均再做三次插值。 */
++            return "float2 grid=q/t.xy-.5,f=frac(grid),g=1-f;"
++                   "float2 l=-.5*f*g*g,r=-.5*g*f*f;"
++                   "float2 m=1+f*f*(1.5*f-2.5),n=1+g*g*(1.5*g-2.5);"
++                   "float4 X=float4(l.x,m.x,n.x,r.x),Y=float4(l.y,m.y,n.y,r.y);"
++                   "a=0;for(int j=0;j<4;++j)for(int i=0;i<4;++i)"
++                   "a+=readA((floor(grid)+float2(i,j)-.5)*t.xy)*X[i]*Y[j];";
++    }
++    return "a=readA(q);";
++}
++
+ static HRESULT fx_operation(struct d2d_device_context *ctx, struct fx_program *s, struct d2d_effect *e)
+ {
+     unsigned int i, j, mode, n = s->next;
+     float (*v)[4] = s->c + n;
+     const char *code = NULL;
+     char buf[512];
++    D2D1_RECT_F crop;
+     BOOL clamp = FALSE;
+     HRESULT hr;
+ 
+@@ -165,7 +197,8 @@
+             code = "float2 size=u.zw-u.xy;a=readA(u.xy+frac((p-u.xy)/size)*size);";
+             break;
+         case FX_Crop:
+-            d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR4,(BYTE *)v,16);
++            crop = fx_scale(e,fx_vector(e,0));
++            memcpy(v[0],&crop,sizeof(crop));
+             code = fx_uint(e,1) ? "if(any(p<u.xy)||any(p>=u.zw))a=0;" :
+                     "float2 f=saturate(min(p+.5,u.zw)-max(p-.5,u.xy));a*=f.x*f.y;";
+             break;
+@@ -185,60 +218,47 @@
+             det = h.x[0]*v[0][0]+h.x[1]*v[1][0]+h.x[2]*v[2][0];
+             if (!det || !isfinite(det)) return E_NOTIMPL;
+             v[2][3] = det;
+-            s->point = !fx_uint(e,0);
+-            code = "float3 q=float3(p,1);float d=dot(q,w.xyz);"
+-                   "if(d*w.w>0)a=readA(float2(dot(q,u.xyz),dot(q,v.xyz))/d);else a=0;";
++            if ((mode = fx_uint(e,0)) > 4) return E_NOTIMPL;
++            if (fx_uint(e,1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            v[4][0] = v[4][1] = 1;
++            /* h、k 是输出走一格时读的位置走多远。 */
++            if (FAILED(hr = fx_append(s,"float3 P=float3(p,1);float d=dot(P,w.xyz);"
++                    "float2 q=float2(dot(P,u.xyz),dot(P,v.xyz))/d,"
++                    "h=float2(u.x-q.x*w.x,v.x-q.y*w.x)/d,k=float2(u.y-q.x*w.y,v.y-q.y*w.y)/d;")) ||
++                    FAILED(hr = fx_append(s,fx_sampling(s,mode)))) return hr;
++            code = "if(d*w.w<=0)a=0;";
++            if (!fx_uint(e,1)) break;
++            /* d2dtune/3DTransform/2：硬边只画变换后的四边形里面。 */
++            memcpy(v[3],&s->edge,sizeof(s->edge));
++            code = "if(d*w.w<=0||any(q<z.xy)||any(q>z.zw))a=0;";
+             break;
+         }
+-        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation:
++        case FX_2DAffineTransform: case FX_Scale: case FX_DpiCompensation: case FX_Straighten:
+         {
+-            D2D1_MATRIX_3X2_F m = fx_matrix(e), inv;
++            D2D1_MATRIX_3X2_F m = fx_matrix(e,s->edge), inv;
+             if (!d2d_matrix_invert(&inv,&m)) return E_INVALIDARG;
+-            mode = fx_uint(e,e->kind == FX_Scale ? 2 : 0);
++            mode = fx_uint(e,e->kind == FX_Scale || e->kind == FX_Straighten ? 2 : 0);
+             if (mode > 5 || (mode == 5 && (e->kind != FX_Scale ||
+                     m._11 < .5f || m._22 < .5f))) return E_NOTIMPL;
+-            s->point = !mode;
+-            if (fx_uint(e,e->kind == FX_Scale ? 3 : 1)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++            if (e->kind != FX_Straighten && fx_uint(e,e->kind == FX_Scale ? 3 : 1))
++                s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = inv._11; v[0][1] = inv._21; v[0][2] = inv._31;
+             v[1][0] = inv._12; v[1][1] = inv._22; v[1][2] = inv._32;
+-            if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z);"))) return hr;
+-            if (mode == 4)
+-            {
+-                /* Learn「2D affine transform effect」「Scale effect」与 d2ddraw/2DAffineTransform/4。
+-                 * 由逆变换后的坐标导数决定采样方向与层级，不能用固定第零层的 readA。 */
+-                s->anisotropic = TRUE;
+-                code = "a=A.Sample(sam,(q-c[0].xy)/c[0].zw);";
+-            }
+-            else if (mode == 3)
+-            {
+-                /* Learn「D3D11_STANDARD_MULTISAMPLE_PATTERN」的四个位置。
+-                 * d2ddraw/2DAffineTransform/3 证实要在输出空间取偏移再逆变换。 */
+-                code = "float2 h=float2(u.x,v.x)/8,k=float2(u.y,v.y)/8;"
+-                       "a=(readA(q-h-3*k)+readA(q+3*h-k)+readA(q-3*h+k)+readA(q+h+3*k))*.25;";
+-            }
+-            else if (mode == 2 || mode == 5)
+-            {
+-                /* Learn「2D affine transform effect」「Scale effect」，d2ddraw 的
+-                 * 2DAffineTransform/2 和 Scale/1 符合 Catmull-Rom 核。步长为 2 时
+-                 * 在一对像素之间采样，先做面积平均再做三次插值。 */
+-                v[2][0] = mode == 5 && m._11 < 1 ? 2 : 1;
+-                v[2][1] = mode == 5 && m._22 < 1 ? 2 : 1;
+-                code = "float2 grid=q/w.xy-.5,f=frac(grid),g=1-f;"
+-                       "float2 l=-.5*f*g*g,r=-.5*g*f*f;"
+-                       "float2 m=1+f*f*(1.5*f-2.5),n=1+g*g*(1.5*g-2.5);"
+-                       "float4 X=float4(l.x,m.x,n.x,r.x),Y=float4(l.y,m.y,n.y,r.y);"
+-                       "a=0;for(int j=0;j<4;++j)for(int i=0;i<4;++i)"
+-                       "a+=readA((floor(grid)+float2(i,j)-.5)*w.xy)*X[i]*Y[j];";
+-            }
+-            else code = "a=readA(q);";
++            v[4][0] = mode == 5 && m._11 < 1 ? 2 : 1;
++            v[4][1] = mode == 5 && m._22 < 1 ? 2 : 1;
++            if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z),"
++                    "h=float2(u.x,v.x),k=float2(u.y,v.y);"))) return hr;
++            code = fx_sampling(s,mode);
+             break;
+         }
+         case FX_Morphology:
+         {
+-            unsigned int width = fx_uint(e,1), height = fx_uint(e,2);
+-            if (!(width&1) || !(height&1) || width>99 || height>99) return E_NOTIMPL;
+-            v[0][0] = width/2; v[0][1] = height/2;
+-            sprintf(buf,"for(int j=-(int)u.y;j<=(int)u.y;++j)for(int i=-(int)u.x;i<=(int)u.x;++i)"
++            /* 扩张往四边各长多少，读的就是反过来的那几格。 */
++            D2D1_RECT_F r = fx_window(e);
++            if (r.right > 100 || r.bottom > 100) return E_NOTIMPL;
++            if (!fx_uint(e,0)) r = (D2D1_RECT_F){-r.right,-r.bottom,-r.left,-r.top};
++            memcpy(v[0],&r,sizeof(r));
++            sprintf(buf,"for(int j=-(int)u.w;j<=-(int)u.y;++j)for(int i=-(int)u.z;i<=-(int)u.x;++i)"
+                     "a=%s(a,readA(p+float2(i,j)));",fx_uint(e,0) ? "max" : "min");
+             code = buf;
+             break;
+@@ -246,10 +266,10 @@
+         case FX_ConvolveMatrix:
+         {
+             struct d2d_effect_property *prop = d2d_effect_properties_get_property_by_index(&e->properties,4);
+-            D2D1_RECT_F unit = fx_vector(e,0), offset = fx_vector(e,7);
++            D2D1_RECT_F offset = fx_vector(e,7);
+             unsigned int width = fx_uint(e,2), height = fx_uint(e,3);
+             if (!(width&1) || !(height&1) || width>15 || height>15 || prop->size != width*height*4
+-                    || fx_uint(e,8) || unit.left!=1 || unit.top!=1 || offset.left || offset.top) return E_NOTIMPL;
++                    || fx_uint(e,8) || fx_uint(e,1)!=1 || offset.left || offset.top) return E_NOTIMPL;
+             if (fx_uint(e,9)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             v[0][0] = width; v[0][1] = height;
+             v[0][2] = fx_float(e,5); v[0][3] = fx_float(e,6);
+@@ -323,9 +343,12 @@
+             BOOL specular = e->kind == FX_PointSpecular || e->kind == FX_DistantSpecular || e->kind == FX_SpotSpecular;
+             unsigned int k = (spot ? 4 : point ? 1 : 2) + specular;
+             D2D1_RECT_F unit = fx_vector(e,k+3);
+-            if (unit.left != 1 || unit.top != 1 || fx_uint(e,k+4)!=1) return E_NOTIMPL;
++            if (fx_uint(e,k+4)!=1) return E_NOTIMPL;
+             if (point)
++            {
+                 d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[0],12);
++                v[0][0] /= unit.left; v[0][1] /= unit.top;
++            }
+             else
+             {
+                 float az = fx_float(e,0)*.01745329252f, el = fx_float(e,1)*.01745329252f;
+@@ -337,13 +360,10 @@
+             d2d_effect_get_value(e,k+2,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[1],12);
+             v[1][3] = fx_float(e,k);
+             v[2][0] = specular ? fx_float(e,k-1) : 1;
+-            s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            if (FAILED(hr = fx_append(s,
+-                    "float tl=readA(p+float2(-1,-1)).a,tr=readA(p+float2(1,-1)).a;"
+-                    "float bl=readA(p+float2(-1,1)).a,br=readA(p+float2(1,1)).a;"
+-                    "float dx=tl+bl-tr-br+2*(readA(p-float2(1,0)).a-readA(p+float2(1,0)).a);"
+-                    "float dy=tl+tr-bl-br+2*(readA(p-float2(0,1)).a-readA(p+float2(0,1)).a);"
+-                    "float3 N=normalize(float3(float2(dx,dy)*u.w*.25,1));"))) return hr;
++            /* d2dtune/Spot 两种的 b0～b7：边角一圈的坡度和浮雕是同一套核。 */
++            memcpy(v[4],&s->edge,sizeof(s->edge));
++            if (FAILED(hr = fx_append(s,"float4 h=float4(0,0,0,1);")) || FAILED(hr = fx_append(s,fx_slope)) ||
++                    FAILED(hr = fx_append(s,"float3 N=normalize(float3(-g*u.w,1));"))) return hr;
+             if (FAILED(hr = fx_append(s,point ? "float3 L=normalize(u.xyz-float3(p,a.a*u.w));" :
+                     "float3 L=u.xyz;"))) return hr;
+             if (spot)
+@@ -351,11 +371,14 @@
+                 /* Learn「Spot-diffuse lighting」「Spot-specular lighting」：
+                  * 光锥轴由光源指向 PointsAt，夹角的余弦按 Focus 衰减。 */
+                 d2d_effect_get_value(e,1,D2D1_PROPERTY_TYPE_VECTOR3,(BYTE *)v[3],12);
++                v[3][0] /= unit.left; v[3][1] /= unit.top;
+                 if (!memcmp(v[3],v[0],12)) return E_NOTIMPL;
+                 v[3][3] = fx_float(e,2);
++                /* d2dtune 的 light 组：锥角外再用一度按余弦平滑收到零。 */
+                 v[2][1] = cosf(fx_float(e,3)*.01745329252f);
++                v[2][2] = cosf((fx_float(e,3)+1)*.01745329252f);
+                 if (FAILED(hr = fx_append(s,"float cone=dot(-L,normalize(z.xyz-u.xyz));"
+-                        "v.rgb*=cone>=w.y?pow(saturate(cone),z.w):0;"))) return hr;
++                        "v.rgb*=pow(saturate(cone),z.w)*smoothstep(w.z,w.y,cone);"))) return hr;
+             }
+             code = specular ?
+                     "float3 H=normalize(L+float3(0,0,1));float3 color=v.rgb*v.w*pow(saturate(dot(N,H)),w.x);"
+@@ -369,8 +392,9 @@
+             static const char channel[] = "rgba";
+             i = fx_uint(e,1); j = fx_uint(e,2);
+             if (i>3 || j>3) return E_INVALIDARG;
+-            v[0][0] = fx_float(e,0);
+-            sprintf(buf,"a=readA(p+u.x*(b.%c%c-.5));",channel[i],channel[j]);
++            v[0][0] = fx_float(e,0)*fx_dip(e).x;
++            v[0][1] = fx_float(e,0)*fx_dip(e).y;
++            sprintf(buf,"a=readA(p+u.xy*(b.%c%c-.5));",channel[i],channel[j]);
+             code = buf;
+             break;
+         }

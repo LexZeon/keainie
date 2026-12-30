@@ -114,7 +114,7 @@ pub fn place(bar: (i32, i32, i32, i32), items: &[Item], cells: &[Cell]) -> Vec<(
     let spare = right.saturating_sub(x).max(0);
     if let Some(first) = items.iter().position(|item| item.kind & MFT_RIGHTJUSTIFY != 0) {
         for item in out.iter_mut().skip(first) {
-            (item.0, item.2) = (item.0 + spare, item.2 + spare);
+            (item.0, item.2) = (item.0.saturating_add(spare), item.2.saturating_add(spare));
         }
     }
     out

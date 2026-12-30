@@ -733,6 +733,7 @@ ICompositorController 为 `2d75f35a-70a7-4395-ba2d-cef0b18399f9`，第 6～10 �
 
 以 [Compositor 方法表](https://learn.microsoft.com/uwp/api/windows.ui.composition.compositor)
 和工作夹中 Wine 的 windows.ui.composition.idl 为准。下面的槽从 IUnknown 的第 0 槽开始数。
+（2026-12-30：补丁 0810、0811 又接了一批，表里已改，来由和分数见 [dcomp-avalonia.md](dcomp-avalonia.md)。）
 表里的错误是**本地实现**，其中 E_NOTIMPL 为 80004001，E_NOINTERFACE 为 80004002，
 REGDB_E_CLASSNOTREG 为 80040154。真机有成功答案的不能用本地错误冒充真机行为。
 
@@ -742,7 +743,7 @@ REGDB_E_CLASSNOTREG 为 80040154。真机有成功答案的不能用本地错误
 | 7、8 | CreateColorBrush 空、带颜色 | 已接 |
 | 9 | CreateContainerVisual | 已接 |
 | 10 | CreateCubicBezierEasingFunction | 已接，曲线另有离线取样 |
-| 11、12 | CreateEffectFactory 普通、带可动画属性表 | 都是 E_NOTIMPL，拿不到 CompositionEffectBrush |
+| 11、12 | CreateEffectFactory 普通、带可动画属性表 | 普通的已接，效果画刷能给来源、能画；带可动画属性表的 E_NOTIMPL |
 | 13、14 | CreateExpressionAnimation 空、带字符串 | 已接，能启动的表达式范围见下 |
 | 15、16 | CreateInsetClip 空、带四个边距 | 已接 |
 | 17 | CreateLinearEasingFunction | 已接 |
@@ -757,17 +758,17 @@ REGDB_E_CLASSNOTREG 为 80040154。真机有成功答案的不能用本地错误
 | 29 | GetCommitBatch | 同一提交周期取同一动画批次，其他类型 E_NOTIMPL |
 | IClosable | Close、投影里的 Dispose | 已接，关闭后各方法的返回值还没逐个核对 |
 
-新版和扩展接口没有登记到对象上，按相应 IID 查询时在调用前就会得到 E_NOINTERFACE。
+第二、三、五、六版和壁纸那一版已登记（0811），里面没做的成员答 E_NOTIMPL；别的新版查询时就得到 E_NOINTERFACE。
 按同一份公开清单逐个列在下面。括号表示重载数。静态项由工厂查询，实际程序也可能先检查版本再决定不调。
 
 | 用途 | 尚缺的成员 |
 |---|---|
-| 合成器属性 | Comment、DefaultGraphicsDevice、DispatcherQueue、GlobalPlaybackRate、MaxGlobalPlaybackRate、MinGlobalPlaybackRate |
-| 控制和提交 | CreateAnimationController、CreateAnimationGroup、CreateAnimationPropertyInfo、CreateImplicitAnimationCollection、RequestCommitAsync |
+| 合成器属性 | DefaultGraphicsDevice、DispatcherQueue、GlobalPlaybackRate（只收 1）、MaxGlobalPlaybackRate、MinGlobalPlaybackRate |
+| 控制和提交 | CreateAnimationController、CreateAnimationGroup、CreateAnimationPropertyInfo、CreateImplicitAnimationCollection |
 | 其他动画 | CreateBooleanKeyFrameAnimation、CreatePathKeyFrameAnimation、CreateBounceScalarAnimation、CreateBounceVector2Animation、CreateBounceVector3Animation、CreateSpringScalarAnimation、CreateSpringVector2Animation、CreateSpringVector3Animation、CreateStepEasingFunction（2） |
-| 画刷 | CreateBackdropBrush、CreateHostBackdropBrush、CreateColorGradientStop（2）、CreateLinearGradientBrush、CreateRadialGradientBrush、CreateMaskBrush、CreateNineGridBrush、TryCreateBlurredWallpaperBackdropBrush |
+| 画刷 | CreateBackdropBrush（能建，不取底下的内容）、CreateHostBackdropBrush 和 TryCreateBlurredWallpaperBackdropBrush（给一片实色）、CreateColorGradientStop（2）、CreateLinearGradientBrush、CreateRadialGradientBrush、CreateMaskBrush、CreateNineGridBrush |
 | 视觉和表面 | CreateEffectVisual、CreateImageVisual、CreateLayerVisual、CreateRedirectVisual（2）、CreateShapeVisual、CreateSolidColorVisual、CreateViewBox、CreateVisualSurface |
-| 几何和裁剪 | CreateContainerShape、CreateSpriteShape（2）、CreateEllipseGeometry、CreateLineGeometry、CreatePathGeometry（2）、CreateRectangleGeometry、CreateRoundedRectangleGeometry、CreateGeometricClip（2）、CreateRectangleClip（3） |
+| 几何和裁剪 | CreateContainerShape、CreateSpriteShape（2）、CreateEllipseGeometry、CreateLineGeometry、CreatePathGeometry（2）、CreateRectangleGeometry、CreateRectangleClip（3） |
 | 光照和阴影 | CreateAmbientLight、CreateDistantLight、CreatePointLight、CreateSpotLight、CreateDropShadow、CreateProjectedShadow、CreateProjectedShadowCaster、CreateProjectedShadowReceiver |
 
 ### 设备、表面和类型
@@ -779,10 +780,10 @@ REGDB_E_CLASSNOTREG 为 80040154。真机有成功答案的不能用本地错误
 |---|---|---|
 | ICompositorDesktopInterop | CreateDesktopWindowTarget、ICompositionTarget.Root、IDesktopWindowTarget.IsTopmost | EnsureOnThread 仍为 E_NOTIMPL |
 | [ICompositorInterop](https://learn.microsoft.com/windows/win32/api/windows.ui.composition.interop/nn-windows-ui-composition-interop-icompositorinterop) | CreateCompositionSurfaceForSwapChain、CreateCompositionSurfaceForHandle、CreateGraphicsDevice | 句柄只接同进程先绑定的链。图形设备接 DXGI 或 D2D。原题空设备得到 80070057 |
-| [ICompositionGraphicsDevice](https://learn.microsoft.com/uwp/api/windows.ui.composition.compositiongraphicsdevice) | CreateDrawingSurface，登记和撤销 RenderingDeviceReplaced | 分数尺寸 E_NOTIMPL。新版接口 E_NOINTERFACE，缺 CreateDrawingSurface2、CreateVirtualDrawingSurface、CreateMipmapSurface、CreateImageFromUri 两种、CaptureAsync |
+| [ICompositionGraphicsDevice](https://learn.microsoft.com/uwp/api/windows.ui.composition.compositiongraphicsdevice) | CreateDrawingSurface，登记和撤销 RenderingDeviceReplaced | 分数尺寸 E_NOTIMPL。CreateDrawingSurface2 已接，缺 CreateVirtualDrawingSurface、CreateMipmapSurface、CreateImageFromUri 两种、CaptureAsync |
 | ICompositionGraphicsDeviceInterop | GetRenderingDevice、SetRenderingDevice | 设备丢失、不同设备混画和重画时序待实测 |
 | [ICompositionDrawingSurface](https://learn.microsoft.com/uwp/api/windows.ui.composition.compositiondrawingsurface) | Size、PixelFormat、AlphaMode、ICompositionSurface | 第二版 E_NOINTERFACE，缺 SizeInt32、Resize、Scroll 两种、ScrollWithClip 两种 |
-| [ICompositionDrawingSurfaceInterop](https://learn.microsoft.com/windows/win32/api/windows.ui.composition.interop/nn-windows-ui-composition-interop-icompositiondrawingsurfaceinterop) | BeginDraw、EndDraw、Resize、Scroll、ResumeDraw、SuspendDraw | 更新区只答 IDXGISurface、备有 D2D 设备时的 ID2D1DeviceContext，其他更新接口 E_NOINTERFACE。互操作表另出题复核 |
+| [ICompositionDrawingSurfaceInterop](https://learn.microsoft.com/windows/win32/api/windows.ui.composition.interop/nn-windows-ui-composition-interop-icompositiondrawingsurfaceinterop) | BeginDraw、EndDraw、Resize、Scroll、ResumeDraw、SuspendDraw | 更新区照程序要的接口给，画布贴图答得出的都行（0810），备有 D2D 设备时还给 ID2D1DeviceContext。互操作表另出题复核 |
 | ICompositionObject 和画刷 | Compositor、Properties、有限的 StartAnimation 和 StopAnimation，表面、拉伸、对齐、最近点和线性插值 | Dispatcher、未实现的动画目标和插值模式 E_NOTIMPL。新版对象接口、ICompositionSurfaceBrush2/3 和布尔属性集接口 E_NOINTERFACE，缺画刷自身的变换等 |
 
 [0311](../../base/wine-patches/0311-dcomp-properties.patch) 按
@@ -808,8 +809,8 @@ ExpressionAnimation 的登记。后者直接 ActivateInstance 在本地仍返回
 同题查 Desktop.DesktopWindowTarget、ContainerVisual、SpriteVisual、CompositionColorBrush、
 CompositionSurfaceBrush、CompositionEffectBrush、ScalarKeyFrameAnimation、CompositionScopedBatch 都得到
 Win32 的 2。它们平时由合成器或工厂返回。直接按类名激活时本地缺少登记，会走到 REGDB_E_CLASSNOTREG。
-还没发现 CompositionEffectSourceParameter、Windows.Graphics.Capture.GraphicsCaptureItem、
-Windows.Graphics.Imaging.SoftwareBitmap 的相应登记。后三者是否被应用调用、真机直接激活和取工厂分别答什么，尚待确认。
+CompositionEffectSourceParameter 已登记（0811），还没发现 Windows.Graphics.Capture.GraphicsCaptureItem、
+Windows.Graphics.Imaging.SoftwareBitmap 的相应登记。后两者是否被应用调用、真机直接激活和取工厂分别答什么，尚待确认。
 
 ### 真显卡原来差的 358 处
 

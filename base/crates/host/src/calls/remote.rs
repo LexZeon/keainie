@@ -9,6 +9,15 @@
 
 use super::*;
 use base_nt::remote::{Argument, Kind, Outcome, Parcel, COPY_AT_ONCE, READ_SHAPE, WRITE_SHAPE};
+use std::sync::PoisonError;
+
+/// 替别的进程跑一个调用时给它的内容备的几块。`user` 还有别人拿着（[`base_nt::letter::Letter::lend`]），就是窗口过程还没返回
+pub(super) struct Lent {
+    user: Arc<()>,
+    _rooms: Vec<Vec<u64>>,
+    /// 32 位的窗口过程够得着的地方，要还给 [`Calls::space`]
+    low: Vec<u64>,
+}
 
 const READ: &str = "NtReadVirtualMemory";
 const WRITE: &str = "NtWriteVirtualMemory";
@@ -86,9 +95,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(handler) = Self::named(name).filter(|_| known) else { return Status::NOT_IMPLEMENTED.into() };
         // 8 个字节对齐：处理函数照真 Windows 的规矩，没对齐的不收
         let mut rooms: Vec<Vec<u64>> =
-            parcel.pieces.iter().map(|piece| vec![0; piece.bytes.len().div_ceil(8).max(1)]).collect();
+            parcel.pieces.iter().map(|piece| vec![0; piece.size().div_ceil(8).max(1)]).collect();
         let mut places: Vec<u64> = rooms.iter_mut().map(|room| room.as_mut_ptr() as u64).collect();
         let Some(low) = self.lower(name, &parcel, &mut places) else { return Status::NO_MEMORY.into() };
+        let lent = Arc::new(());
         let handle = section.map(|opened| self.handles.insert(opened.object, opened.access));
         let mut answers = Vec::new();
         let mut thread = None;
@@ -117,21 +127,46 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 unsafe { (place as *mut u8).copy_from_nonoverlapping(piece.bytes.as_ptr(), piece.bytes.len()) };
             }
             let status = handler(self, &arguments(&values));
-            for (piece, &place) in parcel.pieces.iter().zip(&places).filter(|(piece, _)| piece.writes) {
+            let result = (u64::from(AFTER_CALL.get().high) << 32 | u64::from(status.0)) as i64;
+            // SendMessageTimeout 的那一块：标志、多久，后 8 个字节是成没成（[`abroad`] 的 `send_shape`）
+            let failed = |place: usize| {
+                name == abroad::MESSAGE_CALL
+                    && kinds[4] == Kind::Both(16)
+                    && places.get(place).is_some_and(|&place| place != values[4])
+                    && self.memory.read_i64(values[4] + 8) == Some(0)
+            };
+            for which in (0..parcel.pieces.len()).filter(|&which| parcel.pieces[which].writes) {
                 // 安全：同上；处理函数已经写完了
-                let now = unsafe { std::slice::from_raw_parts(place as *const u8, piece.bytes.len()) };
-                answers.push((place, now.to_vec()));
+                let now =
+                    unsafe { std::slice::from_raw_parts(places[which] as *const u8, parcel.pieces[which].size()) };
+                let result = (!failed(which)).then_some(result);
+                answers.push((places[which], parcel.answered(&kinds, which, result, now)));
             }
             status
         };
-        let (status, error) = abroad::for_another(parcel.asker, || values.map_or(Status::INVALID_PARAMETER, run));
-        for start in low {
-            let _ = self.space.free(start, 0, base_nt::space::MEM_RELEASE);
+        let (status, error) = abroad::for_another(parcel.asker, || {
+            abroad::lending(&lent, || values.map_or(Status::INVALID_PARAMETER, run))
+        });
+        // 窗口过程可能还没返回：那几块先留着，它返回了再还（[`Calls::handle`]）。一块也没带来的不记：
+        // 忙着的窗口会攒下成千条（文档「SendNotifyMessage」），每做完一条都要看一遍
+        if !rooms.is_empty() {
+            self.lent.lock().unwrap_or_else(PoisonError::into_inner).push(Lent { user: lent, _rooms: rooms, low });
+            self.take_back_lent();
         }
         for handle in handle.into_iter().chain(thread) {
             self.close_handle(handle);
         }
         Outcome { status, high: take_after_call().high, error, answers }
+    }
+
+    /// 没人用了的（[`Lent`]）还掉
+    pub(super) fn take_back_lent(&self) {
+        let mut all = self.lent.lock().unwrap_or_else(PoisonError::into_inner);
+        let over: Vec<Lent> = all.extract_if(.., |lent| Arc::strong_count(&lent.user) == 1).collect();
+        drop(all);
+        for start in over.into_iter().flat_map(|lent| lent.low) {
+            let _ = self.space.free(start, 0, base_nt::space::MEM_RELEASE);
+        }
     }
 
     /// 别的进程发来的消息，指着的东西 32 位的窗口过程要够得着：放到低处，`places` 换成那里，答要还的。两边摆法不一样的结构自己留在高处，
@@ -153,7 +188,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let mut low = Vec::new();
         for (which, piece) in parcel.pieces.iter().enumerate().filter(|(which, _)| converted != Some(*which)) {
-            let size = piece.bytes.len().max(1) as u64;
+            let size = piece.size().max(1) as u64;
             let (bits, kind) = (base_nt::wow::zero_bits(), MEM_RESERVE | MEM_COMMIT);
             let Ok(place) = self.space.allocate(0, bits, size, kind, PAGE_READWRITE) else {
                 low.into_iter().for_each(|start| drop(self.space.free(start, 0, MEM_RELEASE)));

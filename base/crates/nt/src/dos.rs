@@ -257,8 +257,14 @@ fn volume(device: &[u16]) -> Option<u8> {
 }
 
 /// 一段名字合不合法：空的（多一个反斜杠，/double_backslash）、`.`、`..`（/dot、/dot_dot）、带不合法的字符（/forward_slash、/star）都不行。
-/// 结尾的点不去掉，照原样找（/trailing_dot）。
-fn legal(part: &[u16]) -> bool {
+/// 结尾的点不去掉，照原样找（/trailing_dot）。冒号后面是流的名字，什么字符都行（Ads/star、control），由 [`crate::stream::split`] 看。
+pub fn legal(part: &[u16]) -> bool {
+    let part = match part.iter().position(|&c| c == u16::from(b':')) {
+        // 照文件的句柄写的 `:s`（Ads/below_file），前面没有名字
+        Some(0) => return true,
+        Some(at) => &part[..at],
+        None => part,
+    };
     let dots = |n: usize| part.len() == n && part.iter().all(|c| *c == u16::from(b'.'));
     !part.is_empty()
         && !dots(1)

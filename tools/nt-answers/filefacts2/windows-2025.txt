@@ -1,0 +1,53 @@
+Facts/cut_none	open=0 e=87 size=3
+Facts/cut_read	open=0 e=87 size=3
+Facts/cut_write	open=1 e=0 size=0
+Facts/cut_both	open=1 e=0 size=0
+Facts/cut_data	open=0 e=87 size=3
+Facts/cut_append	open=0 e=87 size=3
+Facts/cut_attributes	open=0 e=87 size=3
+Facts/cut_delete	open=0 e=87 size=3
+Facts/cut_all	open=0 e=87 size=3
+Facts/cut_given_0	 80=0,0,20 20=0,0,20 1=5,3,1 2=0,0,22 4=0,0,24 100=0,0,120 2000=0,0,2020
+Facts/cut_given_80	 80=0,0,20 20=0,0,20 1=5,3,1 2=0,0,22 4=0,0,24 100=0,0,120 2000=0,0,2020
+Facts/cut_given_1	 80=0,0,20 20=0,0,20 1=5,3,1 2=0,0,22 4=0,0,24 100=0,0,120 2000=0,0,2020
+Facts/cut_given_2	 80=0,0,20 20=0,0,20 1=5,3,1 2=0,0,22 4=0,0,24 100=0,0,120 2000=0,0,2020
+Facts/cut_given_100	 80=0,0,20 20=0,0,20 1=5,3,1 2=0,0,22 4=0,0,24 100=0,0,120 2000=0,0,2020
+Facts/cut_missing	2 folder=5 folder_backup=87 nul=1
+Facts/cut_shared	32 size=3
+Facts/archive_80	open=80 write=20 cut=20 time=80 same_end=20 flush=80 move=20
+Facts/archive_2	open=2 write=22 cut=22 time=2 same_end=22 flush=2 move=22
+Facts/archive_100	open=100 write=120 cut=120 time=100 same_end=120 flush=100 move=120
+Facts/compressed_0	e=0 size=65536 format=0 shifts=0,0,0 end=65536 alloc=65536 by_name=0,65536 e=1234
+Facts/compressed_1	e=0 size=65536 format=0 shifts=0,0,0 end=1114112 alloc=65536 by_name=0,65536 e=1234
+Facts/sparse_replaced_always	attr=20 size=0
+Facts/compressed_2	e=0 size=65536 format=0 shifts=0,0,0 end=1048676 alloc=65536 by_name=0,65536 e=1234
+Facts/compressed_missing	ffffffff e=2 folder=0,0 e=2
+Facts/set_compression_0	00000000 now=0 attr=20
+Facts/set_compression_1	00000000 now=2 attr=820
+Facts/set_compression_2	00000000 now=2 attr=820
+Facts/set_compression_3	c000000d now=2 attr=820
+Facts/set_compression_4	c000000d now=2 attr=820
+Facts/set_compression_other	short=c000000d none=c000000d read_only=c0000022
+Facts/more_server	 7=0,0,0 17=0,0,0 34=c000000d 35=c000000d 43=0,2,0 51=0,0,0 54=c000000d 59=c000000d 68=c000000d 71=c000000d hint=0
+Facts/volume_server	 1=00000000 3=00000000 4=00000000 5=00000000 6=c00000bb 7=00000000 8=c00000bb 11=c00000bb 12=c00000bb 14=c00000bb
+Facts/more_client	 7=0,0,0 17=0,0,0 34=c000000d 35=c000000d 43=0,2,0 51=0,0,0 54=c000000d 59=c000000d 68=c000000d 71=c000000d hint=0
+Facts/volume_client	 1=00000000 3=00000000 4=00000000 5=00000000 6=c00000bb 7=00000000 8=c00000bb 11=c00000bb 12=c00000bb 14=c00000bb
+Facts/more_read	 7=0,0,0 17=0,0,0 34=c000000d 35=c000000d 43=0,2,0 51=0,0,0 54=c000000d 59=c000000d 68=c000000d 71=c000000d hint=0
+Facts/volume_read	 1=00000000 3=00000000 4=00000000 5=00000000 6=c00000bb 7=00000000 8=c00000bb 11=c00000bb 12=c00000bb 14=c00000bb
+Facts/more_write	 7=0,0,0 17=0,0,0 34=c000000d 35=c000000d 43=c0000022 51=0,0,0 54=c000000d 59=c000000d 68=c000000d 71=c000000d hint=0
+Facts/volume_write	 1=00000000 3=00000000 4=00000000 5=00000000 6=c0000022 7=00000000 8=c00000bb 11=c00000bb 12=c00000bb 14=c00000bb
+Facts/more_root	 7=0,0,0 17=0,0,0 34=c000000d 35=c000000d 43=0,2,0 51=0,0,0 54=c000000d 59=c000000d 68=c000000d 71=c000000d hint=0
+Facts/volume_root	 1=00000000 3=00000000 4=00000000 5=00000000 6=c00000bb 7=00000000 8=c00000bb 11=c00000bb 12=c00000bb 14=c00000bb
+Facts/more_nul	 7=c0000003 17=0,0,0 34=c0000003 35=c0000003 43=0,2,0 51=0,0,0 54=c0000003 59=c0000003 68=c0000003 71=c0000003 hint=0
+Facts/volume_nul	 1=c0000010 3=c0000010 4=00000000 5=c0000010 6=c0000010 7=c0000010 8=c0000010 11=c0000010 12=c0000010 14=c0000010
+Facts/more_folder	 7=0,0,0 17=0,1,0 34=0,alloc=0,end=0,attr=10 35=0,10,0 43=0,2,0 51=0,0,0 54=0,1,1 59=0,volume=1,id=1 68=0,id=1,alloc=0,end=0,attr=10,tag=0,links=1,access=1f01ff 71=0,0,0 hint=0
+Facts/volume_folder	 1=00000000 3=00000000 4=00000000 5=00000000 6=00000000 7=00000000 8=00000000 11=00000000 12=00000000 14=00000000
+Facts/find_254_0	2
+Facts/find_254_1	2
+Facts/find_255_0	2
+Facts/find_255_1	2
+Facts/find_256_0	87
+Facts/find_256_1	87
+Facts/find_257_0	87
+Facts/find_257_1	87
+Facts/clean	1

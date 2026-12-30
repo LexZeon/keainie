@@ -240,6 +240,8 @@ pub struct Known {
     /// 底座自己带的（[`ICONS`]）：整份字节，不读盘上的
     held: Option<&'static [u8]>,
     outline: OnceLock<Arc<Outline>>,
+    /// 给程序看的 cmap 开头从文件第几个字节起、是什么；`None` 是照原样（[`font::microsoft_cmap`]）
+    cmap: OnceLock<Option<(u64, Vec<u8>)>>,
 }
 
 /// GetOutlineTextMetrics 每问一次都要的：OS/2、head、hhea、post 四张表和家族、样式、全名。编辑器、Uniscribe 一句话问好几回，
@@ -290,6 +292,7 @@ impl Known {
             signed,
             held: None,
             outline: OnceLock::new(),
+            cmap: OnceLock::new(),
         })
     }
 
@@ -333,6 +336,43 @@ impl Of {
             }
             Of::Own(own) => table(&mut |at, n| own.read(at, n), &own.known.directory, tag),
         }
+    }
+
+    /// 装好的字体没有微软平台那一栏的，给程序看的 cmap 开头换成有的。程序自己带来的照原样给
+    fn cmap(&self) -> Option<&'static (u64, Vec<u8>)> {
+        let Of::Installed(known) = self else { return None };
+        if let Some(seen) = known.cmap.get() {
+            return seen.as_ref();
+        }
+        // 文件开不了的不记，下一回再试
+        let whole = self.table(b"cmap")?;
+        let new = font::microsoft_cmap(&whole).zip(known.directory.find(b"cmap"));
+        known.cmap.get_or_init(|| new.map(|(head, (at, _))| (at.into(), head))).as_ref()
+    }
+
+    /// 给程序的一张表
+    fn handed_table(&self, tag: &[u8; 4]) -> Option<Vec<u8>> {
+        let mut data = self.table(tag)?;
+        if let Some((_, head)) = (tag == b"cmap").then(|| self.cmap()).flatten() {
+            data[..head.len()].copy_from_slice(head);
+        }
+        Some(data)
+    }
+
+    /// 给程序的整个文件：里头的 cmap 和 [`Self::handed_table`] 给的是同一份
+    fn handed_file(&self) -> Option<(u64, Read)> {
+        let (size, read) = self.file()?;
+        let Some((from, head)) = self.cmap() else { return Some((size, read)) };
+        let read = move |at: u64, n: usize| {
+            let mut data = read(at, n)?;
+            let (start, end) = (at.max(*from), (at + n as u64).min(from + head.len() as u64));
+            if start < end {
+                data[(start - at) as usize..(end - at) as usize]
+                    .copy_from_slice(&head[(start - from) as usize..(end - from) as usize]);
+            }
+            Some(data)
+        };
+        Some((size, Box::new(read)))
     }
 
     /// 文件开不了的答 `None`，下一回再试
@@ -1054,7 +1094,7 @@ impl Picked {
 
     /// 字体文件里的一张表（GetFontData）；`None` 是没有这张表
     pub fn table(&self, tag: &[u8; 4]) -> Option<Vec<u8>> {
-        at(self.index)?.table(tag)
+        at(self.index)?.handed_table(tag)
     }
 
     /// 算 OUTLINETEXTMETRICW 要的（[`Outline`]）；字体文件开不了的都是空的
@@ -1062,9 +1102,12 @@ impl Picked {
         at(self.index).and_then(|of| of.outline()).unwrap_or_default()
     }
 
-    /// 整个字体文件（GetFontData 的表给 0）：多大、怎么读里头的一段。不先读进来：Mac 的表情字体将近 200 MB
-    pub fn file(&self) -> Option<(u64, Read)> {
-        at(self.index)?.file()
+    /// 整个字体文件：多大、怎么读里头的一段、这一套从第几个字节起（不是字体集的 `None`）。
+    /// 不先读进来：Mac 的表情字体将近 200 MB
+    pub fn file(&self) -> Option<(u64, Read, Option<u32>)> {
+        let of = at(self.index)?;
+        let (size, read) = of.handed_file()?;
+        Some((size, read, of.directory.start))
     }
 
     /// 这个字体的号（[`numbered`] 认它），和字体集里排第几个
@@ -1087,7 +1130,7 @@ pub fn numbered(number: u32) -> Option<(PathBuf, bool, (u64, Read))> {
         _ => own::FIRST + (number & !OWN_NUMBER) as usize,
     };
     let of = at(i)?;
-    Some((of.path.clone(), matches!(of, Of::Installed(_)), of.file()?))
+    Some((of.path.clone(), matches!(of, Of::Installed(_)), of.handed_file()?))
 }
 
 /// 第 `i` 个字体照 `lf` 用时的样子；`like` 是照哪个 Windows 字体的度量（[`standing`]），没有照它自己
@@ -2351,13 +2394,41 @@ mod tests {
     fn whole_files_are_read_in_parts() {
         for face in ["Segoe UI Emoji", "Arial", "Segoe MDL2 Assets"] {
             let picked = &choose(&named(face, -16)).unwrap().main;
-            let (size, read) = picked.file().unwrap();
+            let (size, read, start_of_face) = picked.file().unwrap();
+            assert_eq!(start_of_face.is_some(), read(0, 4).as_deref() == Some(b"ttcf"), "{face}");
             assert!(size > 10_000, "{face}");
             let start = read(0, 4).unwrap();
             assert!([&b"ttcf"[..], b"true", b"OTTO", &[0, 1, 0, 0]].contains(&&start[..]), "{face} {start:?}");
             assert_eq!(read(size - 4, 4).map(|b| b.len()), Some(4), "{face}");
             assert_eq!(read(size - 4, 5), None, "{face}");
         }
+    }
+
+    /// 装好的字体，给程序的字表都登了微软平台，挑出来的字形和原来一样；整个文件里的和单给的是同一份，怎么切着读都是
+    #[test]
+    fn installed_fonts_list_a_microsoft_cmap() {
+        let mut changed = 0;
+        for known in known() {
+            let of = Of::Installed(known);
+            let Some((old, new)) = of.table(b"cmap").zip(of.handed_table(b"cmap")) else { continue };
+            assert_eq!(old.len(), new.len());
+            if old == new {
+                continue;
+            }
+            changed += 1;
+            let name = &known.naming.family;
+            assert!(font::microsoft_cmap(&new).is_none(), "{name}：换完就有了");
+            let [before, after] = [&old, &new].map(|table| font::Cmap::parse(table));
+            assert!([0x20, 0x41, 0x2713, 0x4E00, 0x1F600].iter().all(|&c| before.glyph(c) == after.glyph(c)), "{name}");
+            let (from, n) = known.directory.find(b"cmap").unwrap();
+            let (size, read) = of.handed_file().unwrap();
+            assert!(size >= u64::from(from) + u64::from(n));
+            assert_eq!(read(from.into(), n as usize).as_ref(), Some(&new), "{name}");
+            // 从表前两个字节起、三个三个地读，跨过开头和目录的末尾
+            let pieces: Vec<u8> = (0..14).flat_map(|i| read(u64::from(from) - 2 + i * 3, 3).unwrap()).collect();
+            assert_eq!(pieces[2..], new[..40], "{name}");
+        }
+        assert!(changed > 0, "Mac 自带的表情字体就没有");
     }
 
     fn named(face: &str, height: i32) -> LogFont {
@@ -2636,6 +2707,7 @@ mod tests {
             signed: false,
             held: None,
             outline: OnceLock::new(),
+            cmap: OnceLock::new(),
         }
     }
 

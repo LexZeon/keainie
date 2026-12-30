@@ -84,6 +84,8 @@ const CREATE_OBJECT: u32 = 4;
 const CREATE_SUBDIRECTORY: u32 = 8;
 const EVENT: Class = class("Event", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003]);
 
+pub(crate) const PROCESS: Class = class("Process", [0x2_1410, 0x2_3BEA, 0x12_1001, 0x1F_FFFF]);
+
 /// 照文档「Desktop Security and Access Rights」「Window Station Security and Access Rights」
 fn user_class(kind: crate::winstation::Kind) -> Class {
     match kind {
@@ -101,7 +103,7 @@ impl Class {
             Object::Semaphore(_) => class("Semaphore", EVENT.generic),
             Object::Timer(_) => class("Timer", EVENT.generic),
             Object::Completion(_) => class("IoCompletion", EVENT.generic),
-            Object::Process(_) => class("Process", [0x2_1410, 0x2_3BEA, 0x12_1001, 0x1F_FFFF]),
+            Object::Process(_) => PROCESS,
             Object::Thread(_) => class("Thread", [0x2_0848, 0x2_1437, 0x12_1800, 0x1F_FFFF]),
             Object::Token(_) => class("Token", crate::token::GENERIC),
             Object::File(_) => FILE,
@@ -132,6 +134,11 @@ impl Class {
         } else {
             0
         }
+    }
+
+    /// 打开时要 `access`，得到哪些：通用的换成自己的，有「查」「设」的连带有限的那一样
+    pub(crate) fn opened(&self, access: u32) -> u32 {
+        self.with_implied(self.specific(access))
     }
 
     /// 这类对象有的位

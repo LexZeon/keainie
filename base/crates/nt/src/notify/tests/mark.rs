@@ -109,8 +109,8 @@ fn late_pairs_and_short_reads() {
                 pair.reverse();
             }
             hear(&mut watcher, pair.clone());
-            // 原队列判满按两条各 36 字节，实际末条交到名字末尾。
-            if room < 72 {
+            // 头一条占 36 字节，末条只到名字末尾，34 字节（watchroom.c）。
+            if room < 70 {
                 assert_eq!(watcher.take(room), Some(Taken { status: Status::NOTIFY_ENUM_DIR, bytes: vec![] }));
             } else {
                 assert_eq!(read_up_to(&mut watcher, room), ["4:sub\\old.txt", "5:sub\\new.txt"]);

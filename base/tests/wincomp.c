@@ -107,8 +107,9 @@ static HRESULT WINAPI sc_desc(IDXGISwapChain1 *i, DXGI_SWAP_CHAIN_DESC1 *desc)
 static HRESULT lease_result = E_NOINTERFACE;
 static HRESULT WINAPI sc_buffer(IDXGISwapChain1 *i, UINT index, REFIID id, void **out)
 { *out = NULL; return lease_result; }
+static HRESULT WINAPI sc_device(IDXGISwapChain1 *i, REFIID id, void **out) { *out = NULL; return E_NOINTERFACE; }
 static const IDXGISwapChain1Vtbl swap_table =
-{ .QueryInterface=sc_qi,.AddRef=sc_add,.Release=sc_drop,.GetDesc1=sc_desc,.GetBuffer=sc_buffer };
+{ .QueryInterface=sc_qi,.AddRef=sc_add,.Release=sc_drop,.GetDevice=sc_device,.GetDesc1=sc_desc,.GetBuffer=sc_buffer };
 static IDXGISwapChain1 fake_swap = {&swap_table};
 
 static ULONG WINAPI gpu_add(ID3D11Device *i) { return InterlockedIncrement(&device_refs); }
@@ -124,8 +125,14 @@ static HRESULT WINAPI gpu_qi(ID3D11Device *i, REFIID id, void **out)
 static HRESULT WINAPI no_texture(ID3D11Device *i, const D3D11_TEXTURE2D_DESC *desc,
         const D3D11_SUBRESOURCE_DATA *data, ID3D11Texture2D **out)
 { *out = NULL; return E_OUTOFMEMORY; }
+/* 占住设备要问上下文认不认 ID3D11Multithread，假的答不认。 */
+static ULONG WINAPI ctx_count(ID3D11DeviceContext *i) { return 1; }
+static HRESULT WINAPI ctx_qi(ID3D11DeviceContext *i, REFIID id, void **out) { *out = NULL; return E_NOINTERFACE; }
+static const ID3D11DeviceContextVtbl ctx_table = { .QueryInterface=ctx_qi,.AddRef=ctx_count,.Release=ctx_count };
+static ID3D11DeviceContext fake_ctx = {&ctx_table};
+static void WINAPI gpu_ctx(ID3D11Device *i, ID3D11DeviceContext **out) { *out = &fake_ctx; }
 static const ID3D11DeviceVtbl gpu_table =
-{ .QueryInterface=gpu_qi,.AddRef=gpu_add,.Release=gpu_drop,.CreateTexture2D=no_texture };
+{ .QueryInterface=gpu_qi,.AddRef=gpu_add,.Release=gpu_drop,.CreateTexture2D=no_texture,.GetImmediateContext=gpu_ctx };
 static ID3D11Device fake_gpu = {&gpu_table};
 
 static ID3D11Device other_gpu = {&gpu_table};

@@ -1,0 +1,6 @@
+KeyAgain/pass	calls=1 post=0 inner=- seen=K left=K up=1
+KeyAgain/block	calls=1 post=0 inner=- seen=- left=- up=1
+KeyAgain/post	calls=1 post=1 inner=- seen=- left=P up=1
+KeyAgain/direct	calls=1 post=1 inner=- seen=- left=P up=1
+KeyAgain/again	calls=2 post=0 inner=K seen=K left=K up=2
+KeyAgain/quit	calls=1 post=0 inner=- seen=- left=- up=1

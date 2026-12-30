@@ -1,0 +1,942 @@
+en-US 300 hello world	11 11 0 Hello World
+en-US 300 HELLO WORLD	11 11 0 HELLO WORLD
+en-US 300 hELLO wORLD	11 11 0 Hello World
+en-US 300 a	1 1 0 A
+en-US 300 A	1 1 0 A
+en-US 300 	0 0 87 
+en-US 300  x	2 2 0  X
+en-US 300   two  spaces	13 13 0   Two  Spaces
+en-US 300 don't stop	10 10 0 Don't Stop
+en-US 300 o'neil	6 6 0 O'neil
+en-US 300 rock\2019n\2019roll	11 11 0 Rock\2019n\2019roll
+en-US 300 well-known	10 10 0 Well-Known
+en-US 300 under_score	11 11 0 Under_Score
+en-US 300 a.b.c	5 5 0 A.B.C
+en-US 300 1st 2nd	7 7 0 1St 2Nd
+en-US 300 123abc	6 6 0 123Abc
+en-US 300 abc123def	9 9 0 Abc123def
+en-US 300 x86-64 cpu	10 10 0 X86-64 Cpu
+en-US 300 a/b\005cc	5 5 0 A/B\005cC
+en-US 300 (paren) [box] {brace}	21 21 0 (Paren) [Box] {Brace}
+en-US 300 "quote" 'single'	16 16 0 "Quote" 'Single'
+en-US 300 tab\0009new\000aline	12 12 0 Tab\0009New\000aLine
+en-US 300 semi;colon:comma,x	18 18 0 Semi;Colon:Comma,X
+en-US 300 a+b=c	5 5 0 A+B=C
+en-US 300 $usd #tag @at %pct &and *star	29 29 0 $Usd #Tag @At %Pct &And *Star
+en-US 300 no\00a0break	8 8 0 No\00a0Break
+en-US 300 ideo\3000space	10 10 0 Ideo\3000Space
+en-US 300 zero\200bwidth	10 10 0 Zero\200bWidth
+en-US 300 zwj\200dx	5 5 0 Zwj\200dX
+en-US 300 soft\00adhyphen	11 11 0 Soft\00adHyphen
+en-US 300 \00e9t\00e9 \00c9T\00c9	7 7 0 \00c9t\00e9 \00c9T\00c9
+en-US 300 \00df \00dfs	4 4 0 \00df \00dfs
+en-US 300 \01c4 \01c5 \01c6 \01c6x	8 8 0 \01c4 \01c5 \01c5 \01c5x
+en-US 300 \01f1\01f2\01f3	3 3 0 \01f2\01f2\01f3
+en-US 300 \03c3\03bf\03c6\03cc\03c2 \03a3\039f\03a6\038c\03a3	11 11 0 \03a3\03bf\03c6\03cc\03c2 \03a3\039f\03a6\038c\03a3
+en-US 300 \043f\0440\0438\0432\0435\0442 \041c\0418\0420	10 10 0 \041f\0440\0438\0432\0435\0442 \041c\0418\0420
+en-US 300 i\0131\0130I i\0131 \0130I \0131	12 12 0 I\0131\0130i I\0131 \0130I \0131
+en-US 300 \4e2d\6587abc	5 5 0 \4e2d\6587abc
+en-US 300 abc\4e2d\6587def	8 8 0 Abc\4e2d\6587def
+en-US 300 \ff41\ff42 \ff21\ff22	5 5 0 \ff21\ff42 \ff21\ff22
+en-US 300 e\0301t\0301 E\0301	7 7 0 E\0301t\0301 E\0301
+en-US 300 a\0301bc	4 4 0 A\0301bc
+en-US 300 \d801\dc28\d801\dc29 \d801\dc00\d801\dc01	9 9 0 \d801\dc00\d801\dc01 \d801\dc00\d801\dc01
+en-US 300 \d83d\de00smile	7 7 0 \d83d\de00Smile
+en-US 300 \24d0\24d1 \24b6\24b7	5 5 0 \24b6\24b7 \24b6\24b7
+en-US 300 \2170\2171 \2160\2161	5 5 0 \2160\2171 \2160\2161
+en-US 300 \05d0abc	4 4 0 \05d0abc
+en-US 300 \0e01abc	4 4 0 \0e01abc
+en-US 300 \0149a	2 2 0 \0149a
+en-US 300 \fb01x	2 2 0 \fb01x
+en-US 300 \10d0\10d1	2 2 0 \10d0\10d1
+en-US 300 \1c90\1c91	2 2 0 \1c90\1c91
+en-US 300 mixed CASE iPhone	17 17 0 Mixed CASE Iphone
+en-US 300 USA	3 3 0 USA
+en-US 300 nato and NATO	13 13 0 Nato And NATO
+en-US 300 \00aa\00baa	3 3 0 \00aa\00baa
+en-US 300 a\00b7b	3 3 0 A\00b7B
+en-US 300 x\02bcy	3 3 0 X\02bcy
+en-US 300 \3042abc	4 4 0 \3042abc
+en-US 300 \ac00abc	4 4 0 \ac00abc
+en-US 300 _a	2 2 0 _A
+en-US 300 -a	2 2 0 -A
+en-US 300 'a	2 2 0 'A
+en-US 300 1a	2 2 0 1A
+en-US 300 McDonald	8 8 0 Mcdonald
+en-US 300 ABCdef	6 6 0 Abcdef
+en-US 300 abcDEF	6 6 0 Abcdef
+en-US 300 A1B	3 3 0 A1B
+en-US 300 A1b	3 3 0 A1b
+en-US 300 1AB	3 3 0 1AB
+en-US 300 1ABc	4 4 0 1Abc
+en-US 300 O'NEIL	6 6 0 O'NEIL
+en-US 300 O'neil	6 6 0 O'neil
+en-US 300 USA's	5 5 0 Usa's
+en-US 300 USA\2019S	5 5 0 USA\2019S
+en-US 300 AB\4e2d	3 3 0 Ab\4e2d
+en-US 300 AB\4e2dc	4 4 0 Ab\4e2dc
+en-US 300 \4e2dAB	3 3 0 \4e2dAB
+en-US 300 \4e2dAb	3 3 0 \4e2dab
+en-US 300 \4e2daB	3 3 0 \4e2dab
+en-US 300 \3042XY	3 3 0 \3042XY
+en-US 300 A\0301B	3 3 0 A\0301B
+en-US 300 A\0301b	3 3 0 A\0301b
+en-US 300 E\0301T\00c9	4 4 0 E\0301T\00c9
+en-US 300 AB\00df	3 3 0 Ab\00df
+en-US 300 AB\01c5	3 3 0 Ab\01c5
+en-US 300 A\01c5	2 2 0 A\01c5
+en-US 300 \01c4X	2 2 0 \01c4X
+en-US 300 \01c4x	2 2 0 \01c5x
+en-US 300 \01c5X	2 2 0 \01c5X
+en-US 300 \01c5x	2 2 0 \01c5x
+en-US 300 xX	2 2 0 Xx
+en-US 300 Xx	2 2 0 Xx
+en-US 300 XX	2 2 0 XX
+en-US 300 X\00aaY	3 3 0 X\00aay
+en-US 300 X\02b0Y	3 3 0 X\02b0y
+en-US 300 XY\d83d\de00z	5 5 0 Xy\d83d\de00z
+en-US 300 xY\d83d\de00Z	5 5 0 Xy\d83d\de00z
+en-US 300 a\d801\dc00b	4 4 0 A\d801\dc28b
+en-US 300 A\d801\dc00	3 3 0 A\d801\dc00
+en-US 300 A\d801\dc28	3 3 0 A\d801\dc28
+en-US 300 \d801\dc00b	3 3 0 \d801\dc00B
+en-US 300 \d801\dc28b	3 3 0 \d801\dc00B
+en-US 300 \d801\dc28B	3 3 0 \d801\dc00B
+en-US 300 ab\d800C	4 4 0 Ab\d800c
+en-US 300 AB_CD	5 5 0 AB_CD
+en-US 300 AB_cd	5 5 0 AB_Cd
+en-US 300 aB_CD	5 5 0 Ab_CD
+en-US 300 \2160\2170	2 2 0 \2160\2170
+en-US 300 \2160\2161a	3 3 0 \2160\2171a
+en-US 300 \24b6\24d0	2 2 0 \24b6\24b6
+en-US 300 I\0130	2 2 0 I\0130
+en-US 300 I\0131	2 2 0 I\0131
+en-US 300 \0130I	2 2 0 \0130I
+en-US 300 \0130i	2 2 0 \0130i
+en-US 300 \03a3\03a3	2 2 0 \03a3\03a3
+en-US 300 \03a3\03c3	2 2 0 \03a3\03c3
+en-US 300 \03c3\03a3	2 2 0 \03a3\03c3
+en-US 300 \03b1\03a3	2 2 0 \0391\03c3
+en-US 300 AB\ac00	3 3 0 Ab\ac00
+en-US 300 ab\ac00C	4 4 0 Ab\ac00c
+en-US 300 \1f88A	2 2 0 \1f88A
+en-US 300 \1f80a	2 2 0 \1f88a
+en-US 300 \1f80	1 1 0 \1f88
+en-US 300 \1f88	1 1 0 \1f88
+en-US 300 \1f88\1f89	2 2 0 \1f88\1f89
+en-US 300 \1f88a	2 2 0 \1f88a
+tr-TR 300 ijs i\0131\0130I iI IJ	14 14 0 Ijs I\0131\0130i Ii IJ
+tr-TR 1000300 ijs i\0131\0130I iI IJ	14 14 0 \0130js \0130\0131i\0131 \0130\0131 IJ
+nl-NL 300 ijs i\0131\0130I iI IJ	14 14 0 Ijs I\0131\0130i Ii IJ
+nl-NL 1000300 ijs i\0131\0130I iI IJ	14 14 0 Ijs I\0131ii Ii IJ
+en-US 1000300 hello WORLD	11 11 0 Hello WORLD
+en-US 800300 hello WORLD	11 11 0 \ff28\ff45\ff4c\ff4c\ff4f\3000\ff37\ff2f\ff32\ff2c\ff24
+en-US 400300 hello WORLD	11 11 0 Hello WORLD
+en-US 200300 hello WORLD	11 11 0 Hello WORLD
+en-US 100300 hello WORLD	11 11 0 Hello WORLD
+en-US 2000300 hello WORLD	11 11 0 Hello WORLD
+en-US 4000300 hello WORLD	11 11 0 Hello WORLD
+en-US 302 hello WORLD	0 0 1004 
+en-US 304 hello WORLD	0 0 1004 
+en-US 700 hello WORLD	0 0 1004 
+en-US b00 hello WORLD	11 11 0 \4800\6500\6c00\6c00\6f00\2000\5700\4f00\5200\4c00\4400
+after_20	0020 0042
+after_21	0021 0042
+after_22	0022 0042
+after_23	0023 0042
+after_24	0024 0042
+after_25	0025 0042
+after_26	0026 0042
+after_27	0027 0062
+after_28	0028 0042
+after_29	0029 0042
+after_2a	002a 0042
+after_2b	002b 0042
+after_2c	002c 0042
+after_2d	002d 0042
+after_2e	002e 0042
+after_2f	002f 0042
+after_30	0030 0062
+after_31	0031 0062
+after_32	0032 0062
+after_33	0033 0062
+after_34	0034 0062
+after_35	0035 0062
+after_36	0036 0062
+after_37	0037 0062
+after_38	0038 0062
+after_39	0039 0062
+after_3a	003a 0042
+after_3b	003b 0042
+after_3c	003c 0042
+after_3d	003d 0042
+after_3e	003e 0042
+after_3f	003f 0042
+after_40	0040 0042
+after_41	0061 0062
+after_42	0062 0062
+after_43	0063 0062
+after_44	0064 0062
+after_45	0065 0062
+after_46	0066 0062
+after_47	0067 0062
+after_48	0068 0062
+after_49	0069 0062
+after_4a	006a 0062
+after_4b	006b 0062
+after_4c	006c 0062
+after_4d	006d 0062
+after_4e	006e 0062
+after_4f	006f 0062
+after_50	0070 0062
+after_51	0071 0062
+after_52	0072 0062
+after_53	0073 0062
+after_54	0074 0062
+after_55	0075 0062
+after_56	0076 0062
+after_57	0077 0062
+after_58	0078 0062
+after_59	0079 0062
+after_5a	007a 0062
+after_5b	005b 0042
+after_5c	005c 0042
+after_5d	005d 0042
+after_5e	005e 0042
+after_5f	005f 0042
+after_60	0060 0042
+after_61	0061 0062
+after_62	0062 0062
+after_63	0063 0062
+after_64	0064 0062
+after_65	0065 0062
+after_66	0066 0062
+after_67	0067 0062
+after_68	0068 0062
+after_69	0069 0062
+after_6a	006a 0062
+after_6b	006b 0062
+after_6c	006c 0062
+after_6d	006d 0062
+after_6e	006e 0062
+after_6f	006f 0062
+after_70	0070 0062
+after_71	0071 0062
+after_72	0072 0062
+after_73	0073 0062
+after_74	0074 0062
+after_75	0075 0062
+after_76	0076 0062
+after_77	0077 0062
+after_78	0078 0062
+after_79	0079 0062
+after_7a	007a 0062
+after_7b	007b 0042
+after_7c	007c 0042
+after_7d	007d 0042
+after_7e	007e 0042
+after_7f	007f 0042
+after_80	0080 0042
+after_81	0081 0042
+after_82	0082 0042
+after_83	0083 0042
+after_84	0084 0042
+after_85	0085 0042
+after_86	0086 0042
+after_87	0087 0042
+after_88	0088 0042
+after_89	0089 0042
+after_8a	008a 0042
+after_8b	008b 0042
+after_8c	008c 0042
+after_8d	008d 0042
+after_8e	008e 0042
+after_8f	008f 0042
+after_90	0090 0042
+after_91	0091 0042
+after_92	0092 0042
+after_93	0093 0042
+after_94	0094 0042
+after_95	0095 0042
+after_96	0096 0042
+after_97	0097 0042
+after_98	0098 0042
+after_99	0099 0042
+after_9a	009a 0042
+after_9b	009b 0042
+after_9c	009c 0042
+after_9d	009d 0042
+after_9e	009e 0042
+after_9f	009f 0042
+after_a0	00a0 0042
+after_a1	00a1 0042
+after_a2	00a2 0042
+after_a3	00a3 0042
+after_a4	00a4 0042
+after_a5	00a5 0042
+after_a6	00a6 0042
+after_a7	00a7 0042
+after_a8	00a8 0042
+after_a9	00a9 0042
+after_aa	00aa 0062
+after_ab	00ab 0042
+after_ac	00ac 0042
+after_ad	00ad 0042
+after_ae	00ae 0042
+after_af	00af 0042
+after_b0	00b0 0042
+after_b1	00b1 0042
+after_b2	00b2 0042
+after_b3	00b3 0042
+after_b4	00b4 0042
+after_b5	00b5 0062
+after_b6	00b6 0042
+after_b7	00b7 0042
+after_b8	00b8 0042
+after_b9	00b9 0042
+after_ba	00ba 0062
+after_bb	00bb 0042
+after_bc	00bc 0042
+after_bd	00bd 0042
+after_be	00be 0042
+after_bf	00bf 0042
+after_c0	00e0 0062
+after_c1	00e1 0062
+after_c2	00e2 0062
+after_c3	00e3 0062
+after_c4	00e4 0062
+after_c5	00e5 0062
+after_c6	00e6 0062
+after_c7	00e7 0062
+after_c8	00e8 0062
+after_c9	00e9 0062
+after_ca	00ea 0062
+after_cb	00eb 0062
+after_cc	00ec 0062
+after_cd	00ed 0062
+after_ce	00ee 0062
+after_cf	00ef 0062
+after_d0	00f0 0062
+after_d1	00f1 0062
+after_d2	00f2 0062
+after_d3	00f3 0062
+after_d4	00f4 0062
+after_d5	00f5 0062
+after_d6	00f6 0062
+after_d7	00d7 0042
+after_d8	00f8 0062
+after_d9	00f9 0062
+after_da	00fa 0062
+after_db	00fb 0062
+after_dc	00fc 0062
+after_dd	00fd 0062
+after_de	00fe 0062
+after_df	00df 0062
+after_e0	00e0 0062
+after_e1	00e1 0062
+after_e2	00e2 0062
+after_e3	00e3 0062
+after_e4	00e4 0062
+after_e5	00e5 0062
+after_e6	00e6 0062
+after_e7	00e7 0062
+after_e8	00e8 0062
+after_e9	00e9 0062
+after_ea	00ea 0062
+after_eb	00eb 0062
+after_ec	00ec 0062
+after_ed	00ed 0062
+after_ee	00ee 0062
+after_ef	00ef 0062
+after_f0	00f0 0062
+after_f1	00f1 0062
+after_f2	00f2 0062
+after_f3	00f3 0062
+after_f4	00f4 0062
+after_f5	00f5 0062
+after_f6	00f6 0062
+after_f7	00f7 0042
+after_f8	00f8 0062
+after_f9	00f9 0062
+after_fa	00fa 0062
+after_fb	00fb 0062
+after_fc	00fc 0062
+after_fd	00fd 0062
+after_fe	00fe 0062
+after_ff	00ff 0062
+after_100	0101 0062
+after_101	0101 0062
+after_102	0103 0062
+after_103	0103 0062
+after_104	0105 0062
+after_105	0105 0062
+after_106	0107 0062
+after_107	0107 0062
+after_108	0109 0062
+after_109	0109 0062
+after_10a	010b 0062
+after_10b	010b 0062
+after_10c	010d 0062
+after_10d	010d 0062
+after_10e	010f 0062
+after_10f	010f 0062
+after_110	0111 0062
+after_111	0111 0062
+after_112	0113 0062
+after_113	0113 0062
+after_114	0115 0062
+after_115	0115 0062
+after_116	0117 0062
+after_117	0117 0062
+after_118	0119 0062
+after_119	0119 0062
+after_11a	011b 0062
+after_11b	011b 0062
+after_11c	011d 0062
+after_11d	011d 0062
+after_11e	011f 0062
+after_11f	011f 0062
+after_120	0121 0062
+after_121	0121 0062
+after_122	0123 0062
+after_123	0123 0062
+after_124	0125 0062
+after_125	0125 0062
+after_126	0127 0062
+after_127	0127 0062
+after_128	0129 0062
+after_129	0129 0062
+after_12a	012b 0062
+after_12b	012b 0062
+after_12c	012d 0062
+after_12d	012d 0062
+after_12e	012f 0062
+after_12f	012f 0062
+after_130	0130 0062
+after_131	0131 0062
+after_132	0133 0062
+after_133	0133 0062
+after_134	0135 0062
+after_135	0135 0062
+after_136	0137 0062
+after_137	0137 0062
+after_138	0138 0062
+after_139	013a 0062
+after_13a	013a 0062
+after_13b	013c 0062
+after_13c	013c 0062
+after_13d	013e 0062
+after_13e	013e 0062
+after_13f	0140 0062
+after_140	0140 0062
+after_141	0142 0062
+after_142	0142 0062
+after_143	0144 0062
+after_144	0144 0062
+after_145	0146 0062
+after_146	0146 0062
+after_147	0148 0062
+after_148	0148 0062
+after_149	0149 0062
+after_14a	014b 0062
+after_14b	014b 0062
+after_14c	014d 0062
+after_14d	014d 0062
+after_14e	014f 0062
+after_14f	014f 0062
+after_150	0151 0062
+after_151	0151 0062
+after_152	0153 0062
+after_153	0153 0062
+after_154	0155 0062
+after_155	0155 0062
+after_156	0157 0062
+after_157	0157 0062
+after_158	0159 0062
+after_159	0159 0062
+after_15a	015b 0062
+after_15b	015b 0062
+after_15c	015d 0062
+after_15d	015d 0062
+after_15e	015f 0062
+after_15f	015f 0062
+after_160	0161 0062
+after_161	0161 0062
+after_162	0163 0062
+after_163	0163 0062
+after_164	0165 0062
+after_165	0165 0062
+after_166	0167 0062
+after_167	0167 0062
+after_168	0169 0062
+after_169	0169 0062
+after_16a	016b 0062
+after_16b	016b 0062
+after_16c	016d 0062
+after_16d	016d 0062
+after_16e	016f 0062
+after_16f	016f 0062
+after_170	0171 0062
+after_171	0171 0062
+after_172	0173 0062
+after_173	0173 0062
+after_174	0175 0062
+after_175	0175 0062
+after_176	0177 0062
+after_177	0177 0062
+after_178	00ff 0062
+after_179	017a 0062
+after_17a	017a 0062
+after_17b	017c 0062
+after_17c	017c 0062
+after_17d	017e 0062
+after_17e	017e 0062
+after_17f	017f 0062
+alone_1c6	01c5 upper 01c4
+alone_1c9	01c8 upper 01c7
+alone_1cc	01cb upper 01ca
+alone_1f3	01f2 upper 01f1
+alone	947 61d6081f
+break_1_26	1
+break_28_2f	1
+break_3a_40	1
+break_5b_60	1
+break_7b_a9	1
+break_ab_b4	1
+break_b6_b9	1
+break_bb_bf	1
+break_d7_d7	1
+break_f7_f7	1
+break_37e_37e	1
+break_387_387	1
+break_55a_55f	1
+break_589_58a	1
+break_5be_5be	1
+break_5c0_5c0	1
+break_5c3_5c3	1
+break_5c6_5c6	1
+break_5f3_5f4	1
+break_600_603	1
+break_609_60a	1
+break_60c_60d	1
+break_61b_61b	1
+break_61e_61f	1
+break_66a_66d	1
+break_6d4_6d4	1
+break_6dd_6dd	1
+break_700_70d	1
+break_70f_70f	1
+break_7f7_7f9	1
+break_830_83e	1
+break_85e_85e	1
+break_964_965	1
+break_970_970	1
+break_df4_df4	1
+break_e4f_e4f	1
+break_e5a_e5b	1
+break_f04_f12	1
+break_f3a_f3d	1
+break_f85_f85	1
+break_fd0_fd4	1
+break_fd9_fda	1
+break_104a_104f	1
+break_10fb_10fb	1
+break_1361_1368	1
+break_1400_1400	1
+break_166d_166e	1
+break_1680_1680	1
+break_169b_169c	1
+break_16eb_16ed	1
+break_1735_1736	1
+break_17b4_17b5	1
+break_17d4_17d6	1
+break_17d8_17da	1
+break_1800_180a	1
+break_180e_180e	1
+break_1944_1945	1
+break_19de_19df	1
+break_1a1e_1a1f	1
+break_1aa0_1aa6	1
+break_1aa8_1aad	1
+break_1b5a_1b60	1
+break_1bfc_1bff	1
+break_1c3b_1c3f	1
+break_1c7e_1c7f	1
+break_1cd3_1cd3	1
+break_2000_2018	1
+break_201a_2043	1
+break_2045_2051	1
+break_2053_2064	1
+break_206a_206f	1
+break_207d_207e	1
+break_208d_208e	1
+break_2329_232a	1
+break_2768_2775	1
+break_27c5_27c6	1
+break_27e6_27ef	1
+break_2983_2998	1
+break_29d8_29db	1
+break_29fc_29fd	1
+break_2cf9_2cfc	1
+break_2cfe_2cff	1
+break_2d70_2d70	1
+break_2e00_2e2e	1
+break_2e30_2e31	1
+break_3000_3003	1
+break_3008_3011	1
+break_3014_301f	1
+break_3030_3030	1
+break_303d_303d	1
+break_30a0_30a0	1
+break_30fb_30fb	1
+break_a4fe_a4ff	1
+break_a60d_a60f	1
+break_a673_a673	1
+break_a67e_a67e	1
+break_a6f2_a6f7	1
+break_a874_a877	1
+break_a8ce_a8cf	1
+break_a8f8_a8fa	1
+break_a92e_a92f	1
+break_a95f_a95f	1
+break_a9c1_a9cd	1
+break_a9de_a9df	1
+break_aa5c_aa5f	1
+break_aade_aadf	1
+break_abeb_abeb	1
+letter_41_5a	1
+letter_61_7a	1
+letter_aa_aa	1
+letter_b5_b5	1
+letter_ba_ba	1
+letter_c0_d6	1
+letter_d8_f6	1
+letter_f8_2b8	1
+letter_2bb_2c1	1
+letter_2d0_2d1	1
+letter_2e0_2e4	1
+letter_2ee_2ee	1
+letter_370_373	1
+letter_376_377	1
+letter_37a_37d	1
+letter_386_386	1
+letter_388_38a	1
+letter_38c_38c	1
+letter_38e_3a1	1
+letter_3a3_3f5	1
+letter_3f7_481	1
+letter_48a_527	1
+letter_531_556	1
+letter_559_559	1
+letter_561_587	1
+letter_5d0_5ea	1
+letter_5f0_5f2	1
+letter_620_64a	1
+letter_66e_66f	1
+letter_671_6d3	1
+letter_6d5_6d5	1
+letter_6e5_6e6	1
+letter_6ee_6ef	1
+letter_6fa_6fc	1
+letter_6ff_6ff	1
+letter_710_710	1
+letter_712_72f	1
+letter_74d_7a5	1
+letter_7b1_7b1	1
+letter_7ca_7ea	1
+letter_7f4_7f5	1
+letter_7fa_7fa	1
+letter_800_815	1
+letter_81a_81a	1
+letter_824_824	1
+letter_828_828	1
+letter_840_858	1
+letter_904_939	1
+letter_93d_93d	1
+letter_950_950	1
+letter_958_961	1
+letter_971_977	1
+letter_979_97f	1
+letter_985_98c	1
+letter_98f_990	1
+letter_993_9a8	1
+letter_9aa_9b0	1
+letter_9b2_9b2	1
+letter_9b6_9b9	1
+letter_9bd_9bd	1
+letter_9ce_9ce	1
+letter_9dc_9dd	1
+letter_9df_9e1	1
+letter_9f0_9f1	1
+letter_a05_a0a	1
+letter_a0f_a10	1
+letter_a13_a28	1
+letter_a2a_a30	1
+letter_a32_a33	1
+letter_a35_a36	1
+letter_a38_a39	1
+letter_a59_a5c	1
+letter_a5e_a5e	1
+letter_a72_a74	1
+letter_a85_a8d	1
+letter_a8f_a91	1
+letter_a93_aa8	1
+letter_aaa_ab0	1
+letter_ab2_ab3	1
+letter_ab5_ab9	1
+letter_abd_abd	1
+letter_ad0_ad0	1
+letter_ae0_ae1	1
+letter_b05_b0c	1
+letter_b0f_b10	1
+letter_b13_b28	1
+letter_b2a_b30	1
+letter_b32_b33	1
+letter_b35_b39	1
+letter_b3d_b3d	1
+letter_b5c_b5d	1
+letter_b5f_b61	1
+letter_b71_b71	1
+letter_b83_b83	1
+letter_b85_b8a	1
+letter_b8e_b90	1
+letter_b92_b95	1
+letter_b99_b9a	1
+letter_b9c_b9c	1
+letter_b9e_b9f	1
+letter_ba3_ba4	1
+letter_ba8_baa	1
+letter_bae_bb9	1
+letter_bd0_bd0	1
+letter_c05_c0c	1
+letter_c0e_c10	1
+letter_c12_c28	1
+letter_c2a_c33	1
+letter_c35_c39	1
+letter_c3d_c3d	1
+letter_c58_c59	1
+letter_c60_c61	1
+letter_c85_c8c	1
+letter_c8e_c90	1
+letter_c92_ca8	1
+letter_caa_cb3	1
+letter_cb5_cb9	1
+letter_cbd_cbd	1
+letter_cde_cde	1
+letter_ce0_ce1	1
+letter_d05_d0c	1
+letter_d0e_d10	1
+letter_d12_d3a	1
+letter_d3d_d3d	1
+letter_d4e_d4e	1
+letter_d60_d61	1
+letter_d7a_d7f	1
+letter_d85_d96	1
+letter_d9a_db1	1
+letter_db3_dbb	1
+letter_dbd_dbd	1
+letter_dc0_dc6	1
+letter_e01_e3a	1
+letter_e40_e4e	1
+letter_e81_e82	1
+letter_e84_e84	1
+letter_e87_e88	1
+letter_e8a_e8a	1
+letter_e8d_e8d	1
+letter_e94_e97	1
+letter_e99_e9f	1
+letter_ea1_ea3	1
+letter_ea5_ea5	1
+letter_ea7_ea7	1
+letter_eaa_eab	1
+letter_ead_eb0	1
+letter_eb2_eb3	1
+letter_ebd_ebd	1
+letter_ec0_ec4	1
+letter_ec6_ec6	1
+letter_edc_edd	1
+letter_f00_f00	1
+letter_f40_f47	1
+letter_f49_f6c	1
+letter_f88_f8c	1
+letter_1000_102a	1
+letter_103f_103f	1
+letter_1050_1055	1
+letter_105a_105d	1
+letter_1061_1061	1
+letter_1065_1066	1
+letter_106e_1070	1
+letter_1075_1081	1
+letter_108e_108e	1
+letter_10a0_10c5	1
+letter_10d0_10fa	1
+letter_10fc_10fc	1
+letter_1100_1248	1
+letter_124a_124d	1
+letter_1250_1256	1
+letter_1258_1258	1
+letter_125a_125d	1
+letter_1260_1288	1
+letter_128a_128d	1
+letter_1290_12b0	1
+letter_12b2_12b5	1
+letter_12b8_12be	1
+letter_12c0_12c0	1
+letter_12c2_12c5	1
+letter_12c8_12d6	1
+letter_12d8_1310	1
+letter_1312_1315	1
+letter_1318_135a	1
+letter_1380_138f	1
+letter_13a0_13f4	1
+letter_1401_166c	1
+letter_166f_167f	1
+letter_1681_169a	1
+letter_16a0_16ea	1
+letter_16ee_16f0	1
+letter_1700_170c	1
+letter_170e_1711	1
+letter_1720_1731	1
+letter_1740_1751	1
+letter_1760_176c	1
+letter_176e_1770	1
+letter_1780_17b3	1
+letter_17d7_17d7	1
+letter_17dc_17dc	1
+letter_1820_1877	1
+letter_1880_18a8	1
+letter_18aa_18aa	1
+letter_18b0_18f5	1
+letter_1900_191c	1
+letter_1950_196d	1
+letter_1970_1974	1
+letter_1980_19ab	1
+letter_19c1_19c7	1
+letter_1a00_1a16	1
+letter_1a20_1a54	1
+letter_1aa7_1aa7	1
+letter_1b05_1b33	1
+letter_1b45_1b4b	1
+letter_1b83_1ba0	1
+letter_1bae_1baf	1
+letter_1bc0_1be5	1
+letter_1c00_1c23	1
+letter_1c4d_1c4f	1
+letter_1c5a_1c7d	1
+letter_1ce9_1cec	1
+letter_1cee_1cf1	1
+letter_1d00_1dbf	1
+letter_1e00_1f15	1
+letter_1f18_1f1d	1
+letter_1f20_1f45	1
+letter_1f48_1f4d	1
+letter_1f50_1f57	1
+letter_1f59_1f59	1
+letter_1f5b_1f5b	1
+letter_1f5d_1f5d	1
+letter_1f5f_1f7d	1
+letter_1f80_1fb4	1
+letter_1fb6_1fbc	1
+letter_1fbe_1fbe	1
+letter_1fc2_1fc4	1
+letter_1fc6_1fcc	1
+letter_1fd0_1fd3	1
+letter_1fd6_1fdb	1
+letter_1fe0_1fec	1
+letter_1ff2_1ff4	1
+letter_1ff6_1ffc	1
+letter_2071_2071	1
+letter_207f_207f	1
+letter_2090_209c	1
+letter_2102_2102	1
+letter_2107_2107	1
+letter_210a_2113	1
+letter_2115_2115	1
+letter_2119_211d	1
+letter_2124_2124	1
+letter_2126_2126	1
+letter_2128_2128	1
+letter_212a_212d	1
+letter_212f_2139	1
+letter_213c_213f	1
+letter_2145_2149	1
+letter_214e_214e	1
+letter_2160_2188	1
+letter_2c00_2c2e	1
+letter_2c30_2c5e	1
+letter_2c60_2ce4	1
+letter_2ceb_2cee	1
+letter_2d00_2d25	1
+letter_2d30_2d65	1
+letter_2d6f_2d6f	1
+letter_2d80_2d96	1
+letter_2da0_2da6	1
+letter_2da8_2dae	1
+letter_2db0_2db6	1
+letter_2db8_2dbe	1
+letter_2dc0_2dc6	1
+letter_2dc8_2dce	1
+letter_2dd0_2dd6	1
+letter_2dd8_2dde	1
+letter_3005_3007	1
+letter_3021_3029	1
+letter_3031_3035	1
+letter_3038_303c	1
+letter_3041_3096	1
+letter_309d_309f	1
+letter_30a1_30fa	1
+letter_30fc_30ff	1
+letter_3105_312d	1
+letter_3131_318e	1
+letter_31a0_31ba	1
+letter_31f0_31ff	1
+letter_3400_4db5	1
+letter_4e00_9fcb	1
+letter_a000_a48c	1
+letter_a4d0_a4fd	1
+letter_a500_a60c	1
+letter_a610_a61f	1
+letter_a62a_a62b	1
+letter_a640_a66e	1
+letter_a680_a697	1
+letter_a6a0_a6ef	1
+letter_a722_a787	1
+letter_a78b_a78e	1
+letter_a790_a791	1
+letter_a7a0_a7a9	1
+letter_a7fa_a801	1
+letter_a803_a805	1
+letter_a807_a80a	1
+letter_a80c_a822	1
+letter_a840_a873	1
+letter_a882_a8b3	1
+letter_a8f2_a8f7	1
+letter_a8fb_a8fb	1
+letter_a90a_a925	1
+letter_a930_a946	1
+letter_a960_a97c	1
+letter_a984_a9b2	1
+letter_a9cf_a9cf	1
+letter_aa00_aa28	1
+letter_aa40_aa42	1
+letter_aa44_aa4b	1
+letter_aa60_aa76	1
+letter_aa7a_aa7a	1
+letter_aa80_aaaf	1
+letter_aab1_aab1	1
+letter_aab5_aab6	1
+letter_aab9_aabd	1
+letter_aac0_aac0	1
+letter_aac2_aac2	1
+letter_aadb_aadd	1
+letter_ab01_ab06	1
+letter_ab09_ab0e	1
+letter_ab11_ab16	1
+letter_ab20_ab26	1
+letter_ab28_ab2e	1
+letter_abc0_abe2	1
+letter_ac00_d7a3	1
+letter_d7b0_d7c6	1
+letter_d7cb_d7fb	1
+same	11 0 Hello World
+short	0 122

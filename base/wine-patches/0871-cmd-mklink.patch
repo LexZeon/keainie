@@ -1,0 +1,27 @@
+mklink 没提权也能建符号链接（真 Windows 开着开发者模式时就是这样，tools/nt-answers/mklinks.c 的 cmd_d、cmd_f；
+微软文档「CreateSymbolicLinkW」的 SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE，ADR 0401）；/J 没设成的把刚建的空文件夹收掉。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -4120,6 +4120,8 @@
+ 
+     ret = DeviceIoControl(file, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0, &size, NULL);
+     CloseHandle(file);
++    /* 不成的话刚建的空文件夹收掉 */
++    if (!ret) RemoveDirectoryW(full_link);
+     return ret;
+ }
+ 
+@@ -4171,7 +4173,9 @@
+         if (hard)
+             ret = CreateHardLinkW(file1, file2, NULL);
+         else if(!junction)
+-            ret = CreateSymbolicLinkW(file1, file2, isdir);
++            /* 没提权的也行（Mklinks/cmd_folder）：开发者模式当它开着 */
++            ret = CreateSymbolicLinkW(file1, file2, (isdir ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0) |
++                                      SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+         else
+             ret = create_mount_point(file1, file2);
+     }

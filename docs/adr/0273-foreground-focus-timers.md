@@ -51,7 +51,7 @@ WM_ACTIVATE、WM_NCACTIVATE、WM_ACTIVATEAPP、WM_SETFOCUS、WM_KILLFOCUS、WM_I
    先做完再取消息；等着的 GetMessage 被叫醒，MsgWaitForMultipleObjectsEx 要 QS_SENDMESSAGE 时也醒。以后 Mac 那边点窗口、程序切到后台
    也走这条路。
 4. **计时器**（`base_nt::queue`）：不在队列里排，到点只记一笔（QS_TIMER），别的（投递的、输入、WM_QUIT）都取不到了才在取的那一刻生成
-   WM_TIMER，取走以后从这一刻重新算；PM_NOREMOVE 看到的变成一条投递的。时间由底座在取消息、问状态之前给（中断时间、TickCount、光标）。
+   WM_TIMER，下一回从到点那刻接着数、错过的不补（真 Windows 2025 的 `timerorder.c` 的 anchor；2026-12-30 以前从取走那刻算）；PM_NOREMOVE 看到的变成一条投递的。时间由底座在取消息、问状态之前给（中断时间、TickCount、光标）。
    间隔夹到 10 毫秒到 0x7FFFFFFF（文档「SetTimer」）。线程计时器的号从 0x7FFF 往下给，不和程序常用的小号撞。窗口销毁时它的计时器跟着撤。
    GetMessage 没有可取的时最多等到下一个计时器到点。系统调用只答 32 位，窗口计时器拿指针当号的会被截断（低 32 位是 0 的答 1）。
 5. **几样跟着补的**：MsgWaitForMultipleObjectsEx（句柄和队列一起等，没句柄的只等队列；`wait::changed` 的那一套，投递时也叫一下；

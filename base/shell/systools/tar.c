@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: MIT
  * 微软「tar on Windows」及所引 FreeBSD tar(1)、tar(5)，POSIX ustar。
- * 只处理普通文件和目录。支持读写 gzip 和 ZIP。先核完整档再解，不接受越界路径、设备名。
- * 已有的普通文件照 tar(1) 覆盖。底座建不出链接，链接跳过并报名字，其余照解，末了答 1，和没权限建链接的 Windows 一样。
+ * 普通文件、目录和链接（ADR 0401）。支持读写 gzip 和 ZIP，ZIP 里的链接不解。先核完整档再解，不接受越界路径、设备名。
+ * 已有的普通文件照 tar(1) 覆盖。链接的目标原样写进去，指到外面的也照建，可是解包从不经过链接往里放。
+ * 建不成的、要经过链接的报名字、跳过，其余照解，末了答 1（tools/nt-answers/tarlinks.c）。
  * 只用 Win32 文件接口，绝不把参数交给宿主的 tar 或命令解释器。 */
 #include "paths.h"
 #include "gzip.h"
 #include <stdio.h>
 
 enum { BLOCK = 512, NAME = 0, MODE = 100, UID = 108, GID = 116, LENGTH = 124, TIME = 136,
-       SUM = 148, TYPE = 156, MAGIC = 257, PREFIX = 345 };
+       SUM = 148, TYPE = 156, LINK = 157, MAGIC = 257, PREFIX = 345 };
 static BYTE buffer[65536];
 static const BYTE zeros[BLOCK];
 static HANDLE archive;
@@ -70,32 +71,98 @@ static BOOL safe(WCHAR *name, BOOL folder)
     }
 }
 
-/* 微软 CreateDirectoryW、CreateFileW。只进真的目录，重名的文件先删掉再新建，删的是名字，不顺着重解析点写。
+static BOOL skip(DWORD error, const WCHAR *name)
+{
+    skipped = TRUE;
+    report(error, name);
+    return TRUE;
+}
+
+/* 走到 name 那里，只进真的目录，缺的在 write 时建；folder 是 name 自己也算。答 0 或者为什么走不到。
+ * 走过的 / 换成 \。链接不进（Tarlinks/through、through_inside），进了就可能写到解包的地方以外。 */
+static DWORD way(WCHAR *name, BOOL folder, BOOL write)
+{
+    for (WCHAR *p = name;;) {
+        WCHAR *slash = wcschr(p, '/');
+        if (!slash && !folder) return 0;
+        if (slash) *slash = 0;
+        DWORD attr = GetFileAttributesW(name), err = attr == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+            err = write && !CreateDirectoryW(name, NULL) ? GetLastError() : 0;
+        else if (!err && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) err = ERROR_STOPPED_ON_SYMLINK;
+        else if (!err && !(attr & FILE_ATTRIBUTE_DIRECTORY)) err = ERROR_DIRECTORY;
+        if (slash) *slash = err ? '/' : '\\';
+        if (err || !slash || !slash[1]) return err;
+        p = slash+1;
+    }
+}
+
+static BOOL identical(const WCHAR *a, const WCHAR *b)
+{
+    BY_HANDLE_FILE_INFORMATION info[2];
+    for (int i = 0; i < 2; i++) {
+        HANDLE h = CreateFileW(i ? b : a, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        BOOL ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, info+i);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        if (!ok) return FALSE;
+    }
+    return info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber &&
+           info[0].nFileIndexHigh == info[1].nFileIndexHigh && info[0].nFileIndexLow == info[1].nFileIndexLow;
+}
+
+static BOOL make_link(const WCHAR *name, const WCHAR *target, BOOL hard, DWORD flags)
+{
+    return hard ? CreateHardLinkW(name, target, NULL) : CreateSymbolicLinkW(name, target, flags);
+}
+
+/* 微软 CreateSymbolicLinkW、CreateHardLinkW。符号链接只有目标写着结尾那个 / 的才是文件夹的（Tarlinks/after 的 ld、lds）。
+ * 名字上有东西的先在旁边建好再换上：建不了链接的盘上，原来那个还在。硬链接指着自己的不动，真 Windows 会把它删掉。 */
+static BOOL extract_link(WCHAR *name, WCHAR *target, BOOL hard)
+{
+    size_t len = wcslen(target);
+    DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE, err = way(name, FALSE, TRUE);
+    if (!err && hard) {
+        err = safe(target, FALSE) ? way(target, FALSE, FALSE) : ERROR_INVALID_NAME;
+        DWORD attr = err ? 0 : GetFileAttributesW(target);
+        if (!err && attr == INVALID_FILE_ATTRIBUTES) err = GetLastError();
+        else if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) err = ERROR_ACCESS_DENIED;
+    } else if (len && target[len-1] == '/') flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    if (err) { SetLastError(err); return FALSE; }
+    for (WCHAR *p = target; *p; p++) if (*p == '/') *p = '\\';
+    if (make_link(name, target, hard, flags)) return TRUE;
+    if (GetLastError() != ERROR_ALREADY_EXISTS) return FALSE;
+    if (hard && identical(name, target)) return TRUE;
+    WCHAR beside[300];
+    for (DWORD tries = 0;; tries++) {
+        _snwprintf(beside, ARRAYSIZE(beside), L"%s.%08lx", name, GetTickCount() + tries);
+        if (make_link(beside, target, hard, flags)) break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || tries == 16) return FALSE;
+    }
+    DWORD attr = GetFileAttributesW(name);
+    if ((attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) || RemoveDirectoryW(name)) &&
+        MoveFileExW(beside, name, MOVEFILE_REPLACE_EXISTING)) return TRUE;
+    err = GetLastError();
+    if (!DeleteFileW(beside)) RemoveDirectoryW(beside);
+    SetLastError(err);
+    return FALSE;
+}
+
+/* 微软 CreateFileW。重名的文件、链接先删掉再新建，删的是名字，不顺着重解析点写。
  * 新文件没写完时用原句柄标删除，避免按名字删到另一个文件。 */
 static BOOL extract(WCHAR *name, BOOL folder, ULONGLONG size, ULONGLONG seconds, BOOL write)
 {
-    WCHAR *p = name;
-    for (;;) {
-        WCHAR *slash = wcschr(p, '/');
-        if (!slash && !folder) break;
-        if (slash) *slash = 0;
-        DWORD attr = GetFileAttributesW(name);
-        if (attr == INVALID_FILE_ATTRIBUTES) {
-            DWORD err = GetLastError();
-            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) return FALSE;
-            if (write && !CreateDirectoryW(name, NULL)) return FALSE;
-        } else if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return FALSE;
-        if (!slash) return TRUE;
-        *slash = '\\';
-        p = slash+1;
-        if (!*p) return TRUE;
-    }
+    DWORD blocked = way(name, folder, write);
+    if (blocked == ERROR_STOPPED_ON_SYMLINK) return !write || skip(blocked, name);
+    if (blocked) return FALSE;
+    if (folder) return TRUE;
     if (!write) {
         DWORD attr = GetFileAttributesW(name), err = GetLastError();
-        if (attr != INVALID_FILE_ATTRIBUTES) return !(attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+        if (attr != INVALID_FILE_ATTRIBUTES) return (attr & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                                                    !(attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
         return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
     }
-    if (!DeleteFileW(name) && GetLastError() != ERROR_FILE_NOT_FOUND) return FALSE;
+    if (!DeleteFileW(name) && GetLastError() != ERROR_FILE_NOT_FOUND && !RemoveDirectoryW(name)) return FALSE;
     HANDLE out = CreateFileW(name, GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (out == INVALID_HANDLE_VALUE) return FALSE;
@@ -111,9 +178,9 @@ static BOOL extract(WCHAR *name, BOOL folder, ULONGLONG size, ULONGLONG seconds,
 
 /* FreeBSD tar(5) 的 PAX Interchange Format。x 只管紧随其后的一项。
  * 每条的十进制长度包括自身和末尾换行。只收常用键，拒绝稀疏和未知布局。
- * 临时头和单个 UTF-8 路径分别限 64 KiB 和 256 字节。 */
+ * 临时头、单个 UTF-8 路径、链接的目标分别限 64 KiB、256 字节和 1024 字节。 */
 struct extended {
-    char path[257];
+    char path[257], link[1025];
     BOOL pending, has_size, has_time;
     ULONGLONG size, seconds;
 };
@@ -154,6 +221,9 @@ static BOOL read_extended(struct extended *x, ULONGLONG size)
         if (!strcmp(p, "path")) {
             if (*x->path || !*value || strlen(value) >= sizeof(x->path)) return FALSE;
             strcpy(x->path, value);
+        } else if (!strcmp(p, "linkpath")) {
+            if (*x->link || strlen(value) >= sizeof(x->link)) return FALSE;
+            strcpy(x->link, value);
         } else if (!strcmp(p, "size")) {
             if (x->has_size || !decimal(&value, 077777777777ULL, &x->size) || *value) return FALSE;
             x->has_size = TRUE;
@@ -166,17 +236,15 @@ static BOOL read_extended(struct extended *x, ULONGLONG size)
             if (*value) return FALSE;
             x->has_time = TRUE;
         } else if (strcmp(p, "uid") && strcmp(p, "gid") && strcmp(p, "uname") &&
-                   strcmp(p, "gname") && strcmp(p, "atime") && strcmp(p, "ctime") &&
-                   strcmp(p, "linkpath")) return FALSE;
+                   strcmp(p, "gname") && strcmp(p, "atime") && strcmp(p, "ctime")) return FALSE;
     }
     return TRUE;
 }
 
-/* tar(5) 的 GNU 归档。L 的内容是下一项的长名字，以 0 结尾。 */
-static BOOL read_long_name(struct extended *x, ULONGLONG size)
+/* tar(5) 的 GNU 归档。L 的内容是下一项的长名字，K 的是它的长目标，以 0 结尾。 */
+static BOOL read_long(struct extended *x, char *to, size_t room, ULONGLONG size)
 {
-    if (*x->path || size < 2 || size > sizeof(x->path) || !read_all(archive, (BYTE *)x->path, (DWORD)size) ||
-        x->path[size-1]) return FALSE;
+    if (*to || size < 2 || size > room || !read_all(archive, (BYTE *)to, (DWORD)size) || to[size-1]) return FALSE;
     x->pending = TRUE;
     return TRUE;
 }
@@ -191,7 +259,7 @@ static BOOL scan(BOOL list, BOOL write)
         if (!read_all(archive, record, BLOCK)) return FALSE;
         if (!memcmp(record, zeros, BLOCK)) return !x.pending && read_all(archive, record, BLOCK) && !memcmp(record, zeros, BLOCK);
         ULONGLONG sum, size, seconds;
-        /* g 是 git archive 开头那条全局头，里面是提交号；K 是下一条链接的长目标。都不影响文件。 */
+        /* g 是 git archive 开头那条全局头，里面是提交号，不影响文件。 */
         BYTE type = record[TYPE] ? record[TYPE] : '0';
         BOOL folder = type == '5', extended = strchr("xgLK", type) != NULL, link = type == '1' || type == '2';
         if (memcmp(record+MAGIC, "ustar", 5) || (!folder && !extended && !link && type != '0') ||
@@ -205,7 +273,8 @@ static BOOL scan(BOOL list, BOOL write)
         if (step > (ULONGLONG)(end.QuadPart-next.QuadPart)) return FALSE;
         next.QuadPart += step;
         if (extended) {
-            if ((type == 'x' && !read_extended(&x, size)) || (type == 'L' && !read_long_name(&x, size)) ||
+            if ((type == 'x' && !read_extended(&x, size)) || (type == 'L' && !read_long(&x, x.path, sizeof(x.path), size)) ||
+                (type == 'K' && !read_long(&x, x.link, sizeof(x.link), size)) ||
                 !SetFilePointerEx(archive, next, NULL, FILE_BEGIN)) return FALSE;
             continue;
         }
@@ -217,11 +286,14 @@ static BOOL scan(BOOL list, BOOL write)
         /* 覆盖后的路径也必须过同样的逐段检查。 */
         if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, *x.path ? x.path : raw, -1, name, ARRAYSIZE(name)) ||
             !safe(name, folder)) return FALSE;
+        char to[1025] = {0};
+        memcpy(to, *x.link ? x.link : (char *)record+LINK, *x.link ? sizeof(to) : 100);
         memset(&x, 0, sizeof(x));
         if ((list || (verbose && write)) && (!put(name) || !put(L"\r\n"))) return FALSE;
         if (link && write) {
-            skipped = TRUE;
-            report(ERROR_NOT_SUPPORTED, name);
+            WCHAR target[1025];
+            if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, to, -1, target, ARRAYSIZE(target)) ||
+                !extract_link(name, target, type == '1')) skip(GetLastError(), name);
         } else if (!list && !link && !extract(name, folder, size, seconds, write)) return FALSE;
         if (!SetFilePointerEx(archive, next, NULL, FILE_BEGIN)) return FALSE;
     }

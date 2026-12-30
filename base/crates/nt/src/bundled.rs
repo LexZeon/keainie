@@ -9,6 +9,10 @@ pub const MONO: &str = r"windows\mono\mono-2.0";
 /// 文档「Installing PowerShell on Windows」的安装目录和 ADD_PATH。两种位数都指向同一份 x64 附件。
 pub const POWERSHELL: &str = r"Program Files\PowerShell\7";
 
+/// 登记的 WebView2 运行时（ADR 0351、0403）。最后一段就是版本号，静态链的加载器从路径里认
+pub const WEBVIEW_VERSION: &str = "128.0.2739.42";
+pub const WEBVIEW: &str = r"Program Files (x86)\Microsoft\EdgeWebView\Application\128.0.2739.42";
+
 /// 只改系统给的起始值。登记项里用户或安装程序写的 Path 仍按原样覆盖它。
 pub fn add_powershell(path: &mut String) {
     let dir = format!(r"C:\{POWERSHELL}");
@@ -40,6 +44,11 @@ pub fn newest<'a>(names: impl IntoIterator<Item = &'a str>, head: &str, tail: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_view_folder_ends_with_its_version() {
+        assert_eq!(WEBVIEW.rsplit('\\').next(), Some(WEBVIEW_VERSION));
+    }
 
     #[test]
     fn the_newest_version_is_chosen_by_its_numbers() {

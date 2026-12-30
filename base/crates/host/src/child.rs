@@ -11,6 +11,7 @@
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
 
 use crate::carried::{Body, Carried, Fields};
+use base_nt::info::Spent;
 use base_nt::start::Startup;
 use base_nt::tuning::Look;
 use base_nt::Status;
@@ -266,6 +267,8 @@ struct State {
     times: Option<base_nt::process::Times>,
     /// 最后知道的怎么跑：开的时候给的、问到的、那边结束时交回的（[`EXIT`]）
     look: Look,
+    /// 最后知道的一共用过多少，来处和 `look` 一样
+    spent: Spent,
 }
 
 impl State {
@@ -337,11 +340,11 @@ impl Child {
             let asked = crate::peer::ask_about(self.mac);
             // 别的架构上没有套接字那一头，只有最后知道的
             #[cfg(not(target_arch = "x86_64"))]
-            let asked: Option<(Look, String)> = None;
+            let asked: Option<(Look, String, Spent)> = None;
             let mut state = self.state();
             // 问的当口交回来了退出码的，那时一起交的才是最后的
-            if let (Some((look, _)), None, None) = (asked, state.exit, state.reported) {
-                state.look = look;
+            if let (Some((look, _, spent)), None, None) = (asked, state.exit, state.reported) {
+                (state.look, state.spent) = (look, spent);
             }
         }
         self.state().look
@@ -349,6 +352,11 @@ impl Child {
     /// 结束了以后换的（[`base_nt::process::Process::keep_look`]）
     pub fn keep_look(&self, look: Look) {
         self.state().look = look;
+    }
+    /// 结束了的一共用过多少
+    pub fn spent(&self) -> Option<Spent> {
+        let state = self.state();
+        state.exit.map(|_| state.spent)
     }
     /// 什么时候开始、结束的，用了多少 CPU
     pub fn times(&self) -> base_nt::process::Times {
@@ -582,8 +590,9 @@ fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child
             if let Some(code) = u32_at(&body, 0) {
                 let mut state = child.state();
                 state.reported.get_or_insert(code);
-                if let Some(look) = Fields(&body[4..]).look() {
-                    state.look = look;
+                let mut last = Fields(&body[4..]);
+                if let (Some(look), Some(spent)) = (last.look(), last.spent()) {
+                    (state.look, state.spent) = (look, spent);
                 }
             }
             break;
@@ -748,27 +757,31 @@ pub fn report_exit(code: u32) {
         // 别的线程可能正拿着锁在写（很少）：拿不到就不等，父进程会按 Mac 的退出码收。
         // fail-fast 在信号处理里走到这里（ADR 0265）：消息在栈上拼好，不申请内存，和 send 拼的一样
         if let Ok(mut channel) = channel.try_lock() {
-            let _ = channel.write_all(&exit_message(code, base_nt::tuning::PROCESS.look()));
+            let _ = channel.write_all(&exit_message(code, base_nt::tuning::PROCESS.look(), crate::usage::spent()));
         }
     }
 }
 
-/// 交回退出码的那条消息：种类、长度 20、退出码、怎么跑（和 [`send`] 拼的一样）
-fn exit_message(code: u32, look: Look) -> [u8; 25] {
-    let mut message = [0u8; 25];
+/// 交回退出码的那条消息：种类、长度、[`last_words`]（和 [`send`] 拼的一样）
+fn exit_message(code: u32, look: Look, spent: Spent) -> [u8; 5 + LAST] {
+    let mut message = [0u8; 5 + LAST];
     message[0] = EXIT;
-    message[1..5].copy_from_slice(&20u32.to_le_bytes());
-    message[5..].copy_from_slice(&last_words(code, look));
+    message[1..5].copy_from_slice(&(LAST as u32).to_le_bytes());
+    message[5..].copy_from_slice(&last_words(code, look, spent));
     message
 }
 
-/// 结束时说的：退出码、怎么跑。信号处理里也拼，不申请内存
-pub(crate) fn last_words(code: u32, look: Look) -> [u8; 20] {
-    let mut words = [0u8; 20];
-    let [first, second] = look.to_words();
+/// [`last_words`] 多长：退出码 4 个字节，后面十个 8 字节的
+pub(crate) const LAST: usize = 84;
+
+/// 结束时说的：退出码、怎么跑、一共用过多少。信号处理里也拼，不申请内存
+pub(crate) fn last_words(code: u32, look: Look, spent: Spent) -> [u8; LAST] {
+    let mut words = [0u8; LAST];
     words[..4].copy_from_slice(&code.to_le_bytes());
-    words[4..12].copy_from_slice(&first.to_le_bytes());
-    words[12..].copy_from_slice(&second.to_le_bytes());
+    let numbers = look.to_words().into_iter().chain(spent.to_words());
+    for (place, number) in words[4..].as_chunks_mut::<8>().0.iter_mut().zip(numbers) {
+        place.copy_from_slice(&number.to_le_bytes());
+    }
     words
 }
 
@@ -856,10 +869,13 @@ mod tests {
     fn the_exit_message_is_what_send_would_write() {
         let mut sent = Vec::new();
         let look = Look::NEW.with_class(base_nt::tuning::CLASS_IDLE).unwrap();
-        send(&mut sent, EXIT, &Body::default().number(0xC000_0409).look(look).0).unwrap();
-        assert_eq!(exit_message(0xC000_0409, look).as_slice(), sent.as_slice());
+        let spent = Spent { resident_peak: 1 << 40, faults: 2, traffic: [3, 4, 5, 6, 7, 8] };
+        send(&mut sent, EXIT, &Body::default().number(0xC000_0409).look(look).spent(spent).0).unwrap();
+        assert_eq!(exit_message(0xC000_0409, look, spent).as_slice(), sent.as_slice());
         let (kind, body) = receive(&mut sent.as_slice()).unwrap().unwrap();
-        assert_eq!((kind, u32_at(&body, 0), Fields(&body[4..]).look()), (EXIT, Some(0xC000_0409), Some(look)));
+        let mut last = Fields(&body[4..]);
+        assert_eq!((kind, u32_at(&body, 0)), (EXIT, Some(0xC000_0409)));
+        assert_eq!((last.look(), last.spent()), (Some(look), Some(spent)));
     }
 
     /// Codex T-224：那边交回了完整的退出码以后，迟到的结束请求不能把它盖掉
@@ -960,6 +976,7 @@ mod tests {
                             link: None,
                             leaves: Some((5 << 32 | 6, 7)),
                             console: None,
+                            stream: None,
                         }),
                         security: Vec::new(),
                     },

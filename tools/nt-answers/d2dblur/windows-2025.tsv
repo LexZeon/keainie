@@ -1,0 +1,844 @@
+device/factory	00000000
+device/hardware	00000000
+device/context	00000000
+bounds/GaussianBlur/0/0/0/local	00000000 0 0 32 32
+bounds/GaussianBlur/0/0/0.1/local	00000000 0 0 32 32
+bounds/GaussianBlur/0/0/0.25/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/0/0/0.5/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/0/0/0.75/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/0/0/1/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/0/0/1.25/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/0/0/1.5/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/0/0/1.75/local	00000000 -5 -5 38 38
+bounds/GaussianBlur/0/0/2/local	00000000 -5 -5 38 38
+bounds/GaussianBlur/0/0/2.25/local	00000000 -6 -6 40 40
+bounds/GaussianBlur/0/0/2.5/local	00000000 -6 -6 39 39
+bounds/GaussianBlur/0/0/2.75/local	00000000 -8 -8 42 42
+bounds/GaussianBlur/0/0/3/local	00000000 -8 -8 41 41
+bounds/GaussianBlur/0/0/3.5/local	00000000 -9 -9 41 41
+bounds/GaussianBlur/0/0/4/local	00000000 -9 -9 43 43
+bounds/GaussianBlur/0/0/4.5/local	00000000 -12 -12 45 45
+bounds/GaussianBlur/0/0/5/local	00000000 -13 -13 47 47
+bounds/GaussianBlur/0/0/5.5/local	00000000 -14 -14 47 47
+bounds/GaussianBlur/0/0/6/local	00000000 -14 -14 49 49
+bounds/GaussianBlur/0/0/7/local	00000000 -19 -19 53 53
+bounds/GaussianBlur/0/0/8/local	00000000 -20 -20 53 53
+bounds/GaussianBlur/0/0/9/local	00000000 -22 -22 53 53
+bounds/GaussianBlur/0/0/10/local	00000000 -27 -27 61 61
+bounds/GaussianBlur/0/0/11/local	00000000 -29 -29 61 61
+bounds/GaussianBlur/0/0/12/local	00000000 -30 -30 64 64
+bounds/GaussianBlur/0/0/13/local	00000000 -32 -32 68 68
+bounds/GaussianBlur/0/0/14/local	00000000 -34 -34 66 66
+bounds/GaussianBlur/0/0/15/local	00000000 -41 -41 75 75
+bounds/GaussianBlur/0/0/16/local	00000000 -43 -43 78 78
+bounds/GaussianBlur/0/0/18/local	00000000 -46 -46 79 79
+bounds/GaussianBlur/0/0/20/local	00000000 -50 -50 86 86
+bounds/GaussianBlur/0/0/22/local	00000000 -54 -54 86 86
+bounds/GaussianBlur/0/0/25/local	00000000 -68 -68 103 103
+bounds/GaussianBlur/0/0/30/local	00000000 -79 -79 110 110
+bounds/GaussianBlur/0/0/32/local	00000000 -83 -83 116 116
+bounds/GaussianBlur/0/0/40/local	00000000 -101 -101 141 141
+bounds/GaussianBlur/0/0/50/local	00000000 -122 -122 157 157
+bounds/GaussianBlur/0/0/60/local	00000000 -161 -161 202 202
+bounds/GaussianBlur/0/0/64/local	00000000 -171 -171 214 214
+bounds/GaussianBlur/0/0/80/local	00000000 -195 -195 225 225
+bounds/GaussianBlur/0/0/100/local	00000000 -255 -255 285 285
+bounds/GaussianBlur/0/0/128/local	00000000 -315 -315 345 345
+bounds/GaussianBlur/0/0/200/local	00000000 -495 -495 525 525
+bounds/GaussianBlur/0/0/250/local	00000000 -635 -635 665 665
+bounds/GaussianBlur/0/1/0/local	00000000 1 2 30 29
+bounds/GaussianBlur/0/1/0.1/local	00000000 1 2 30 29
+bounds/GaussianBlur/0/1/0.25/local	00000000 0 1 31 30
+bounds/GaussianBlur/0/1/0.5/local	00000000 0 1 31 30
+bounds/GaussianBlur/0/1/0.75/local	00000000 0 1 31 30
+bounds/GaussianBlur/0/1/1/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/0/1/1.25/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/0/1/1.5/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/0/1/1.75/local	00000000 -5 -3 36 34
+bounds/GaussianBlur/0/1/2/local	00000000 -5 -3 36 34
+bounds/GaussianBlur/0/1/2.25/local	00000000 -6 -6 38 36
+bounds/GaussianBlur/0/1/2.5/local	00000000 -6 -6 37 37
+bounds/GaussianBlur/0/1/2.75/local	00000000 -8 -8 40 38
+bounds/GaussianBlur/0/1/3/local	00000000 -8 -8 39 39
+bounds/GaussianBlur/0/1/3.5/local	00000000 -9 -9 41 39
+bounds/GaussianBlur/0/1/4/local	00000000 -9 -9 41 41
+bounds/GaussianBlur/0/1/4.5/local	00000000 -12 -12 43 43
+bounds/GaussianBlur/0/1/5/local	00000000 -13 -13 45 42
+bounds/GaussianBlur/0/1/5.5/local	00000000 -14 -14 44 44
+bounds/GaussianBlur/0/1/6/local	00000000 -14 -14 46 46
+bounds/GaussianBlur/0/1/7/local	00000000 -19 -19 50 50
+bounds/GaussianBlur/0/1/8/local	00000000 -20 -20 50 50
+bounds/GaussianBlur/0/1/9/local	00000000 -22 -22 53 53
+bounds/GaussianBlur/0/1/10/local	00000000 -27 -27 57 57
+bounds/GaussianBlur/0/1/11/local	00000000 -29 -29 61 61
+bounds/GaussianBlur/0/1/12/local	00000000 -30 -30 64 60
+bounds/GaussianBlur/0/1/13/local	00000000 -32 -32 63 63
+bounds/GaussianBlur/0/1/14/local	00000000 -34 -34 66 66
+bounds/GaussianBlur/0/1/15/local	00000000 -41 -41 75 70
+bounds/GaussianBlur/0/1/16/local	00000000 -43 -43 73 73
+bounds/GaussianBlur/0/1/18/local	00000000 -46 -46 79 79
+bounds/GaussianBlur/0/1/20/local	00000000 -50 -50 80 80
+bounds/GaussianBlur/0/1/22/local	00000000 -54 -54 86 86
+bounds/GaussianBlur/0/1/25/local	00000000 -68 -68 103 103
+bounds/GaussianBlur/0/1/30/local	00000000 -79 -79 110 110
+bounds/GaussianBlur/0/1/32/local	00000000 -83 -83 116 116
+bounds/GaussianBlur/0/1/40/local	00000000 -101 -101 129 129
+bounds/GaussianBlur/0/1/50/local	00000000 -122 -122 157 157
+bounds/GaussianBlur/0/1/60/local	00000000 -161 -161 202 202
+bounds/GaussianBlur/0/1/64/local	00000000 -171 -171 197 197
+bounds/GaussianBlur/0/1/80/local	00000000 -195 -195 225 225
+bounds/GaussianBlur/0/1/100/local	00000000 -255 -255 285 285
+bounds/GaussianBlur/0/1/128/local	00000000 -315 -315 345 345
+bounds/GaussianBlur/0/1/200/local	00000000 -495 -495 525 525
+bounds/GaussianBlur/0/1/250/local	00000000 -635 -635 665 665
+bounds/GaussianBlur/1/0/0/local	00000000 0 0 32 32
+bounds/GaussianBlur/1/0/0.1/local	00000000 0 0 32 32
+bounds/GaussianBlur/1/0/0.25/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/1/0/0.5/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/1/0/0.75/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/1/0/1/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/1/0/1.25/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/1/0/1.5/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/1/0/1.75/local	00000000 -5 -5 38 38
+bounds/GaussianBlur/1/0/2/local	00000000 -5 -5 38 38
+bounds/GaussianBlur/1/0/2.25/local	00000000 -8 -8 40 40
+bounds/GaussianBlur/1/0/2.5/local	00000000 -8 -8 41 41
+bounds/GaussianBlur/1/0/2.75/local	00000000 -10 -10 42 42
+bounds/GaussianBlur/1/0/3/local	00000000 -11 -11 43 43
+bounds/GaussianBlur/1/0/3.5/local	00000000 -11 -11 43 43
+bounds/GaussianBlur/1/0/4/local	00000000 -12 -12 43 43
+bounds/GaussianBlur/1/0/4.5/local	00000000 -15 -15 48 48
+bounds/GaussianBlur/1/0/5/local	00000000 -16 -16 47 47
+bounds/GaussianBlur/1/0/5.5/local	00000000 -17 -17 50 50
+bounds/GaussianBlur/1/0/6/local	00000000 -17 -17 49 49
+bounds/GaussianBlur/1/0/7/local	00000000 -22 -22 53 53
+bounds/GaussianBlur/1/0/8/local	00000000 -24 -24 57 57
+bounds/GaussianBlur/1/0/9/local	00000000 -25 -25 57 57
+bounds/GaussianBlur/1/0/10/local	00000000 -31 -31 61 61
+bounds/GaussianBlur/1/0/11/local	00000000 -33 -33 65 65
+bounds/GaussianBlur/1/0/12/local	00000000 -35 -35 64 64
+bounds/GaussianBlur/1/0/13/local	00000000 -37 -37 68 68
+bounds/GaussianBlur/1/0/14/local	00000000 -39 -39 71 71
+bounds/GaussianBlur/1/0/15/local	00000000 -46 -46 75 75
+bounds/GaussianBlur/1/0/16/local	00000000 -48 -48 78 78
+bounds/GaussianBlur/1/0/18/local	00000000 -52 -52 85 85
+bounds/GaussianBlur/1/0/20/local	00000000 -57 -57 86 86
+bounds/GaussianBlur/1/0/22/local	00000000 -61 -61 93 93
+bounds/GaussianBlur/1/0/25/local	00000000 -76 -76 103 103
+bounds/GaussianBlur/1/0/30/local	00000000 -88 -88 119 119
+bounds/GaussianBlur/1/0/32/local	00000000 -93 -93 126 126
+bounds/GaussianBlur/1/0/40/local	00000000 -112 -112 141 141
+bounds/GaussianBlur/1/0/50/local	00000000 -136 -136 171 171
+bounds/GaussianBlur/1/0/60/local	00000000 -177 -177 202 202
+bounds/GaussianBlur/1/0/64/local	00000000 -188 -188 214 214
+bounds/GaussianBlur/1/0/80/local	00000000 -215 -215 245 245
+bounds/GaussianBlur/1/0/100/local	00000000 -275 -275 305 305
+bounds/GaussianBlur/1/0/128/local	00000000 -335 -335 365 365
+bounds/GaussianBlur/1/0/200/local	00000000 -515 -515 545 545
+bounds/GaussianBlur/1/0/250/local	00000000 -655 -655 685 685
+bounds/GaussianBlur/1/1/0/local	00000000 1 2 30 29
+bounds/GaussianBlur/1/1/0.1/local	00000000 1 2 30 29
+bounds/GaussianBlur/1/1/0.25/local	00000000 0 1 31 30
+bounds/GaussianBlur/1/1/0.5/local	00000000 0 1 31 30
+bounds/GaussianBlur/1/1/0.75/local	00000000 0 1 31 30
+bounds/GaussianBlur/1/1/1/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/1/1/1.25/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/1/1/1.5/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/1/1/1.75/local	00000000 -5 -3 36 34
+bounds/GaussianBlur/1/1/2/local	00000000 -5 -3 36 34
+bounds/GaussianBlur/1/1/2.25/local	00000000 -8 -6 38 38
+bounds/GaussianBlur/1/1/2.5/local	00000000 -8 -6 39 37
+bounds/GaussianBlur/1/1/2.75/local	00000000 -10 -8 40 40
+bounds/GaussianBlur/1/1/3/local	00000000 -11 -8 41 39
+bounds/GaussianBlur/1/1/3.5/local	00000000 -11 -9 41 41
+bounds/GaussianBlur/1/1/4/local	00000000 -12 -9 41 41
+bounds/GaussianBlur/1/1/4.5/local	00000000 -15 -12 45 43
+bounds/GaussianBlur/1/1/5/local	00000000 -16 -13 45 45
+bounds/GaussianBlur/1/1/5.5/local	00000000 -17 -14 47 47
+bounds/GaussianBlur/1/1/6/local	00000000 -17 -14 46 46
+bounds/GaussianBlur/1/1/7/local	00000000 -22 -19 53 50
+bounds/GaussianBlur/1/1/8/local	00000000 -24 -20 53 53
+bounds/GaussianBlur/1/1/9/local	00000000 -25 -22 53 53
+bounds/GaussianBlur/1/1/10/local	00000000 -31 -27 61 61
+bounds/GaussianBlur/1/1/11/local	00000000 -33 -29 61 61
+bounds/GaussianBlur/1/1/12/local	00000000 -35 -30 64 64
+bounds/GaussianBlur/1/1/13/local	00000000 -37 -32 68 63
+bounds/GaussianBlur/1/1/14/local	00000000 -39 -34 66 66
+bounds/GaussianBlur/1/1/15/local	00000000 -46 -41 75 75
+bounds/GaussianBlur/1/1/16/local	00000000 -48 -43 78 78
+bounds/GaussianBlur/1/1/18/local	00000000 -52 -46 79 79
+bounds/GaussianBlur/1/1/20/local	00000000 -57 -57 86 86
+bounds/GaussianBlur/1/1/22/local	00000000 -61 -61 93 86
+bounds/GaussianBlur/1/1/25/local	00000000 -76 -76 103 103
+bounds/GaussianBlur/1/1/30/local	00000000 -88 -88 119 119
+bounds/GaussianBlur/1/1/32/local	00000000 -93 -93 116 116
+bounds/GaussianBlur/1/1/40/local	00000000 -112 -112 141 141
+bounds/GaussianBlur/1/1/50/local	00000000 -136 -136 157 157
+bounds/GaussianBlur/1/1/60/local	00000000 -177 -177 202 202
+bounds/GaussianBlur/1/1/64/local	00000000 -188 -188 214 214
+bounds/GaussianBlur/1/1/80/local	00000000 -215 -215 245 245
+bounds/GaussianBlur/1/1/100/local	00000000 -275 -275 305 305
+bounds/GaussianBlur/1/1/128/local	00000000 -335 -335 365 365
+bounds/GaussianBlur/1/1/200/local	00000000 -515 -515 545 545
+bounds/GaussianBlur/1/1/250/local	00000000 -655 -655 685 685
+bounds/GaussianBlur/2/0/0/local	00000000 0 0 32 32
+bounds/GaussianBlur/2/0/0.1/local	00000000 0 0 32 32
+bounds/GaussianBlur/2/0/0.25/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/2/0/0.5/local	00000000 -1 -1 33 33
+bounds/GaussianBlur/2/0/0.75/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/2/0/1/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/2/0/1.25/local	00000000 -3 -3 35 35
+bounds/GaussianBlur/2/0/1.5/local	00000000 -5 -5 37 37
+bounds/GaussianBlur/2/0/1.75/local	00000000 -5 -5 37 37
+bounds/GaussianBlur/2/0/2/local	00000000 -5 -5 37 37
+bounds/GaussianBlur/2/0/2.25/local	00000000 -7 -7 40 40
+bounds/GaussianBlur/2/0/2.5/local	00000000 -7 -7 40 40
+bounds/GaussianBlur/2/0/2.75/local	00000000 -9 -9 42 42
+bounds/GaussianBlur/2/0/3/local	00000000 -9 -9 42 42
+bounds/GaussianBlur/2/0/3.5/local	00000000 -11 -11 44 44
+bounds/GaussianBlur/2/0/4/local	00000000 -11 -11 44 44
+bounds/GaussianBlur/2/0/4.5/local	00000000 -13 -13 46 46
+bounds/GaussianBlur/2/0/5/local	00000000 -15 -15 48 48
+bounds/GaussianBlur/2/0/5.5/local	00000000 -17 -17 50 50
+bounds/GaussianBlur/2/0/6/local	00000000 -17 -17 50 50
+bounds/GaussianBlur/2/0/7/local	00000000 -23 -23 55 55
+bounds/GaussianBlur/2/0/8/local	00000000 -27 -27 59 59
+bounds/GaussianBlur/2/0/9/local	00000000 -29 -29 61 61
+bounds/GaussianBlur/2/0/10/local	00000000 -34 -34 65 65
+bounds/GaussianBlur/2/0/11/local	00000000 -36 -36 69 69
+bounds/GaussianBlur/2/0/12/local	00000000 -38 -38 70 70
+bounds/GaussianBlur/2/0/13/local	00000000 -44 -44 77 77
+bounds/GaussianBlur/2/0/14/local	00000000 -46 -46 77 77
+bounds/GaussianBlur/2/0/15/local	00000000 -48 -48 81 81
+bounds/GaussianBlur/2/0/16/local	00000000 -54 -54 85 85
+bounds/GaussianBlur/2/0/18/local	00000000 -59 -59 89 89
+bounds/GaussianBlur/2/0/20/local	00000000 -64 -64 96 96
+bounds/GaussianBlur/2/0/22/local	00000000 -73 -73 104 104
+bounds/GaussianBlur/2/0/25/local	00000000 -81 -81 115 115
+bounds/GaussianBlur/2/0/30/local	00000000 -94 -94 127 127
+bounds/GaussianBlur/2/0/32/local	00000000 -106 -106 135 135
+bounds/GaussianBlur/2/0/40/local	00000000 -128 -128 155 155
+bounds/GaussianBlur/2/0/50/local	00000000 -166 -166 198 198
+bounds/GaussianBlur/2/0/60/local	00000000 -195 -195 223 223
+bounds/GaussianBlur/2/0/64/local	00000000 -207 -207 236 236
+bounds/GaussianBlur/2/0/80/local	00000000 -254 -254 290 290
+bounds/GaussianBlur/2/0/100/local	00000000 -314 -314 340 340
+bounds/GaussianBlur/2/0/128/local	00000000 -415 -415 445 445
+bounds/GaussianBlur/2/0/200/local	00000000 -615 -615 645 645
+bounds/GaussianBlur/2/0/250/local	00000000 -775 -775 805 805
+bounds/GaussianBlur/2/1/0/local	00000000 1 2 30 29
+bounds/GaussianBlur/2/1/0.1/local	00000000 1 2 30 29
+bounds/GaussianBlur/2/1/0.25/local	00000000 0 1 31 30
+bounds/GaussianBlur/2/1/0.5/local	00000000 0 1 31 30
+bounds/GaussianBlur/2/1/0.75/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/2/1/1/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/2/1/1.25/local	00000000 -2 -1 33 32
+bounds/GaussianBlur/2/1/1.5/local	00000000 -4 -3 35 34
+bounds/GaussianBlur/2/1/1.75/local	00000000 -4 -3 35 34
+bounds/GaussianBlur/2/1/2/local	00000000 -4 -3 35 34
+bounds/GaussianBlur/2/1/2.25/local	00000000 -7 -5 38 36
+bounds/GaussianBlur/2/1/2.5/local	00000000 -7 -5 38 36
+bounds/GaussianBlur/2/1/2.75/local	00000000 -9 -7 40 38
+bounds/GaussianBlur/2/1/3/local	00000000 -9 -7 40 38
+bounds/GaussianBlur/2/1/3.5/local	00000000 -11 -9 42 40
+bounds/GaussianBlur/2/1/4/local	00000000 -11 -9 42 40
+bounds/GaussianBlur/2/1/4.5/local	00000000 -13 -11 44 42
+bounds/GaussianBlur/2/1/5/local	00000000 -15 -13 46 44
+bounds/GaussianBlur/2/1/5.5/local	00000000 -17 -15 48 46
+bounds/GaussianBlur/2/1/6/local	00000000 -17 -15 48 46
+bounds/GaussianBlur/2/1/7/local	00000000 -23 -21 53 53
+bounds/GaussianBlur/2/1/8/local	00000000 -27 -25 57 57
+bounds/GaussianBlur/2/1/9/local	00000000 -29 -27 58 58
+bounds/GaussianBlur/2/1/10/local	00000000 -34 -31 65 62
+bounds/GaussianBlur/2/1/11/local	00000000 -36 -33 66 66
+bounds/GaussianBlur/2/1/12/local	00000000 -38 -35 67 67
+bounds/GaussianBlur/2/1/13/local	00000000 -44 -40 74 74
+bounds/GaussianBlur/2/1/14/local	00000000 -46 -42 74 74
+bounds/GaussianBlur/2/1/15/local	00000000 -48 -45 78 78
+bounds/GaussianBlur/2/1/16/local	00000000 -54 -50 85 82
+bounds/GaussianBlur/2/1/18/local	00000000 -59 -55 89 89
+bounds/GaussianBlur/2/1/20/local	00000000 -64 -60 92 92
+bounds/GaussianBlur/2/1/22/local	00000000 -73 -69 104 104
+bounds/GaussianBlur/2/1/25/local	00000000 -81 -76 110 110
+bounds/GaussianBlur/2/1/30/local	00000000 -94 -88 121 121
+bounds/GaussianBlur/2/1/32/local	00000000 -106 -106 135 135
+bounds/GaussianBlur/2/1/40/local	00000000 -128 -128 155 155
+bounds/GaussianBlur/2/1/50/local	00000000 -166 -166 198 189
+bounds/GaussianBlur/2/1/60/local	00000000 -195 -195 223 223
+bounds/GaussianBlur/2/1/64/local	00000000 -207 -207 236 236
+bounds/GaussianBlur/2/1/80/local	00000000 -254 -254 276 276
+bounds/GaussianBlur/2/1/100/local	00000000 -314 -314 340 340
+bounds/GaussianBlur/2/1/128/local	00000000 -415 -415 445 445
+bounds/GaussianBlur/2/1/200/local	00000000 -615 -615 645 645
+bounds/GaussianBlur/2/1/250/local	00000000 -775 -775 805 805
+bounds/Shadow/0/0/0/local	00000000 0 0 32 32
+bounds/Shadow/0/0/0.1/local	00000000 0 0 32 32
+bounds/Shadow/0/0/0.25/local	00000000 -1 -1 33 33
+bounds/Shadow/0/0/0.5/local	00000000 -1 -1 33 33
+bounds/Shadow/0/0/0.75/local	00000000 -1 -1 33 33
+bounds/Shadow/0/0/1/local	00000000 -3 -3 35 35
+bounds/Shadow/0/0/1.25/local	00000000 -3 -3 35 35
+bounds/Shadow/0/0/1.5/local	00000000 -3 -3 35 35
+bounds/Shadow/0/0/1.75/local	00000000 -5 -5 38 38
+bounds/Shadow/0/0/2/local	00000000 -5 -5 38 38
+bounds/Shadow/0/0/2.25/local	00000000 -6 -6 40 40
+bounds/Shadow/0/0/2.5/local	00000000 -6 -6 39 39
+bounds/Shadow/0/0/2.75/local	00000000 -8 -8 42 42
+bounds/Shadow/0/0/3/local	00000000 -8 -8 41 41
+bounds/Shadow/0/0/3.5/local	00000000 -9 -9 41 41
+bounds/Shadow/0/0/4/local	00000000 -9 -9 43 43
+bounds/Shadow/0/0/4.5/local	00000000 -12 -12 45 45
+bounds/Shadow/0/0/5/local	00000000 -13 -13 47 47
+bounds/Shadow/0/0/5.5/local	00000000 -14 -14 47 47
+bounds/Shadow/0/0/6/local	00000000 -14 -14 49 49
+bounds/Shadow/0/0/7/local	00000000 -19 -19 53 53
+bounds/Shadow/0/0/8/local	00000000 -20 -20 53 53
+bounds/Shadow/0/0/9/local	00000000 -22 -22 53 53
+bounds/Shadow/0/0/10/local	00000000 -27 -27 61 61
+bounds/Shadow/0/0/11/local	00000000 -29 -29 61 61
+bounds/Shadow/0/0/12/local	00000000 -30 -30 64 64
+bounds/Shadow/0/0/13/local	00000000 -32 -32 68 68
+bounds/Shadow/0/0/14/local	00000000 -34 -34 66 66
+bounds/Shadow/0/0/15/local	00000000 -41 -41 75 75
+bounds/Shadow/0/0/16/local	00000000 -43 -43 78 78
+bounds/Shadow/0/0/18/local	00000000 -46 -46 79 79
+bounds/Shadow/0/0/20/local	00000000 -50 -50 86 86
+bounds/Shadow/0/0/22/local	00000000 -54 -54 86 86
+bounds/Shadow/0/0/25/local	00000000 -68 -68 103 103
+bounds/Shadow/0/0/30/local	00000000 -79 -79 110 110
+bounds/Shadow/0/0/32/local	00000000 -83 -83 116 116
+bounds/Shadow/0/0/40/local	00000000 -101 -101 141 141
+bounds/Shadow/0/0/50/local	00000000 -122 -122 157 157
+bounds/Shadow/0/0/60/local	00000000 -161 -161 202 202
+bounds/Shadow/0/0/64/local	00000000 -171 -171 214 214
+bounds/Shadow/0/0/80/local	00000000 -195 -195 225 225
+bounds/Shadow/0/0/100/local	00000000 -255 -255 285 285
+bounds/Shadow/0/0/128/local	00000000 -315 -315 345 345
+bounds/Shadow/0/0/200/local	00000000 -495 -495 525 525
+bounds/Shadow/0/0/250/local	00000000 -635 -635 665 665
+bounds/Shadow/0/1/0/local	00000000 1 2 30 29
+bounds/Shadow/0/1/0.1/local	00000000 1 2 30 29
+bounds/Shadow/0/1/0.25/local	00000000 0 1 31 30
+bounds/Shadow/0/1/0.5/local	00000000 0 1 31 30
+bounds/Shadow/0/1/0.75/local	00000000 0 1 31 30
+bounds/Shadow/0/1/1/local	00000000 -2 -1 33 32
+bounds/Shadow/0/1/1.25/local	00000000 -2 -1 33 32
+bounds/Shadow/0/1/1.5/local	00000000 -2 -1 33 32
+bounds/Shadow/0/1/1.75/local	00000000 -5 -3 36 34
+bounds/Shadow/0/1/2/local	00000000 -5 -3 36 34
+bounds/Shadow/0/1/2.25/local	00000000 -6 -6 38 36
+bounds/Shadow/0/1/2.5/local	00000000 -6 -6 37 37
+bounds/Shadow/0/1/2.75/local	00000000 -8 -8 40 38
+bounds/Shadow/0/1/3/local	00000000 -8 -8 39 39
+bounds/Shadow/0/1/3.5/local	00000000 -9 -9 41 39
+bounds/Shadow/0/1/4/local	00000000 -9 -9 41 41
+bounds/Shadow/0/1/4.5/local	00000000 -12 -12 43 43
+bounds/Shadow/0/1/5/local	00000000 -13 -13 45 42
+bounds/Shadow/0/1/5.5/local	00000000 -14 -14 44 44
+bounds/Shadow/0/1/6/local	00000000 -14 -14 46 46
+bounds/Shadow/0/1/7/local	00000000 -19 -19 50 50
+bounds/Shadow/0/1/8/local	00000000 -20 -20 50 50
+bounds/Shadow/0/1/9/local	00000000 -22 -22 53 53
+bounds/Shadow/0/1/10/local	00000000 -27 -27 57 57
+bounds/Shadow/0/1/11/local	00000000 -29 -29 61 61
+bounds/Shadow/0/1/12/local	00000000 -30 -30 64 60
+bounds/Shadow/0/1/13/local	00000000 -32 -32 63 63
+bounds/Shadow/0/1/14/local	00000000 -34 -34 66 66
+bounds/Shadow/0/1/15/local	00000000 -41 -41 75 70
+bounds/Shadow/0/1/16/local	00000000 -43 -43 73 73
+bounds/Shadow/0/1/18/local	00000000 -46 -46 79 79
+bounds/Shadow/0/1/20/local	00000000 -50 -50 80 80
+bounds/Shadow/0/1/22/local	00000000 -54 -54 86 86
+bounds/Shadow/0/1/25/local	00000000 -68 -68 103 103
+bounds/Shadow/0/1/30/local	00000000 -79 -79 110 110
+bounds/Shadow/0/1/32/local	00000000 -83 -83 116 116
+bounds/Shadow/0/1/40/local	00000000 -101 -101 129 129
+bounds/Shadow/0/1/50/local	00000000 -122 -122 157 157
+bounds/Shadow/0/1/60/local	00000000 -161 -161 202 202
+bounds/Shadow/0/1/64/local	00000000 -171 -171 197 197
+bounds/Shadow/0/1/80/local	00000000 -195 -195 225 225
+bounds/Shadow/0/1/100/local	00000000 -255 -255 285 285
+bounds/Shadow/0/1/128/local	00000000 -315 -315 345 345
+bounds/Shadow/0/1/200/local	00000000 -495 -495 525 525
+bounds/Shadow/0/1/250/local	00000000 -635 -635 665 665
+bounds/Shadow/1/0/0/local	00000000 0 0 32 32
+bounds/Shadow/1/0/0.1/local	00000000 0 0 32 32
+bounds/Shadow/1/0/0.25/local	00000000 -1 -1 33 33
+bounds/Shadow/1/0/0.5/local	00000000 -1 -1 33 33
+bounds/Shadow/1/0/0.75/local	00000000 -1 -1 33 33
+bounds/Shadow/1/0/1/local	00000000 -3 -3 35 35
+bounds/Shadow/1/0/1.25/local	00000000 -3 -3 35 35
+bounds/Shadow/1/0/1.5/local	00000000 -3 -3 35 35
+bounds/Shadow/1/0/1.75/local	00000000 -5 -5 38 38
+bounds/Shadow/1/0/2/local	00000000 -5 -5 38 38
+bounds/Shadow/1/0/2.25/local	00000000 -8 -8 40 40
+bounds/Shadow/1/0/2.5/local	00000000 -8 -8 41 41
+bounds/Shadow/1/0/2.75/local	00000000 -10 -10 42 42
+bounds/Shadow/1/0/3/local	00000000 -11 -11 43 43
+bounds/Shadow/1/0/3.5/local	00000000 -11 -11 43 43
+bounds/Shadow/1/0/4/local	00000000 -12 -12 43 43
+bounds/Shadow/1/0/4.5/local	00000000 -15 -15 48 48
+bounds/Shadow/1/0/5/local	00000000 -16 -16 47 47
+bounds/Shadow/1/0/5.5/local	00000000 -17 -17 50 50
+bounds/Shadow/1/0/6/local	00000000 -17 -17 49 49
+bounds/Shadow/1/0/7/local	00000000 -22 -22 53 53
+bounds/Shadow/1/0/8/local	00000000 -24 -24 57 57
+bounds/Shadow/1/0/9/local	00000000 -25 -25 57 57
+bounds/Shadow/1/0/10/local	00000000 -31 -31 61 61
+bounds/Shadow/1/0/11/local	00000000 -33 -33 65 65
+bounds/Shadow/1/0/12/local	00000000 -35 -35 64 64
+bounds/Shadow/1/0/13/local	00000000 -37 -37 68 68
+bounds/Shadow/1/0/14/local	00000000 -39 -39 71 71
+bounds/Shadow/1/0/15/local	00000000 -46 -46 75 75
+bounds/Shadow/1/0/16/local	00000000 -48 -48 78 78
+bounds/Shadow/1/0/18/local	00000000 -52 -52 85 85
+bounds/Shadow/1/0/20/local	00000000 -57 -57 86 86
+bounds/Shadow/1/0/22/local	00000000 -61 -61 93 93
+bounds/Shadow/1/0/25/local	00000000 -76 -76 103 103
+bounds/Shadow/1/0/30/local	00000000 -88 -88 119 119
+bounds/Shadow/1/0/32/local	00000000 -93 -93 126 126
+bounds/Shadow/1/0/40/local	00000000 -112 -112 141 141
+bounds/Shadow/1/0/50/local	00000000 -136 -136 171 171
+bounds/Shadow/1/0/60/local	00000000 -177 -177 202 202
+bounds/Shadow/1/0/64/local	00000000 -188 -188 214 214
+bounds/Shadow/1/0/80/local	00000000 -215 -215 245 245
+bounds/Shadow/1/0/100/local	00000000 -275 -275 305 305
+bounds/Shadow/1/0/128/local	00000000 -335 -335 365 365
+bounds/Shadow/1/0/200/local	00000000 -515 -515 545 545
+bounds/Shadow/1/0/250/local	00000000 -655 -655 685 685
+bounds/Shadow/1/1/0/local	00000000 1 2 30 29
+bounds/Shadow/1/1/0.1/local	00000000 1 2 30 29
+bounds/Shadow/1/1/0.25/local	00000000 0 1 31 30
+bounds/Shadow/1/1/0.5/local	00000000 0 1 31 30
+bounds/Shadow/1/1/0.75/local	00000000 0 1 31 30
+bounds/Shadow/1/1/1/local	00000000 -2 -1 33 32
+bounds/Shadow/1/1/1.25/local	00000000 -2 -1 33 32
+bounds/Shadow/1/1/1.5/local	00000000 -2 -1 33 32
+bounds/Shadow/1/1/1.75/local	00000000 -5 -3 36 34
+bounds/Shadow/1/1/2/local	00000000 -5 -3 36 34
+bounds/Shadow/1/1/2.25/local	00000000 -8 -6 38 38
+bounds/Shadow/1/1/2.5/local	00000000 -8 -6 39 37
+bounds/Shadow/1/1/2.75/local	00000000 -10 -8 40 40
+bounds/Shadow/1/1/3/local	00000000 -11 -8 41 39
+bounds/Shadow/1/1/3.5/local	00000000 -11 -9 41 41
+bounds/Shadow/1/1/4/local	00000000 -12 -9 41 41
+bounds/Shadow/1/1/4.5/local	00000000 -15 -12 45 43
+bounds/Shadow/1/1/5/local	00000000 -16 -13 45 45
+bounds/Shadow/1/1/5.5/local	00000000 -17 -14 47 47
+bounds/Shadow/1/1/6/local	00000000 -17 -14 46 46
+bounds/Shadow/1/1/7/local	00000000 -22 -19 53 50
+bounds/Shadow/1/1/8/local	00000000 -24 -20 53 53
+bounds/Shadow/1/1/9/local	00000000 -25 -22 53 53
+bounds/Shadow/1/1/10/local	00000000 -31 -27 61 61
+bounds/Shadow/1/1/11/local	00000000 -33 -29 61 61
+bounds/Shadow/1/1/12/local	00000000 -35 -30 64 64
+bounds/Shadow/1/1/13/local	00000000 -37 -32 68 63
+bounds/Shadow/1/1/14/local	00000000 -39 -34 66 66
+bounds/Shadow/1/1/15/local	00000000 -46 -41 75 75
+bounds/Shadow/1/1/16/local	00000000 -48 -43 78 78
+bounds/Shadow/1/1/18/local	00000000 -52 -46 79 79
+bounds/Shadow/1/1/20/local	00000000 -57 -57 86 86
+bounds/Shadow/1/1/22/local	00000000 -61 -61 93 86
+bounds/Shadow/1/1/25/local	00000000 -76 -76 103 103
+bounds/Shadow/1/1/30/local	00000000 -88 -88 119 119
+bounds/Shadow/1/1/32/local	00000000 -93 -93 116 116
+bounds/Shadow/1/1/40/local	00000000 -112 -112 141 141
+bounds/Shadow/1/1/50/local	00000000 -136 -136 157 157
+bounds/Shadow/1/1/60/local	00000000 -177 -177 202 202
+bounds/Shadow/1/1/64/local	00000000 -188 -188 214 214
+bounds/Shadow/1/1/80/local	00000000 -215 -215 245 245
+bounds/Shadow/1/1/100/local	00000000 -275 -275 305 305
+bounds/Shadow/1/1/128/local	00000000 -335 -335 365 365
+bounds/Shadow/1/1/200/local	00000000 -515 -515 545 545
+bounds/Shadow/1/1/250/local	00000000 -655 -655 685 685
+bounds/Shadow/2/0/0/local	00000000 0 0 32 32
+bounds/Shadow/2/0/0.1/local	00000000 0 0 32 32
+bounds/Shadow/2/0/0.25/local	00000000 -1 -1 33 33
+bounds/Shadow/2/0/0.5/local	00000000 -1 -1 33 33
+bounds/Shadow/2/0/0.75/local	00000000 -3 -3 35 35
+bounds/Shadow/2/0/1/local	00000000 -3 -3 35 35
+bounds/Shadow/2/0/1.25/local	00000000 -3 -3 35 35
+bounds/Shadow/2/0/1.5/local	00000000 -5 -5 37 37
+bounds/Shadow/2/0/1.75/local	00000000 -5 -5 37 37
+bounds/Shadow/2/0/2/local	00000000 -5 -5 37 37
+bounds/Shadow/2/0/2.25/local	00000000 -7 -7 40 40
+bounds/Shadow/2/0/2.5/local	00000000 -7 -7 40 40
+bounds/Shadow/2/0/2.75/local	00000000 -9 -9 42 42
+bounds/Shadow/2/0/3/local	00000000 -9 -9 42 42
+bounds/Shadow/2/0/3.5/local	00000000 -11 -11 44 44
+bounds/Shadow/2/0/4/local	00000000 -11 -11 44 44
+bounds/Shadow/2/0/4.5/local	00000000 -13 -13 46 46
+bounds/Shadow/2/0/5/local	00000000 -15 -15 48 48
+bounds/Shadow/2/0/5.5/local	00000000 -17 -17 50 50
+bounds/Shadow/2/0/6/local	00000000 -17 -17 50 50
+bounds/Shadow/2/0/7/local	00000000 -23 -23 55 55
+bounds/Shadow/2/0/8/local	00000000 -27 -27 59 59
+bounds/Shadow/2/0/9/local	00000000 -29 -29 61 61
+bounds/Shadow/2/0/10/local	00000000 -34 -34 65 65
+bounds/Shadow/2/0/11/local	00000000 -36 -36 69 69
+bounds/Shadow/2/0/12/local	00000000 -38 -38 70 70
+bounds/Shadow/2/0/13/local	00000000 -44 -44 77 77
+bounds/Shadow/2/0/14/local	00000000 -46 -46 77 77
+bounds/Shadow/2/0/15/local	00000000 -48 -48 81 81
+bounds/Shadow/2/0/16/local	00000000 -54 -54 85 85
+bounds/Shadow/2/0/18/local	00000000 -59 -59 89 89
+bounds/Shadow/2/0/20/local	00000000 -64 -64 96 96
+bounds/Shadow/2/0/22/local	00000000 -73 -73 104 104
+bounds/Shadow/2/0/25/local	00000000 -81 -81 115 115
+bounds/Shadow/2/0/30/local	00000000 -94 -94 127 127
+bounds/Shadow/2/0/32/local	00000000 -106 -106 135 135
+bounds/Shadow/2/0/40/local	00000000 -128 -128 155 155
+bounds/Shadow/2/0/50/local	00000000 -166 -166 198 198
+bounds/Shadow/2/0/60/local	00000000 -195 -195 223 223
+bounds/Shadow/2/0/64/local	00000000 -207 -207 236 236
+bounds/Shadow/2/0/80/local	00000000 -254 -254 290 290
+bounds/Shadow/2/0/100/local	00000000 -314 -314 340 340
+bounds/Shadow/2/0/128/local	00000000 -415 -415 445 445
+bounds/Shadow/2/0/200/local	00000000 -615 -615 645 645
+bounds/Shadow/2/0/250/local	00000000 -775 -775 805 805
+bounds/Shadow/2/1/0/local	00000000 1 2 30 29
+bounds/Shadow/2/1/0.1/local	00000000 1 2 30 29
+bounds/Shadow/2/1/0.25/local	00000000 0 1 31 30
+bounds/Shadow/2/1/0.5/local	00000000 0 1 31 30
+bounds/Shadow/2/1/0.75/local	00000000 -2 -1 33 32
+bounds/Shadow/2/1/1/local	00000000 -2 -1 33 32
+bounds/Shadow/2/1/1.25/local	00000000 -2 -1 33 32
+bounds/Shadow/2/1/1.5/local	00000000 -4 -3 35 34
+bounds/Shadow/2/1/1.75/local	00000000 -4 -3 35 34
+bounds/Shadow/2/1/2/local	00000000 -4 -3 35 34
+bounds/Shadow/2/1/2.25/local	00000000 -7 -5 38 36
+bounds/Shadow/2/1/2.5/local	00000000 -7 -5 38 36
+bounds/Shadow/2/1/2.75/local	00000000 -9 -7 40 38
+bounds/Shadow/2/1/3/local	00000000 -9 -7 40 38
+bounds/Shadow/2/1/3.5/local	00000000 -11 -9 42 40
+bounds/Shadow/2/1/4/local	00000000 -11 -9 42 40
+bounds/Shadow/2/1/4.5/local	00000000 -13 -11 44 42
+bounds/Shadow/2/1/5/local	00000000 -15 -13 46 44
+bounds/Shadow/2/1/5.5/local	00000000 -17 -15 48 46
+bounds/Shadow/2/1/6/local	00000000 -17 -15 48 46
+bounds/Shadow/2/1/7/local	00000000 -23 -21 53 53
+bounds/Shadow/2/1/8/local	00000000 -27 -25 57 57
+bounds/Shadow/2/1/9/local	00000000 -29 -27 58 58
+bounds/Shadow/2/1/10/local	00000000 -34 -31 65 62
+bounds/Shadow/2/1/11/local	00000000 -36 -33 66 66
+bounds/Shadow/2/1/12/local	00000000 -38 -35 67 67
+bounds/Shadow/2/1/13/local	00000000 -44 -40 74 74
+bounds/Shadow/2/1/14/local	00000000 -46 -42 74 74
+bounds/Shadow/2/1/15/local	00000000 -48 -45 78 78
+bounds/Shadow/2/1/16/local	00000000 -54 -50 85 82
+bounds/Shadow/2/1/18/local	00000000 -59 -55 89 89
+bounds/Shadow/2/1/20/local	00000000 -64 -60 92 92
+bounds/Shadow/2/1/22/local	00000000 -73 -69 104 104
+bounds/Shadow/2/1/25/local	00000000 -81 -76 110 110
+bounds/Shadow/2/1/30/local	00000000 -94 -88 121 121
+bounds/Shadow/2/1/32/local	00000000 -106 -106 135 135
+bounds/Shadow/2/1/40/local	00000000 -128 -128 155 155
+bounds/Shadow/2/1/50/local	00000000 -166 -166 198 189
+bounds/Shadow/2/1/60/local	00000000 -195 -195 223 223
+bounds/Shadow/2/1/64/local	00000000 -207 -207 236 236
+bounds/Shadow/2/1/80/local	00000000 -254 -254 276 276
+bounds/Shadow/2/1/100/local	00000000 -314 -314 340 340
+bounds/Shadow/2/1/128/local	00000000 -415 -415 445 445
+bounds/Shadow/2/1/200/local	00000000 -615 -615 645 645
+bounds/Shadow/2/1/250/local	00000000 -775 -775 805 805
+bounds/DirectionalBlur/0/0/0/local	00000000 -3 0 35 32
+bounds/DirectionalBlur/0/0/30/local	00000000 -19 -17 50 49
+bounds/DirectionalBlur/0/0/35/local	00000000 -19 -19 51 50
+bounds/DirectionalBlur/0/0/45/local	00000000 -20 -20 52 52
+bounds/DirectionalBlur/0/0/60/local	00000000 -17 -19 49 50
+bounds/DirectionalBlur/0/0/90/local	00000000 0 -3 32 35
+bounds/DirectionalBlur/0/0/135/local	00000000 -20 -20 52 52
+bounds/DirectionalBlur/0/0/200/local	00000000 -15 -13 47 45
+bounds/DirectionalBlur/0/1/0/local	00000000 -8 0 41 32
+bounds/DirectionalBlur/0/1/30/local	00000000 -24 -20 54 52
+bounds/DirectionalBlur/0/1/35/local	00000000 -24 -22 56 54
+bounds/DirectionalBlur/0/1/45/local	00000000 -25 -24 56 56
+bounds/DirectionalBlur/0/1/60/local	00000000 -20 -23 51 55
+bounds/DirectionalBlur/0/1/90/local	00000000 0 -8 32 41
+bounds/DirectionalBlur/0/1/135/local	00000000 -23 -23 56 56
+bounds/DirectionalBlur/0/1/200/local	00000000 -20 -15 52 47
+bounds/DirectionalBlur/0/2/0/local	00000000 -27 0 61 32
+bounds/DirectionalBlur/0/2/30/local	00000000 -38 -30 72 60
+bounds/DirectionalBlur/0/2/35/local	00000000 -39 -32 70 64
+bounds/DirectionalBlur/0/2/45/local	00000000 -37 -39 70 69
+bounds/DirectionalBlur/0/2/60/local	00000000 -29 -40 61 70
+bounds/DirectionalBlur/0/2/90/local	00000000 0 -27 32 61
+bounds/DirectionalBlur/0/2/135/local	00000000 -37 -37 70 70
+bounds/DirectionalBlur/0/2/200/local	00000000 -39 -22 70 54
+bounds/DirectionalBlur/0/3/0/local	00000000 -66 0 99 32
+bounds/DirectionalBlur/0/3/30/local	00000000 -71 -51 108 79
+bounds/DirectionalBlur/0/3/35/local	00000000 -73 -54 101 88
+bounds/DirectionalBlur/0/3/45/local	00000000 -63 -66 98 95
+bounds/DirectionalBlur/0/3/60/local	00000000 -49 -74 81 105
+bounds/DirectionalBlur/0/3/90/local	00000000 0 -66 32 99
+bounds/DirectionalBlur/0/3/135/local	00000000 -66 -66 95 95
+bounds/DirectionalBlur/0/3/200/local	00000000 -73 -34 104 66
+bounds/DirectionalBlur/1/0/0/local	00000000 -3 0 35 32
+bounds/DirectionalBlur/1/0/30/local	00000000 -20 -18 51 50
+bounds/DirectionalBlur/1/0/35/local	00000000 -21 -20 52 52
+bounds/DirectionalBlur/1/0/45/local	00000000 -21 -21 53 53
+bounds/DirectionalBlur/1/0/60/local	00000000 -18 -20 50 51
+bounds/DirectionalBlur/1/0/90/local	00000000 0 -3 32 35
+bounds/DirectionalBlur/1/0/135/local	00000000 -21 -21 53 53
+bounds/DirectionalBlur/1/0/200/local	00000000 -15 -14 48 45
+bounds/DirectionalBlur/1/1/0/local	00000000 -11 -1 43 33
+bounds/DirectionalBlur/1/1/30/local	00000000 -24 -22 56 53
+bounds/DirectionalBlur/1/1/35/local	00000000 -25 -23 57 55
+bounds/DirectionalBlur/1/1/45/local	00000000 -25 -26 58 57
+bounds/DirectionalBlur/1/1/60/local	00000000 -21 -25 53 55
+bounds/DirectionalBlur/1/1/90/local	00000000 -2 -11 34 43
+bounds/DirectionalBlur/1/1/135/local	00000000 -26 -26 57 57
+bounds/DirectionalBlur/1/1/200/local	00000000 -20 -16 52 48
+bounds/DirectionalBlur/1/2/0/local	00000000 -31 -1 61 33
+bounds/DirectionalBlur/1/2/30/local	00000000 -42 -31 73 64
+bounds/DirectionalBlur/1/2/35/local	00000000 -40 -35 74 66
+bounds/DirectionalBlur/1/2/45/local	00000000 -38 -39 71 70
+bounds/DirectionalBlur/1/2/60/local	00000000 -32 -40 63 74
+bounds/DirectionalBlur/1/2/90/local	00000000 -1 -31 33 61
+bounds/DirectionalBlur/1/2/135/local	00000000 -39 -39 71 71
+bounds/DirectionalBlur/1/2/200/local	00000000 -39 -23 70 55
+bounds/DirectionalBlur/1/3/0/local	00000000 -73 -1 107 33
+bounds/DirectionalBlur/1/3/30/local	00000000 -78 -53 110 85
+bounds/DirectionalBlur/1/3/35/local	00000000 -74 -60 109 90
+bounds/DirectionalBlur/1/3/45/local	00000000 -70 -67 99 102
+bounds/DirectionalBlur/1/3/60/local	00000000 -51 -75 83 107
+bounds/DirectionalBlur/1/3/90/local	00000000 -2 -73 34 107
+bounds/DirectionalBlur/1/3/135/local	00000000 -68 -68 102 102
+bounds/DirectionalBlur/1/3/200/local	00000000 -80 -38 112 70
+bounds/DirectionalBlur/2/0/0/local	00000000 -3 0 35 32
+bounds/DirectionalBlur/2/0/30/local	00000000 -20 -18 51 50
+bounds/DirectionalBlur/2/0/35/local	00000000 -21 -20 52 52
+bounds/DirectionalBlur/2/0/45/local	00000000 -21 -21 53 53
+bounds/DirectionalBlur/2/0/60/local	00000000 -18 -20 50 51
+bounds/DirectionalBlur/2/0/90/local	00000000 0 -3 32 35
+bounds/DirectionalBlur/2/0/135/local	00000000 -21 -21 53 53
+bounds/DirectionalBlur/2/0/200/local	00000000 -15 -14 48 45
+bounds/DirectionalBlur/2/1/0/local	00000000 -9 0 42 32
+bounds/DirectionalBlur/2/1/30/local	00000000 -25 -21 56 53
+bounds/DirectionalBlur/2/1/35/local	00000000 -26 -24 58 55
+bounds/DirectionalBlur/2/1/45/local	00000000 -25 -26 58 57
+bounds/DirectionalBlur/2/1/60/local	00000000 -22 -26 54 57
+bounds/DirectionalBlur/2/1/90/local	00000000 0 -9 32 42
+bounds/DirectionalBlur/2/1/135/local	00000000 -26 -26 58 58
+bounds/DirectionalBlur/2/1/200/local	00000000 -22 -16 54 48
+bounds/DirectionalBlur/2/2/0/local	00000000 -34 -1 65 33
+bounds/DirectionalBlur/2/2/30/local	00000000 -45 -33 76 64
+bounds/DirectionalBlur/2/2/35/local	00000000 -45 -36 75 68
+bounds/DirectionalBlur/2/2/45/local	00000000 -41 -42 74 73
+bounds/DirectionalBlur/2/2/60/local	00000000 -32 -43 64 75
+bounds/DirectionalBlur/2/2/90/local	00000000 -1 -34 33 65
+bounds/DirectionalBlur/2/2/135/local	00000000 -41 -41 74 74
+bounds/DirectionalBlur/2/2/200/local	00000000 -42 -24 74 56
+bounds/DirectionalBlur/2/3/0/local	00000000 -79 -1 111 33
+bounds/DirectionalBlur/2/3/30/local	00000000 -82 -55 115 87
+bounds/DirectionalBlur/2/3/35/local	00000000 -78 -60 110 93
+bounds/DirectionalBlur/2/3/45/local	00000000 -72 -73 106 104
+bounds/DirectionalBlur/2/3/60/local	00000000 -54 -80 86 113
+bounds/DirectionalBlur/2/3/90/local	00000000 -1 -79 33 111
+bounds/DirectionalBlur/2/3/135/local	00000000 -72 -72 106 106
+bounds/DirectionalBlur/2/3/200/local	00000000 -82 -40 117 70
+line/0.5/0/0	31 2ec03a4c2ee0
+line/0.5/1/0	31 2ec03a4c2ee0
+line/0.5/2/0	31 2ec03a4c2ee0
+line/0.5/0/1	32 2ec03a4c2ee0
+line/0.5/1/1	32 2ec03a4c2ee0
+line/0.5/2/1	32 2ec03a4c2ee0
+line/1/0/0	29 1c702aec33ba366033c82ae51cac
+line/1/1/0	29 1c702aec33ba366033c82ae51cac
+line/1/2/0	29 1c702aec33ba366033c82ae51cac
+line/1/0/1	30 1c702aec33ba366033c82ae51cac
+line/1/1/1	30 1c702aec33ba366033c82ae51cac
+line/1/2/1	30 1c702aec33ba366033c82ae51cac
+line/1.5/0/0	29 28a82f2332e8345532f42f1928bb
+line/1.5/1/0	29 28a82f2332e8345532f42f1928bb
+line/1.5/2/0	27 14241fcc28942f0332ca344232d52efa28a61fc31447
+line/1.5/0/1	30 28a82f2332e8345532f42f1928bb
+line/1.5/1/1	30 28a82f2332e8345532f42f1928bb
+line/1.5/2/1	28 14241fcc28942f0332ca344232d52efa28a61fc31447
+line/2/0/0	27 22f926f92cc52fcc3127326931242fc02cbe26f022f0
+line/2/1/0	27 22f926f92cc52fcc3127326931242fc02cbe26f022f0
+line/2/2/0	27 207526f92c272fcc31a6326931af2fc02c3326f02087
+line/2/0/1	27 1c75207528b62c272fba31a631aa31af2fc92c3328c420871c87
+line/2/1/1	27 1c75207528b62c272fba31a631aa31af2fc92c3328c420871c87
+line/2/2/1	28 207526f92c272fcc31a6326931af2fc02c3326f02087
+line/2.5/0/0	26 2036269e2a562d652f7b307b311930622f532d1e29bb26231dd70e2b071c
+line/2.5/1/0	24 0ced12a9209c26a62a412d4b2f56306c310d30662f7d2d4c2a2026d6201317531038
+line/2.5/2/0	25 1c9e209e26e029b82d2a2f78306a311830672f6c2d2229af26d620981c98
+line/2.5/0/1	26 1bc6221b26c12ac32d3c2f9830e130e430e82f872d252aaa266f21f91ae3
+line/2.5/1/1	26 1b7721dd267f2a842d072f3b30a130a930b22f492d162aa7268822261b17
+line/2.5/2/1	25 166a1a6a224a257d2a512cf22f3230b930bd30c02f402cff2a62258e225e1a831683
+line/3/0/0	23 16731d5d215c25cd28722b612d352e752f912ff42f5d2e982d062aee28b7252521821d0215031080
+line/3/1/0	23 168d1d73217425e928892b8c2d552ea02fcc30192f9c2ed52d362b3728eb256121c81d3d157310e5
+line/3/2/0	23 17ca1bca2197249e28a92b042d2b2ed32fab30412faa2ece2d2a2b0b28b024ad21a81c0017fb01f4007d
+line/3/0/1	23 112618481cc2222b24f628de2b5d2d1f2ea32f992fcf2fba2e582cfa2b262857253d21a21c9b1823
+line/3/1/1	23 10bd17e21c7421ea24c928bd2b302d092e952f902fd62fcf2e752d1e2b65288a258721f01cf61875
+line/3/2/1	23 11fa15fa1d2d206e255128352b3f2d242e9530023007300b2ea92d392b612850257320981d5a1652124600c40031
+line/3/0/2	25 12bd1d6a20f925e528bd2b7e2d552ea72f9b301c2f5d2e822cf62ab82869250e20b51c660c8d08af009e
+line/3/1/2	23 01a3057313991d6120e325c928a62b642d4a2ea02fa5302a2f8d2ec72d382b3528ce259121691d5512420e7101b4
+line/3/2/2	25 17ca1bca2197249e28a92b042d2b2ed02faa30412faa2ece2d2a2b0b28b024ad21a81c0017fb01f4007d
+line/3/0/3	25 0e0418d61c7122722575290a2be12d722f0f3030303330362eec2d4f2ba028c3254322021c44186408a6
+line/3/1/3	25 0d8e18771c1a220a252128b42b592d0f2e8f2fcb2fdd2fee2e942d1e2b7028b3255822271c7f18a108e5
+line/3/2/3	25 11fa15fa1d2d206e255128352b3f2d212e9230023007300b2ea92d392b612850257320981d5a1652124600c40031
+line/4/0/0	21 16261a991f26233b2576283129ba2b512c792d4c2d992dd32dbe2d262c8c2b6e29b2282525eb230a20321a88
+line/4/1/0	21 16851b081f9423ac25cc28722a182bc32cbf2d9f2df12e2e2e182d772cd32be32a0728672648237920741ad4
+line/4/2/0	21 18841c84209d22f825e9282b29f92bc72cc52da72e0b2e6f2e062d9d2cbd2bba29ef282425e022ed20961c7d187d
+line/4/0/1	23 189d204023612631286b29ea2bae2cbb2d442dc12ded2d8e2d2e2c612b0b296a27f6251222651de41514116704d8
+line/4/1/1	23 18a120442367264528812a0d2beb2ce62d802e0e2e472def2d972cc32bb62a01287225bf236e1f4e187114ba083d
+line/4/2/1	21 14a618a61d35200b238c2586284f29dc2bc42cd62d812e2d2e322e372d8b2ce02bd529ea285a2594239f20161d4318b414b4
+line/5/0/0	17 0fc818171b361e59210322da25282715288629dc2b312c3a2cc22d4a2d882d8b2d8e2d212c992c0f2ac7296f28312671247f223e20631d0f1a2415f8
+line/5/1/0	17 0e34168619bf1d3a203a21d8246e261b27d229182a4b2b6a2c322cb02ced2cf72d002ca52c312b762a42290b27df261424482200203e1cf71a0e15e4
+line/5/2/0	17 128116811a3a1c9a1fd8218b243b25b227d528fc2a372b722c3b2cbd2ced2d1d2ce92cb52c352b692a3128f827d025af243a218b1fd91c9c1a3e1689129000670033
+line/5/0/1	20 16a91ca41f9f225c24942609283c29732ab72c052cb02d232d6b2db32d842d392ce82c402b2e29e228ad26ef25172366209d1dc3199a
+line/5/1/1	17 03240a9c0dd317e11cb71f77221d245f25bb27f129172a372b622c462ca82ce22d1c2ceb2ca22c542b782a44291e280e25fd246022591fe01ce818c5
+line/5/2/1	17 0f2d132d175019851cfe1f3921d4240625d427a228fe2a2b2b552c3f2c9f2cff2d032d072ca82c4a2b692a3d290e27bc25e9241521ec1f591d1519a1177713570f5f003a001d
+line/6/0/0	16 160d1b281d9f2062222c23f1255b26f12840292b2a242b1a2bda2c452c9b2cb42cb62cb82c792c212b972ab229b728bf27d2263a24a62328215a1f231caf19321045
+line/6/1/0	16 14ca19aa1c731f37213522ca249d25fe275c287e295b2a372ae72b8a2c152c2f2c372c3e2c092b7c2ae82a1f29402864274725d2246222ca211b1ee11c8919071023
+line/6/2/0	15 13d017d01a761c811ee820a72299244525ab2711285d29322a042ad62b792c0e2c2c2c492c282c062b6b2ac929f929292855270525a1243e228e209f1edc1c7a1a6b17c413c4
+line/6/0/1	19 19371e2b20d8231d24cc260527b028c429ad2a932b7a2c2f2c722ca52cd72cbd2c872c522be12afc2a1a2934284926c42565242a21e51ff11c67133d
+line/6/1/1	16 090b0df710af19f51e2b20a922c0248525a7272a2869293c2a052acf2b952c022c2b2c532c372c042ba22aef2a2029532886277025d724a52327210a1ec61b83122d
+line/6/2/1	15 10ed14ed183719f81cba1e7920c922562455257f270e284e292b2a082ac42b802bf02c302c332c362bff2b902ad32a1529362858271e258c245f226520d41e881cc61a07184214fa10fa
+line/8/0/0	11 0c1418a51c641e75207f21e82356246e259826c227ed28a3295f2a1d2ad62b7a2c0f2c612c942cb32cd32cea2cc92ca72c852c462bea2b442a9e29e4292a286f279a26722545242c22f1218a20241df01bc51735
+line/8/1/0	11 094b160719b31c311dd61fab20c321c1234524652527260826fd27f5287328de294a29b629f82a222a4c2a6b2a402a1429e92997292d28c1285527b826c525d224fd243b22ed217c20911f4b1d741bd8192914e102ba01eb011d004f
+line/8/2/0	5 021b09580ccd109b12ed1519170e18b91a921c331daf1f3a209a21bd22fe2448251025fd26ed27df286828de294a29b529fc2a402a622a6d2a692a382a0829ad294d28e0286927e126e925f42518243f230821be208b1f491d811c541a6e18c7171814e8134710c40d870686
+line/8/0/1	11 043210c7148416a518c91a7f1c1d1d101ea9202120ee21f3231c242424b9255725f526932711277b27e62821282328252827280727a5273b26cb262c258d24ed2454237e224f212f20611f251d881c611b0919481746151f11f20a98
+line/8/1/1	11 07b2146218241a181c551dd01f50207821cc2320243a250d25fa26e927d6286328da295229ac29f42a3d2a7a2a702a672a5d2a2229c9296f291128952819273926502570248d236d224121141fd01e141cb91ab4182d15e212d40b93
+line/8/2/1	5 0004001700290c311061130214ed16b218be1a201c3a1d711f10207b218922e8242224f925d526be27ae284f28c32936298c29e02a152a332a452a302a1c29d6298c292c28be284c27a826ba25d624f4242922e12187207e1ef01d861c2d1a4d18bb16aa150012b5103a0b5404fc0227
+line/8/0/2	11 06fe13f7178719891bf91d6a1edc2038218d22e2241b24f525ec26e727e0287328f7297b29e42a3c2a952ae22ae52ae82aeb2ab72a5f2a0629a9292428a0281b2737263e25422452234c21f4209c1f4d1ddd1c671a0f184514f50d7f
+line/8/1/2	11 057f124215ea185a1a7a1c871dd51f4020c921f3231c244e2528260626e327d0285f28d52936298929dc2a262a2d2a342a3c2a1129c7297b292c28b62841279726b125cf24e9241022e121a220631efc1da01c3f19e5182714d20d59
+line/8/2/2	8 09530d9810ba12fa14de16ff188d1a6e1c321d8d1f28207b21ab22d82434250125e326d227c3285828ce2935299b29e92a252a532a582a5c2a2a29f229a0293d28d5285d27cf26dc25e82509243a22eb21b2207c1f381d8a1c3e1a7518a3170a14d2131f10cc0dbe08f7
+line/8/0/3	15 134918c61bc51d6e1f7120ba21bc232624682540261c2728281a28a0291c29912a082a752aa12ace2afb2aee2abe2a8d2a5529e0296c28f7287827e726da25d62503242f22b7217720771ee71cf71aff18101081
+line/8/1/3	11 00c607110aae0cea14a418f81ba71d381f1b207e217022be242224e825b126a22793284228af2915297d29dc29ff2a232a462a362a0729d629a0293528ca286027db26ee25fd2516245c234421d020b81fb21def1c4119ff16f60fb8
+line/8/2/3	8 016902f70b73104312e1150b16a118c91a541c401d8f1f0e208d219022f92436250825e926d127c6285c28d0294429a229f02a312a472a5e2a452a2729eb299b294128cd285b27c326ce25e62508243222fa2194208c1f1b1d891c471a4718ce16b015081304105b0c00017a00c40010
+line/10/0/0	5 0ca312f415cb180e19741b161c5c1d2d1e521fca20a1215e22462359243624c0255425f22691272f27bf2821286228a328d028e829002918291728fd28e228c8289b285a281927b12722268525e8254b24b8242f234c223b215420991fbd1e471d241c551b0a196b180815c212e90c9b
+line/10/1/0	1 0164042c06f408de0f6614281678186319d21b871c9e1d791ea8201620d721992286239d245a24e5257a261726b4275127df282e286e28ad28d728ec29012917291328f628d928bc288c284a2808278d26fc266025c325272495240f231222052124206e1f711e061cec1c241ab9192917ab157a12930c62
+line/10/2/0	-2 007d017802720abd0ea110fe12ed146e15c9178718a21a021b7c1c8c1db01ed4201a20ea21b922b623bb246424fe2597263326d1276f27fd2844288528b228de28fb29082916290728f328db28ac287d284227f7276a26cf2631259524fd246623b622b721b920e920221eca1db31c9d1b721a0e18a9178115df145d12f211280eee0b760221
+line/10/0/1	5 0ca312f415cb180e19741b161c5c1d2d1e521fca20a1215e22462359243624c0255425f22691272f27bf2821286228a328d028e829002918291728fd28e228c8289b285a281927b12722268525e8254b24b8242f234c223b215420991fbd1e471d241c551b0a196b180815c212e90c9b
+line/10/1/1	5 0c67129b158117b519301ac21c2a1cf31e0e1f7b2074212b220d231b2415249c252e25cb266927062797280e2850289328c228dd28f82913291528fe28e728d128a62867282927d5274826ac260f257324df24552394227f219320d220111ea11d731c9a1b8019cd1860167314260f6908eb070704370167
+line/10/2/1	1 084f0cbe0f65113012ad146a15d2173b18be19f51b4b1c9d1d951ec6201820cd21b622a923a4246424f5258c262926c6275a27ec283c287528ae28d828f3290e290f290b290128dd28b8288528432802277026d8263f25a42509247623d822c321d920f720201efe1dbb1cae1bb01a0218e017b515cf14a612f911180f520c74097804f9
+line/12/0/0	1 0f17169619b31c0d1d3c1e9d200320b7216c224a236e244924dc256c262d26f627bf284428ab2919298729f42a602ab82b0d2b612bb62bf72c0b2c1c2c2c2c3c2c2f2c1d2c0b2bf32bbd2b692b152ac22a6f2a062999292c28c0285627e5271e2656259224fa246823ae228c219220df202b1ef11d901c571a4a17cd120a
+line/12/1/0	1 0b17129615b31808193c1a9d1c031cb71d6c1e4a1f6e204920d9216c222d22f623bf244424ab2519258725f2266026b8270d276127b627f7280b281c282c283c282f281d280b27f327bd2769271526c3266f26062599252c24c0245623e5231e225a219220fa20681fae1e8c1d921cdf1c2b1af719901857164a13cd0e0a
+line/12/2/0	-5 079e0c810f1210fe12861405151f165c179618b119b31ab31c091ccd1d8f1e891f9b205520f921aa2259231f23ef245e24ca253925a72610267826df2736278827da28092821283928412844284728382823280e27d82789273a26da2673260d25a1253224c3245923de230c2250219a20e6204f1f811e671d871cba1bdd1aab1999188a1790163c14ed1407128811060efd0bbf032f
+line/12/0/1	1 040d0b860e8310a111fb138f1496156416321730183f18e6198d1a321b0f1bf41c6d1ce01d561dd41e511ece1f491fae200720372068208d209f20b220c520d720c820b3209f208a206c203c200c1fb91f5b1ee21e661dea1d6d1cf51c831c111b3e1a5e19b019091863177b165e159114c413ef125c10f60f300c7506e7
+line/12/1/1	1 0aca124e157417b819031a5c1bbd1c8f1d401e1b1f41203320c32155221a22e623b3243f24aa251d258f25ff267226d22730278e27ec281b28302845285a286f28662858284a283d282527f827a6275527032696262525b4254324d4246a23fe232c225621ae210c206b1f941e7d1db11ce41c1b1a9d1958182115d612d00ee10d360b16079d00ef
+line/12/2/1	-5 0101025f03ba0c04100d1213140b150f1611179318a4197b1aac1c001ca81d871e7c1f6f204e20f12193224f231623dc245824c7253425a1260f267b26db2739279527db280c282b283928412849284228352828280d27d82796274026e02682261925ab253f24d3246523f3232c226921a9210320651f931e971dac1cc41c121ae119a318ba17d9164415291436128b10910d11042a
+line/16/0/0	-15 024905ea08cf0aa00c3d0d2d0e600f8d106010fa11901279138e145414df156c15ff16e017bd184f18bf192d19b41a461adc1b6e1c011c4b1ca11cf51d4b1da11df51e451e911ede1f291f761fbe1feb200b20212037204d205620572059205a205b205a2044202e201820021fda1f9a1f4e1f001eb41e671e1a1dc31d6f1d181cc21c6d1c1d1ba81b111a7e19e8195818e718781806172a164c159d1512148313ef12d211c9112e10960ff60ebf0d900c850b35095607020344
+line/16/1/0	-15 06010bc30e501059119012d1144f1531161716fe17e01899195f1a291aef1bb91c461ce71d861e281ec91f682015207f20ec215621c2222e22ac232723a52411244f248a24c224fb2533256c25a125c325e526072629264a265a265d26612664266826672648262a260b25ec25ce259f2569253124fa24c3248b244c240e239e232022a4222e21c1215120e4207420091f691ec41e1a1d711ccb1c471bbc1ae51a12193b187217f8171016241537144f1304119810240d710912
+line/16/2/0	-21 01d6050d082209bd0ba20cc30db80ed4103210fb11c012d3140f14b4155a165b1760183518c9198e1a531b161c021c881d0f1d951e441ef41fa72031209d2109217421e5225a22cf234523c0241c245a249624cf2507253e256d259625be25e72602261c2636264b264e2651265526492633261c260625e025ba25922567253024f924c32488244a240d239f232822b2223b21c5215720e8207b20171f761ebe1e051d751cea1c5d1bb21ae31a131947189e1811170915f01535148613aa1269119110b90fc80e830d8f0c9b0b4f095c06de02f5
+line/16/0/1	-10 009d06660a070c750de80f5210731143121812e913be144f150415b6166b172117d2185d18e0196419e61a6b1af11b991c1f1c731cc71d191d6d1dbf1e131e651eb91f081f481f861fc52002202120342040204d20592065206e2061205320452038202a20111fe61fa71f6a1f2b1eec1e991e471df41da11d4f1cfc1caa1c571c051b641ac51a4119c0193c18b81837179a16ea1636158614d21429137f12b011dd1109103a0ef00d880c1809610503
+line/16/1/1	-15 00b701d903010424054c080a0e311123133814a715ac16da180b18ad194c19ed1a981ba91c5a1ce21d6b1df11e9f1f612013207420d6213a21b6222f22aa2326239f240d2448248524c124fe25382565259125be25eb261726332643265326632673267f266a2655263f262a261425ef25c1259225642534250524c7248b244e241123a9233022b9224021c9215020dc207d201f1f801ec11e061d6d1cef1c6e1bde1adc19ea195318bf1828172315fc14e813d311ca0f9b0b17
+line/16/2/1	-21 004200b8012d01a2065009a80c180d5d0ea20fe710931177128c13a1145b1536161616f917f718a6195119f91acc1bbe1c581cd11d711e141eb81f662017207c20df214c21c0223322a62322239e240e244b248524bf24f9252c255c258b25ba25dd25ff2620263c264226492650264c263f26332627260525e225bf259825672536250624cf2495245b242023c5234b22cf225521e421732103209a20381fad1eea1e481dac1d0e1c7a1c071b261a41198218e0183f173b165c158a14b513e912e611e310e4101f0f110de50cb80aee087003d3
+line/20/0/0	544 
+line/20/1/0	-24 044f08a00b2a0cd10e0e0f5210a2124713e214be1591165e17301817189a192019a31a261aac1b481c0b1c6f1cd31d3a1d9e1e051e871f0e1f98200f2052209720dd212a217421bf220b225622a222e8232d237423b923ff2422244124592471248824a024b824d024d724dd24e324e824ee24f324f124e224d324c424b424a524952479245b243d241f240123c52383233722ec22a22256220b21bf2176212e20e3209b205120081f8a1f111e9b1e251dac1d361cbd1c661c131b7d1ad71a2e198818fa1892182d178f16bf15f41525145f133511a210180d0b07e1
+line/20/2/0	-29 03ac084c0ac30c9c0dc00ec10fc3106210e811bd128f1361141914ad154f15f21694175518211898190e19881a2f1ad31b771c0d1c711cdc1d471db21e261ea81f2a1fad2018206320ae20f82142219021de222c227b22c82313235f23aa23f5241b243b245b247c249524ab24c224d924eb24f424fe25082511250d250a2507250324f724e724d724c724b224952478245c243e241b23f223ad2367231b22cb227c222c21de2193214720fb20af206720201fb11f231ea71e321dbc1d461cda1c7a1c1b1b781abd1a2f19a41918188d181f177616af15e7153b14b914361368126911bf111810710f940e650d400c1b09ed0824062e041201f6
+line/20/0/1	-18 06a90e6c118813da151d16461777184d18de19731a041a991b2a1bda1c641cd81d4c1dc41e381eaf1f4a1feb2048209820eb213c219121f1224e22ab230b236923c924132441247124a024d024ff2529254d2570259325b625d925fd260c261926262632263f264b264e2640263126232615260625f825d825b52592256f254c2529250224d324a424762447241823d22375231922b9225d21fe21a1214920f720a7205720051f6a1ec71e4d1dda1d641cf01c7a1c071b461ab21a22199218fe186e17b5168f1568143912250f9009e8
+line/20/1/1	-18 054a0d1a1064123c141014fc15ee16d517bb185418c7193a19b01a3d1afa1bb21c351c941cf01d4f1dca1e4a1ecd1f4d1fcd2028206c20b82102214c219821e2222e227922c3230f235923a323ef241924362451246d248924a524c224ce24d824e224ec24f62500250224f624eb24e024d424c924bd24a42489246c24512435241923f523aa2360231722cb2281223621ec21a32157210e20c2207820321fe31f641ee51e631de41d621d011ca61c481bd91b1d1a6619c7195218df186d17ef170a161f1535144b12b610e10e0208b1
+line/20/2/1	-29 0318073e09b20bc50cda0db70e940f72102c10ea11a4125e1318140f149f152e15be166c1745180f187c18eb19831a191aae1b441c001c651cca1d301d9e1e181e931f0d1f8a200f205820a220eb2136218321cf221c226922b72306235423a223e52413243424552471248c24a624c124d624e324f124fe250a250c250e25102512250824fc24ef24e224cf24b5249a247f246424422421240023be2372232322d42285223721ea219d2150210320b8206e20241fb51f341eb81e3c1dc11d4e1ce81c821c1c1b701ad71a4019a91912189a182d177e16a315e6155514c41433134c128d11d1111510590fad0ece0dee0d0f0c1e0a23080b03e7
+line/20/0/2	-18 098d115a149c168b1843193a1a381b2b1c0e1c8a1d031d7f1df81e8b1f522009206a20ce212e219222132299232323a92419245c24a324f32541258f25df262c267c26ca2718276827b628022829284d286b288828a528c328e028fe290a2915291f292a2934293f294129352929291d2911290528f928de28c228a42887286a284d282c280527bd2770272126d32684263725ea259a254d24fe24b12467242323c1233c22b3222e21a5214020e0207e201e1f761eb61e101d951d1c1ca41c291b621a6c19771881170a151f124d0cec
+line/20/1/2	-18 05f30dbd10f113031491159b16ab17af185918de195f19e11a661b041bd81c541cbc1d261d8e1df81e831f131fa6201b206320ad20f9214e21a221f5224b229e22f42347239b23f02421244b2476249c24bc24db24fa251a2539255925672572257e25892594259f25a225952588257b256e256225552538251924f924db24bc249c2479244f242523f923a4235122fc22a92257220221af215a210720b8206f20281fc11f2f1ea01e0d1da11d3a1cd01c691c001b321a7f19fb197a18fa187617ea16e215dc14d4138c117d0ec10947
+line/20/2/2	-29 021a04ed07c009490af80c870d920e9d0fad1087113411e2128f1384144914d0155715fb16c817961831189b192c19bb1a4a1ad81b8e1c281c891cea1d541dcc1e431eba1f331fc5202a207220ba21042150219c21e82235228422d32322237123b623fa241e2440245e247a249624b224c924d824e724f625052508250b250e2511250924fe24f324e724d724be24a6248e247524542434241323e6239d2350230322b7226a221c21ce2180213320e7209d205320091f8e1f0f1e8f1e0f1d991d301cc71c5e1bef1b4d1aae1a0f197018f1187e180b172f166715cb152f149313f7132a1260119610cc103e0f870e920d9d0c930ad3087f0456
+line/20/0/3	544 
+line/20/1/3	-18 04ea0cbd101411ca138c14a11581165d1739180d187b18e9195a19e11a971b4a1bfc1c591cb21d0d1d861e031e841f011f7e1fff2042208f20da2125217221bd220a225622a222f1233d238923d7240e242d244b2468248724a424c324d224df24ec24f925062513251825102508250024f824f024e824d024b7249c24832469244f2431240c23cf2386233b22f322a8225c221021c22176212820dc2094204f200b1f901f061e7f1df51d8e1d2b1cc51c631bfb1b351a881a061987190818861807170a1627154714621306113c0efb0c7c0b7c0a0a0898063a0356005e
+line/20/2/3	-25 026408220b130d020e750fa9106b1103119a12741365142b14a3153715f116ac17661813189a191e19a31a271ad21b8a1c211c7d1ce21d561dc91e3d1eb31f431fd1202f207720c22110215e21ab21fb224e22a022f32345239123dc24132438245a247a249b24bb24d624ea24fd25112523252a25302536253d2538252f2527251e251124fe24ea24d724c324a2248224622442241e23f223a8235e231122bf226d221b21c9217b212e20e12094204c20051f7d1ef01e6e1dfb1d881d161ca41c481bd91b231a6c19dc195818d4185117ba17011648158f14da146013d212e311f3114610b0101a0f080dbd0c4809a40571
+line/25/0/0	-37 042a0c7a0fea11ac1364148e156a164617281808187c18f0196419d81a4d1ac11b741c1c1c7e1ce01d421da71e091e6e1f011f942014205d20a720f0213a218a21ec224d22ae230f237023d12419244c248224b824ee2524255a259025c525fa262e2663269726cb270127352769278f27b527db2800281328262839284928502858285f2867286f2876287e287d2874286b2863285a285128492840282f281c280927ee27c827a2277c2755272126ed26ba26862652261e25ea25b62580254b251524e024aa2475243f240d23ba235a22f92299223921d82178212a20e12098204f20061f7a1ee31e541df31d921d301ccf1c6d1c0c1b551aab1a3719c4195118dd186a17ee17071627154d14721330117b0f8d0c2302e5
+line/25/1/0	-37 01e8081a0b410d330ec7102d10f611c012901364141c148714f1155c15c6163116d51789181e187818d2192e198819e51a6c1af31b7a1c001c431c871cca1d141d6d1dc61e1f1e781ed11f2a1f831fe120222053208520b620e72119214a217a21aa21da220a223a226b229b22ca22ed2310233323562379239c23be23db23e923f72402240924102417241e241d2415240d240523fb23eb23db23cb23ac238a236723452322230022dc22b92289225a222a21fb21cb219b216c213c210b20da20a92078204720161fca1f6d1f151ebd1e641e0c1db41d5c1d031cbc1c791c361be61b601ada1a5019cd1974191b18c11868180f176c16b9161c15b3154914df1476140c1345127111a410dc10130e970d060aec07960153
+line/25/2/0	-45 0242056c085309e80b850c740d140db00e4f0eef0faf105910d9115a11da126a132d13f5145c14c0152615b2164116ce175d17e9185518b8191c198119e41a5f1ae11b661be81c361c7e1ccf1d1d1d6e1dbe1e131e731ed11f311f8f1ff1202c2061209420c920fe21302163219621c921fc222d225e228f22c122f1231c2344236d239423bd23dc23f424052411241d2426242a242d2431243424362431242c24272421241c2410240523f223db23c4239e2376234e232622ff22d022a0226f223f220e21dd21aa21782145211220df20ab2078204320101fba1f5d1efd1ea01e411de21d941d441cf61ca61c581c141ba71b231aa01a1f19b1194f18eb1889182517a51717168b15fd156f14f31490142f139812d5121d119e111d109f101e0f3f0ea30e050d6a0ccb0c300ad40942074f041a00f6
+line/25/0/1	-37 033d0af70e27106a11c01316143614e11591164616fa17af1831188c18e6194019cc1a641afd1b961c171c651cb21d001d731de51e581eca1f3c1faf2010204f209b20e62132217d21c82214225f22af2303235723ab23ff24292453247d24a624cf24f7252025482572259b25c325e125fe261c263926572674269226aa26b626c226ce26d926e526f126fd26fb26ed26e026d226c526b826aa269d268326652648262b260d25f025d225b4258b2563253b251324ea24c2249a24712447241e23e92395234222ef229c224d220221b7216c212120d7208c204120041f971f251eb41e421dd11d5b1cec1ca01c551c091b7b1ae31a4c19b4192f18d6187c1822179216de162b157714c9141f12eb119710430ddf0a6f0240
+line/25/1/1	-37 01e8081a0b410d330ec7102d10f611c012901364141c148714f1155c15c6163116d51789181e187818d2192e198819e51a6c1af31b7a1c001c431c871cca1d141d6d1dc61e1f1e781ed11f2a1f831fe120222053208520b620e72119214a217a21aa21da220a223a226b229b22ca22ed2310233323562379239c23be23db23e923f72402240924102417241e241d2415240d240523fb23eb23db23cb23ac238a236723452322230022dc22b92289225a222a21fb21cb219b216c213c210b20da20a92078204720161fca1f6d1f151ebd1e641e0c1db41d5c1d031cbc1c791c361be61b601ada1a5019cd1974191b18c11868180f176c16b9161c15b3154914df1476140c1345127111a410dc10130e970d060aec07960153
+line/25/2/1	-45 01d8046d071008d20a230b490c2a0cad0d320db80e580f321003107010da115211f7129f134413ec144b14c4153f15b8163316ac175217fb185418aa18ff196919d91a4c1abc1b2f1bae1c1e1c641cac1cf31d3e1d931de61e3b1e8e1ee51f411f9f1ffc202d205c208b20bb20ea211a2149217721a321d121ff222b22542279229f22c522eb230a2324233d235723712385238f239a23a423ae23b623b123ac23a823a3239e238b237823652352233f231e22fc22d922b62294226b2241221621ec21c1219521672139210b20dc20ae207d204d201d1fda1f7b1f241ecb1e741e1b1dc31d781d2c1ce11c951c4a1c081b941b141a951a1819ad194e18ed188e182c17b7172a169f16121585150a14a6144513c31300124611c7114510c610440f880ee80e460da70d040c650b8b0a54091707b2054403e7030a0227014a0068
+line/30/0/0	544 
+line/30/1/0	-52 00e9048f082b09fd0bd00cda0dc30eb50f9e104a10c5114511c1123c12bc133813b81419146414ce153c15a6160f167d16e7175517be181c186c18be190e195d19af19ff1a511aa11afb1b681bda1c241c5b1c941cca1d031d3a1d761db81dfc1e3e1e7f1ec41f051f491f8b1fd02009202c204e2070209320b520d820fa211b213821552171218d21ab21c721e42200221b222b223c224d225e226f2280229122a122af22b022b122b222b322b422b622b722b822b522a42293228322722262225122402230221c21ff21e221c621a9218c216f21522135211620f420d120af208d206a2048202420021fbf1f7d1f381ef61eb41e6f1e2d1de81da61d641d2c1cf31cbc1c841c4b1c131bb51b461adb1a8b1a3819e71997194418f418a118511805179f173016c6165b15ec1581151314a814451406138c130f1292121111951114109710170f440e500d640c780b090931069302e4
+line/30/2/0	-58 02df05cf086009cf0b480c600ce30d6a0df00e740efa0f811027109110fa116111cb123412ce136b14041451149f14ee155b15cb163a16a717171787180c185618a018e81933197d19db1a3c1a9d1afb1b5c1bbc1c181c531c8d1cc71d021d3d1d7e1dc01e021e421e851ec71f0e1f571fa01fe72018203c2060208520aa20cd20f221172138215a217b219c21be21e021f92213222d22462260227a228c229e22b122c222d522e722ec22f222f722fc23022307230122fb22f522ef22e922e322d222c122b0229f228e227c2264224c2233221b220221e921c921a82186216621442123210020db20b72094206f204b202820031fbe1f771f2e1ee51ea51e631e201de01d9d1d5b1d211ce51ca91c6f1c331bf01b901b2e1acb1a6c1a0919a7195d191218c6187c183017ca175a16e7167416041591151e14cf147e142d13bc131a1278120d11a0113310c8105b0fdc0f530ec80e3c0db40d280c9d0bd20a6008ef070e042c014a011400dd00a5006f003800010001
+line/30/0/1	-52 03200bd00f25112212b3142814f015c01688175a1817188418ee195819c61a301a9d1b071b881c1e1c7c1cd71d321d901dea1e481ea31f0c1f9520112055209920df2124216a21ae21fb225922bb2319237723d9241b244c247b24ae24e725212559259225cc2605263f267726b226ec27282762279c27d828092827284428602879289228aa28c228db28f3290d2925293b294a2958296729752984299229a129af29ba29bb29bc29bd29be29bf29c029c129c229bf29b129a3299529872978296a295c294e293c2924290b28f228da28c128a8288f2877285c283f2821280427ce27912757271a26e026a4266b263025f725be2584254b251024d7249e246f243e240e23be235c22fd229b223c21e0219b2154210f20cb2084203f1ff01f661ee41e881e291dce1d721d131cb81c591bfc1b511ae61a781a0d19a2193318c8185a17de1704163a1569149f13aa120710730da208f5
+line/30/1/1	-52 00e9048f082b09fd0bd00cda0dc30eb50f9e104a10c5114511c1123c12bc133813b81419146414ce153c15a6160f167d16e7175517be181c186c18be190e195d19af19ff1a511aa11afb1b681bda1c241c5b1c941cca1d031d3a1d761db81dfc1e3e1e7f1ec41f051f491f8b1fd02009202c204e2070209320b520d820fa211b213821552171218d21ab21c721e42200221b222b223c224d225e226f2280229122a122af22b022b122b222b322b422b622b722b822b522a42293228322722262225122402230221c21ff21e221c621a9218c216f21522135211620f420d120af208d206a2048202420021fbf1f7d1f381ef61eb41e6f1e2d1de81da61d641d2c1cf31cbc1c841c4b1c131bb51b461adb1a8b1a3819e71997194418f418a118511805179f173016c6165b15ec1581151314a814451406138c130f1292121111951114109710170f440e500d640c780b090931069302e4
+line/30/2/1	-58 023f048d06db088d09b40adb0bb60c4b0cbb0d280d980e080eb30f631009105e10b6110d118f121312981319139e1411146e14ce152d158b15ea164a16cd175417da182e187118b51909196019b61a0b1a611ab81b211b8d1bf81c301c661c9c1cdb1d1c1d5d1d9c1ddd1e1e1e621ea81eef1f331f791fbf20032027204b206e209220b720d820fa211d213e2161218321a121c021df21fd221c223b22502266227b229022a522ba22c622d122dc22e822f322fe22ff2300230123022303230422f922ed22e122d522c922bd22a72291227b22662250223a221a21fa21db21bb219b217c215a2137211420f220cf20ac208920652040201d1ff11fa81f641f1e1ed81e941e4e1e081dc91d881d471d081cc71c871c531c1d1bd11b691afe1a941a4119eb1996194318ed18981858181517a7172616a2161e15c21565150714ac144e13e2136412e3126211e4116310e2108f103a0fca0f240e7a0dd00d5d0ce70c710bfc0b100a240923081c062a0428021a000c000a0008000600040002
+line/40/0/0	-78 002f025504640672084009530a5a0b610c340cbd0d410dc40e420ec20f3c0fb610181057109410d11111114e118b11cb1234129812fd136113c914171449147b14af14e11513155315a015ea1633167d16c91713175d17a917f3181e1844187518a418d3190219331963199219c119f21a211a501a841abf1af61b2e1b661ba01bd81c081c251c401c5c1c781c961cb21cce1cea1d071d231d3f1d5b1d781d941db01dc91ddf1df51e0b1e211e381e4e1e641e7b1e911ea71ebc1eca1ed81ee51ef31f011f0f1f1c1f2a1f381f461f531f591f5a1f5b1f5c1f5d1f5e1f5f1f601f611f621f631f631f551f471f3a1f2d1f1f1f111f041ef71ee91edb1ece1ebb1ea41e8e1e781e621e4b1e351e1f1e081df21ddc1dc51da81d8b1d6f1d531d351d191cfd1ce11cc31ca71c8b1c6f1c511c351c191bfb1bc01b881b501b151add1aa51a6d1a3c1a0c19dd19ad197b194c191c18ed18bb188c185c1833180c17cf1785173b16ed16a31659160f15c11577152f14fa14c814951463142e13f71392132d12c3125e11f911ac116b112e10f010b3107210350fef0f740ef40e780dfd0d720ced0c680bc70ab209a8089e072a04ff02ec00d9
+line/40/1/0	-78 005003f0076809700b2c0c7e0d5c0e3a0f181000106f10de114811b3121a128112e8135413ba14101446147a14ad14e4153c159015e5163a169216e6173b179017e8181e1848187e18bf18fd193b197919ba19f81a361a771ab51af31b321b861bd51c121c3a1c631c8b1cb31cdb1d041d2c1d541d801db11de01e0f1e3e1e6f1e9e1ecd1efe1f2d1f5c1f8b1fbd1fec200d2025203e2055206d2085209d20b520cd20e120f421072119212c213f215221642178218a219d21ae21ba21c621d121dd21e921f42200220b22172223222e22332234223522362237223722382239223a223b223b223b222f22242219220e220221f721eb21e021d421c921be21ae219b218821752163214f213d212a2117210420f120de20c520ae2096207e2065204d2035201e20051fda1fab1f7b1f4a1f1a1eeb1ebb1e8a1e5a1e2b1dfa1dca1d9b1d6c1d421d1a1cf21cca1ca01c781c501c281bfc1bac1b5c1b161ad51a961a581a1919d81999195b191918db189c18601833180817bc1767170e16b81663160e15b51560150a14c91492145f142b13ee1381131a12b2124511dd1176110d109810280f700e900da60cc60bcc0a0c083704ee016e
+line/40/2/0	-90 00c6021e038104da063c07950876092809a70a240a9f0b190b960c080c450c8c0ceb0d4d0dab0e0a0e6c0ecb0f2c0fa6101a106210a910f21139118011c8122b129312f8135d13c614151448148014c6150d1552159715df1624166b16bb1714176f17c71811183d1869189618cd1907193f197719b119e91a211a5d1a9f1ae31b261b681bad1bef1c191c3d1c621c881cae1cd41cf91d1f1d451d6c1d951dbc1de31e0c1e331e5b1e821ea71ecd1ef21f171f3d1f621f881fac1fcf1ff3200a201c202e203f2051205f206e207c208a209820a620b420c120ca20d420dd20e620ef20f8210221072109210c210e211021122115211721142110210d21092106210220ff20fa20f120e820df20d620cc20c320ba20ae20a12092208520762069205b204c203c202a201920071fec1fc91fa71f831f5e1f381f141eef1ec91ea51e7f1e591e321e0a1de31dbb1d931d6c1d441d1f1cf91cd41caf1c891c641c3f1c1a1bf21bae1b6c1b2a1ae71aa51a611a2519ed19b4197c1943190b18d3189a186d1840181417d11776171e16c71671162c15e515a0155b151414cf1488144e141c13d0136c1304129f123b11d3118a114110fb10b4106b10250fbe0f380ed90e780e1a0dbb0d5a0cfb0c9a0c4f0c120ba80b2f0ab20a3909bf0942089b07d6067f052803c6026f0118000a000800070006000400030001
+line/40/0/1	544 
+line/40/1/1	-78 0044035b064f08a20a1c0ba70c900d4e0e0b0ed00f8d1025107f10db1133118a11e2123e129512ed134913a013f8142a147514bd1505154d159915e11629167116bc1704174c17a8180b1840187518a918e11916194a198219b619eb1a211a681aac1af01b331b7a1bbe1c011c221c461c681c891caf1cd91d011d291d511d7b1da31dcb1df51e1d1e451e6d1e971ebf1ee81f101f3a1f621f8b1fb31fdd200220162028203820482058206820782088209820a820b820c820d720e120eb20f520fe21092112211c21262130213a2144214821492149214a214b214c214c214d214e214e214f214f2145213b21322128211e2114210b210120f720ed20e420d720c620b620a62096208620762066205620462036202620101ff91fd01fa71f7d1f541f2c1f031ed91eb01e881e5f1e351e0d1de41dbc1d921d691d411d171cef1cc61c9e1c7b1c591c361c141be21b9d1b591b151acd1a891a451a0a19d2199d1967193218fa18c518901858182317db1774172816df1697164e160215ba1571152814dc1494144b141313ca1372131a12c11265120c11b4115710ff10a6104d0fd40f150e560d970cd00c110aa40926072f04330138
+line/40/2/1	-90 00c70220038404de0642079c087b092d09ac0a2a0aa50b1f0b9e0c0c0c490c910cf00d520db10e100e720ed10f330fad101d106710ae10f7113e118511ce1231129912ff136413cd1419144c148514ca15121557159d15e4162a167116c2171a177617ce18151841186d189b18d2190c1944197c19b619ee1a271a631aa61aea1b2d1b6f1bb41bf61c1d1c411c661c8d1cb21cd91cfe1d231d4a1d711d9a1dc11de91e121e391e611e891eae1ed41ef91f1e1f441f691f8f1fb31fd61ffa200e2020203220432055206420722080208e209c20aa20b820c620cf20d820e120eb20f420fd2107210c210e21102113211521172119211c211921152112210e210b2107210420ff20f620ec20e320da20d120c820bf20b320a520972089207b206d205f20512040202e201c200b1ff31fd11fae1f8a1f651f3f1f1a1ef61ed01eab1e851e5f1e381e101de81dc01d991d721d491d241cfe1cd91cb31c8d1c681c431c1e1bfa1bb61b731b311aed1aab1a671a2b19f319b919811948191018d8189f18711844181817d8177d172516cd1677163215eb15a51560151914d4148d1452142013d81373130b12a6124111d8118f114610ff10b9107010290fc50f3f0ee00e7e0e1f0dc10d5f0d000c9f0c530c160bb00b360ab80a3f09c5094708a007dd0685052d03ca02720119000a000800070006000400030001
+line/60/0/0	544 
+line/60/1/0	-144 00b4019202620340041004ee05be069c076c0825088d08fc096409d30a3b0aaa0b120b7f0be60c2a0c5d0c940cc70cfe0d310d680d9b0dd20e060e3c0e730ea70edd0f2e0f890fdf101d10471075109f10cd10f811251150117d11a811d51200122e126012a512e7132c136e13b313f5141d143e1460148114a414c514e8150a152b154e157b15ac15db160c163b166d169b16cd16fb172d175b178d17bc17ed180e18261840185e187b189a18b618d518f21910192d194c1968198719a419c219e119fe1a1c1a3d1a601a811aa51ac61ae91b0a1b2e1b4f1b721b931bb61bd71bfb1c0e1c1f1c301c401c501c611c701c811c911ca11cb11cc21cd11ce21cf21d021d131d231d341d401d4e1d5a1d671d741d811d8e1d9b1da71db51dc11dcf1ddb1de81df51e021e0d1e151e1d1e251e2d1e361e3d1e461e4e1e561e5e1e661e6e1e761e7f1e861e8f1e901e911e911e921e931e931e941e941e951e961e961e971e971e981e991e991e971e8f1e871e7f1e771e6f1e681e5f1e581e501e481e401e381e301e281e201e181e0c1dff1df21de51dd81dcb1dbe1db11da41d971d8a1d7d1d701d631d561d491d3b1d2a1d1b1d0a1cfa1ce91cd91cc91cb91ca81c981c871c771c671c561c461c351c251c131c021be21bc01b9d1b7b1b581b361b131af11ace1aac1a891a681a441a241a0519e819c919ac198d197019521935191618f918da18bb189e187f18621843182b181217f617c4179517631734170216d316a116721640161115df15b0157e15531530150f14ec14cb14a8148714641443142013fe13b81372133012ea12a812611233120511da11ac11811153112810fb10cf10a210771049101e0fe00f8a0f2e0ee30eac0e780e410e0d0dd60da20d6b0d370d000ccc0c940c5d0c290be40b7d0b0e0aa50a3509cc095c08f30883081a0754068205a204d003f0031e023e016c008c
+line/60/2/0	-162 005400c7013f01b2022502980310038303f6046904e1053b058d05e20634068606d8072d077f07d10811083c087608b608fa093a097a09bb09fe0a3e0a7f0abf0b020b5b0bbd0c110c420c730ca40cd70d080d380d690d9c0dde0e250e6f0eb70efe0f450f8f0fd7100f10321058108610b810ec111e1150118211b611e8121a124c128012c01305134e139313d8140e143214551478149a14be14e815141541156d159915c515f3161e164a167616a416d7170e1746177c17b317e91810182c18471862187e189d18bd18de18fe191e193e1960198019a019c019e11a041a281a4d1a711a951ab91adf1b031b271b4b1b701b961bbc1be41c051c181c2b1c3f1c531c661c791c8d1ca01cb31cc71cda1ced1d011d151d281d3b1d4e1d621d741d861d991dab1dbc1dce1de11df31e041e161e291e381e471e571e661e751e841e941ea31eb21ec11ed01edc1ee71ef21efd1f081f131f1e1f291f341f3f1f4a1f511f581f5e1f641f6a1f711f771f7d1f841f8a1f901f931f941f951f961f971f981f991f9a1f9b1f9c1f9d1f991f931f8d1f871f811f7b1f751f6f1f691f631f5d1f541f491f3d1f321f271f1d1f111f061efb1ef01ee51ed71ec81eb81ea91e9a1e8b1e7b1e6c1e5d1e4e1e3e1e2d1e1b1e081df61de41dd21dc01dae1d9c1d8a1d771d641d511d3d1d291d161d031cef1cdb1cc81cb51ca01c8d1c7a1c661c521c3f1c2c1c181c041be31bbc1b941b6f1b4a1b251b001adc1ab81a921a6e1a491a2519ff19de19be199c197c195c193b191a18f918d918b91897187b185f18431827180c17e217a91772173c170516cc169d16711643161715ea15be159015641538150b14dd14b814951471144e142b140813c81382133c12f712ae12761244120f11dd11ab11781144111110df10ac10781050102c10070fc60f7e0f360eeb0ea30e5b0e140dc90d910d600d2d0cfb0cca0c990c660c340c030ba40b3d0af30ab20a6f0a2e09ed09ac0968092708e608a508610832080807bb0769071606c4066e061b05c90576052004b5044103c8035402e0026c01f3017f010b0097001e
+line/60/0/1	544 
+line/60/1/1	-128 006301a302ce040d0538067807a30871090609a60a3c0adb0b710c080c580ca30cf30d360d7e0dc10e080e4b0e920ed50f1c0f5f0fa70fe91018103a105d107f10a210cb1105113b117511ac11e6121c1256128c12c712fd1337136d13a713e1140c1429144f147a14a214cc14f4151f15471572159a15c515ed1617163f166a169216bd16e917211755178d17c117f918161832184c18681882189e18b818d418f0190a192619451967198719a919c819ea1a0a1a2c1a4c1a6d1a8d1aaf1acf1af11b101b321b521b751b951bb81bd81bfb1c0e1c1f1c2f1c401c511c621c721c841c951ca51cb61cc61cd61ce51cf51d041d141d231d331d421d521d611d711d801d901d9f1daf1dbc1dc81dd21dde1de81df41dfe1e0a1e141e201e2a1e361e411e4b1e571e611e6d1e701e731e761e781e7b1e7e1e801e831e851e881e8b1e8d1e901e931e951e981e991e951e921e8e1e8b1e881e841e811e7d1e7a1e771e731e701e6c1e691e661e621e591e4d1e431e381e2d1e221e171e0c1e011df61dec1de01dd61dcb1dc01db51da91d991d8a1d7a1d6b1d5c1d4d1d3d1d2e1d1e1d0f1cff1cef1ce01cd11cc21cb21ca21c911c801c6f1c5f1c4e1c3e1c2d1c1d1c0b1bf71bd51bb41b921b721b4f1b2f1b0e1aee1acd1aad1a8c1a6c1a4b1a2b1a0919ea19c819a71987196619461925190a18ee18d418b9189f18831869184d1833181817fc17c517911759172516ee16be1694166c1642161a15ef15c8159d1576154b152314f914cf14a7147c1455142a140e13e213ac1372133c130312cd1293125d122311ed11b4117e1144110e10d410a510821061103d101c0ff20fb00f690f260edf0e9d0e560e0f0dcd0d860d440cfd0cb40c640c1a0b960b010a6309ce0930089b07f906d005930469032c020300c6
+line/60/2/1	-151 0071010a01aa024302dd0376041604af054905e2068206f7076007ce081b0850088408bb08ef09240958098f09d90a2a0a7e0ad00b210b720bc70c0c0c340c5d0c870cbe0cfb0d3a0d760db30def0e2e0e6b0ea70ee40f230f730fc91012103d1068109310c110ec11171142117011a711e31221125c129812d41312134d138913c514011425144c1474149a14c114e7150f1536155c158215aa15d9160b163e167016a116d3170617381769179b17ce180318211841185f187c189a18ba18d818f61914193319541977199b19bd19e01a021a271a491a6c1a8e1ab21ad71afd1b251b4b1b711b971bbe1be41c051c181c2c1c3f1c531c671c7b1c8e1ca21cb71cca1cde1cf11d061d191d2c1d401d531d661d791d8d1da01db31dc61dda1deb1dfc1e0e1e1f1e301e411e531e641e741e851e971ea51eb31ec11ece1edc1ee91ef71f051f121f1f1f2d1f371f401f491f521f5a1f631f6c1f751f7d1f861f8f1f931f951f971f991f9b1f9c1f9e1fa01fa21fa41fa61fa41fa11f9e1f9a1f971f941f901f8d1f8a1f871f831f7c1f741f6b1f621f591f511f481f3f1f371f2e1f251f191f0c1efe1ef11ee31ed61ec81ebb1ead1ea01e921e821e711e601e4f1e3e1e2d1e1c1e0b1dfa1de91dd81dc61db31d9f1d8c1d791d661d531d401d2d1d1a1d061cf31ce01ccb1cb81ca41c911c7c1c691c551c421c2e1c1b1c081be91bc31b9e1b781b511b2b1b051ae01ab91a951a731a4f1a2d1a0b19e819c419a21980195e193a191b18fd18de18c018a3188518661848182a180d17dc17a817771744171316e216b1167d164c161b15ea15b7158e15681540151a14f414cd14a6148014591433140b13d8139d135f132412e912ad1270123511f911be11811151112610f910ce10a31079104c10210fec0f960f3c0ef90ebd0e7f0e430e070dcb0d8c0d500d140cd80c990c6c0c440c1a0be30b920b420aee0a9d0a4c09fc09a8096c0938090208ce08990865082f07f6078e072606b9062e059504f6045e03c6032e028f01f7015e00c60027
+line/100/0/0	544 
+line/100/1/0	544 
+line/100/2/0	-278 002a006a00a600e601220161019d01dd02190259029502d503100350038c03cc04080446046d049604bd04e6050d0537055d058705ad05d705fe0627064e0677069e06c706ee0720075b079a07d50807082708440864088108a108be08de08fb091a093809570975099409bb09ea0a150a430a6e0a9c0ac70af50b200b4f0b7a0ba80bd30c000c160c2d0c420c5a0c790c990cb80cd80cf70d180d360d570d750d960db40dd50df30e140e320e530e710e970ec00eed0f160f400f6c0f960fc20fec100c10211037104c10621077108d10a210b810d110ee110911271142115f117a119711b311d011eb120812231240125c1279129412b212d412f9131b13401362138713a913ce13f0140a141b142e143f1451146214751486149a14af14c514da14ee1505151915301544155b156f1586159a15b115c515dc15f01607161e1637164f16691681169b16b316cd16e516ff1717173017481762177a179417ac17c617e017fd180c181a1827183518431851185e186c187a1888189518a318b118bf18cc18db18e918f71905191319221930193f194d195c196a19791987199619a419b319c119d019dd19ec19fa1a091a171a251a331a421a501a5e1a6c1a7b1a891a981aa51ab41ac21ad11add1aeb1af81b051b121b1f1b2c1b3a1b461b541b611b6e1b7b1b891b951ba31bb01bbc1bc71bd21bdd1be71bf31bfd1c041c091c0f1c141c1a1c1f1c251c2a1c301c351c3b1c3f1c431c471c4b1c4f1c531c571c5b1c5f1c631c671c6b1c6f1c731c771c7b1c7f1c831c851c871c8a1c8c1c8e1c911c931c951c971c9a1c9c1c9e1ca11ca31ca51ca81caa1cab1cac1cac1cad1cad1cad1cae1cae1caf1caf1caf1cb01cb01cb11cb11cb11cb21cb21cb11caf1cac1caa1ca81ca61ca41ca11c9f1c9d1c9b1c991c971c941c921c901c8e1c8c1c881c841c801c7c1c781c741c701c6c1c681c641c601c5c1c581c541c501c4c1c481c431c3e1c381c331c2d1c281c221c1c1c171c111c0c1c061c011bf71bec1be11bd61bcb1bbf1bb11ba41b961b8a1b7c1b6f1b611b551b471b3a1b2c1b201b121b051af71aeb1add1acf1ac01ab21aa31a951a871a791a6a1a5c1a4d1a3f1a301a221a131a0519f719e919da19cc19bd19af19a1199119831974196619571949193a192c191d190f190018f218e318d518c718ba18ab189e188f1882187418661858184b183c182f18211813180517ef17d317bb17a11788176e1756173c1724170a16f216d816c016a6168d1674165b16411629161115fc15e515d015bb15a51590157a1565154e15391523150e14f814e314cc14b714a1148f147c146b1458144714341423141113ff13da13b713921370134b1328130312e012bc12a012831268124a122f121111f611d911bd11a011841167114b112e111310f510da10bf10aa1094107f106a1054103f102810130ffa0fd00fa40f7a0f4d0f230ef60ecc0ea00e7e0e5d0e3e0e1d0dfe0ddd0dbf0d9e0d7f0d5e0d3f0d1f0d000cdf0cc00c9f0c810c600c4b0c330c1d0c060be10bb30b870b590b2d0aff0ad30aa50a790a4b0a1f09f109c5099d097f095f09420924090408e708c708a90889086c084c082e080f07e207a30767072806fb06d106aa068006590630060805df05b8058e0567053d051604ec04c5049b04740449040d03cc0390034f031302d202960256021901d9019d015c012000df00a300620026
+line/100/0/1	544 
+line/100/1/1	-235 0082019c02b603ba04d405ee070808110893092009ad0a3a0ac70b490bd60c310c780cbe0d000d460d800dab0dd60dfe0e290e550e800eab0ed30efe0f290f540f7f0fa70fd20ffe1014102a103e1053106d108d10ac10c910e81107112611451162118111a111c011df11fc121b123a125a1279129612b512da13061332135b138713b313e01406141a14301446145c14721487149d14b314c914df14f3150a1523153f155b1576159215ae15cb15e71602161e163a16571673168e16aa16c616e316ff171a173617561779179c17bd17e0180218131825183518471859186a187c188c189e18b018c118d318e318f51908191e19341947195d19721988199d19b119c719dc19f21a071a1b1a311a461a5c1a711a851a9b1ab11ac81adf1af51b0c1b231b3a1b521b671b7e1b951bad1bc41bd91bf01c041c0f1c1b1c261c311c3d1c491c551c601c6c1c781c841c901c9b1ca71cb31cbf1ccb1cd61ce21cee1cfa1d061d111d1d1d291d341d401d4a1d561d611d6c1d781d821d8e1d991da51db01dbb1dc61dd11ddd1de81df31dfe1e091e141e1e1e281e321e3d1e471e521e5c1e661e711e7b1e861e8f1e9a1ea41eaf1eb91ec31ecd1ed61ede1ee51eeb1ef31efa1f011f081f0f1f161f1d1f241f2b1f321f391f401f481f4f1f551f5d1f621f661f6a1f6e1f721f761f7a1f7e1f821f861f8a1f8e1f921f951f991f9d1fa11fa51fa91fad1fb01fb01fb11fb11fb21fb31fb31fb41fb41fb51fb51fb61fb71fb71fb81fb81fb91fb91fba1fbb1fb91fb51fb11fae1faa1fa61fa21f9f1f9b1f971f931f901f8c1f881f841f811f7d1f791f751f721f6c1f651f5e1f571f501f491f411f3a1f331f2c1f251f1e1f161f101f091f011efa1ef31eec1ee51edc1ed21ec71ebd1eb31ea81e9e1e931e891e7f1e741e6a1e5f1e551e4b1e401e361e2b1e211e171e0c1e001df51dea1dde1dd31dc71dbc1db11da61d9a1d8f1d831d791d6d1d621d561d4b1d401d341d291d1d1d111d051cf91ced1ce11cd51cca1cbe1cb21ca61c9a1c8e1c821c761c6a1c5e1c531c471c3b1c2f1c231c191c0d1c011bec1bd41bbf1ba71b901b791b611b4c1b341b1d1b051aee1ad81ac11aaa1a951a7f1a6b1a551a401a2a1a141a0019eb19d519bf19aa19961980196a1954193f192b1915190118ef18de18cd18bb18a9189818861875186318521840182e181e180c17f417d117ad178c17681748172b170f16f416d716bb169e16811667164a162e161115f415da15bd15a115841567154d15301516150014ea14d514bf14a91492147c14681451143b1425140f13f513c8139c136f1343131912ed12c612a71287126a124b122b120c11ec11cf11b01190117111511134111510f510d610b61099107a105f10491033101f10090fe80fbc0f900f680f3d0f110ee60eba0e920e660e3b0e0f0de40dbb0d900d580d100cc90c880c400bf30b650ad70a5309c5093708a8081a072e061204f503d902bc01b50099
+line/100/2/1	-278 0016003800570079009800ba00d900fb011a013c015b017d019d01be01de01ff021f02400254026a027e029402a802be02d302e802fd03130327033d03510367037b039103a503c003df0400041f043e045f047e049f04be04df04fe051f053e055f057e059f05be05df060906390667069706c506f507230753078107b107de0807081e0836084d0865087c089508b508d708f7091a093a095c097c099f09bf09e10a010a230a430a660a860aa80ac80af00b1b0b4a0b760ba10bd00bfc0c150c2b0c420c580c700c850c9d0cb30cca0ce00cf70d120d310d4d0d6c0d890da70dc40de30dff0e1e0e3b0e590e760e950eb10ed00eed0f0c0f300f570f7b0fa20fc60fec1008101b102d1041105310661078108c109e10b110c310d810ee1105111b11311148115e1176118b11a311b911d011e611fd1213122b124012581270128b12a512c012d912f4130d13281342135d1376139113ab13c613df13fa140914171425143414421451145f146e147c148b149914a814b614c514d314e214f014ff150d151c152b153a15491558156815761586159515a415b315c315d115e115f015ff160e161e162c163c164b165a166916781687169616a516b416c316d216e116f016ff170e171d172c173a1748175517641771177f178d179b17a817b717c417d217e017ee17fb1805180b18121818181e18231829182f1834183a18401846184b18511857185d18631869186e18741879187d188118851889188e18921896189a189e18a218a718ab18af18b318b718bb18c018c218c418c718c918cc18ce18d018d318d518d818da18dd18df18e118e418e618e918ea18eb18eb18ec18ec18ec18ed18ed18ee18ee18ef18ef18ef18f018f018f118f118f118f018ee18eb18e918e718e418e218e018de18db18d918d718d418d218d018ce18cb18c918c518c018bc18b818b418b018ac18a718a3189f189b18961892188e188a18861882187d18771871186b18661860185a1854184e18481843183d18371831182b18251820181a1813180c180517fd17ef17e117d317c517b717a9179b178d178017711764175517481739172b171b170c16fd16ee16de16d016c016b216a216931684167516651657164716381629161a160a15fb15ec15dd15ce15be15af159f159015811572156215531543153515251516150714f914ea14dc14cd14bf14b014a214931484147514671458144a143b142d141e1411140313ee13d313b9139e13841369134f1334131b12ff12e612ca12b11296127c1262124c1235121f120911f111db11c311ad1196118011681152113b1125110d10f710df10cc10b910a610931081106d105b104710351022100f0ff80fd40fad0f890f620f3d0f170efa0edb0ebe0e9f0e820e630e460e270e0a0dec0dcf0db00d930d740d570d380d1b0cff0ce90cd20cbc0ca50c8e0c780c600c4a0c330c1d0c050bde0baf0b830b540b280af90ad50ab20a920a6f0a4f0a2c0a0c09e909c909a60986096409430921090008de08bd089b0884086c0855083c0826080d07ed07bc078e075d072f06fe06d106a006720641061305e805c905a80588056905480529050704e804c704a70486046704450426040503e503c403ac03960382036c03570341032d0317030202ec02d802c202ad02970282026c02580241022101ff01e001be019e017c015c013a011b00f900d900b700970075005600340014
+hard/0/1/0	0 392234c02b7a1cac
+hard/0/1/1	0 392234c02b7a1cac
+hard/0/1/2	0 392234c02b7a1cac
+hard/0/2.5/0	0 351e3430326a306a2cc828d72194
+hard/0/2.5/1	0 34e234043234304c2cb828e22233149d0e62
+hard/0/2.5/2	0 34ec3403323530292c3b290222391e39
+hard/0/4/0	0 32ed325b31a730d72fa82d9d2c25297e266422cd1619
+hard/0/4/1	0 325a31d5313130722f0b2d2c2ba5291125e9225b16b109d6048b
+hard/0/4/2	0 325331c9313f30542ed22d242aee28d7258223381ed71ad7
+hard/0/20/0	64 
+hard/0/20/1	0 2954295a294d293d292c291b290b28fa28e428c328a3288328612841282027f227a2274f26ff26ac265c260d25bc256e252024d02482243223e1236122df226021e0215e20ec209120381fbd1f061e541d9d1d261cb91c491bb81ad719fd1924184b16ed154513240fa60366
+hard/0/20/2	0 29122910290628fb28f128e528ce28b728a0288a286c284c282c280b27d22787273b26f026a42655260625b82569251e24d4248a243f23f2237022ed226b21ea217e211320a8203d1fcb1f271e831ddf1d4d1cd61c601bd31aea1a4519a31900185e17cd16fb1629155714a61425134a1248114310020d8e0a2e0281
+hard/0/40/0	64 
+hard/0/40/1	0 25c025c325c525c125b925b225aa25a2259b2593258b2584257c2574256c255f255225452538252b251e2511250424f724ea24dd24d024c224b524a7249a248c247f2471246424562448243b242d24202413240623f223d723bd23a32388236e2354234123342327231a230d230022f322e622da22cc22bf22b422b822bc22c0
+hard/0/40/2	0 253225342532252e252b25272523251f251b2517250f250724ff24f624ee24e624de24d424c724ba24ad24a0249324862479246b245c244d243e242f24202411240223e723c823ab238d236f23512333231622fc22e222c922af2295227c2261224c223b22282217220421f321e121cf21c521bd21b421ac21a3219b2193218d
+hard/1/1/0	0 34b9367233c82ae51cac
+hard/1/1/1	0 34b9367233c82ae51cac
+hard/1/1/2	0 34b9367233c82ae51cac
+hard/1/2.5/0	0 342e3349322530842d8e2aca26e922151c35
+hard/1/2.5/1	0 343a3357322a30892d9c2ad726d121d71c0a
+hard/1/2.5/2	0 3437334e322c307a2d922af5258e225e1a831683
+hard/1/4/0	0 31763114309d300c2e9d2d1e2baa29212654243d20421cdd1792
+hard/1/4/1	0 31de317230ef30502f052d652c082964269b245220081c7f1701
+hard/1/4/2	0 31e53177310a30412ef22d622ba5297f26b3245f20161d4318b414b4
+hard/1/20/0	0 2f502f582f462f2f2f182f022eeb2ed52eb62e892e5c2e302e032dd62da92d732d3c2d032ccc2c942c5d2c262bdf2b732b082a9a2a2f29c12967291028b6285f2808275d26c1264425c9254f24d1245723b32311227b21e1214b20b1201b1f0e1de31cc01b3b18e6153f08aa
+hard/1/20/1	0 28f028f628ea28da28cb28bc28ac289d2889286a284c282e280f27e327a6275d271326c6267c262f25e5259b2551250824c02476242d23c6234d22d7225e21e8217220f92090203b1fd21f2c1e821ddd1d331cc61c611bf21b271a57198c18c417f5166c14e2129e0f170326
+hard/1/20/2	0 290f290d290228f828ed28e228cb28b4289e2887286928492829280927ce2782273726ec26a12651260325b52567251c24d12487243d23ee236c22ea226821e8217c211120a7203c1fc91f251e811ddd1d4c1cd61c5f1bd11ae91a4419a21900185e17cd16fb1629155814a614241343123e11360ffb0d930a5703100083005e
+hard/1/40/0	64 
+hard/1/40/1	0 2424242624272425241f24192414240e2409240323fc23f123e623db23cf23bc23a9239723842371235f234c233a23272314230222ef22db22c722b422a1228c227922662253223e222b2218220421f121df21cc21b821a521922180216c21592146213921302126211d2114210a210120f820ee20e520db20d320d620d920dc
+hard/1/40/2	0 251a251b251a25162512250e250b2507250324ff24f824ef24e724df24d724cf24c724bd24b124a42497248a247d24712464245624482439242a241b240c23fc23de23c123a323862369234c232f231222f522dc22c222a922902276225d2243222f221d220b21fa21e821d721c521b321aa21a2219a21912189218121782173
+hard/2/1/0	2 1c702aec33ba366033c82ae51cac
+hard/2/1/1	2 1c702aec33ba366033c82ae51cac
+hard/2/1/2	2 1c702aec33ba366033c82ae51cac
+hard/2/2.5/0	0 27562adb2d1c2f16309230b4307e2f772d2c2a86270c211e1c86
+hard/2/2.5/1	0 27a52b062d332f29309930b630792f692d1e2a6b26e320e71c55
+hard/2/2.5/2	0 27c92ae52cf22f3230b930bd30c02f402cff2a62258e225e1a831683
+hard/2/4/0	0 2d692dca2e412ea32ee32f232eb62e2e2d772c6e2ac6291a26f9242f207413fd
+hard/2/4/1	0 2d282d782dda2e272e522e7d2e132d912ce62bed2a08288926302370200614a30a0c04a2
+hard/2/4/2	0 2d002d5a2db32e142e752e562e372d8b2ce02bd529ea285a2594239f20161d4318b414b4
+hard/2/20/0	0 29fc2a0129f329e329d229c229b129a0298929662943292028fc28da28b6288c28612834280927ba2763270d26b4265d260625ad255624fd24b22469241e23a92317228121fe2193212b20c320581fe11f0c1e611dbc1d121c6c1b851a3a193e18cd185e17df16fc161e153b1471135211b810290d330800
+hard/2/20/1	0 28cd28d228c728b928ac289f28912884287228552839281d280027c92790274d270726c0267a263325ee25a82561251b24d5248e24482401238a2314229c222621b1213820cf207920261fa51efa1e531da81d1f1c9a1c121b1a1a0918ff183517b517031651159b14e91433132111e010970eae0c2c066c
+hard/2/20/2	0 28e728e528da28d028c628bb28a62891287c2867284c282f281227ea27ac2766272026db2695264b260325ba2571252a24e3249d2456241323a9232b22ae223221c6215c20f22088202f1fba1f141e6e1dd91d5c1ce01c631bd31b221a7419c619171894181e17521667159114db142412db117c10e910570f8d0e6a0dd90d79
+hard/2/40/0	64 
+hard/2/40/1	0 2423242424262423241e24182413240d2408240223fa23ef23e323d823cd23ba23a8239523832370235e234b233923262314230222ef22db22c822b422a1228d227a22672253223f222c2219220521f221e021cd21b921a721942181216d215b2148213b21312128211f2116210c210320fa20f020e720dd20d520d820db20de
+hard/2/40/2	0 250a250a250925062504250124fe24fc24f924f624ef24e624de24d624ce24c624be24b524a9249c249024842478246c245f2452244524372429241b240e240023e523c923ac239023742357233b231f230322ea22d022b7229e2285226c2252223d222c221b220921f821e621d521c421bb21b421ac21a5219d2196218e2189
+dpi/0/GaussianBlur/local	00000000 -8.5 -8.5 25 25
+dpi/0/Shadow/local	00000000 -8.5 -8.5 25 25
+dpi/0/DirectionalBlur/local	00000000 -8.5 0 25 16
+dpi/0/Crop/local	00000000 2 3 12 14
+dpi/0/2DAffineTransform/local	00000000 10 5 26 21
+dpi/0/Scale/local	00000000 -8.5 0 24.5 16
+dpi/0/3DTransform/local	00000000 10 5 26 21
+dpi/0/3DPerspectiveTransform/local	00000000 10 5 26 21
+dpi/0/Morphology/local	00000000 -2 -1 18.5 17.5
+dpi/0/DisplacementMap/local	00000000 -4 -4 20 20
+dpi/0/ConvolveMatrix/local	00000000 -1.5 -1.5 17.5 17.5
+dpi/0/Turbulence/local	00000000 2 3 18 15
+dpi/0/Atlas/local	00000000 0 0 10 11
+dpi/1/GaussianBlur/local	00000000 -8.5 -8.5 25 25
+dpi/1/Shadow/local	00000000 -8.5 -8.5 25 25
+dpi/1/DirectionalBlur/local	00000000 -8.5 0 25 16
+dpi/1/Crop/local	00000000 2 3 12 14
+dpi/1/2DAffineTransform/local	00000000 10 5 26 21
+dpi/1/Scale/local	00000000 -8.5 0 24.5 16
+dpi/1/3DTransform/local	00000000 10 5 26 21
+dpi/1/3DPerspectiveTransform/local	00000000 10 5 26 21
+dpi/1/Morphology/local	00000000 -2 -1 18.5 17.5
+dpi/1/DisplacementMap/local	00000000 -4 -4 20 20
+dpi/1/ConvolveMatrix/local	00000000 -1.5 -1.5 17.5 17.5
+dpi/1/Turbulence/local	00000000 2 3 18 15
+dpi/1/Atlas/local	00000000 0 0 10 11
+dpi/line	0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007d017802720abd0ea110fe12ed146e15c9178718a21a021b7c1c8c1db01ed4201a20ea21b922b623bb246424fe2597263326d1276f27fd2844288528b228de28fb29082916290728f328db28ac287d284227f7276a26cf2631259524fd246623b622b721b920e920221eca1db31c9d1b721a0e18a9178115df145d12f211280eee0b76022100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+END

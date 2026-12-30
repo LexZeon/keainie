@@ -94,7 +94,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     // 「SetWindowPos」「MoveWindow」：只有顶层位置是屏幕坐标。子窗口的参数已经是父客户区像素。
-    pub(super) fn placement(&self, mut pos: WindowPos) -> WindowPos {
+    pub(super) fn placement(&self, pos: WindowPos) -> WindowPos {
+        let mut pos = pos.asked();
         if self.physical_desktop() && !abroad::is_for_another() {
             return self.local_position(pos);
         }

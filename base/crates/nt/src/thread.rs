@@ -898,9 +898,14 @@ impl Thread {
                 tell(self.id, code);
             }
         }
-        let none_left = RUNNING.fetch_sub(1, Ordering::AcqRel) == 1;
-        crate::wait::changed();
-        none_left
+        let before = RUNNING.fetch_sub(1, Ordering::AcqRel);
+        // 只叫等它的。只剩一条时都叫：一直等的那条要重新判断还有没有谁能触发
+        if before <= 2 {
+            crate::wait::changed();
+        } else {
+            crate::wait::changed_at(crate::wait::key_of(self));
+        }
+        before == 1
     }
     /// 拿到了一个互斥体（[`crate::Mutant`]）：记下来，结束时放弃它
     pub(crate) fn owns(&self, mutant: &Arc<crate::Mutant>) {

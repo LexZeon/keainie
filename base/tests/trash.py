@@ -23,25 +23,27 @@ def check_batch(output, files):
     rows = output.splitlines()
     assert len(rows) == len(stops) + 1 and rows[-1] == "END", output
     for (label, stop), row in zip(stops.items(), rows):
-        last = stop - 1 if stop else 3
+        # 照真 Windows（trashbatch.windows.windows-2025.txt）：有人开着的，老接口停在那一项，新接口接着做后面的。
+        # offline 是 ADR 0344 自己定的：废纸篓没了，停下、报取消，绝不直删
+        old = label.startswith("sh") or label == "warn"
+        ends = old or label in ("veto", "offline")
+        left = [i for i in range(1, 4) if stop and (i >= stop if ends else i == stop)]
         for i in range(1, 4):
-            (saved if i <= last else kept).add(f"{label}-{i}.txt")
+            (kept if i in left else saved).add(f"{label}-{i}.txt")
         expected = [label]
-        if label.startswith("sh") or label == "warn":
-            expected.append("result=00000075" if stop else "result=00000000")
+        if old:
+            expected.append("result=00000020" if stop else "result=00000000")
         else:
             # 补丁 0391。排好队还没动文件。第二项回调拒绝时不执行这一项，也不能报成功。
-            result = "80004004" if label == "veto" else "800704c7" if stop else "00000000"
+            why = {"veto": "80004004", "offline": "800704c7"}.get(label, "80270027")
             expected.append("queued=7")
-            for i in range(1, last + 1):
-                expected.extend([f"pre={i}", f"post={i}/00000000"])
-            if stop:
-                expected.append(f"pre={stop}")
-                if label != "veto":
-                    expected.append(f"post={stop}/{result}")
-            expected.extend([f"finish={result}", f"result={result}", "query=00000000"])
-        mask = sum(1 << i for i in range(last, 3))
-        expected.extend([f"aborted={int(bool(stop))}", "setup=00000000", f"left={mask}"])
+            for i in range(1, (stop if ends else 3) + 1):
+                expected.extend([f"pre={i}", f"post={i}/{why if i == stop else '00270008'}"])
+            finish = why if label == "offline" else "00000000"
+            expected.extend([f"finish={finish}", f"result={why if ends else '00000000'}", "query=00000000"])
+        mask = sum(1 << (i - 1) for i in left)
+        aborted = bool(stop) and not old and label != "veto"
+        expected.extend([f"aborted={int(aborted)}", "setup=00000000", f"left={mask}"])
         assert row.split() == expected, (row, expected)
     # 最后一题的第二次 PreDeleteItem 已把 bin 改名为 paused。不能重建 bin。
     trash = files / "paused"
@@ -58,7 +60,7 @@ def check_batch(output, files):
 
 
 def batches(cmd, env, files, trash):
-    # ADR 0344：只回收失败项之前的文件。顺序故意和文件名排序不同。
+    # 老接口只回收失败项之前的文件，新接口只留下失败的那一项（delsink.c）。顺序故意和文件名排序不同。
     expected = {files: {}, trash: {}}
     for kind in ("shell", "item", "array"):
         for stop in range(4):
@@ -67,7 +69,7 @@ def batches(cmd, env, files, trash):
                 path = files / name
                 path.write_text(name)
                 # r 是解除占用后单独交给同一个 COM 对象的新请求，旧接口不动它。
-                moved = index < stop or (letter == "r" and kind != "shell")
+                moved = index < stop or (kind != "shell" and index != stop) or (letter == "r" and kind != "shell")
                 expected[trash if moved else files][name] = (path.stat().st_ino, name)
     result = subprocess.run([*cmd, "batch"], env=env)
     for directory, wanted in expected.items():

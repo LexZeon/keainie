@@ -13,7 +13,8 @@ typedef struct { DWORD attributes; WCHAR *szFullPath; BOOL bFromWildcard, bExist
 typedef struct { DWORD dwNumFiles; FILE_ENTRY *feFiles; } FILE_LIST;
 typedef struct { DWORD fFlags; BOOL fAnyOperationsAborted; } SHFILEOPSTRUCTW, *LPSHFILEOPSTRUCTW;
 
-enum { FALSE = 0, TRUE = 1, ERROR_SUCCESS = 0, DE_OPCANCELLED = 0x75, MAX_PATH = 260,
+enum { FALSE = 0, TRUE = 1, ERROR_SUCCESS = 0, ERROR_FILE_NOT_FOUND = 2, ERROR_SHARING_VIOLATION = 32,
+       DE_OPCANCELLED = 0x75, DE_INVALIDFILES = 0x7c, MAX_PATH = 260,
        FOF_ALLOWUNDO = 64, FOF_NOCONFIRMATION = 16, FOF_FILESONLY = 128, FOF_NOERRORUI = 1024,
        FOF_WANTNUKEWARNING = 16384, MB_YESNO = 4, MB_DEFBUTTON2 = 256, MB_ICONWARNING = 48, IDYES = 6 };
 static int confirmed, recycled;
@@ -23,7 +24,7 @@ static int fake_result, answer, changed, asked, deleted;
 #define is_trash_available() FALSE
 #define SHELL_ConfirmDialogW(...) (++asked, answer == IDYES)
 #define trash_mode() 1
-#define trash_file(path) (++recycled, fake_result)
+#define trash_file(path, moved, size) (++recycled, fake_result)
 #define confirm_delete_list(...) (++confirmed, TRUE)
 #define IsAttribFile(a) TRUE
 #define PathIsRootW(p) FALSE
@@ -32,6 +33,7 @@ static int fake_result, answer, changed, asked, deleted;
 #define is_dir_link(...) FALSE
 #define delete_dir_link(p) (++deleted, 0)
 #define DeleteFileW(p) (++deleted, TRUE)
+#define SHNotifyDeleteFileW(p) (++deleted, 0)
 #define GetLastError() 1
 #define SHELL_DeleteDirectoryW(...) (++deleted, 0)
 #define MessageBoxW(h, text, title, style) ((style) & MB_DEFBUTTON2 ? (++asked, answer) : 0)
@@ -48,9 +50,9 @@ static int test(int flags, int reply, int button, int swap, int prompts, int rem
     answer = button;
     changed = swap;
     confirmed = recycled = asked = deleted = 0;
-    int rc = delete_files(&op, &list);
+    int rc = delete_files(&op, &list, NULL);
     return (swap != 2 || !recycled) && asked == prompts && deleted == remove && op.fAnyOperationsAborted == cancel &&
-           rc == (cancel ? DE_OPCANCELLED : 0);
+           rc == (cancel ? DE_OPCANCELLED : reply == 5 ? ERROR_SHARING_VIOLATION : 0);
 }
 
 int main(void)
@@ -66,7 +68,9 @@ int main(void)
              + test(undo | FOF_NOCONFIRMATION, 4, IDYES, 0, 0, 0, 1)
              + test(undo | FOF_NOERRORUI, 4, IDYES, 0, 0, 0, 1)
              + test(undo | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING, 4, IDYES, 0, 0, 0, 1)
-             + test(FOF_NOCONFIRMATION, 4, 0, 0, 0, 1, 0);
-    printf("confirm %d/10\n", pass);
-    return pass != 10;
+             + test(FOF_NOCONFIRMATION, 4, 0, 0, 0, 1, 0)
+             // 有人开着：直接说，不问要不要永久删除。
+             + test(undo, 5, IDYES, 0, 0, 0, 0);
+    printf("confirm %d/11\n", pass);
+    return pass != 11;
 }

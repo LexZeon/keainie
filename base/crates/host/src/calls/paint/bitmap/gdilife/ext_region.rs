@@ -74,20 +74,14 @@ fn clip_ring() -> Result<(), &'static str> {
     Ok(())
 }
 
-// Window/rgn_ext_bad_*：不够放第二块。小数边、奇异和斜切留给真机，不能只建第一块。
+// Window/rgn_ext_bad_*：不够放第二块的、不是数的、放不下的都不建，不能只建第一块。
 #[test]
 fn all_or_none() {
     let c = setup();
     let input = data(&[[0, 0, 2, 2], [4, 0, 7, 2]]);
     let map = [1., 0., 0., 1., -2., -3.];
     assert_eq!(create(&c, &input[..15], Some(&map)), 0);
-    for bad in [
-        [0.5, 0., 0., 1., 0., 0.],
-        [1., 1., 0., 1., 0., 0.],
-        [0., 0., 0., 1., 0., 0.],
-        [1., 0., 0., 1., f32::NAN, 0.],
-        [f32::MAX, 0., 0., 1., 0., 0.],
-    ] {
+    for bad in [[1., 0., 0., 1., f32::NAN, 0.], [f32::MAX, 0., 0., 1., 0., 0.], [1., f32::MAX, 0., 1., 0., 0.]] {
         assert_eq!(create(&c, &input, Some(&bad)), 0);
     }
     let h = create(&c, &input, Some(&map));
@@ -102,7 +96,7 @@ fn all_or_none() {
 fn batches() {
     let c = setup();
     let strips: Vec<_> = (0..513).map(|x| [2 * x, 0, 2 * x + 2, 2]).collect();
-    let mut input = data(&strips);
+    let input = data(&strips);
     for map in [None, Some(&[-0.5, 0., 0., 1., 513., 0.])] {
         let h = create(&c, &input, map);
         assert_ne!(h, 0);
@@ -111,12 +105,9 @@ fn batches() {
         let width = if map.is_some() { 513 } else { 1026 };
         assert_eq!(out, [32, 1, 1, 16, 0, 0, width, 2, 0, 0, width, 2]);
     }
-    input[8 + 512 * 4 + 2] -= 1;
-    assert_eq!(create(&c, &input, Some(&[0.5, 0., 0., 1., 0., 0.])), 0);
 }
 
-// 只接整数结果。平移抵掉半格时有精确答案，微小的尾数相加丢掉时仍留给真机。
-// Window/rgn_rect_limit 的两端只用作本地保护界限。
+// ExtRegion/cancel：缩放和平移各自取整，不是加起来再取。Window/rgn_rect_limit 的两端只用作本地保护界限。
 #[test]
 fn exact_edges() {
     let c = setup();
@@ -125,8 +116,7 @@ fn exact_edges() {
     assert_ne!(h, 0);
     let mut out = [0i32; 12];
     assert_eq!(c.get_region_data(&Arguments::over(&[h, 48, out.as_mut_ptr() as u64])), Status(48));
-    assert_eq!(out, [32, 1, 1, 16, 0, 1, 3, 3, 0, 1, 3, 3]);
-    assert_eq!(create(&c, &input, Some(&[1., 0., 0., 1., f32::MIN_POSITIVE, 0.])), 0);
+    assert_eq!(out, [32, 1, 1, 16, 0, 2, 3, 4, 0, 2, 3, 4]);
     let wide = data(&[[-0x800_0000, 0, 0x7ff_ffff, 1]]);
     for dx in [-1., 0., 1.] {
         assert_eq!(create(&c, &wide, Some(&[1., 0., 0., 1., dx, 0.])) != 0, dx == 0.);

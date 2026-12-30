@@ -79,6 +79,27 @@ elif name == 'd2dcolor2':
         except (ValueError, struct.error):
             return False
         return True
+elif name in ('d2dblur', 'd2dtune', 'd2dtune2', 'd2dtune3'):
+    import math
+    import struct
+
+    # 逐点的半精度位串，最前面可以有这一串从第几格起。显卡线性取样的权重只有八位，
+    # 一条响应按 .004，逐点按 .01，大于一的按相对差。外框和返回码逐字比。
+    def same(x, y):
+        if x == y:
+            return True
+        (key, a), (other, b) = x.split('\t'), (y or '\t').split('\t')
+        curve = key.split('/')[0] in ('line', 'hard') or key.endswith('/line')
+        if key != other or not (curve or '/row' in key):
+            return False
+        room = .004 if curve else .01
+        rows = []
+        for text in (a, b):
+            start, bits = text.split(' ', 1) if curve and ' ' in text else (0, text)
+            bits = bytes.fromhex(bits)
+            rows.append({int(start) + i: v[0] for i, v in enumerate(struct.iter_unpack('>e', bits))})
+        return all(u == v or (math.isnan(u) and math.isnan(v)) or abs(u - v) <= room * max(1, abs(u))
+                   for u, v in ((rows[0].get(i, 0), rows[1].get(i, 0)) for i in rows[0].keys() | rows[1].keys()))
 elif name == 'd2daa':
     # 覆盖率 32/64 正好是 127.5：真 Windows 那台取 80，苹果的显卡取 7f。每个点只放过差 1
     def same(x, y):

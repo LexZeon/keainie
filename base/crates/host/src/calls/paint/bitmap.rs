@@ -307,14 +307,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let area = self.canvas_area(top)?;
                 if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
                     // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
-                    return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
+                    return Some((Target::Canvas(top), area.local((x, y)), Rect::default()));
                 }
                 (Target::Canvas(top), area)
             }
             None => self.far_view(dc).map(|(process, view)| (Target::Afar(process, view.top), view.area))?,
         };
-        let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
-        Some((target, (x - area.left, y - area.top), on))
+        let on = intersect(&bounds, &area).seen_from(area.left, area.top);
+        Some((target, area.local((x, y)), on))
     }
 
     /// `r`（在那块像素里）的像素，一行行从上往下

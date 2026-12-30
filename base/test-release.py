@@ -56,6 +56,7 @@ class Release(unittest.TestCase):
         with redirect_stdout(StringIO()):
             package.check(root, False)
         for name in ("bin/webview.so", "lib/wine/i386-windows/webview2loader.dll",
+                     "lib/wine/i386-windows/embeddedbrowserwebview.dll",
                      "lib/wine/x86_64-windows/conpty.dll", "share/keainie/firstopen.bin",
                      "lib/wine/x86_64-unix/winecoreaudio.so", package.DOC + "/licenses/WebView2-SDK.txt"):
             path = root / name

@@ -1,0 +1,37 @@
+答 == x
+答 exports 1 1 1
+答 create 00000000
+答 create-all 00000000
+答 assoc 00000000 sig=0
+答 before none err=258
+答 after got key=11 ov=22 status=103 info=33
+答 event left 258
+答 once none err=258
+答 not-again none err=258
+答 event left 0
+答 assoc-signaled 00000000 sig=1
+答 signaled got key=1 ov=2 status=0 info=3
+答 assoc-auto-signaled 00000000 sig=1
+答 event left 258
+答 auto got key=4 ov=5 status=c0000005 info=6
+答 assoc-busy 00000000 again c00000ef
+答 cancel-pending 00000000
+答 cancelled none err=258
+答 cancel-idle c0000120 c0000120
+答 cancel-queued-keep 00000103
+答 keep got key=9 ov=0 status=0 info=0
+答 cancel-queued-remove 00000000
+答 remove none err=258
+答 assoc-queued c00000ef
+答 q1 got key=b ov=0 status=0 info=0
+答 q2 none err=258
+答 assoc-timer 00000000 sig=0
+答 timer got key=d ov=0 status=0 info=0
+答 assoc-port-target c00000f1
+答 cancel c0000120
+答 assoc-file 00000000
+答 assoc-bad-target c0000008
+答 assoc-bad-port c0000024
+答 assoc-bad-packet c0000024
+答 closed none err=258
+答 wait on packet 0

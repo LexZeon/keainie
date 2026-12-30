@@ -1,0 +1,25 @@
+TO/same a4 a3 a2 a1
+TO/due a3 a1 a4 a2
+TO/seen 10 a1 a2
+TO/again a1 a3 a2
+TO/again_same a3 a2 a1
+TO/killed a1 a3
+TO/windows a3 b2 t0 a1
+TO/only_a a3 a1 | b2
+TO/turns a3 a2 a1 a3 a2 a1 a3 a2 a1
+TO/turns_two a3 a2 a1 a3 a2 a1 a3 a2 a1 a3 a2 a1
+TO/turns_rates a1 a3 a2 a1 a3 a2
+TO/anchor a1 a1 a2
+TO/anchor_look a1 a1 a1 a2
+TO/anchor_late a1 a1 a2
+TO/look a2 a2 | m8000 a2 a1
+TO/kind_timer m8000 m8001 a4 a1 |
+TO/kind_post m8000 m8001 a4 a1 |
+TO/kind_hotkey m8000 m8001 a4 a1 |
+TO/kind_input | m8000 m8001 a4
+TO/kind_paint | m8000 m8001 a4
+TO/kind_sent | m8000 m8001 a4
+TO/kind_all_post m8000 m8001 a4 a1 |
+TO/kind_allpost | m8000 m8001 a4
+TO/kind_high | m8000 m8001 a4
+TO/kind_none m8000 m8001 a4 a1 |

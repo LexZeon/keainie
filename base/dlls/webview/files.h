@@ -109,7 +109,7 @@ HR Web_PrintToPdf(Obj *w,LPCWSTR path,Obj *settings,Handler *h)
     CHECK(w);
     if (!h) return E_POINTER;
     if (!valid_path(path,FALSE)) return E_INVALIDARG;
-    if (settings) return E_NOTIMPL;
+    if (settings && settings->v!=tables[Print]) return E_INVALIDARG;
     if (w->printing) return E_ABORT;
     Obj *item=make(Operation);
     if (!item) return E_OUTOFMEMORY;

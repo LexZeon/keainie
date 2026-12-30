@@ -4,6 +4,7 @@
 
 use base_nt::blend::{self as mix, Vertex};
 use base_nt::class::ERROR_INVALID_PARAMETER;
+use base_nt::metrics::{coord, less, plus};
 use base_nt::region::Region;
 use base_nt::stretch::Axis;
 
@@ -120,12 +121,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let axis = |from: i32, to: i32| Axis { from, to, flip: false, middle: true };
         let (x, y) = (axis(size.0, width), axis(size.1, height));
         // Window/sc_draw_half：即使只缩一列也取中点。裁剪不改变原图的比例。
-        let part = Rect {
-            left: visible.left - place.left,
-            right: visible.right - place.left,
-            top: visible.top - place.top,
-            bottom: visible.bottom - place.top,
-        };
+        let part = visible.seen_from(place.left, place.top);
         let columns =
             if width == size.0 { Vec::new() } else { (part.left..part.right).map(|i| x.pick(i) as usize).collect() };
         let rows = SampledRows {
@@ -243,7 +239,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(hdc) = self.part_dc(on.0, on.1) else { return };
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             if let Some((target, device, clip)) = self.pixels_of(&dc) {
-                let place = offset(&bounds, at.0 + device.0, at.1 + device.1);
+                let (x, y) = plus(at, device);
+                let place = bounds.moved(x, y);
                 let size = (bounds.width(), bounds.height());
                 self.blend_block(&dc, target, clip, place, size, &pixels, |s, d| {
                     mix::over(change(s), d, constant, true)
@@ -410,8 +407,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if uses_source(front) || uses_source(back) {
             let Some(src) = self.find_dc(a.get(5)) else { return Status(0) };
             let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
-            let (shift_x, shift_y) = (at(6) + sx - to.left - dx, at(7) + sy - to.top - dy);
-            visible = intersect(&visible, &offset(&from_bounds, -shift_x, -shift_y));
+            let away = |asked: i32, source: i32, to: i32, moved: i32| {
+                coord(i64::from(asked) + i64::from(source) - i64::from(to) - i64::from(moved))
+            };
+            let (shift_x, shift_y) = (away(at(6), sx, to.left, dx), away(at(7), sy, to.top, dy));
+            visible = intersect(&visible, &from_bounds.seen_from(shift_x, shift_y));
             if is_empty(&visible) {
                 return Status(1);
             }
@@ -422,7 +422,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(1);
         }
         // 两种操作各画一遍整块，再照掩码挑
-        let (skip_x, skip_y) = (visible.left - to.left - dx, visible.top - to.top - dy);
+        let (skip_x, skip_y) = offset(&to, dx, dy).local((visible.left, visible.top));
         let width = visible.width() as usize;
         let paint = |rop: u8| {
             let mut surface = Surface {
@@ -564,10 +564,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             let (w, h) = (visible.width() as usize, visible.height() as usize);
             let pixels: Vec<u32> = if mode == RECT_H {
-                let row = mix::gradient(&a, &b, r.width(), visible.left - r.left, visible.right - r.left);
+                let row = mix::gradient(
+                    &a,
+                    &b,
+                    r.width(),
+                    visible.left.saturating_sub(r.left),
+                    visible.right.saturating_sub(r.left),
+                );
                 row.iter().copied().cycle().take(w * h).collect()
             } else {
-                let column = mix::gradient(&a, &b, r.height(), visible.top - r.top, visible.bottom - r.top);
+                let column = mix::gradient(
+                    &a,
+                    &b,
+                    r.height(),
+                    visible.top.saturating_sub(r.top),
+                    visible.bottom.saturating_sub(r.top),
+                );
                 column.iter().flat_map(|&p| std::iter::repeat_n(p, w)).collect()
             };
             self.put_block(&quiet, target, visible, &pixels, |new, _| new);
@@ -633,7 +645,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let Some(brush) = self.inside_of(dc.brush, &dc) else { return Status(1) };
-        let area: Vec<Rect> = area.iter().map(|r| offset(r, bounds.left - dx, bounds.top - dy)).collect();
+        let (x, y) = less((bounds.left, bounds.top), (dx, dy));
+        let area: Vec<Rect> = area.iter().map(|r| r.moved(x, y)).collect();
         self.paint_rects(&dc, &area, &brush, 0xf0);
         Status(1)
     }

@@ -7,7 +7,6 @@ use base_nt::window::*;
 use base_nt::zoom::{SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE};
 
 const INVISIBLE: u32 = 0x8000;
-const WS_EX_CONTEXTHELP: u32 = 0x400;
 const CS_NOCLOSE: u32 = 0x200;
 const HITS: [(usize, u64); 4] = [(5, 20), (2, 8), (3, 9), (4, 21)];
 
@@ -29,25 +28,17 @@ pub(super) fn buttons(style: u32, ex: u32, r: Rect, whole: bool) -> [Button; 6] 
     let mut b = [Button { rect: Rect::default(), state: INVISIBLE }; 6];
     let s = base_nt::metrics::layout_scale();
     let at = |left, top, right, bottom| Button {
-        rect: Rect {
-            left: r.right + left * s,
-            top: r.top + top * s,
-            right: r.right + right * s,
-            bottom: r.top + bottom * s,
-        },
+        rect: Rect { left: left * s, top: top * s, right: right * s, bottom: bottom * s }.moved(r.right, r.top),
         state: 0,
     };
     // CB/rect_popup、rect_whole：经典按钮。第 4 格是边框里面整块，不能拿它当问号按钮。
     if whole {
-        let edge = inner_rect(style, ex, r).left - r.left;
+        let edge = r.local((inner_rect(style, ex, r).left, 0)).0;
         let d = edge / s;
         for (index, offset) in [(5, 0), (3, 22), (2, 44)] {
             b[index] = at(-23 - d - offset, d - 1, 1 - d - offset, d + 23);
         }
-        b[4] = Button {
-            rect: Rect { left: r.left + edge, top: r.top + edge, right: r.right - edge, bottom: r.bottom - edge },
-            state: 0,
-        };
+        b[4] = Button { rect: r.grown(-edge, -edge), state: 0 };
     } else if style & WS_SYSMENU != 0 && style & WS_CAPTION == WS_CAPTION {
         if ex & WS_EX_TOOLWINDOW != 0 {
             b[5] = at(-29, 7, -8, 28);

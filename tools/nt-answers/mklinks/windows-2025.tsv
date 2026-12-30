@@ -1,0 +1,215 @@
+Mklinks/file	1 0 lf=420/420:a000000c lf->"file"
+Mklinks/file_data	00000000 tag=a000000c whole=1 sub=F print=F flags=1 first=print extra=0
+Mklinks/folder	1 0 ld=410/410:a000000c ld->folder 10
+Mklinks/folder_data	00000000 tag=a000000c whole=1 sub=D print=D flags=1 first=print extra=0
+Mklinks/deep	1 0 D\up=420/420:a000000c D\up->"file"
+Mklinks/deep_data	00000000 tag=a000000c whole=1 sub=..\F print=..\F flags=1 first=print extra=0
+Mklinks/dot	1 0 ldot=420/420:a000000c ldot->"inner"
+Mklinks/dot_data	00000000 tag=a000000c whole=1 sub=.\D\in print=.\D\in flags=1 first=print extra=0
+Mklinks/slashes	1 0 lsl=420/420:a000000c lsl->123
+Mklinks/slashes_data	00000000 tag=a000000c whole=1 sub=D/in print=D/in flags=1 first=print extra=0
+Mklinks/whole	1 0 lw=420/420:a000000c lw->"file"
+Mklinks/whole_data	00000000 tag=a000000c whole=1 sub=\??\<here>\F print=<here>\F flags=0 first=print extra=0
+Mklinks/whole_folder	1 0 lwd=410/410:a000000c lwd->folder 10
+Mklinks/whole_folder_data	00000000 tag=a000000c whole=1 sub=\??\<here>\D print=<here>\D flags=0 first=print extra=0
+Mklinks/verbatim	1 0 lv=420/420:a000000c lv->"file"
+Mklinks/verbatim_data	00000000 tag=a000000c whole=1 sub=\??\<here>\F print=\\?\<here>\F flags=0 first=print extra=0
+Mklinks/rooted	1 0 lroot=410/410:a000000c lroot->2
+Mklinks/rooted_data	00000000 tag=a000000c whole=1 sub=\Windows print=\Windows flags=1 first=print extra=0
+Mklinks/from_drive	1 0 lcf=420/420:a000000c lcf->2
+Mklinks/from_drive_data	00000000 tag=a000000c whole=1 sub=\??\C:\F print=C:\F flags=0 first=print extra=0
+Mklinks/missing	1 0 lm=420/420:a000000c lm->2
+Mklinks/missing_data	00000000 tag=a000000c whole=1 sub=nothing print=nothing flags=1 first=print extra=0
+Mklinks/missing_folder	1 0 lmd=410/410:a000000c lmd->2
+Mklinks/missing_folder_data	00000000 tag=a000000c whole=1 sub=nothing print=nothing flags=1 first=print extra=0
+Mklinks/missing_deep	1 0 lmm=420/420:a000000c lmm->3
+Mklinks/missing_deep_data	00000000 tag=a000000c whole=1 sub=no\thing print=no\thing flags=1 first=print extra=0
+Mklinks/too_far_up	1 0 lup=410/410:a000000c lup->4392
+Mklinks/too_far_up_data	00000000 tag=a000000c whole=1 sub=..\..\..\..\..\..\..\..\..\..\..\..\Windows print=..\..\..\..\..\..\..\..\..\..\..\..\Windows flags=1 first=print extra=0
+Mklinks/no_drive	1 0 lq=420/420:a000000c lq->3
+Mklinks/no_drive_data	00000000 tag=a000000c whole=1 sub=\??\Q:\nothing print=Q:\nothing flags=0 first=print extra=0
+Mklinks/share	1 0 lun=420/420:a000000c lun->67
+Mklinks/share_data	00000000 tag=a000000c whole=1 sub=\??\UNC\localhost\nothing\here print=\\localhost\nothing\here flags=0 first=print extra=0
+Mklinks/volume_less	1 0 lnul=420/420:a000000c lnul->2
+Mklinks/volume_less_data	00000000 tag=a000000c whole=1 sub=NUL print=NUL flags=1 first=print extra=0
+Mklinks/empty_target	0 4392 lempty=no(2) 
+Mklinks/star	1 0 lstar=420/420:a000000c lstar->123
+Mklinks/star_data	00000000 tag=a000000c whole=1 sub=a*b print=a*b flags=1 first=print extra=0
+Mklinks/bar	1 0 lbar=420/420:a000000c lbar->123
+Mklinks/bar_data	00000000 tag=a000000c whole=1 sub=a|b print=a|b flags=1 first=print extra=0
+Mklinks/stream	1 0 lstream=420/420:a000000c lstream->3
+Mklinks/stream_data	00000000 tag=a000000c whole=1 sub=\??\F:\notes print=F:\notes flags=0 first=print extra=0
+Mklinks/spaces	1 0 lspaces=420/420:a000000c lspaces->2
+Mklinks/spaces_data	00000000 tag=a000000c whole=1 sub=F  print=F  flags=1 first=print extra=0
+Mklinks/dots	1 0 ldots=420/420:a000000c ldots->2
+Mklinks/dots_data	00000000 tag=a000000c whole=1 sub=F. print=F. flags=1 first=print extra=0
+Mklinks/file_to_folder	1 0 lwrong=420/420:a000000c lwrong->5
+Mklinks/file_to_folder_data	00000000 tag=a000000c whole=1 sub=D print=D flags=1 first=print extra=0
+Mklinks/folder_to_file	1 0 lwrongd=410/410:a000000c lwrongd->267
+Mklinks/folder_to_file_data	00000000 tag=a000000c whole=1 sub=F print=F flags=1 first=print extra=0
+Mklinks/wrong_kind_below	lwrong\in->"inner" lwrong\in="inner"
+Mklinks/exists	0 183 F="file" 
+Mklinks/exists_link	0 183 lf=420/420:a000000c 
+Mklinks/exists_folder	0 183 E=10/10:0 
+Mklinks/no_parent	0 3 no\link=no(3) 
+Mklinks/flag_4	1 0 l4=420/420:a000000c l4->"file"
+Mklinks/flag_4_data	00000000 tag=a000000c whole=1 sub=F print=F flags=1 first=print extra=0
+Mklinks/trailing	1 0 ltrail\=410/0:0 ltrail\->folder 10
+Mklinks/trailing_data	00000000 tag=a000000c whole=1 sub=D print=D flags=1 first=print extra=0
+Mklinks/bad_name	0 123 l*x=no(123) 
+Mklinks/through	1 0 ld\made=420/420:a000000c ld\made->"inner"
+Mklinks/through_data	00000000 tag=a000000c whole=1 sub=in print=in flags=1 first=print extra=0
+Mklinks/through_is_there	D\made=420/420:a000000c
+Mklinks/junction	00000000 j=410/410:a0000003 j->folder 10 j\in->"inner"
+Mklinks/junction_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print=<here>\D flags=0 first=sub extra=4
+Mklinks/junction_list	4
+Mklinks/junction_final	\\?\<here>\D\in
+Mklinks/junction_handle	0 410 a0000003 1 410 size=0 links=1 std=1:1:0
+Mklinks/junction_itself_final	\\?\<here>\j
+Mklinks/junction_missing	00000000 jm=410/410:a0000003 jm->2 jm\x->3
+Mklinks/junction_missing_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\nothing print=<here>\nothing flags=0 first=sub extra=4
+Mklinks/junction_to_file	00000000 jf=410/410:a0000003 jf->267
+Mklinks/junction_no_drive	00000000 jq=410/410:a0000003 jq->3
+Mklinks/junction_no_drive_data	00000000 tag=a0000003 whole=1 sub=\??\Q:\nothing print=Q:\nothing flags=0 first=sub extra=4
+Mklinks/junction_root	00000000 jr=410/410:a0000003 jr->folder 16
+Mklinks/junction_slash	00000000 js=410/410:a0000003 js\in->"inner"
+Mklinks/junction_slash_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D\ print=<here>\D\ flags=0 first=sub extra=4
+Mklinks/junction_to_junction	00000000 jj\in->"inner"
+Mklinks/junction_to_itself	00000000 jl=410/410:a0000003 jl->1921
+Mklinks/junction_to_parent	00000000 D\back\back\back\in->"inner"
+Mklinks/set_no_print	00000000 0 t=410/410:a0000003
+Mklinks/set_no_print_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print= flags=0 first=sub extra=4
+Mklinks/set_plain_path	00000000 0 t=410/410:a0000003
+Mklinks/set_plain_path_data	00000000 tag=a0000003 whole=1 sub=<here>\D print=<here>\D flags=0 first=sub extra=4
+Mklinks/set_relative	00000000 0 t=410/410:a0000003
+Mklinks/set_relative_data	00000000 tag=a0000003 whole=1 sub=D print=D flags=0 first=sub extra=4
+Mklinks/set_empty	00000000 0 t=410/410:a0000003
+Mklinks/set_empty_data	00000000 tag=a0000003 whole=1 sub= print= flags=0 first=sub extra=4
+Mklinks/set_folder_symlink	00000000 0 t=410/410:a000000c
+Mklinks/set_folder_symlink_data	00000000 tag=a000000c whole=1 sub=D print=D flags=1 first=sub extra=4
+Mklinks/set_symlink_no_print	c0000278 0 t=10/10:0
+Mklinks/set_symlink_no_sub	c0000278 0 t=10/10:0
+Mklinks/set_symlink_not_relative	00000000 0 t=410/410:a000000c
+Mklinks/set_symlink_not_relative_data	00000000 tag=a000000c whole=1 sub=D print=D flags=0 first=sub extra=4
+Mklinks/set_symlink_flags_2	00000000 0 t=410/410:a000000c
+Mklinks/set_symlink_flags_2_data	00000000 tag=a000000c whole=1 sub=D print=D flags=2 first=sub extra=4
+Mklinks/set_symlink_print_differs	00000000 0 t=410/410:a000000c
+Mklinks/set_symlink_print_differs_data	00000000 tag=a000000c whole=1 sub=D print=elsewhere flags=1 first=sub extra=4
+Mklinks/set_tag_0	c0000276 0 t=10/10:0
+Mklinks/set_tag_1	c0000276 0 t=10/10:0
+Mklinks/set_tag_other_vendor	c0000278 0 t=10/10:0
+Mklinks/set_tag_ms	00000000 0 t=410/410:80000099
+Mklinks/set_tag_ms_data	00000000 tag=80000099 whole=1 sub=\??\<here>\D print= flags=0 first=sub extra=4
+Mklinks/set_tag_wsl	00000000 0 t=410/410:a000001d
+Mklinks/set_tag_wsl_data	00000000 tag=a000001d whole=1 sub= print= flags=0 first=sub extra=-3
+Mklinks/set_short	c0000278 0 t=10/10:0
+Mklinks/set_head_only	c0000278 0 t=10/10:0
+Mklinks/set_one_less	c0000278 0 t=10/10:0
+Mklinks/set_one_more	c0000278 0 t=10/10:0
+Mklinks/set_sub_past_end	c0000278 0 t=10/10:0
+Mklinks/set_odd	c0000278 0 t=10/10:0
+Mklinks/set_reserved	00000000 0 t=410/410:a0000003
+Mklinks/set_reserved_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print= flags=0 first=sub extra=4
+Mklinks/set_on_full	c0000101 full=10/10:0
+Mklinks/set_on_folder_in	c0000101 full=10/10:0
+Mklinks/set_mount_on_file	c0000103 none=""
+Mklinks/set_read_only_handle	c0000022
+Mklinks/set_no_access	c0000022
+Mklinks/set_write_attributes	00000000 t=410/410:a0000003
+Mklinks/set_write_ea	c0000022 t=10/10:0
+Mklinks/set_add_file	00000000 t=410/410:a0000003
+Mklinks/set_without_flag	00000000 t=410/410:a0000003
+Mklinks/set_on_data	c0000278 some="some" some->"some"
+Mklinks/set_on_data_handle	0 20 0 1 20 size=4 links=1 std=0:1:0
+Mklinks/set_on_data_read	4 "some"
+Mklinks/set_on_empty_file	00000000 none=420/420:a000000c none->"file"
+Mklinks/set_again	00000000 t=410/410:a0000003 t\in->2
+Mklinks/set_again_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\E print=<here>\E flags=0 first=sub extra=4
+Mklinks/set_other_tag	c0000277
+Mklinks/set_other_tag_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\E print=<here>\E flags=0 first=sub extra=4
+Mklinks/live_set	00000000 0 410
+Mklinks/live_set_handle	0 410 a0000003 1 410 size=0 links=1 std=1:1:0
+Mklinks/live_set_other_handle	0 410 a0000003 1 410 size=0 links=1 std=1:1:0
+Mklinks/live_final	\\?\<here>\u
+Mklinks/live_times	1 1d00000 1d00000
+Mklinks/live_get	00000000 1
+Mklinks/delete_wrong_tag	c0000277 0 410
+Mklinks/delete_with_length	c0000278 0 410
+Mklinks/delete_with_length_12	c0000278 0 410
+Mklinks/delete_short	c0000278 0 410
+Mklinks/delete_tag_0	c0000276 0 410
+Mklinks/delete_long	00000000 0 10
+Mklinks/delete_right	c0000275 0 10
+Mklinks/deleted_handle	0 10 0 1 10 size=0 links=1 std=1:1:0
+Mklinks/deleted_other_handle	0 10 0 1 10 size=0 links=1 std=1:1:0
+Mklinks/delete_again	c0000275 0 10
+Mklinks/deleted_is_a_folder	u\x="x"
+Mklinks/delete_file_link	00000000 0 20
+Mklinks/delete_file_link_target	F="file"
+Mklinks/get_0	c00000e8 a5a5
+Mklinks/get_7	c0000023 a5a5
+Mklinks/get_16	c0000023 a5a5
+Mklinks/get_24	c0000023 a5a5
+Mklinks/get_25	c0000023 a5a5
+Mklinks/get_26	c0000023 a5a5
+Mklinks/get_27	c0000023 a5a5
+Mklinks/get_28	80000005 1c
+Mklinks/get_30	80000005 1e
+Mklinks/get_link_0	c00000e8 a5a5
+Mklinks/get_link_24	c0000023 a5a5
+Mklinks/get_link_27	c0000023 a5a5
+Mklinks/get_link_28	80000005 1c
+Mklinks/get_link_30	80000005 1e
+Mklinks/get_plain	c0000275
+Mklinks/move_junction	1 0 away\j2\in->"inner" D\in="inner"
+Mklinks/move_junction_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print=<here>\D flags=0 first=sub extra=4
+Mklinks/move_relative	1 away\lf=420/420:a000000c away\lf->2
+Mklinks/move_relative_there	away\lf->"away"
+Mklinks/move_onto_file	1 away\F=420/420:a000000c F->"file"
+Mklinks/move_target	1 j=410/410:a0000003 j\in->3
+Mklinks/copy_link	1 0 copied="file"
+Mklinks/copy_link_itself	1 0 copied=420/420:a000000c
+Mklinks/copy_link_itself_data	00000000 tag=a000000c whole=1 sub=F print=F flags=1 first=print extra=0
+Mklinks/copy_broken	0 2
+Mklinks/copy_broken_itself	1 0 copied=420/420:a000000c
+Mklinks/copy_junction	0 5
+Mklinks/directory_ex	1 0 copied=410/410:a0000003
+Mklinks/directory_ex_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print=<here>\D flags=0 first=sub extra=4
+Mklinks/hard_link	1 0 copied=420/420:a000000c
+Mklinks/overwrite_through	lf=420/420:a000000c F="new"
+Mklinks/new_at_folder_link	5
+Mklinks/directory_at_broken	0 183
+Mklinks/directory_at_broken_junction	0 183
+Mklinks/directory_below_broken	0 3
+Mklinks/move_onto_junction	0 5 away\k=410/410:a0000003
+Mklinks/junction_on_close	away\k=no(2) D\in="inner"
+Mklinks/junction_attributes	away\k=413/413:a0000003 D=10/10:0
+Mklinks/junction_read_only_delete	0 5
+Mklinks/delete_junction_as_file	0 5 j=410/410:a0000003
+Mklinks/delete_folder_link_as_file	0 5 ld=410/410:a000000c
+Mklinks/delete_file_link_as_folder	0 267 lf=420/420:a000000c
+Mklinks/delete_broken_folder_as_file	0 5 lmd=410/410:a000000c
+Mklinks/delete_broken_file_as_folder	0 267 lm=420/420:a000000c
+Mklinks/delete_broken_folder	1 0 lmd=no(2)
+Mklinks/delete_broken_junction	1 0 jm=no(2)
+Mklinks/delete_wrong_kind	1 0 lwrong=no(2)
+Mklinks/delete_wrong_kind_folder	1 0 lwrongd=no(2)
+Mklinks/delete_folder_link	1 0 ld=no(2)
+Mklinks/delete_junction	1 0 j=no(2)
+Mklinks/target_after	D\in="inner" F="file"
+Mklinks/rd_s	0 tree=no(2) D\in="inner" F="file"
+Mklinks/del_s	0 tree=10/10:0 D\in="inner" F="file"
+Mklinks/shell_delete	0 tree=no(2) D\in="inner" F="file"
+Mklinks/rd_s_junction	0 tree=10/10:0 D\in="inner" F="file"
+Mklinks/rd_s_junction_left	tree\a\j=no(2)
+Mklinks/cmd_j	0 mj=410/410:a0000003 mj\in->"inner"
+Mklinks/cmd_j_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\D print=<here>\D flags=0 first=sub extra=4
+Mklinks/cmd_d	0 md=410/410:a000000c md\in->"inner"
+Mklinks/cmd_d_data	00000000 tag=a000000c whole=1 sub=D print=D flags=1 first=print extra=0
+Mklinks/cmd_f	0 mf=420/420:a000000c mf->"file"
+Mklinks/cmd_f_data	00000000 tag=a000000c whole=1 sub=F print=F flags=1 first=print extra=0
+Mklinks/cmd_j_missing	0 mjm=410/410:a0000003
+Mklinks/cmd_j_missing_data	00000000 tag=a0000003 whole=1 sub=\??\<here>\no\thing print=<here>\no\thing flags=0 first=sub extra=4
+Mklinks/cmd_exists	1 mf=420/420:a000000c
+Mklinks/xcopy_junction	0 xj=30/30:0 xj\in="inner"
+Mklinks/cmd_removed	mj=no(2) md=no(2) mf=no(2) D\in="inner" mj=no(2)

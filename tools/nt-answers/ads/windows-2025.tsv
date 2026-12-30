@@ -1,0 +1,102 @@
+Ads/plain	[::$DATA=4](38) no(2)
+Ads/create	0
+Ads/created	"main" "stream" [::$DATA=4 :notes:$DATA=6](38) size=4
+Ads/create_again	80
+Ads/always	1183
+Ads/still	"stream"
+Ads/over	0
+Ads/overwritten	"main" "new"
+Ads/truncate	0
+Ads/truncated	"" [::$DATA=4 :notes:$DATA=0](38)
+Ads/missing	2
+Ads/missing_truncate	2
+Ads/no_file_open	2
+Ads/no_file_open_left	-2
+Ads/no_file_create	0
+Ads/no_file_created	"" "alone" [::$DATA=0 :s:$DATA=5](38)
+Ads/no_folder	3
+Ads/many	[::$DATA=4 :A:$DATA=1 :b:$DATA=2 :notes:$DATA=0 :Zone.Identifier:$DATA=1](38) size=4
+Ads/typed	0
+Ads/typed_lower	0
+Ads/default	0
+Ads/default_write	0
+Ads/default_written	"MAIN" [::$DATA=4](38)
+Ads/colon_only	123
+Ads/two_colons	123
+Ads/other_type	87
+Ads/unknown_type	123
+Ads/empty_type	123
+Ads/three_colons	123
+Ads/star	0
+Ads/question	0
+Ads/quote	0
+Ads/slash	123
+Ads/space_dot	0
+Ads/control	0
+Ads/odd_names	[::$DATA=4 :a^Ab:$DATA=1 :a*b:$DATA=1 :a?b:$DATA=1 :a"<>|b:$DATA=1 :sp:$DATA=1](38)
+Ads/name_255	3
+Ads/name_255_read	no(3)
+Ads/name_255_delete	3
+Ads/name_256	3
+Ads/open_info	end=6 links=1 pending=0 folder=0 size=6 attr=20 by=6 type=1
+Ads/open_name	00000000 ff:s
+Ads/open_streams	00000000 ::$DATA=4 :s:$DATA=6 :t:$DATA=3
+Ads/hole	13 73 74 72 65 61 6d 00 00 00 00 65 6e 64 at=13
+Ads/at_end	0 0
+Ads/set_end	0
+Ads/set_end_after	"stre" 4
+Ads/lock	0
+Ads/locked	0 33 main="main"
+Ads/flush	0
+Ads/mapping	0 1 "Stre"
+Ads/append	"Stre+more"
+Ads/write_time_moves	1
+Ads/attributes	1 20 ffffffff 5
+Ads/find_file	123
+Ads/folder_lists	3
+Ads/main_exclusive	0
+Ads/stream_exclusive	main=0 other=0 same=32 over=1183 move=32 delete=32 after=0
+Ads/stream_shared	delete=0 read=0,6 left=-2 closed=-2
+Ads/move	0
+Ads/moved	"stream" no(2)
+Ads/hard	"stream" "by link"
+Ads/copy	0
+Ads/copied	[::$DATA=4 :s:$DATA=7 :t:$DATA=3](38) "by link"
+Ads/copied_over	[::$DATA=4 :s:$DATA=7 :t:$DATA=3](38)
+Ads/create_always_main	[::$DATA=5](38)
+Ads/truncate_main	[::$DATA=0 :s:$DATA=7 :t:$DATA=3](38)
+Ads/move_over	[::$DATA=4 :s:$DATA=7 :t:$DATA=3](38)
+Ads/replace	0
+Ads/replaced	[::$DATA=3 :n:$DATA=1 :s:$DATA=7 :t:$DATA=3](38) [::$DATA=4 :s:$DATA=7 :t:$DATA=3](38)
+Ads/copy_stream_out	87
+Ads/copied_out	no(2)
+Ads/copy_stream_in	2
+Ads/copied_in	no(2)
+Ads/delete	0
+Ads/deleted	[::$DATA=0 :t:$DATA=3](38)
+Ads/delete_again	2
+Ads/delete_default	0
+Ads/deleted_default	-2
+Ads/on_close	[::$DATA=4 :s:$DATA=6](38) [::$DATA=4](38)
+Ads/delete_open	0 [::$DATA=4 :s:$DATA=6](38) 0,6 [::$DATA=4](38)
+Ads/rename_stream	87
+Ads/renamed_stream	[::$DATA=4 :s:$DATA=6](38)
+Ads/link_stream	123
+Ads/rename_by_handle	0 [::$DATA=4 :q:$DATA=6](38)
+Ads/below_file	00000000 00000000 00000000 00000000 [::$DATA=4 :s:$DATA=6](38)
+Ads/copied_read_only	0 [::$DATA=4 :new:$DATA=0 :s:$DATA=6](38) 21
+Ads/native_0	00000000 [::$DATA=4 :new:$DATA=0 :s:$DATA=6](38)
+Ads/native_4	00000000 [::$DATA=0 :s:$DATA=6](38)
+Ads/native_5	00000000 [::$DATA=0 :s:$DATA=6](38)
+Ads/read_only	open=2 new=5 read=2 delete=2
+Ads/on_folder	0
+Ads/on_folder_read	"folder" [:s:$DATA=6](38) attr=30
+Ads/folder_info	end=6 links=1 pending=0 folder=0 size=6 attr=20 by=6 type=1
+Ads/folder_name	00000000 dd:s
+Ads/folder_streams	00000000 :s:$DATA=6
+Ads/folder_default	5
+Ads/folder_index	0
+Ads/folder_through	123
+Ads/folder_removed	0
+Ads/volume	1
+Ads/cleaned	0

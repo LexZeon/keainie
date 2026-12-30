@@ -83,6 +83,10 @@ pub trait Process {
     fn keep_look(&self, look: crate::tuning::Look) {
         let _ = look;
     }
+    /// 结束了的进程一共用过多少；还在跑的问它自己，是 `None`
+    fn spent(&self) -> Option<crate::info::Spent> {
+        None
+    }
     /// 启动时的映像（Windows 的路径）。不知道的、这个进程自己的是 `None`，后者由调用方另外知道
     fn image(&self) -> Option<String> {
         None
@@ -269,13 +273,12 @@ pub fn open_target(
     }
 }
 
-/// 打开进程给的权限：什么都不要答 C0000022（`self_no_access`），MAXIMUM_ALLOWED 给全部权限（`self_maximum_allowed`）。
+/// 打开进程给的权限：什么都不要答 C0000022（`self_no_access`），MAXIMUM_ALLOWED 给全部权限（`self_maximum_allowed`），
+/// 能查的也能有限地查（chromium/sdbits.c 的 `open_process`）。
 pub fn open_access(access: u32) -> Result<u32, Status> {
-    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     match access {
         0 => Err(Status::ACCESS_DENIED),
-        a if a & MAXIMUM_ALLOWED != 0 => Ok(crate::duplicate::PROCESS_ALL_ACCESS),
-        a => Ok(a),
+        a => Ok(crate::security::PROCESS.opened(a)),
     }
 }
 
@@ -389,7 +392,9 @@ mod tests {
         assert_eq!(super::open_target(Some((400, 0)), true, 400, here), Err(Status::INVALID_PARAMETER_MIX));
         assert_eq!(super::open_access(0), Err(Status::ACCESS_DENIED));
         assert_eq!(super::open_access(0x0200_0000), Ok(crate::duplicate::PROCESS_ALL_ACCESS));
-        assert_eq!(super::open_access(0x1000), Ok(0x1000));
+        for (asked, given) in [(0x1000, 0x1000), (0x200, 0x2200), (0x400, 0x1400), (0x8000_0000, 0x2_1410)] {
+            assert_eq!(super::open_access(asked), Ok(given));
+        }
     }
 
     // 真 Windows 的 NtQuerySystemInformation/process_*：一条接一条、8 的倍数、名字在线程后面带结尾的 0、指针指进放答案的地方

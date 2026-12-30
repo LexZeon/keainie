@@ -47,9 +47,10 @@ def check(paths):
     for path in paths:
         got.update(read_rows(path))
     required = {key for key in expected if key.startswith(("layout_defer_", "barchar_", "ba_drag"))}
+    # state_normal_11、state_max_11 不在这里：那时前台在别的程序，单跑时前台是自己。两种都另有题（forcebehind.c、forcemin.c）
     required.update("""
         state_close_window state_open_icon state_normal_12 state_min_12
-        state_new_11 state_normal_11 state_max_11 state_min_11 state_maxmin_11 zm_forcemin
+        state_new_11 state_min_11 state_maxmin_11 zm_forcemin
         zn_create_min zn_create_min_hidden zn_min_place zn_min_place_rect state_place_min_again state_place_min_tomax
         zn_closewindow zn_openicon zn_min zn_min_restore zn_minnoactive zn_minnoactive_restore
         zn_under_min zn_under_min_restore zn_alone_min zn_alone_restore zn_owner_min

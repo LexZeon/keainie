@@ -152,7 +152,7 @@ mod tests {
         q.post(msg(b, 0x8002));
         q.post(msg(k, 0x8001));
         // 此时只有子窗的投递符合范围。跟 Events/when 一样，延后的事不能抢在投递之前。
-        q.push_event(Event::Reframe(p));
+        q.push_event(Event::Reframe { hwnd: p, quiet: true });
         assert!(!q.has_due_in(Some(&branch), &windows));
         assert_eq!(q.pop_event_in(Some(&branch), &windows), None);
         q.post(msg(b, 0x8001));
@@ -162,7 +162,7 @@ mod tests {
             assert_eq!(q.remove_seen(branch, &seen, false), Some((seen, false)));
         }
         assert_eq!(q.take_marked(branch, true, &windows), None);
-        assert_eq!(q.pop_event_in(Some(&branch), &windows), Some(Event::Reframe(p)));
+        assert_eq!(q.pop_event_in(Some(&branch), &windows), Some(Event::Reframe { hwnd: p, quiet: true }));
         for h in [0, p, s, popup] {
             assert_eq!(q.take(any, true), Some(msg(h, 0x8001)));
         }

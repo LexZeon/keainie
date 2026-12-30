@@ -1,0 +1,292 @@
+真建符号链接（ADR 0401，B264）。照真 Windows Server 2025 的答案（tools/nt-answers/mklinks.c、linkpriv.c）
+和微软公开文档「CreateSymbolicLinkW」「CopyFileExW」「CreateDirectoryExW」「FSCTL_SET_REPARSE_POINT」改：
+- 数据里给人看的名字在前、两个名字后面没有 0；从盘的根写起的（\Windows）算相对的；C:F 照那个盘的当前文件夹补全；
+- 目标是空的答 4392；令牌里没有 SeCreateSymbolicLinkPrivilege、也没带 ALLOW_UNPRIVILEGED_CREATE 的答 1314；都什么也不留；
+- 没设成重解析点的把刚建的空文件、空文件夹收掉，以前留着，安装包重试时看到的是「已经有了」；
+- COPY_FILE_COPY_SYMLINK 抄链接自己，断了的也抄得；CreateDirectoryExW 的样板是联接的，连它指着哪一起抄。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -843,6 +843,74 @@
+ ready:
+     CloseHandle( seen );
+     return out;
++}
++
++/* 建 path，变成 data 说的重解析点（ADR 0401）。已经有了的不动；没设成的把刚建的空的收掉，
++ * 不然安装包重试时看到的是「已经有了」 */
++static NTSTATUS create_reparse_point( const WCHAR *path, ULONG kind, REPARSE_DATA_BUFFER *data, ULONG size )
++{
++    FILE_DISPOSITION_INFORMATION dispose = { TRUE };
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    HANDLE file;
++
++    if ((status = RtlDosPathNameToNtPathName_U_WithStatus( path, &name, NULL, NULL ))) return status;
++    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtCreateFile( &file, GENERIC_WRITE | DELETE | SYNCHRONIZE, &attr, &io, NULL, 0, 0, FILE_CREATE,
++                           FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT | kind, NULL, 0 );
++    RtlFreeUnicodeString( &name );
++    if (status) return status;
++    status = NtFsControlFile( file, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0 );
++    if (status) NtSetInformationFile( file, &io, &dispose, sizeof(dispose), FileDispositionInformation );
++    NtClose( file );
++    return status;
++}
++
++/* path 自己的重解析数据，要的是 tag 这种（0 是哪种都行）。不是的答 NULL */
++static REPARSE_DATA_BUFFER *read_reparse_point( const WCHAR *path, ULONG tag, DWORD *size )
++{
++    REPARSE_DATA_BUFFER *data;
++    HANDLE file;
++    BOOL ret = FALSE;
++
++    file = CreateFileW( path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, 0 );
++    if (file == INVALID_HANDLE_VALUE) return NULL;
++    if ((data = HeapAlloc( GetProcessHeap(), 0, MAXIMUM_REPARSE_DATA_BUFFER_SIZE )))
++        ret = DeviceIoControl( file, FSCTL_GET_REPARSE_POINT, NULL, 0, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE,
++                               size, NULL ) && (!tag || data->ReparseTag == tag);
++    CloseHandle( file );
++    if (ret) return data;
++    HeapFree( GetProcessHeap(), 0, data );
++    return NULL;
++}
++
++/* CopyFileExW 的 COPY_FILE_COPY_SYMLINK：抄的是链接自己，断了的也抄得（Mklinks/copy_link_itself、copy_broken_itself）。
++ * 目标已经有了的，先在旁边建好再改名盖过去，半路断了原来的还在 */
++static NTSTATUS copy_symlink( const WCHAR *dest, REPARSE_DATA_BUFFER *data, DWORD size, BOOL replace )
++{
++    NTSTATUS status = create_reparse_point( dest, FILE_NON_DIRECTORY_FILE, data, size );
++    WCHAR *beside;
++    size_t len;
++    UINT i;
++
++    if (status != STATUS_OBJECT_NAME_COLLISION || !replace) return status;
++    len = wcslen( dest ) + 20;
++    if (!(beside = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) return STATUS_NO_MEMORY;
++    for (i = 0; i < 16 && status == STATUS_OBJECT_NAME_COLLISION; i++)
++    {
++        swprintf( beside, len, L"%s.%08x.tmp", dest, GetTickCount() + i );
++        status = create_reparse_point( beside, FILE_NON_DIRECTORY_FILE, data, size );
++    }
++    if (!status && !MoveFileExW( beside, dest, MOVEFILE_REPLACE_EXISTING ))
++    {
++        status = RtlGetLastNtStatus();
++        DeleteFileW( beside );
++    }
++    HeapFree( GetProcessHeap(), 0, beside );
++    return status;
+ }
+ 
+ /* 微软 CopyFileExW、MoveFileWithProgressW 和 CopyProgressRoutine。这里只复制缺省流。
+@@ -858,6 +926,7 @@
+     IO_STATUS_BLOCK io;
+     DWORD count, error, action, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+     LARGE_INTEGER total = {0}, copied = {0};
++    REPARSE_DATA_BUFFER *link;
+     BOOL ret = FALSE;
+     char *buffer;
+ 
+@@ -878,11 +947,19 @@
+     }
+ 
+     TRACE("%s -> %s, %lx\n", debugstr_w(source), debugstr_w(dest), flags);
++
++    /* 文件夹的链接照没有这一位办（没问过） */
++    if ((flags & COPY_FILE_COPY_SYMLINK) && !move && !(GetFileAttributesW( source ) & FILE_ATTRIBUTE_DIRECTORY) &&
++        (link = read_reparse_point( source, IO_REPARSE_TAG_SYMLINK, &count )))
++    {
++        ret = set_ntstatus( copy_symlink( dest, link, count, !(flags & COPY_FILE_FAIL_IF_EXISTS) ));
++        HeapFree( GetProcessHeap(), 0, link );
++        HeapFree( GetProcessHeap(), 0, buffer );
++        return ret;
++    }
+ 
+     if (flags & COPY_FILE_RESTARTABLE)
+         FIXME("COPY_FILE_RESTARTABLE is not supported\n");
+-    if (flags & COPY_FILE_COPY_SYMLINK)
+-        FIXME("COPY_FILE_COPY_SYMLINK is not supported\n");
+     if (flags & COPY_FILE_OPEN_SOURCE_FOR_WRITE)
+         FIXME("COPY_FILE_OPEN_SOURCE_FOR_WRITE is not supported\n");
+ 
+@@ -1118,6 +1195,17 @@
+ BOOL WINAPI DECLSPEC_HOTPATCH CreateDirectoryExW( LPCWSTR template, LPCWSTR path,
+                                                   LPSECURITY_ATTRIBUTES sa )
+ {
++    REPARSE_DATA_BUFFER *data;
++    NTSTATUS status;
++    DWORD size;
++
++    /* 样板是联接、文件夹的链接的，连它指着哪一起抄（Mklinks/directory_ex） */
++    if (template && (data = read_reparse_point( template, 0, &size )))
++    {
++        status = create_reparse_point( path, FILE_DIRECTORY_FILE, data, size );
++        HeapFree( GetProcessHeap(), 0, data );
++        return set_ntstatus( status );
++    }
+     return CreateDirectoryW( path, sa );
+ }
+ 
+@@ -1416,100 +1504,87 @@
+ }
+ 
+ 
++/* 真 Windows Server 2025（tools/nt-answers/linkpriv.c）：令牌里有这个特权就行，关着的也行、用完还是关着；
++ * 没有的要带 SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE，还得开着开发者模式。底座当它总开着 */
++static BOOL may_create_symlink( DWORD flags )
++{
++    TOKEN_PRIVILEGES *held;
++    DWORD i, size = 0;
++    BOOL found = FALSE;
++    HANDLE token;
++
++    if (flags & SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) return TRUE;
++    if (!OpenThreadToken( GetCurrentThread(), TOKEN_QUERY, TRUE, &token ) &&
++        !OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
++    GetTokenInformation( token, TokenPrivileges, NULL, 0, &size );
++    if ((held = HeapAlloc( GetProcessHeap(), 0, size )) &&
++        GetTokenInformation( token, TokenPrivileges, held, size, &size ))
++    {
++        for (i = 0; i < held->PrivilegeCount && !found; i++)
++            found = !held->Privileges[i].Luid.HighPart && held->Privileges[i].Luid.LowPart == 35; /* SeCreateSymbolicLinkPrivilege */
++    }
++    HeapFree( GetProcessHeap(), 0, held );
++    CloseHandle( token );
++    return found;
++}
++
++
+ /*************************************************************************
+  *	CreateSymbolicLinkW   (kernelbase.@)
+  */
+ BOOLEAN WINAPI DECLSPEC_HOTPATCH CreateSymbolicLinkW( const WCHAR *link, const WCHAR *target, DWORD flags )
+ {
+-    unsigned int target_len = wcslen( target );
+-    ULONG options = FILE_OPEN_REPARSE_POINT;
+-    UNICODE_STRING nt_link, nt_target;
++    const WCHAR *print = target, *substitute = target;
++    UNICODE_STRING nt_target = { 0 };
++    unsigned int size, print_size, substitute_size;
+     REPARSE_DATA_BUFFER *data;
+-    OBJECT_ATTRIBUTES attr;
+-    IO_STATUS_BLOCK io;
+-    unsigned int size;
+-    BOOL is_relative;
++    RTL_PATH_TYPE type;
+     NTSTATUS status;
+-    HANDLE file;
+ 
+     TRACE( "link %s, target %s, flags %#lx\n", debugstr_w(link), debugstr_w(target), flags );
+ 
+-    if (flags & ~(SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+-        FIXME( "ignoring unknown flags %#lx\n", flags );
++    if (!target[0]) return set_ntstatus( STATUS_IO_REPARSE_DATA_INVALID );
++    if (!may_create_symlink( flags )) return set_ntstatus( STATUS_PRIVILEGE_NOT_HELD );
+ 
+-    status = RtlDosPathNameToNtPathName_U_WithStatus( link, &nt_link, NULL, NULL );
+-    if (status) return set_ntstatus( status );
+-
+-    is_relative = RtlDetermineDosPathNameType_U( target ) == RtlPathTypeRelative;
+-
+-    if (!is_relative)
++    /* 从盘的根写起的也算相对的，原样写进去；只写了盘符的（C:F）照那个盘的当前文件夹补全，两个名字都是补全的 */
++    print_size = substitute_size = wcslen( target ) * sizeof(WCHAR);
++    type = RtlDetermineDosPathNameType_U( target );
++    if (type != RtlPathTypeRelative && type != RtlPathTypeRooted)
+     {
+         status = RtlDosPathNameToNtPathName_U_WithStatus( target, &nt_target, NULL, NULL );
+-        if (status)
++        if (status) return set_ntstatus( status );
++        substitute = nt_target.Buffer;
++        substitute_size = nt_target.Length;
++        if (type == RtlPathTypeDriveRelative)
+         {
+-            RtlFreeUnicodeString( &nt_link );
+-            return set_ntstatus( status );
++            print = substitute + 4;
++            print_size = substitute_size - 4 * sizeof(WCHAR);
+         }
+     }
+ 
+-    size = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer );
+-    if (is_relative)
+-        size += (target_len + 1) * sizeof(WCHAR);
+-    else
+-        size += nt_target.Length + sizeof(WCHAR);
+-    size += (target_len + 1) * sizeof(WCHAR);
+-    if (!(data = HeapAlloc( GetProcessHeap(), 0, size )))
++    /* 给人看的名字在前，两个名字后面都没有 0（mklinks.c 的 *_data） */
++    size = offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer.PathBuffer ) + print_size + substitute_size;
++    if (size > MAXIMUM_REPARSE_DATA_BUFFER_SIZE || !(data = HeapAlloc( GetProcessHeap(), 0, size )))
+     {
+-        if (!is_relative) RtlFreeUnicodeString( &nt_target );
+-        RtlFreeUnicodeString( &nt_link );
+-        return set_ntstatus( status );
++        RtlFreeUnicodeString( &nt_target );
++        return set_ntstatus( size > MAXIMUM_REPARSE_DATA_BUFFER_SIZE ? STATUS_IO_REPARSE_DATA_INVALID
++                                                                     : STATUS_NO_MEMORY );
+     }
+-
+     data->ReparseTag = IO_REPARSE_TAG_SYMLINK;
+     data->ReparseDataLength = size - offsetof( REPARSE_DATA_BUFFER, SymbolicLinkReparseBuffer );
+     data->Reserved = 0;
+-    data->SymbolicLinkReparseBuffer.SubstituteNameOffset = 0;
+-    data->SymbolicLinkReparseBuffer.PrintNameLength = target_len * sizeof(WCHAR);
+-    if (is_relative)
+-    {
+-        data->SymbolicLinkReparseBuffer.Flags = SYMLINK_FLAG_RELATIVE;
+-        data->SymbolicLinkReparseBuffer.SubstituteNameLength = target_len * sizeof(WCHAR);
+-        data->SymbolicLinkReparseBuffer.PrintNameOffset = (target_len + 1) * sizeof(WCHAR);
+-        memcpy( data->SymbolicLinkReparseBuffer.PathBuffer,
+-                target, (target_len + 1) * sizeof(WCHAR) );
+-        memcpy( data->SymbolicLinkReparseBuffer.PathBuffer + target_len + 1,
+-                target, (target_len + 1) * sizeof(WCHAR) );
+-    }
+-    else
+-    {
+-        data->SymbolicLinkReparseBuffer.Flags = 0;
+-        data->SymbolicLinkReparseBuffer.SubstituteNameLength = nt_target.Length;
+-        data->SymbolicLinkReparseBuffer.PrintNameOffset = nt_target.Length + sizeof(WCHAR);
+-        memcpy( data->SymbolicLinkReparseBuffer.PathBuffer,
+-                nt_target.Buffer, nt_target.Length + sizeof(WCHAR) );
+-        memcpy( data->SymbolicLinkReparseBuffer.PathBuffer + (nt_target.Length / sizeof(WCHAR)) + 1,
+-                target, (target_len + 1) * sizeof(WCHAR) );
+-        RtlFreeUnicodeString( &nt_target );
+-    }
+-
++    data->SymbolicLinkReparseBuffer.Flags = nt_target.Buffer ? 0 : SYMLINK_FLAG_RELATIVE;
++    data->SymbolicLinkReparseBuffer.PrintNameOffset = 0;
++    data->SymbolicLinkReparseBuffer.PrintNameLength = print_size;
++    data->SymbolicLinkReparseBuffer.SubstituteNameOffset = print_size;
++    data->SymbolicLinkReparseBuffer.SubstituteNameLength = substitute_size;
++    memcpy( data->SymbolicLinkReparseBuffer.PathBuffer, print, print_size );
++    memcpy( data->SymbolicLinkReparseBuffer.PathBuffer + print_size / sizeof(WCHAR), substitute, substitute_size );
++    RtlFreeUnicodeString( &nt_target );
+ 
+-    if (flags & SYMBOLIC_LINK_FLAG_DIRECTORY)
+-        options |= FILE_DIRECTORY_FILE;
+-    else
+-        options |= FILE_NON_DIRECTORY_FILE;
+-
+-    InitializeObjectAttributes( &attr, &nt_link, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    status = NtCreateFile( &file, GENERIC_WRITE, &attr, &io, NULL, 0, 0, FILE_CREATE, options, NULL, 0 );
+-    RtlFreeUnicodeString( &nt_link );
+-    if (status)
+-    {
+-        HeapFree( GetProcessHeap(), 0, data );
+-        return set_ntstatus( status );
+-    }
+-
+-    status = NtDeviceIoControlFile( file, NULL, NULL, NULL, &io, FSCTL_SET_REPARSE_POINT, data, size, NULL, 0 );
++    status = create_reparse_point( link, (flags & SYMBOLIC_LINK_FLAG_DIRECTORY) ? FILE_DIRECTORY_FILE
++                                                                                : FILE_NON_DIRECTORY_FILE, data, size );
+     HeapFree( GetProcessHeap(), 0, data );
+-    NtClose( file );
+     return set_ntstatus( status );
+ }
+ 

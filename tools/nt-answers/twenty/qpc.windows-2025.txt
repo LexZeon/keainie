@@ -1,0 +1,18 @@
+答 == x
+答 freq 10000000
+答 QueryPerformanceCounter             25.1 ns
+答 GetTickCount64                       1.6 ns
+答 GetSystemTimeAsFileTime              2.5 ns
+答 GetSystemTimePreciseAsFileTime      29.1 ns
+答 rdtsc                               11.2 ns
+答 GetCurrentThreadId                   1.9 ns
+答 GetLastError                         1.6 ns
+答 QueryUnbiasedInterruptTime           2.6 ns
+答 QueryPerformanceCounter             25.0 ns
+答 GetTickCount64                       1.6 ns
+答 GetSystemTimeAsFileTime              2.5 ns
+答 GetSystemTimePreciseAsFileTime      29.1 ns
+答 rdtsc                               11.3 ns
+答 GetCurrentThreadId                   1.9 ns
+答 GetLastError                         1.6 ns
+答 QueryUnbiasedInterruptTime           2.6 ns

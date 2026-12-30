@@ -79,7 +79,7 @@ fn exercise(change: Change, relative: bool, fenced: bool, via: bool, delete: boo
     let attempt = || {
         let found = find_to_open(&drives, asked, how(delete), false)?;
         let name = OpenName { drives: &drives, asked, itself: false };
-        open_existing_with(&found, how(delete), true, remove, true, Some(name)).map(|f| f.is_some())
+        open_existing_with(&found, how(delete), true, remove, Some(PLAIN), Some(name)).map(|f| f.is_some())
     };
     MOVE.set(Some((root.clone(), change)));
     let result = attempt();
@@ -235,5 +235,33 @@ fn retry_checks_sharing() -> io::Result<()> {
     );
     assert!(fs::read(other)?.is_empty());
     assert_eq!(fs::read(old)?, b"original");
+    fs::remove_dir_all(root)
+}
+
+/// 盖写要先等长度的锁（同一个文件正有一次大的写）。等的工夫原件给人改名成了备份、换上了新稿：
+/// 复核得在等到以后做，不然清空的是备份
+#[test]
+fn moved_to_backup_while_waiting() -> io::Result<()> {
+    let root = empty_folder("overwrite-waiting");
+    let (doc, old) = (root.join("doc"), root.join("old"));
+    fs::write(&doc, "original")?;
+    let id = identity(&doc)?.0;
+    let writing = crate::shared::lock_write(id)?;
+    let result = std::thread::scope(|scope| {
+        let opening = scope.spawn(|| {
+            let found = Found::at(doc.clone(), true, true)?;
+            Ok::<_, io::Error>(
+                open_existing_with(&found, how(false), true, false, Some(PLAIN), None).map(|file| file.is_some()),
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        fs::rename(&doc, &old)?;
+        fs::write(&doc, "new")?;
+        drop(writing);
+        opening.join().map_err(|_| io::Error::other("打开的那条线程崩了"))?
+    })?;
+    assert_eq!(fs::read_to_string(&old)?, "original");
+    assert_eq!(fs::read_to_string(&doc)?, "new");
+    assert_eq!(result, Ok(false), "从头再找");
     fs::remove_dir_all(root)
 }

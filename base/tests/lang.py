@@ -13,7 +13,8 @@ def check(rows):
     dot = {"de-DE", "es-ES", "pt-BR", "it-IT", "nl-NL", "da-DK", "ro-RO", "el-GR", "tr-TR", "vi-VN", "id-ID"}
     nbsp = {"sv-SE", "nb-NO", "fi-FI", "pl-PL", "cs-CZ", "hu-HU", "ru-RU", "uk-UA"}
     comma = {"zh-CN", "en-US", "zh-TW", "ja-JP", "ko-KR", "ar-EG", "he-IL", "hi-IN", "th-TH", "ms-MY"}
-    zero = {"ja-JP", "ko-KR", "hu-HU", "vi-VN", "id-ID"}
+    # 金额取整的。hu-HU、id-ID 照 CLDR 也该取整，真 Windows 2025 带两位（localefmt.c 的 */format）
+    zero = {"ja-JP", "ko-KR", "vi-VN"}
     expected = dot | nbsp | comma | {"fr-FR"}
     seen = set()
     for row in rows[1:]:

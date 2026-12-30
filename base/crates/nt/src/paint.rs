@@ -36,15 +36,9 @@ pub fn intersect(a: &Rect, b: &Rect) -> Rect {
     }
 }
 
-/// 挪 (`dx`, `dy`)。坐标是程序给的，加过头的停在 i32 的边上
+/// 挪 (`dx`, `dy`)（[`Rect::moved`]）
 pub fn offset(r: &Rect, dx: i32, dy: i32) -> Rect {
-    // 程序给的坐标可能挨着 32 位的边
-    Rect {
-        left: r.left.saturating_add(dx),
-        top: r.top.saturating_add(dy),
-        right: r.right.saturating_add(dx),
-        bottom: r.bottom.saturating_add(dy),
-    }
+    r.moved(dx, dy)
 }
 
 /// 两个都包进去；有一个空的就答另一个
@@ -202,9 +196,8 @@ impl Update {
             return self.rect();
         }
         let all = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
-        let border = self.border.as_ref().map_or(all, |border| {
-            intersect(&offset(&border.bounds(), window.left - client.left, window.top - client.top), &all)
-        });
+        let (x, y) = client.local((window.left, window.top));
+        let border = self.border.as_ref().map_or(all, |border| intersect(&border.bounds().moved(x, y), &all));
         bound(&border, &self.rect())
     }
 

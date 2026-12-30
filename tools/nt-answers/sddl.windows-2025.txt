@@ -1,0 +1,160 @@
+Sddl/0 control=8000 d=- s=- size=20 back=1 
+Sddl/1 control=8004 d=2,8 s=- size=28 back=3 D:
+Sddl/2 control=8010 d=- s=2,8 size=28 back=3 S:
+Sddl/3 control=8004 d=- s=- size=20 back=21 D:NO_ACCESS_CONTROL
+Sddl/4 control=9004 d=- s=- size=20 back=22 D:PNO_ACCESS_CONTROL
+Sddl/5 control=8010 d=- s=- size=20 back=21 S:NO_ACCESS_CONTROL
+Sddl/6 control=8004 d=- s=- size=20 back=21 D:NO_ACCESS_CONTROL
+Sddl/7 control=9004 d=2,8 s=- size=28 back=4 D:P
+Sddl/8 control=9404 d=2,8 s=- size=28 back=6 D:PAI
+Sddl/9 control=9504 d=2,8 s=- size=28 back=8 D:PARAI
+Sddl/10 control=8104 d=2,8 s=- size=28 back=5 D:AR
+Sddl/11 control=8404 d=2,8 s=- size=28 back=5 D:AI
+Sddl/12 control=a010 d=- s=2,8 size=28 back=4 S:P
+Sddl/13 control=a810 d=- s=2,8 size=28 back=6 S:PAI
+Sddl/14 control=aa10 d=- s=2,8 size=28 back=8 S:PARAI
+Sddl/15 control=8810 d=- s=2,1c,11:0:14:1 size=48 back=19 S:AI(ML;;NW;;;LW)
+Sddl/16 control=8010 d=- s=2,1c,11:0:14:7 size=48 back=21 S:(ML;;NWNRNX;;;ME)
+Sddl/17 control=8004 d=2,1c,0:0:14:10000000 s=- size=72 back=24 O:SYG:SYD:(A;;GA;;;SY)
+Sddl/18 control=9404 d=2,4c,0:3:14:1f01ff,0:3:18:1f01ff,0:3:18:1200a9 s=- size=128 back=73 O:BAG:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)
+Sddl/19 control=9004 d=2,30,0:0:14:c0000000,0:0:14:30000000 s=- size=68 back=34 D:P(A;;GWGR;;;WD)(A;;GAGX;;;AN)
+Sddl/20 control=8004 d=2,60,0:0:18:f003f,0:0:18:20019,0:0:14:20006,0:0:14:20019 s=- size=116 back=55 D:(A;;KA;;;BA)(A;;KR;;;BU)(A;;KW;;;IU)(A;;KR;;;SU)
+Sddl/21 control=8004 d=2,44,0:0:14:120089,0:0:14:120116,0:0:14:1200a0 s=- size=88 back=42 D:(A;;FR;;;NS)(A;;FW;;;LS)(A;;FX;;;AU)
+Sddl/22 control=8014 d=2,48,0:0:14:201fd,0:0:18:f01ff,0:0:14:2018d s=2,1c,2:80:14:f01ff size=120 back=134 D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)
+Sddl/23 control=8010 d=- s=2,1c,2:c0:14:1f01ff size=48 back=21 S:(AU;SAFA;FA;;;WD)
+Sddl/24 control=8010 d=- s=2,30,2:40:14:40000,2:80:14:80000 size=68 back=35 S:(AU;SA;WD;;;WD)(AU;FA;WO;;;WD)
+Sddl/25 control=8004 d=2,44,1:0:14:10000000,0:0:14:10000000,0:0:14:10000000 s=- size=88 back=42 D:(D;;GA;;;NU)(A;;GA;;;CO)(A;;GA;;;CG)
+Sddl/26 control=8004 d=2,20,0:1b:18:10000000 s=- size=52 back=24 D:(A;OICIIOID;GA;;;BA)
+Sddl/27 control=8004 d=2,1c,0:4:14:10000000 s=- size=48 back=18 D:(A;NP;GA;;;OW)
+Sddl/28 control=8004 d=2,20,0:0:18:10000000 s=- size=52 back=16 D:(A;;GA;;;AC)
+Sddl/29 control=8004 d=2,38,0:0:18:10000000,0:0:18:10000000 s=- size=76 back=37 D:(A;;GA;;;AC)(A;;GA;;;S-1-15-2-2)
+Sddl/30 control=8004 d=2,1c,0:0:14:f s=- size=48 back=22 D:(A;;CCDCLCSW;;;WD)
+Sddl/31 control=8004 d=2,1c,0:0:14:f s=- size=48 back=22 D:(A;;CCDCLCSW;;;WD)
+Sddl/32 control=8004 d=2,1c,0:0:14:f s=- size=48 back=22 D:(A;;CCDCLCSW;;;WD)
+Sddl/33 control=8004 d=2,1c,0:0:14:f s=- size=48 back=22 D:(A;;CCDCLCSW;;;WD)
+Sddl/34 control=8004 d=2,1c,0:0:14:1f0003 s=- size=48 back=24 D:(A;;0x1f0003;;;WD)
+Sddl/35 control=8004 d=4,30,5:0:28:100 s=- size=68 back=53 D:(OA;;CR;ab721a53-1e2f-11d0-9819-00aa0040529b;;WD)
+Sddl/36 control=8004 d=4,44,5:2:3c:30 s=- size=88 back=93 D:(OA;CI;RPWP;bf9679c0-0de6-11d0-a285-00aa003049e2;bf967aba-0de6-11d0-a285-00aa003049e2;BA)
+Sddl/37 control=8004 d=4,34,5:0:2c:100 s=- size=72 back=53 D:(OA;;CR;;bf967aba-0de6-11d0-a285-00aa003049e2;BA)
+Sddl/38 control=8004 d=4,20,1:0:14:100 s=- size=52 back=16 D:(D;;CR;;;WD)
+Sddl/39 control=8010 d=- s=4,30,7:40:28:100 size=68 back=55 S:(OU;SA;CR;ab721a53-1e2f-11d0-9819-00aa0040529b;;WD)
+Sddl/40 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/41 control=8004 d=2,30,0:0:14:10000000,0:0:14:10000000 s=- size=68 back=29 D:(A;;GA;;;WD)(A;;GA;;;SY)
+Sddl/42 e=1336
+Sddl/43 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/44 control=8004 d=2,1c,0:0:14:10000000 s=- size=60 back=20 O:SYD:(A;;GA;;;WD)
+Sddl/45 control=8000 d=- s=- size=32 back=5 O:SY
+Sddl/46 control=8000 d=- s=- size=44 back=9 O:SYG:SY
+Sddl/47 e=1336
+Sddl/48 e=87
+Sddl/49 e=1804
+Sddl/50 e=1336
+Sddl/51 e=1004
+Sddl/52 e=1337
+Sddl/53 e=1332
+Sddl/54 control=8004 d=2,1c,0:0:14:0 s=- size=48 back=14 D:(A;;;;;WD)
+Sddl/55 e=87
+Sddl/56 e=87
+Sddl/57 e=1337
+Sddl/58 e=1332
+Sddl/59 e=1337
+Sddl/60 e=1804
+Sddl/61 e=87
+Sddl/62 e=87
+Sddl/63 control=8004 d=2,14c,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:18:10000000,0:0:14:10000000,0:0:14:10000000,0:0:14:10000000 s=- size=352 back=185 D:(A;;GA;;;BG)(A;;GA;;;PU)(A;;GA;;;RD)(A;;GA;;;MU)(A;;GA;;;LU)(A;;GA;;;NO)(A;;GA;;;BO)(A;;GA;;;PO)(A;;GA;;;RE)(A;;GA;;;ER)(A;;GA;;;RU)(A;;GA;;;PS)(A;;GA;;;RC)(A;;GA;;;WR)
+Sddl/64 control=8010 d=- s=2,6c,11:0:14:1,11:0:14:1,11:0:14:1,11:0:14:1,11:0:14:1 size=128 back=73 S:(ML;;NW;;;SI)(ML;;NW;;;HI)(ML;;NW;;;MP)(ML;;NW;;;ME)(ML;;NW;;;LW)
+Sddl/65 control=8010 d=- s=2,1c,11:3:14:2 size=48 back=27 S:(ML;OICI;NR;;;S-1-16-0)
+Sddl/66 control=8004 d=2,34,9:0:2c:1200a0 s=- size=72 back=32 D:(XA;;FX;;;WD;(@USER.x == 1))
+Sddl/67 control=8010 d=- s=2,5c,12:0:54:0 size=112 back=3 S:
+Sddl/68 e=87
+Sddl/69 e=87
+Sddl/70 control=9404 d=2,1c,0:0:14:10000000 s=- size=48 back=19 D:PAI(A;;GA;;;WD)
+Sddl/71 e=1004
+Sddl/72 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/73 e=1336
+Sddl/74 e=1336
+Sddl/75 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/76 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/77 e=1336
+Sddl/78 e=1336
+Sddl/79 e=1705
+Sddl/80 control=8004 d=4,20,0:0:14:100 s=- size=52 back=16 D:(A;;CR;;;WD)
+Sddl/81 e=1804
+Sddl/82 e=1804
+Sddl/83 e=87
+Sddl/84 e=1336
+Sddl/85 e=87
+Sddl/86 control=8004 d=2,1c,0:0:14:ffffffff s=- size=48 back=24 D:(A;;0xffffffff;;;WD)
+Sddl/87 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;WD)
+Sddl/88 e=1336
+Sddl/89 e=87
+Sddl/90 control=8000 d=- s=- size=32 back=5 O:SY
+Sddl/91 control=8004 d=2,1c,0:0:14:f0000 s=- size=48 back=22 D:(A;;SDRCWDWO;;;WD)
+Sddl/92 control=8004 d=2,1c,0:0:14:120089 s=- size=48 back=16 D:(A;;FR;;;WD)
+Sddl/93 control=8004 d=2,1c,0:0:14:100000 s=- size=48 back=24 D:(A;;0x100000;;;WD)
+Sddl/94 e=1336
+Sddl/95 e=1336
+Sddl/96 control=8010 d=- s=2,1c,11:0:14:1 size=48 back=17 S:(ML;;NW;;;LW)
+Sddl/97 e=1337
+Sddl/98 control=8004 d=2,1c,0:0:14:10000000 s=- size=48 back=16 D:(A;;GA;;;LW)
+Sddl/sid_AA S-1-5-32-579
+Sddl/sid_AC S-1-15-2-1
+Sddl/sid_AN S-1-5-7
+Sddl/sid_AO S-1-5-32-548
+Sddl/sid_AP e=1337
+Sddl/sid_AS S-1-18-1
+Sddl/sid_AU S-1-5-11
+Sddl/sid_BA S-1-5-32-544
+Sddl/sid_BG S-1-5-32-546
+Sddl/sid_BO S-1-5-32-551
+Sddl/sid_BU S-1-5-32-545
+Sddl/sid_CD S-1-5-32-574
+Sddl/sid_CG S-1-3-1
+Sddl/sid_CN e=1337
+Sddl/sid_CO S-1-3-0
+Sddl/sid_CY S-1-5-32-569
+Sddl/sid_DD e=1337
+Sddl/sid_ED S-1-5-9
+Sddl/sid_ER S-1-5-32-573
+Sddl/sid_ES S-1-5-32-576
+Sddl/sid_HA S-1-5-32-578
+Sddl/sid_HI S-1-16-12288
+Sddl/sid_HO S-1-5-32-584
+Sddl/sid_IS S-1-5-32-568
+Sddl/sid_IU S-1-5-4
+Sddl/sid_LS S-1-5-19
+Sddl/sid_LU S-1-5-32-559
+Sddl/sid_LW S-1-16-4096
+Sddl/sid_ME S-1-16-8192
+Sddl/sid_MP S-1-16-8448
+Sddl/sid_MS S-1-5-32-577
+Sddl/sid_MU S-1-5-32-558
+Sddl/sid_NO S-1-5-32-556
+Sddl/sid_NS S-1-5-20
+Sddl/sid_NU S-1-5-2
+Sddl/sid_OW S-1-3-4
+Sddl/sid_PO S-1-5-32-550
+Sddl/sid_PS S-1-5-10
+Sddl/sid_PU S-1-5-32-547
+Sddl/sid_RA S-1-5-32-575
+Sddl/sid_RC S-1-5-12
+Sddl/sid_RD S-1-5-32-555
+Sddl/sid_RE S-1-5-32-552
+Sddl/sid_RM S-1-5-32-580
+Sddl/sid_RS e=1337
+Sddl/sid_RU S-1-5-32-554
+Sddl/sid_SI S-1-16-16384
+Sddl/sid_SO S-1-5-32-549
+Sddl/sid_SS S-1-18-2
+Sddl/sid_SU S-1-5-6
+Sddl/sid_SY S-1-5-18
+Sddl/sid_UD S-1-5-84-0-0-0-0-0
+Sddl/sid_WD S-1-1-0
+Sddl/sid_WR S-1-5-33
+Sddl/sid_wd S-1-1-0
+Sddl/table_0 1 
+Sddl/table_1 1 D:NO_ACCESS_CONTROL
+Sddl/table_2 1 D:
+Sddl/table_3 1 
+Sddl/table_4 1 S:NO_ACCESS_CONTROL
+Sddl/table_5 1 S:

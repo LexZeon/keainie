@@ -11,13 +11,29 @@ type Key = unsafe extern "C" fn(Id) -> i32;
 type Scale = unsafe extern "C" fn(Id, i32);
 type Reply = unsafe extern "C" fn(Id, *const u32, usize);
 type Shot = unsafe extern "C" fn(u32, u32, u32, Id, Reply) -> i32;
+type Said = unsafe extern "C" fn(Id, *const libc::c_char);
+type Script = unsafe extern "C" fn(u32, *const libc::c_char, Id, Said) -> i32;
 struct Api {
     call: Call,
     key: Key,
     scale: Scale,
     shot: Shot,
+    script: Option<Script>,
 }
 static API: OnceLock<Option<Api>> = OnceLock::new();
+
+type Wake = Box<dyn Fn(u32) + Send + Sync>;
+static WAKE: OnceLock<Wake> = OnceLock::new();
+/// ADR 0403：网页有了新事件，往那扇消息窗口投一条，不用等它下一次定时来问。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_wake(call: Wake) {
+    let _ = WAKE.set(call);
+}
+extern "C" fn wake(hwnd: u32) {
+    if let Some(call) = WAKE.get() {
+        call(hwnd);
+    }
+}
 
 fn library() -> Option<std::path::PathBuf> {
     let path = std::env::current_exe().ok()?.with_file_name("webview.so");
@@ -58,11 +74,17 @@ fn load() -> Option<Api> {
             let no = CString::new(crate::texts::say!("base.open.cancel")).ok()?;
             set(yes.as_ptr(), no.as_ptr(), crate::texts::rtl());
         }
+        let waker = libc::dlsym(lib, c"keainie_web_wake".as_ptr());
+        if !waker.is_null() {
+            let set: unsafe extern "C" fn(extern "C" fn(u32)) = std::mem::transmute(waker);
+            set(wake);
+        }
         Some(Api {
             call: std::mem::transmute::<Id, Call>(call),
             key: std::mem::transmute::<Id, Key>(key),
             scale: std::mem::transmute::<Id, Scale>(scale),
             shot: std::mem::transmute::<Id, Shot>(shot),
+            script: std::mem::transmute::<Id, Option<Script>>(libc::dlsym(lib, c"keainie_web_script".as_ptr())),
         })
     }
 }
@@ -152,4 +174,29 @@ pub(crate) fn shot(hwnd: u32, w: usize, h: usize) -> Option<std::sync::mpsc::Rec
         }
         Some(receiver)
     })?
+}
+
+unsafe extern "C" fn said(ctx: Id, text: *const libc::c_char) {
+    // 安全：keainie_web_script 接单才接走这个 Box，恰好回答一次
+    let sender = Box::from_raw(ctx.cast::<std::sync::mpsc::Sender<String>>());
+    let _ = sender.send(std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned());
+}
+
+/// 台子的 `js`：在这扇窗口（0 是随便哪扇）的网页里跑一段。这个进程没有网页的答 None
+pub(crate) fn script(hwnd: u32, code: &str) -> Option<String> {
+    let start = API.get()?.as_ref()?.script?;
+    let code = CString::new(code).ok()?;
+    let answer = on_main(move |_| {
+        let (sender, receiver) = std::sync::mpsc::channel::<String>();
+        let ctx = Box::into_raw(Box::new(sender));
+        // 安全：同 shot，没接单的当场回收
+        unsafe {
+            if start(hwnd, code.as_ptr(), ctx.cast(), said) == 0 {
+                drop(Box::from_raw(ctx));
+                return None;
+            }
+        }
+        Some(receiver)
+    })??;
+    Some(answer.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| "没有回答".into()))
 }

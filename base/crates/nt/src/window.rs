@@ -85,6 +85,9 @@ pub fn default_place(
     work: crate::metrics::Rect,
     slot: i32,
 ) -> ((i32, i32, i32, i32), bool) {
+    // 16 位时候的 CW_USEDEFAULT 也认（farpos.c 的 make_*_x4、make_*_s4）
+    let old = |v: i32| if v == 0x8000 { USE_DEFAULT } else { v };
+    let (x, cx) = (old(x), old(cx));
     if style & (WS_POPUP | WS_CHILD) != 0 {
         let (x, y) = if x == USE_DEFAULT { (0, 0) } else { (x, y) };
         let (cx, cy) = if cx == USE_DEFAULT { (0, 0) } else { (cx, cy) };
@@ -96,7 +99,7 @@ pub fn default_place(
     let (x, y) = if used { corner } else { (x, y) };
     let (cx, cy) = match cx {
         USE_DEFAULT if used => size,
-        USE_DEFAULT => (corner.0 + size.0 - x, corner.1 + size.1 - y),
+        USE_DEFAULT => ((corner.0 + size.0).saturating_sub(x), (corner.1 + size.1).saturating_sub(y)),
         _ => (cx, cy),
     };
     ((x, y, cx, cy), used)
@@ -143,10 +146,12 @@ pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
 pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WS_EX_CONTEXTHELP: u32 = 0x400;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
 pub const WS_EX_STATICEDGE: u32 = 0x0002_0000;
 /// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
 pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+pub const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 /// 从右往左排的（文档「Extended Window Styles」「Window Layout and Mirroring」）
 pub const WS_EX_LAYOUTRTL: u32 = 0x0040_0000;
 
@@ -270,6 +275,27 @@ pub struct WindowPos {
 }
 
 pub const WINDOW_POS_SIZE: usize = 40;
+
+/// 程序说窗口摆哪、多大，真 Windows 只认 16 位：位置收进 [-32768, 32767]，宽高收进 [0, 65535]（farpos.c 的 make_*、move_*）。
+/// 窗口过程在 WM_WINDOWPOSCHANGING 里改的、SetWindowPlacement 给的不收（同一题的 edit_*、place_*）
+pub fn reachable((x, y): (i32, i32)) -> (i32, i32) {
+    let near = |v: i32| v.clamp(i16::MIN.into(), i16::MAX.into());
+    (near(x), near(y))
+}
+
+/// 同 [`reachable`]，宽高
+pub fn holdable((cx, cy): (i32, i32)) -> (i32, i32) {
+    (cx.clamp(0, u16::MAX.into()), cy.clamp(0, u16::MAX.into()))
+}
+
+impl WindowPos {
+    /// 程序给 SetWindowPos 这几个的：说了不挪、不改大小的那两样照原样留着（minpos.c 的消息里看得到原数）
+    pub fn asked(self) -> WindowPos {
+        let (x, y) = if self.flags & SWP_NOMOVE != 0 { (self.x, self.y) } else { reachable((self.x, self.y)) };
+        let (cx, cy) = if self.flags & SWP_NOSIZE != 0 { (self.cx, self.cy) } else { holdable((self.cx, self.cy)) };
+        WindowPos { x, y, cx, cy, ..self }
+    }
+}
 
 /// DefWindowProc 替窗口记着的几样
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -730,7 +756,8 @@ impl Window {
     /// 上屏时看着是什么
     pub fn look(&self) -> crate::layered::Look {
         let shape = self.shape.clone().filter(|_| self.parent == 0);
-        crate::layered::Look::of(self.layer, self.glass, self.style).shaped(shape)
+        let bare = self.ex_style & WS_EX_NOREDIRECTIONBITMAP != 0 && self.layer.is_plain();
+        crate::layered::Look::of(self.layer, self.glass.bared(bare), self.style).shaped(shape)
     }
 
     /// 屏幕上看，窗口占着哪一块：有形状的是形状落在窗口里的那块，没有的是整个矩形
@@ -740,7 +767,9 @@ impl Window {
 
     /// 屏幕上的这一点（在窗口矩形里的）在不在形状里
     fn shape_has(&self, x: i32, y: i32) -> bool {
-        self.shape.as_ref().is_none_or(|shape| shape.contains(x - self.window.left, y - self.window.top))
+        self.shape
+            .as_ref()
+            .is_none_or(|shape| shape.contains(x.saturating_sub(self.window.left), y.saturating_sub(self.window.top)))
     }
 
     /// 边框里有哪几样：滚动条、菜单，最小化着没有。变了的报 EVENT_OBJECT_REORDER（真 Windows 2025 的 `Events/scroll` 的 bar、
@@ -770,10 +799,10 @@ impl Window {
     /// 顶层窗口的画面盖住哪一块（屏幕坐标，[`canvas_rect`]）。画面是程序交来的、有形状的盖住整个窗口
     pub fn canvas(&self) -> Rect {
         if self.layer.is_updated() || self.shape.is_some() {
-            return self.window;
+            return holdable_canvas(self.window);
         }
         let _units = crate::metrics::layout_at(self.scale());
-        canvas_rect(self.style, self.ex_style, self.window, self.client)
+        holdable_canvas(canvas_rect(self.style, self.ex_style, self.window, self.client))
     }
 }
 
@@ -812,9 +841,9 @@ impl Near {
     /// 只留在 `area`（屏幕坐标）里的那一截，形状跟着
     fn within(self, area: &Rect) -> Near {
         let cut = crate::paint::intersect(&self.window, area);
-        let shape = self
-            .shape
-            .map(|shape| std::sync::Arc::new(shape.offset(self.window.left - cut.left, self.window.top - cut.top)));
+        let shape = self.shape.map(|shape| {
+            std::sync::Arc::new(shape.offset(self.window.left, self.window.top).seen_from(cut.left, cut.top))
+        });
         Near { window: cut, shape, ..self }
     }
 }
@@ -2677,8 +2706,8 @@ pub fn bar_hit(style: u32, client: &Rect, fit: [bool; 2], x: i32, y: i32) -> Opt
     const HTVSCROLL: i64 = 7;
     const HTBOTTOMRIGHT: i64 = 17;
     let band = |has: u32, fit: bool, edge: i32, size: i32, at: i32| {
-        let from = if fit { edge } else { edge - size };
-        style & has != 0 && (from..from + size).contains(&at)
+        let from = if fit { edge } else { edge.saturating_sub(size) };
+        style & has != 0 && (from..from.saturating_add(size)).contains(&at)
     };
     let inside = (client.left..client.right).contains(&x) && (client.top..client.bottom).contains(&y);
     let metric = |index| system_metric(index, &Screen::FALLBACK);
@@ -2709,17 +2738,11 @@ fn client_and_bars(style: u32, ex_style: u32, menu: bool, window: Rect, flat: bo
     let metric = |index| system_metric(index, &Screen::FALLBACK);
     let (x, y, caption) =
         frame_layers(style, ex_style & !WS_EX_CLIENTEDGE, new_program(), crate::metrics::layout_dpi(), flat);
-    let (left, top) = (window.left + x, window.top + y + caption + if menu { metric(15) } else { 0 });
-    let mut client = Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) };
+    let mut client = window.shrunk(x, y + caption + if menu { metric(15) } else { 0 }, x, y);
     let empty = client.width() == 0 || client.height() == 0;
     let (edge_x, edge_y) = (metric(45), metric(46));
     if ex_style & WS_EX_CLIENTEDGE != 0 && client.width() >= 2 * edge_x && client.height() >= 2 * edge_y {
-        client = Rect {
-            left: client.left + edge_x,
-            top: client.top + edge_y,
-            right: client.right - edge_x,
-            bottom: client.bottom - edge_y,
-        };
+        client = client.grown(-edge_x, -edge_y);
     }
     let fit = [!empty && client.width() >= metric(2), !empty && client.height() > metric(3)];
     if style & WS_VSCROLL != 0 && fit[0] {
@@ -2735,9 +2758,16 @@ fn client_and_bars(style: u32, ex_style: u32, menu: bool, window: Rect, flat: bo
 /// 顶层窗口在 Mac 上露出来的就是这一块（里程碑 M2：菜单栏要露出来）
 pub fn inner_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
     let (x, y, caption) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
-    let left = window.left + x;
-    let top = window.top + y + caption;
-    Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
+    window.shrunk(x, y + caption, x, y)
+}
+
+/// 画面最多留多大：窗口能有 65535 见方，那要 16 GB。真 Windows 只画得到屏幕上的那块（farshape.c 的 large_*）；
+/// 这里从左上角留起，窗口挪动时画面不用重排。每边不过 16384（苹果公开的「Metal Feature Set Tables」：2D 纹理最大边长），一共不过 2^27 点
+fn holdable_canvas(r: Rect) -> Rect {
+    const LONGEST: i32 = 1 << 14;
+    let (w, h) = (r.width().min(LONGEST), r.height().min(LONGEST));
+    let h = if i64::from(w) * i64::from(h) > 1 << 27 { h.min(LONGEST / 2) } else { h };
+    Rect { right: r.right.min(r.left.saturating_add(w)), bottom: r.bottom.min(r.top.saturating_add(h)), ..r }
 }
 
 /// 顶层窗口的画面盖住哪一块：平常是 [`inner_rect`]。程序答 WM_NCCALCSIZE 时把客户区留到了边框、标题栏里
@@ -2771,7 +2801,7 @@ pub fn own_caption(style: u32, ex_style: u32, window: Rect, client: Rect) -> boo
 /// （真 Windows 的 `Window/menubar_bar`：400×240 的重叠窗口在窗口里 (8, 31)、384×19，SM_CYMENU 20，客户区在它下面 1 个像素）
 pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect, high: i32) -> Rect {
     let inner = inner_rect(style, ex_style, window);
-    let bottom = (inner.top + high).min(inner.bottom);
+    let bottom = inner.top.saturating_add(high).min(inner.bottom);
     Rect { bottom, ..inner }
 }
 
@@ -2785,11 +2815,12 @@ fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: boo
     // 问的是样式，不是哪个窗口：WS_EX_WINDOWEDGE 不管（考题 edit/edges.c 的 make_*_20100）
     let (x, y, caption) = frame_for(style, ex_style & !WS_EX_WINDOWEDGE, new, dpi);
     let bar = if menu { metric_for_dpi(15, &Screen::FALLBACK, dpi) } else { 0 };
+    // 答给程序的，真机装不下就绕回来（farpos.c 的 adjust_*）
     Rect {
-        left: client.left - x,
-        top: client.top - y - caption - bar,
-        right: client.right + x,
-        bottom: client.bottom + y,
+        left: client.left.wrapping_sub(x),
+        top: client.top.wrapping_sub(y + caption + bar),
+        right: client.right.wrapping_add(x),
+        bottom: client.bottom.wrapping_add(y),
     }
 }
 
@@ -2797,6 +2828,42 @@ fn window_rect_for(style: u32, ex_style: u32, menu: bool, client: Rect, new: boo
 mod tests {
     use super::*;
     use crate::metrics::metric_for;
+
+    /// 真 Windows 2025 的 farpos.c：SetWindowPos 的位置、大小收进 16 位，没让它挪、改大小的原样留着；0x8000 也当没给
+    #[test]
+    fn a_place_is_kept_within_sixteen_bits() {
+        let far = WindowPos {
+            x: i32::MIN,
+            y: i32::MAX,
+            cx: -5,
+            cy: 70000,
+            ..WindowPos::from_bytes(&[0; WINDOW_POS_SIZE]).unwrap()
+        };
+        let at = |flags| {
+            let p = WindowPos { flags, ..far }.asked();
+            (p.x, p.y, p.cx, p.cy)
+        };
+        assert_eq!(at(0), (-32768, 32767, 0, 65535));
+        assert_eq!(at(SWP_NOMOVE), (i32::MIN, i32::MAX, 0, 65535));
+        assert_eq!(at(SWP_NOSIZE), (-32768, 32767, -5, 70000));
+        let work = Rect { left: 0, top: 0, right: 1024, bottom: 720 };
+        assert_eq!(default_place(WS_POPUP, (0x8000, 9, 0x8000, 9), work, 0), ((0, 0, 0, 0), false));
+    }
+
+    /// 65535 见方的窗口画面要 16 GB：从左上角留一块，平常的一点不少
+    #[test]
+    fn a_huge_canvas_is_cut_from_the_top_left() {
+        let size = |x, y, w, h| {
+            let r = holdable_canvas(Rect::sized(x, y, w, h));
+            assert_eq!((r.left, r.top), (x, y));
+            (r.width(), r.height())
+        };
+        assert_eq!(size(-8, -8, 7680, 4320), (7680, 4320));
+        assert_eq!(size(5, 5, 65535, 65535), (16384, 8192));
+        assert_eq!(size(5, 5, 65535, 40), (16384, 40));
+        assert_eq!(size(i32::MAX - 3, 5, 9, 9), (3, 9));
+        assert_eq!(size(0, 0, 0, 0), (0, 0));
+    }
 
     /// 真 Windows 2025 的 deskparent.c 的 style_*：WS_CHILD、WS_POPUP 都没有的补标题栏，于是也有 WS_EX_WINDOWEDGE；
     /// CREATESTRUCT 里的扩展样式只看程序给的
@@ -3484,7 +3551,9 @@ mod tests {
             };
             let m = Move { hwnd: one, after, topmost: None, stay: false };
             let (before, was) = (written(), order.clone());
+            let turns = a.turns(m);
             let moved = zorder::shift(&mut order, m);
+            assert_eq!(turns, moved, "第 {round} 回 {m:x?} {was:x?}");
             assert_eq!(a.put(m), moved, "第 {round} 回 {m:x?} {was:x?}");
             assert_eq!(a.children(top), order.iter().map(|&(w, _)| w).collect::<Vec<_>>(), "第 {round} 回 {m:x?}");
             let wrote = written() - before;

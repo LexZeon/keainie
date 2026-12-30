@@ -135,8 +135,11 @@ pub enum Event {
     },
     /// 真 Windows 的 Window/state_normal_11：同线程强制最小化，取消息时才摆。
     ForceMinimize(u32),
-    /// 这条线程的顶层窗口去掉了标题栏，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）
-    Reframe(u32),
+    /// 这条线程的顶层窗口换了样式，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）。`quiet` 见 Placing
+    Reframe {
+        hwnd: u32,
+        quiet: bool,
+    },
     /// 这条线程装的窗口事件钩子 `hook` 要听的一件事（[`crate::win_event`]）
     Happened {
         hook: u32,
@@ -451,6 +454,21 @@ impl Filter {
     /// 这一种要不要：投递的看 QS_POSTMESSAGE，输入的看它自己那一位
     fn wants(&self, kind: u32) -> bool {
         self.kinds == 0 || self.kinds & kind != 0
+    }
+}
+
+/// 系统时钟走一格多久（100 纳秒；文档「GetTickCount」：10 到 16 毫秒，真 Windows 平常 15.625 毫秒）
+const CLOCK_TICK: u64 = 156_250;
+
+/// PeekMessage 的标志里只要哪几种。文档「PeekMessageW」的 PM_QS_POSTMESSAGE 是投递的、热键、计时器三种，给了一种另两种也取得到
+/// （timerorder.c 的 `kind_*`）
+pub fn asked_kinds(flags: u32) -> u32 {
+    const POSTED: u32 = QS_POSTMESSAGE | QS_HOTKEY | QS_TIMER;
+    let kinds = flags >> 16;
+    if kinds & POSTED != 0 {
+        kinds | POSTED
+    } else {
+        kinds
     }
 }
 
@@ -1443,7 +1461,7 @@ impl Queue {
         let rate = u64::from(elapse.clamp(USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)) * 10_000;
         let mut timer = Timer { hwnd, id, rate, callback, due: self.now.at + rate };
         let empty = self.timers.is_empty();
-        // SetTimer：只有给了在用的号才重设，保留原位。窗口自己的 0 号也可以重设。
+        // SetTimer：只有给了在用的号才重设。窗口自己的 0 号也可以重设。
         let old =
             if hwnd == 0 && id == 0 { None } else { self.timers.iter_mut().find(|t| t.hwnd == hwnd && t.id == id) };
         if let Some(old) = old {
@@ -1729,8 +1747,13 @@ impl Queue {
         {
             let now = self.now;
             let mut takes = filter.window_search(order);
-            let timer = self.timers.iter_mut().find(|t| t.due <= now.at && takes(t.hwnd))?;
-            timer.due = now.at + timer.rate;
+            // 先到点的先给；系统时钟同一格里到点的先给后设的，给过的排到最后（timerorder.c 的 same、due、turns_two）
+            let due = self.timers.iter().enumerate().rev().filter(|(_, t)| t.due <= now.at && takes(t.hwnd));
+            let (index, _) = due.min_by_key(|(_, t)| t.due / CLOCK_TICK)?;
+            self.timers[..=index].rotate_right(1);
+            let timer = &mut self.timers[0];
+            // 从到点的那一刻接着算，不从取走算起（timerorder.c 的 anchor、after）
+            timer.due += ((now.at - timer.due) / timer.rate + 1) * timer.rate;
             let message = timer.message(now);
             self.source = (0, 0);
             if !remove {
@@ -1796,7 +1819,7 @@ impl Queue {
             | Event::Show { hwnd: h, .. }
             | Event::ForceMinimize(h)
             | Event::Screen(h, _)
-            | Event::Reframe(h) => *h != hwnd,
+            | Event::Reframe { hwnd: h, .. } => *h != hwnd,
             _ => true,
         });
         self.clear_ime(hwnd);
@@ -1972,7 +1995,7 @@ mod tests {
             q.post(message(a, MID));
             q.post(message(b, MID));
         }
-        q.push_event(Event::Reframe(W));
+        q.push_event(Event::Reframe { hwnd: W, quiet: true });
         assert!(q.has_due_in(Some(&branch), &tree));
         assert_eq!(tree.checks.replace(0), 2);
         assert_eq!(q.take_marked(branch, false, &tree), None);
@@ -2026,10 +2049,10 @@ mod tests {
         tree.1.set(b);
         assert_eq!(q.due_for_message(timer, &tree), Some(160_000));
         assert_eq!(tree.0.replace(0), 2);
-        assert_eq!(q.take_marked(timer, true, &tree).map(|(m, _)| m.wparam), Some(2));
+        assert_eq!(q.take_marked(timer, true, &tree).map(|(m, _)| m.wparam), Some(64));
         assert_eq!(q.take_marked(key, true, &tree).map(|(m, _)| m.hwnd), Some(b));
         tree.1.set(a);
-        assert_eq!(q.take_marked(timer, true, &tree).map(|(m, _)| m.wparam), Some(1));
+        assert_eq!(q.take_marked(timer, true, &tree).map(|(m, _)| m.wparam), Some(63));
         assert_eq!(q.take_marked(key, true, &tree).map(|(m, _)| m.hwnd), Some(a));
     }
 
@@ -2177,8 +2200,8 @@ mod tests {
                 assert_eq!(q.pop_event(None), Some(Event::Sent(other)));
             }
             assert!(!q.has_due(None));
-            q.push_event(Event::Reframe(W + 1));
-            assert_eq!(q.pop_event(Some(&all)), Some(Event::Reframe(W + 1)));
+            q.push_event(Event::Reframe { hwnd: W + 1, quiet: true });
+            assert_eq!(q.pop_event(Some(&all)), Some(Event::Reframe { hwnd: W + 1, quiet: true }));
             assert_eq!(q.pop_event(Some(&all)), None);
             assert!(!q.wakes(QS_SENDMESSAGE, true));
             assert_eq!(q.status(QS_SENDMESSAGE), 0);
@@ -2344,7 +2367,7 @@ mod tests {
                 q.set_paint(W, true);
             },
             |q| q.post_input(message(W, 0x200), 0),
-            |q| q.push_event(Event::Reframe(W)),
+            |q| q.push_event(Event::Reframe { hwnd: W, quiet: true }),
             |q| _ = q.set_timer(W, 1, 1000, 0),
             |q| _ = q.hover.start(W, crate::hover::TME_HOVER, 400, Some((W, true)), (0, 0), 0),
         ];
@@ -2641,7 +2664,7 @@ mod tests {
         q.push_event(Event::Show { hwnd: W, command: 5 });
         q.push_event(Event::ForceMinimize(W));
         q.push_event(Event::Place(WindowPos { hwnd: W.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags: 0 }));
-        q.push_event(Event::Reframe(W));
+        q.push_event(Event::Reframe { hwnd: W, quiet: true });
         assert!(q.forget_window(W) && !q.forget_window(W));
         assert_eq!(q.events.len(), 1);
         assert_eq!((gone.outcome(), kept.outcome()), (Outcome::Lost, Outcome::Pending));
@@ -3139,9 +3162,9 @@ mod tests {
         assert_eq!(q.next_due(), None);
     }
 
-    /// ADR 0273：到点时间只管是否能取，不改设立次序。还有到点的时不重复记新消息。
+    /// timerorder.c：都到点了的先给先到点的。还有到点的时不重复记新消息。
     #[test]
-    fn earlier_deadline_does_not_reorder_timer_messages() {
+    fn earlier_deadline_comes_first_among_due_timers() {
         let mut q = Queue::default();
         let at = |ms| Now { at: ms * 10_000u64, ..Now::default() };
         let all = Filter { window: Window::Any, ..only(0, 0) };
@@ -3153,13 +3176,41 @@ mod tests {
         assert_eq!(q.status(QS_TIMER), QS_TIMER << 16 | QS_TIMER);
         q.tick(at(40));
         assert_eq!(q.status(QS_TIMER), QS_TIMER << 16);
-        assert_eq!(q.take(all, true).map(|m| m.wparam), Some(1));
         assert_eq!(q.take(all, true).map(|m| m.wparam), Some(id));
-        q.tick(at(49));
+        assert_eq!(q.take(all, true).map(|m| m.wparam), Some(1));
+        // 每 10 毫秒一回、头一回 15 毫秒到的，40 毫秒才取：下一回是 45，不是 50（timerorder.c 的 anchor）
+        q.tick(at(44));
         assert_eq!(q.take(all, true), None);
-        q.tick(at(50));
+        q.tick(at(45));
         assert!(q.wakes(QS_TIMER, false));
         assert_eq!(q.take(all, true).map(|m| m.wparam), Some(id));
+    }
+
+    /// timerorder.c 的 same、again_same、turns、turns_two：一起到点的先给后设的，重设不换位置；每回都又到点的轮着来。
+    /// PM_QS_* 投递的、热键、计时器给一种就三种都要（`kind_*`）
+    #[test]
+    fn due_timers_take_turns() {
+        let mut q = Queue::default();
+        let at = |ms| Now { at: ms * 10_000u64, ..Now::default() };
+        let all = Filter { window: Window::Any, ..only(0, 0) };
+        for id in [1, 2, 3, 1] {
+            q.set_timer(W, id, 50, 0);
+        }
+        let got = (1..=9).map(|i| {
+            q.tick(at(i * 120));
+            q.take(all, true).map_or(0, |m| m.wparam)
+        });
+        assert!(got.eq([3, 2, 1, 3, 2, 1, 3, 2, 1]));
+        let got = (10..=13).flat_map(|i| {
+            q.tick(at(i * 120));
+            [(); 2].map(|()| q.take(all, true).map_or(0, |m| m.wparam))
+        });
+        assert!(got.eq([3, 2, 1, 3, 2, 1, 3, 2]));
+        let posted = QS_POSTMESSAGE | QS_HOTKEY | QS_TIMER;
+        let cases = [(QS_TIMER, posted), (QS_HOTKEY, posted), (QS_POSTMESSAGE | QS_PAINT, posted | QS_PAINT)];
+        for (kinds, want) in cases.into_iter().chain([(0, 0), (QS_SENDMESSAGE, QS_SENDMESSAGE)]) {
+            assert_eq!(asked_kinds(kinds << 16 | 1), want, "{kinds:x}");
+        }
     }
 
     /// SetTimer、KillTimer 和 ADR 0273：窗口号不占线程号，撤掉的号从大往小重用。
@@ -3183,12 +3234,14 @@ mod tests {
         for i in [63, 64, 127, 130] {
             assert_eq!(q.set_timer(0, 0, 10, 4), top - i);
         }
-        // Window/timer_no_window：wParam 是答的号。重设仍在原位，新建的在队尾。
+        // Window/timer_no_window：wParam 是答的号。重设仍在原位，后新建的先给。
         q.tick(Now { at: 100_000, tick: 10, pt: (0, 0) });
         let filter = Filter { window: Window::ThreadOnly, first: WM_TIMER, last: WM_TIMER, kinds: 0 };
         let got = std::iter::from_fn(|| q.take(filter, true)).map(|m| (m.wparam, m.lparam));
         let kept = (1..130).filter(|i| !matches!(i, 63 | 64 | 127)).map(|i| (top - i, if i == 1 { 3 } else { 2 }));
-        assert!(got.eq(kept.chain([0, 63, 64, 127, 130].map(|i| (top - i, 4)))));
+        let mut want: Vec<_> = kept.chain([0, 63, 64, 127, 130].map(|i| (top - i, 4))).collect();
+        want.reverse();
+        assert!(got.eq(want));
     }
 
     /// SetTimer、Window/timer_no_window、timer_proc：连续新建不能把上一只
@@ -3207,7 +3260,7 @@ mod tests {
         assert_eq!(q.set_timer(0, a, 10, 4), a);
         q.forget_window(W);
         q.tick(Now { at: 100_000, tick: 10, pt: (0, 0) });
-        for pair in [(a, 4), (b, 3)] {
+        for pair in [(b, 3), (a, 4)] {
             assert_eq!(q.take(filter, true).map(|m| (m.wparam, m.lparam)), Some(pair));
         }
         assert_eq!(q.take(filter, true), None);
@@ -3284,12 +3337,13 @@ mod tests {
         assert_eq!(q.take(any, true), Some(message(W, MID)));
         assert_eq!(q.take(any, true), Some(timer));
         assert_eq!(q.take(any, true), None);
-        assert_eq!(q.next_due(), Some(1230 * MS));
+        // 1030 到点、1200 才取：从到点那刻接着数，错过的不补
+        assert_eq!(q.next_due(), Some(1210 * MS));
 
-        // PM_NOREMOVE 看到的变成投递的：再看还是它，后投的排在它后面，撤掉计时器以后还取得到；计时器从这一刻重新算
+        // PM_NOREMOVE 看到的变成投递的：再看还是它，后投的排在它后面，撤掉计时器以后还取得到；计时器一样往后数
         q.tick(at(1250));
         assert_eq!(q.take(any, false), Some(Message { time: 1250, ..timer }));
-        assert_eq!(q.next_due(), Some(1280 * MS));
+        assert_eq!(q.next_due(), Some(1270 * MS));
         q.post(message(W, MID));
         assert!(q.kill_timer(W, 7));
         assert_eq!(q.take(any, true), Some(Message { time: 1250, ..timer }));

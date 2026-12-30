@@ -1,0 +1,41 @@
+SPDX-License-Identifier: LGPL-2.1-or-later
+FILE_RENAME_INFORMATION 的名字长度是 32 位的，UNICODE_STRING 放不下的别截成 16 位。
+真机答案 namelen.c 的 *_over：太长答 C0000033。
+长度是单数的多要一个字：照字数截下来的地方少一个字节，抄的时候会写坏旁边的堆块（overcopy.c 的 halves）。
+
+--- a/dlls/wow64/file.c
++++ b/dlls/wow64/file.c
+@@ -882,7 +882,7 @@
+             UNICODE_STRING name;
+             FILE_RENAME_INFORMATION32 *info32 = ptr;
+             FILE_RENAME_INFORMATION *info;
+-            ULONG size;
++            ULONG size, namelen;
+ 
+             /* the name has to end inside the buffer */
+             if (info32->FileNameLength > len - offsetof( FILE_RENAME_INFORMATION32, FileName ))
+@@ -890,13 +890,20 @@
+             name.Buffer = info32->FileName;
+             name.Length = info32->FileNameLength;
+             InitializeObjectAttributes( &attr, &name, 0, LongToHandle( info32->RootDirectory ), 0 );
+-            get_file_redirect( &attr );
+-            /* a name of one character ends inside the padding of the structure */
+-            size = max( sizeof(*info), offsetof( FILE_RENAME_INFORMATION, FileName[name.Length/sizeof(WCHAR)] ));
++            /* UNICODE_STRING 放不下的长度照原样交下去，别截成短的（namelen.c 的 *_over） */
++            if (info32->FileNameLength == name.Length)
++            {
++                get_file_redirect( &attr );
++                namelen = name.Length;
++            }
++            else namelen = info32->FileNameLength;
++            /* a name of one character ends inside the padding of the structure;
++             * 半个字也要放得下，不然下面多抄一个字节，写坏旁边的堆块 */
++            size = max( sizeof(*info), offsetof( FILE_RENAME_INFORMATION, FileName[(namelen + 1)/sizeof(WCHAR)] ));
+             info = Wow64AllocateTemp( size );
+             info->Flags           = info32->Flags;
+             info->RootDirectory   = attr.RootDirectory;
+-            info->FileNameLength  = name.Length;
++            info->FileNameLength  = namelen;
+             memcpy( info->FileName, name.Buffer, info->FileNameLength );
+             status = NtSetInformationFile( handle, iosb_32to64( &io, io32 ), info, size, class );
+         }

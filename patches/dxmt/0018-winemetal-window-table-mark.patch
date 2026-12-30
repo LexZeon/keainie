@@ -1,0 +1,31 @@
+From: Keainie contributors
+Subject: [PATCH] winemetal：说明窗口表是哪一种布局
+
+winemetal.so 用 dlsym 找 Wine 的 Mac 驱动那张 macdrv_functions 表，布局是两边私下的约定，对不上就拿错
+函数。Keainie 的底座以前拿 LC_UUID 认是哪一次编出来的，重编一次就不认得，GitHub 上编的那份在底座上
+建不了 Metal 视图，D3D11 的窗口画不出来。现在导出一个记号，底座认记号；布局有断言看着。
+
+License: LGPL-2.1-or-later
+---
+--- a/src/winemetal/unix/winemetal_unix.c
++++ b/src/winemetal/unix/winemetal_unix.c
+@@ -1681,6 +1681,19 @@
+   void (*on_main_thread)(dispatch_block_t b);
+ };
+ 
++/* The two structures above are a private agreement with the host. The host reads this mark
++ * instead of knowing every build by its UUID. Raise it when either layout changes. */
++_Static_assert(
++    offsetof(struct macdrv_win_data, client_cocoa_view) == 24 &&
++        offsetof(struct macdrv_functions_t, get_win_data) == 8 &&
++        offsetof(struct macdrv_functions_t, release_win_data) == 16 &&
++        offsetof(struct macdrv_functions_t, macdrv_view_create_metal_view) == 48 &&
++        offsetof(struct macdrv_functions_t, macdrv_view_get_metal_layer) == 56 &&
++        offsetof(struct macdrv_functions_t, macdrv_view_release_metal_view) == 64,
++    "keainie_window_table"
++);
++__attribute__((visibility("default"), used)) const unsigned int keainie_window_table = 1;
++
+ static NTSTATUS
+ _CreateMetalViewFromHWND(void *obj) {
+   struct unixcall_create_metal_view_from_hwnd *params = obj;

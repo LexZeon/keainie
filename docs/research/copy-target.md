@@ -17,6 +17,8 @@ CREATE_ALWAYS 在拿到写句柄之前已经清空文件。此时目标如果换
   只有缺名才转为 CREATE_NEW，防止开写前另一个程序已经存好文件。不许覆盖仍直接 CREATE_NEW。
 - 据 [CopyFileExW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-copyfileexw)，隐藏或只读的目标拒绝覆盖。
   保留底座原有的 FILE_ATTRIBUTE_NORMAL 覆盖系统文件限制。核对中取消，在截短或补建之前停下。
+  2026-12-30 问到真机（[overcopy.c](../../tools/nt-answers/overcopy.c)）：和 CREATE_ALWAYS 带着源件的属性盖写一样，
+  源件也隐藏、也是系统文件的就盖得了，盖成了旧属性留着、加上源件的和存档。[0840](../../base/wine-patches/0840-kernelbase-file.patch) 照它改。
   准备失败先关掉写句柄，再报 CopyFile2 的 PREPARE_DEST，回调改 LastError 不影响返回值。
 - 据 [GetFileType](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfiletype)，字符设备和管道不按磁盘文件截短。这两类未单测。
 

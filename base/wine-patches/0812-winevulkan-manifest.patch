@@ -1,0 +1,34 @@
+winevulkan：清单已经在 system32 里就直接登记
+
+自带 Khronos 装载器（旁边放一份 vulkan-1.dll）的程序照 HKLM\SOFTWARE\Khronos\Vulkan\Drivers 找驱动，
+值的名字是清单的完整路径，DWORD 0 是启用（Khronos Vulkan-Loader 的 docs/LoaderDriverInterface.md，
+「Driver Discovery on Windows」）。Wine 的 DllRegisterServer 每回把清单从资源里写进 system32 再登记；
+底座的 system32 就是运行时自己的夹，程序写不进去，于是答 8000ffff，表里什么都没有。
+清单改由运行时带着（scripts/build-wine.sh 拷，package-files.txt 列着），写不进去、但文件已经在的照样登记。
+小题 vkdriver。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/winevulkan/loader.c
++++ b/dlls/winevulkan/loader.c
+@@ -822,13 +822,17 @@
+     GetSystemDirectoryW(json_path, ARRAY_SIZE(json_path));
+     lstrcatW(json_path, winevulkan_json_pathW);
+     file = CreateFileW(json_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+-    if (file == INVALID_HANDLE_VALUE)
++    if (file != INVALID_HANDLE_VALUE)
++    {
++        WriteFile(file, data, datalen, &written, NULL);
++        CloseHandle(file);
++    }
++    /* The runtime ships the manifest next to this module, where nothing can be written. */
++    else if (GetFileAttributesW(json_path) == INVALID_FILE_ATTRIBUTES)
+     {
+         ERR("Unable to create JSON manifest.\n");
+         return E_UNEXPECTED;
+     }
+-    WriteFile(file, data, datalen, &written, NULL);
+-    CloseHandle(file);
+ 
+     if (!RegCreateKeyExW(HKEY_LOCAL_MACHINE, vulkan_driversW, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL))
+     {

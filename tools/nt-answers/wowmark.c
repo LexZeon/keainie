@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 /* 登记项两边的事，wowreg.c 没问到的：两边名字一样的键带 KEY_WOW64_64KEY 打开以后，不带标志往下开的在哪一边、写进去的字改不改（句柄上有没有记号：
  * NtQueryKey 第 7 类，文档「KEY_INFORMATION_CLASS」的 KeyHandleTagsInformation）；换 system32 的只有哪几处下面；路径开头多一个、中间多一个、
- * 结尾多一个「\\」；两边共用的键在不在。同一份源码编 64 位、32 位各问一遍：答案在 wowmark/ 和 wowmark32/。库：-ladvapi32 */
+ * 结尾多一个「\\」；两边共用的键在不在（SOFTWARE\Khronos 不问：装了显卡驱动才有，看机器）。同一份源码编 64 位、32 位各问一遍：答案在 wowmark/ 和 wowmark32/。库：-ladvapi32 */
 #include <windows.h>
 #include <winternl.h>
 #include <stdio.h>
@@ -39,7 +39,7 @@ static const WCHAR *const SHARED[] = {
     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Ports", L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print",
     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList", L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones",
     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug", L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32",
-    L"SOFTWARE\\Policies", L"SOFTWARE\\RegisteredApplications", L"SOFTWARE\\Khronos", L"SYSTEM\\CurrentControlSet\\Control",
+    L"SOFTWARE\\Policies", L"SOFTWARE\\RegisteredApplications", L"SYSTEM\\CurrentControlSet\\Control",
 };
 /* 名字里用户的 SID 写成 * */
 static const WCHAR *called(HKEY key) {

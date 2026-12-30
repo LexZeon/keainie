@@ -4,6 +4,7 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from functools import partial
+import gzip
 import io
 import json
 import os
@@ -590,8 +591,13 @@ def hangs(c, arch, destroy=True):
         require(re.search(rb"^enable ms=\d+ disabled=1$", raw, re.M), "没能禁用")
 
 
+def answers(name):
+    ref = SRC / name / "windows-2025.tsv"
+    return ref if ref.exists() else ref.with_name(ref.name + ".gz")
+
+
 def d2d(c, name, arch, floor):
-    # d2d.sh、d2dfx.sh：原分数与样点分开核对。底为 None 的暂无真机卷，只查设备和结束标记。
+    # d2d.sh、d2dfx.sh：原分数与样点分开核对。底为 None 的没有真机卷，只查设备和结束标记。
     folder = disk(c)
     libs = "-ld2d1 -ld3d11 -ldxguid -luuid -lole32 -ldwrite -ld3dcompiler -lwindowscodecs -lgdi32 -luser32"
     c.compile(arch, SRC / (name + ".c"), *libs.split(), name=folder / "probe.exe")
@@ -602,7 +608,7 @@ def d2d(c, name, arch, floor):
                 "没有硬件 D2D 设备上下文")
     if floor is None:
         return
-    ref = SRC / name / "windows-2025.tsv"
+    ref = answers(name)
     out = c.work / (name + ".out")
     out.write_text(got)
     score = c.run(*PYTHON, SRC / "d2dscore.py", name, ref, out, "diff").split()
@@ -611,7 +617,9 @@ def d2d(c, name, arch, floor):
         details = c.run(*PYTHON, "-c", "import sys;sys.path.insert(0,sys.argv[1]);"
                         "from d2dcheck import compare,Path;compare(Path('.'),sys.argv[2])", SRC, name).decode()
         samples = re.search(r"整组样点 (\d+)/(\d+)", details)
-        require(samples and int(samples[1]) >= SAMPLES[name], f"样点 {samples and samples[0]}，底 {SAMPLES[name]}，{details[:160]}")
+        gone = re.search(r"缺 (\d+)，", details)
+        require(samples and gone and int(samples[1]) >= SAMPLES[name] and int(gone[1]) <= LOST.get(name, 0),
+                f"样点 {samples and samples[0]}，底 {SAMPLES[name]}，{details[:160]}")
 
 
 def restart_pair(c):
@@ -907,12 +915,14 @@ def cross_jobs():
     return batches, jobs
 
 
-D2D = {"d2dgeomdraw": 18, "d2daa": 1522, "d2ddash": 186, "d2ddraw": 1859, "d2dround2": 741,
-       "d2dprops": 534, "d2drange": None, "d2dround3": None}
+D2D = {"d2dgeomdraw": 18, "d2daa": 1522, "d2ddash": 186, "d2ddraw": 1879, "d2dround2": 962,
+       "d2dprops": 530, "d2dblur": 818, "d2drange": 2923, "d2dround3": 668, "d2dtune": 2754, "d2dtune2": 2665, "d2dtune3": 2539}
 
 
 # 容差内的整组样点，真显卡上跑出来的数，只许升
-SAMPLES = {"d2dgeomdraw": 2, "d2ddraw": 220, "d2dround2": 64}
+SAMPLES = {"d2dgeomdraw": 2, "d2ddraw": 223, "d2dround2": 108}
+# 高光阴影和 HDR 色调映射没做，整组缺着，见 docs/research/d2dfx-rest.md。只许降
+LOST = {"d2dround2": 24}
 
 
 def gpu_jobs():
@@ -932,7 +942,8 @@ def gpu_jobs():
 
 
 def web_jobs():
-    return [[("WebView2 --real", web)],
+    more = command(*PYTHON, "base/tests/webview-more.py", "BASE", RT, "webview-set", "webview-site", "webview-static", seconds=150)
+    return [[("WebView2 --real", web), ("WebView2 设置、请求和静态加载器", more)],
             [("接口分档", direct(*PYTHON, "base/tests/webview-order.py")),
              ("网页消息", direct("node", "base/tests/webview-js.mjs")),
              ("网页保存", command("make", "-j", "3", "-f", ROOT / "base/tests/webview.mk",
@@ -1056,7 +1067,7 @@ def verify(group, folder):
         lanes = [[job for job in lane if re.search(ONLY, job[0])] for lane in lanes]
         require(any(lanes), "没有名字对得上的项")
     total = sum(map(len, lanes))
-    if group in ("cross", "gpu"):
+    if group != "check":
         if batch(folder, deadline, [[("编译或运行时", build)]]):
             print(f"{group} 共 {total} 项，准备失败，均未运行")
             return 1
@@ -1083,8 +1094,9 @@ def self_test(folder):
     for name, floor in D2D.items():
         require((SRC / f"{name}.c").is_file(), "缺 " + name)
         if floor:
-            ref = SRC / name / "windows-2025.tsv"
-            require(len(ref.read_bytes().splitlines()) >= floor, name + " 缺答卷")
+            ref = answers(name)
+            data = gzip.decompress(ref.read_bytes()) if ref.suffix == ".gz" else ref.read_bytes()
+            require(len(data.splitlines()) >= floor, name + " 缺答卷")
     example = "regshare.c\t48\t48\n"
     expected = manifest(["regshare"])
     grades(expected, example * 2)

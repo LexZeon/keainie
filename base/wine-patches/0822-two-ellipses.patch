@@ -1,0 +1,30 @@
+user32：DrawText 同时要 DT_PATH_ELLIPSIS 和 DT_END_ELLIPSIS、窄得连省略号都放不下时不再中止
+
+中间省略过一回还放不下，再从末尾省略时，原来断言头一个省略号底下、后面都没有字，有的话程序就没掉。
+后一个省略号顶掉了前一个留下的，把那两个数清零就对了：它们只用来找下划线画在哪。
+依据：tools/nt-answers/farfuzz.c 第 14、20、21 段；Wine 自己的 TEXT_Ellipsify、TEXT_PathEllipsify。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/dlls/user32/text.c
++++ b/dlls/user32/text.c
+@@ -739,15 +739,13 @@
+             }
+             else
+             {
+-                /* If we are here after a path ellipsification it must be
+-                 * because even the ellipsis itself didn't fit.
++                /* If we are here after a path ellipsification, this ellipsis
++                 * is the only one left: it replaced what the first one kept.
+                  */
+-                assert (pellip->under == 0 && pellip->after == 0);
+                 pellip->before = before;
+                 pellip->len = len_ellipsis;
+-                /* pellip->after remains as zero as does
+-                 * pellip->under
+-                 */
++                pellip->under = 0;
++                pellip->after = 0;
+             }
+             ellipsified = 1;
+         }

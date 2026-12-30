@@ -1,0 +1,17 @@
+sh0 result=00000000 aborted=0 setup=00000000 left=0
+sh1 result=00000020 aborted=0 setup=00000000 left=7
+sh2 result=00000020 aborted=0 setup=00000000 left=6
+sh3 result=00000020 aborted=0 setup=00000000 left=4
+queue0 queued=7 pre=1 post=1/00270008 pre=2 post=2/00270008 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=0 setup=00000000 left=0
+queue1 queued=7 pre=1 post=1/80270027 pre=2 post=2/00270008 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=1
+queue2 queued=7 pre=1 post=1/00270008 pre=2 post=2/80270027 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=2
+queue3 queued=7 pre=1 post=1/00270008 pre=2 post=2/00270008 pre=3 post=3/80270027 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=4
+array0 queued=7 pre=1 post=1/00270008 pre=2 post=2/00270008 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=0 setup=00000000 left=0
+array1 queued=7 pre=1 post=1/80270027 pre=2 post=2/00270008 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=1
+array2 queued=7 pre=1 post=1/00270008 pre=2 post=2/80270027 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=2
+array3 queued=7 pre=1 post=1/00270008 pre=2 post=2/00270008 pre=3 post=3/80270027 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=4
+warn result=00000020 aborted=0 setup=00000000 left=6
+recycle queued=7 pre=1 post=1/00270008 pre=2 post=2/80270027 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=2
+record queued=7 pre=1 post=1/00270008 pre=2 post=2/80270027 pre=3 post=3/00270008 finish=00000000 result=00000000 query=00000000 aborted=1 setup=00000000 left=2
+veto queued=7 pre=1 post=1/00270008 pre=2 post=2/80004004 finish=00000000 result=80004004 query=00000000 aborted=0 setup=00000000 left=6
+END

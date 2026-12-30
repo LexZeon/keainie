@@ -1,0 +1,264 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：方向模糊任意角度、任意标准差
+
+以前只认标准差 3、35 度、平衡这一组。
+依据：Learn「Directional blur effect」；真 Windows d2dtune2/direction 的 12 组画面和
+d2dblur/bounds/DirectionalBlur 的 96 个外框：图先转到模糊的方向上，横轴照高斯那几步缩小和滤，
+竖轴不缩，再转回来。画面都在容差内；外框 71 个一样，其余斜着的大半径差一到五个像素。
+1920×1080、30 度，标准差 10、30、100 都在 2.5 到 3.2 毫秒。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/effect_blur.h
++++ b/dlls/d2d1/effect_blur.h
+@@ -103,6 +103,19 @@
+     s->c[3][1] = sy; s->c[3][2] = sy*out->rect.top+oy;
+ }
+ 
++static D2D1_RECT_F fx_cover(D2D1_RECT_F r)
++{
++    return (D2D1_RECT_F){floorf(r.left),floorf(r.top),ceilf(r.right),ceilf(r.bottom)};
++}
++
++/* 两框的重叠，碰不上时留 b 里最近的一格，纹理不能是空的。 */
++static D2D1_RECT_F fx_overlap(D2D1_RECT_F a, D2D1_RECT_F b)
++{
++    a.left = max(b.left,min(a.left,b.right-1)); a.top = max(b.top,min(a.top,b.bottom-1));
++    a.right = max(a.left+1,min(a.right,b.right)); a.bottom = max(a.top+1,min(a.bottom,b.bottom));
++    return a;
++}
++
+ /* 模糊要用到输入的哪一块。 */
+ static D2D1_RECT_F fx_blur_need(const struct fx_axis *axis, BOOL sampled, BOOL hard, D2D1_RECT_F out, D2D1_RECT_F bounds)
+ {
+@@ -223,4 +236,71 @@
+     /* d2dnest/twice：里层先舍入到八位再往外合成。 */
+     return fx_smooth(p,ctx,axis,fx_uint(e,shadow ? 2 : 1),!shadow && fx_uint(e,2),FALSE,shadow ? color : NULL,
+             (j->scope || j->format) && fx_unorm8(out),j->args[0]->bounds,in,out);
++}
++
++/* 见 struct fx_lane。 */
++static HRESULT fx_directional(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        struct fx_surface *in, struct fx_surface *out)
++{
++    struct d2d_effect *e = j->effect;
++    BOOL hard = fx_uint(e,3);
++    struct fx_surface from = *in, to = {0}, tmp = {0};
++    struct fx_program *s;
++    struct fx_lane l;
++    D2D1_RECT_F whole, need;
++    float scale, step, radius;
++    HRESULT hr = S_OK;
++
++    fx_lane(e,&l);
++    scale = l.axis.scale; step = l.axis.step; radius = l.axis.radius;
++    whole = fx_lane_enter(&l,j->args[0]->bounds);
++    if (hard) whole = fx_pad(whole,radius+2,2);
++    need = fx_pad(d2d_graph_transform(out->rect,&(D2D1_MATRIX_3X2_F){{{l.x*scale,-l.y,l.y*scale,l.x,0,0}}}),2*step,2);
++    need = fx_cover(need);
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    if (hard) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
++    if (l.x != 1 || scale < 1)
++    {
++        to.rect = fx_overlap(fx_pad(need,radius+1,0),whole);
++        memset(s->c,0,sizeof(s->c));
++        s->c[1][2] = s->c[1][3] = 1;
++        s->c[2][0] = l.x/scale; s->c[2][1] = -l.y;
++        s->c[3][0] = l.y/scale; s->c[3][1] = l.x;
++        s->c[2][2] = s->c[2][0]*to.rect.left+s->c[2][1]*to.rect.top;
++        s->c[3][2] = s->c[3][0]*to.rect.left+s->c[3][1]*to.rect.top;
++        hr = fx_allocate(p,ctx,NULL,0,&to,DXGI_FORMAT_R16G16B16A16_FLOAT);
++        if (SUCCEEDED(hr)) hr = fx_blur_pass(ctx,s,l.sampled ? 0 : 2,&from,&to);
++        if (FAILED(hr)) goto done;
++        from = tmp = to;
++    }
++    if (radius)
++    {
++        to.bitmap = NULL;
++        to.rect.left = floorf((max(need.left,whole.left-radius))/step);
++        to.rect.right = max(ceilf(min(need.right,whole.right+radius)/step),to.rect.left+1);
++        to.rect.top = from.rect.top; to.rect.bottom = from.rect.bottom;
++        fx_blur_map(s,&to,step,.5f-.5f*step,1,0);
++        s->c[5][1] = fx_blur_taps(s,&l.axis,0);
++        hr = fx_allocate(p,ctx,NULL,0,&to,DXGI_FORMAT_R16G16B16A16_FLOAT);
++        if (SUCCEEDED(hr)) hr = fx_blur_pass(ctx,s,1,&from,&to);
++        fx_recycle(p,&tmp);
++        if (FAILED(hr)) goto done;
++        from = tmp = to;
++    }
++    memset(s->c,0,sizeof(s->c));
++    s->c[1][2] = s->c[1][3] = 1;
++    s->c[2][0] = l.x*scale/step; s->c[2][1] = l.y*scale/step;
++    s->c[3][0] = -l.y; s->c[3][1] = l.x;
++    s->c[2][2] = s->c[2][0]*out->rect.left+s->c[2][1]*out->rect.top+.5f-.5f/step;
++    s->c[3][2] = s->c[3][0]*out->rect.left+s->c[3][1]*out->rect.top;
++    if (SUCCEEDED(hr = fx_allocate(p,ctx,in,1,out,j->format)))
++    {
++        s->c[5][3] = (j->scope || j->format) && fx_unorm8(out);
++        hr = fx_blur_pass(ctx,s,2,&from,out);
++    }
++done:
++    fx_recycle(p,&tmp);
++    free(s);
++    return hr;
+ }
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -402,6 +402,7 @@
+     }
+     if (count) in[0] = a->args[0]->surface;
+     if (e && (e->kind == FX_GaussianBlur || e->kind == FX_Shadow)) return fx_blur(p,ctx,j,in,out);
++    if (e && e->kind == FX_DirectionalBlur) return fx_directional(p,ctx,j,in,out);
+     if (e)
+     {
+         D2D1_POINT_2F grid = fx_grid(e);
+--- a/dlls/d2d1/effect_graph.h
++++ b/dlls/d2d1/effect_graph.h
+@@ -352,10 +352,60 @@
+     fx_blur_extent(&axis[0],mode,&r->left,&r->right);
+     fx_blur_extent(&axis[1],mode,&r->top,&r->bottom);
+     return S_OK;
++}
++
++/* 方向模糊把图转到模糊的方向上，沿横轴照高斯那几步缩小和滤，竖轴不缩，最后转回来。
++ * d2dtune2/direction：平衡和质量缩小或转过时取四个样点，角度为零时也因此往竖里散一点。 */
++struct fx_lane { struct fx_axis axis; float x, y; BOOL turned, sampled; };
++
++static void fx_lane(struct d2d_effect *e, struct fx_lane *l)
++{
++    D2D1_POINT_2F dip = fx_dip(e);
++    float angle = fx_float(e,1)*.01745329252f;
++    l->axis = fx_blur_axis(fx_float(e,0)*dip.x,fx_uint(e,2));
++    /* 图像 y 向下，角度的正方向指向负 y。竖直时真 Windows 和水平的只是对调，d2dblur/bounds。 */
++    l->x = cosf(angle); l->y = -sinf(angle);
++    if (fabsf(l->x) < 1e-5f) { l->x = 0; l->y = 1; }
++    if (fabsf(l->y) < 1e-5f) { l->x = 1; l->y = 0; }
++    l->turned = l->x && l->y;
++    l->sampled = fx_uint(e,2) && (l->turned || l->axis.scale < 1);
++}
++
++/* 转过去、横着缩小以后的框。 */
++static D2D1_RECT_F fx_lane_enter(const struct fx_lane *l, D2D1_RECT_F r)
++{
++    float s = l->axis.scale, pad = l->turned || s < 1 ? .5f : 0, more = l->sampled ? 1 : 0;
++    D2D1_MATRIX_3X2_F m = {{{l->x*s,-l->y,l->y*s,l->x,0,0}}};
++    D2D1_RECT_F q = d2d_graph_transform(fx_pad(r,pad,l->turned || l->sampled ? pad : 0),&m);
++    q = fx_pad(q,more,more);
++    return (D2D1_RECT_F){floorf(q.left+.5001f),floorf(q.top+.5001f),ceilf(q.right-.5001f),ceilf(q.bottom-.5001f)};
++}
++
++static D2D1_RECT_F fx_lane_leave(const struct fx_lane *l, D2D1_RECT_F q)
++{
++    float s = l->axis.scale;
++    D2D1_MATRIX_3X2_F m = {{{l->x/s,l->y/s,-l->y,l->x,0,0}}};
++    q = d2d_graph_transform(q,&m);
++    return (D2D1_RECT_F){floorf(q.left+.5001f),floorf(q.top+.5001f),ceilf(q.right-.5001f),ceilf(q.bottom-.5001f)};
+ }
+ 
++/* d2dblur/bounds/DirectionalBlur 的 96 行里 71 行一样，斜着的大半径差几个像素。 */
++static D2D1_RECT_F fx_lane_bounds(const struct fx_lane *l, D2D1_RECT_F r)
++{
++    D2D1_RECT_F q = fx_lane_enter(l,r);
++    q.left -= l->axis.radius; q.right += l->axis.radius;
++    if (l->axis.step > 1)
++    {
++        q.left = 2*ceilf(q.left/2)-1.5f;
++        q.right = 2*floorf((q.right-1)/2)+2.5f;
++    }
++    else if (l->turned || l->axis.scale < 1) { q.left -= .5f; q.right += .5f; }
++    if (l->turned) { q.top -= .5f; q.bottom += .5f; }
++    return fx_lane_leave(l,q);
++}
++
+ /* d2ddraw 的 Crop、Morphology、DisplacementMap、ConvolveMatrix 和 2DAffineTransform。
+- * 仅按已知采样核计算外边界，其他核留待实测。 */
++ * 仅按已知采样核计算外边界。 */
+ /* 源图的两条轴各缩到几倍，放大时算一。缩到看不见时也留个下限。 */
+ static D2D1_POINT_2F fx_minify(const D2D1_MATRIX_3X2_F *m)
+ {
+@@ -377,8 +427,9 @@
+ {
+     D2D1_RECT_F a = e->input_count ? in[0] : (D2D1_RECT_F){0}, b;
+     D2D1_POINT_2F dip = fx_dip(e), grid;
++    struct fx_lane lane;
+     D2D1_MATRIX_3X2_F m;
+-    float x, y;
++    float x;
+     unsigned int i;
+     switch (e->kind)
+     {
+@@ -453,12 +504,9 @@
+             *out = a;
+             return fx_blur_bounds(e,out);
+         case FX_DirectionalBlur:
+-            /* d2ddraw/DirectionalBlur/0：软边还包含旋转前后的滤波区。
+-             * 其余角度等 extent 题，不能按长度直接投影。 */
+             if (fx_uint(e,3)) break;
+-            if (fx_float(e,0) != 3 || fx_float(e,1) != 35 || fx_uint(e,2) != 1)
+-                return E_NOTIMPL;
+-            a = (D2D1_RECT_F){a.left-25,a.top-23,a.right+25,a.bottom+23};
++            fx_lane(e,&lane);
++            a = fx_lane_bounds(&lane,a);
+             break;
+         case FX_AlphaMask:
+             a = fx_intersect(a, in[1]);
+--- a/dlls/d2d1/effect_render.h
++++ b/dlls/d2d1/effect_render.h
+@@ -333,11 +333,6 @@
+ }
+ 
+ #include "effect_blur.h"
+-
+-static D2D1_RECT_F fx_cover(D2D1_RECT_F r)
+-{
+-    return (D2D1_RECT_F){floorf(r.left),floorf(r.top),ceilf(r.right),ceilf(r.bottom)};
+-}
+ 
+ /* Learn「D2D1_EXTEND_MODE」：区内只取请求区。钳位在区外只读边缘，
+  * 重复或镜像跨界时保留该轴的整个周期。这样无限源接边框也能有限求值。 */
+@@ -430,9 +425,13 @@
+             *r = fx_pad(out,radius,radius);
+             break;
+         case FX_DirectionalBlur:
+-            radius = ceilf(3*fx_float(e,0));
+-            *r = fx_pad(out,radius,radius);
++        {
++            struct fx_lane lane;
++            fx_lane(e,&lane);
++            radius = (lane.axis.radius+2*lane.axis.step+2)/lane.axis.scale;
++            *r = fx_pad(out,ceilf(radius*fabsf(lane.x))+3,ceilf(radius*fabsf(lane.y))+3);
+             break;
++        }
+         case FX_Shadow: case FX_GaussianBlur:
+         {
+             BOOL shadow = e->kind == FX_Shadow;
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -399,27 +399,6 @@
+             code = buf;
+             break;
+         }
+-        case FX_DirectionalBlur:
+-        {
+-            /* d2ddraw/DirectionalBlur/1：图像 y 向下，角度的正方向指向负 y。 */
+-            float angle = fx_float(e,1)*.01745329252f, sigma = fx_float(e,0), sum = 0;
+-            unsigned int radius;
+-            if (fx_uint(e,2)!=1 || !(sigma>0 && sigma<=30)) return E_NOTIMPL;
+-            radius = ceilf(3*sigma);
+-            if (fx_uint(e,3)) s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            v[0][0] = cosf(angle); v[0][1] = -sinf(angle); v[0][2] = radius;
+-            for (i=0; i<=radius; ++i)
+-            {
+-                float weight = expf(-.5f*i*i/(sigma*sigma));
+-                sum += i ? 2*weight : weight;
+-                s->c[s->next++][0] = weight;
+-            }
+-            for (i=0; i<=radius; ++i) s->c[n+6+i][0] /= sum;
+-            sprintf(buf,"a=0;for(int i=-(int)u.z;i<=(int)u.z;++i)"
+-                    "a+=readA(p+i*u.xy)*c[%u+abs(i)].x;",n+6);
+-            code = buf;
+-            break;
+-        }
+         case FX_ColorMatrix:
+             d2d_effect_get_value(e,0,D2D1_PROPERTY_TYPE_MATRIX_5X4,(BYTE *)v,80);
+             if (fx_uint(e,1) == 1 && FAILED(hr = fx_append(s,"a=straight(a);"))) return hr;

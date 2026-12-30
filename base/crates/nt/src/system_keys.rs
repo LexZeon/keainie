@@ -370,8 +370,14 @@ pub fn steps(facts: &Facts) -> Vec<Step> {
     for (root, under) in [(Root::LocalMachine, r"SOFTWARE\WOW6432Node"), (Root::CurrentUser, "Software")] {
         let path = parts(&format!(r"{under}\{client}"));
         steps.push(Step::Key { root, path: path.clone(), replace: false, default: None });
-        steps.push(Step::Value { root, path, name: "pv".into(), data: Data::Text("128.0.2739.42".into()) });
+        let data = Data::Text(crate::bundled::WEBVIEW_VERSION.into());
+        steps.push(Step::Value { root, path, name: "pv".into(), data });
     }
+    // 静态链进程序的加载器不看上面那条，读 ClientState 的 EBWebView，照它去装运行时的 dll（go-webview2 的 find_dll_installed.go，ADR 0403）。
+    let path = parts(r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}");
+    steps.push(Step::Key { root: Root::LocalMachine, path: path.clone(), replace: false, default: None });
+    let data = Data::Text(format!(r"C:\{}", crate::bundled::WEBVIEW));
+    steps.push(Step::Value { root: Root::LocalMachine, path, name: "EBWebView".into(), data });
     steps
 }
 
@@ -499,7 +505,7 @@ pub fn valid_machine_guid(text: &str) -> bool {
 
 /// [`steps`] 这一版摆出来什么的记号：存着的种子按它（和 [`Facts`]）认是不是这一版做的，开门时不用把几千步摆一遍再算
 /// （1.7 毫秒）。表、转向的规矩改了，下面的 `the_print_is_the_one_of_this_version` 会说新的是多少
-pub const PRINT: u64 = 0x4c92_bde4_504c_8ecb;
+pub const PRINT: u64 = 0x2dd8_f67b_92f0_02bd;
 
 /// 存着的种子是照什么摆的：这台机器的（[`Facts`]）和这一版的（[`PRINT`]），哪样变了都不认
 pub fn print(facts: &Facts) -> String {

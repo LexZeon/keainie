@@ -51,6 +51,43 @@ fn other_image_blocks_deletion() -> io::Result<()> {
     std::fs::remove_dir_all(root)
 }
 
+/// imagewrite.c 的 1、5、6：别的进程装着的映像，要写内容、要清空的答共享合不来，带关掉时删的答 C0000121，
+/// 改名盖过去答 C0000022，装以前就开着的句柄截不短；只追加、只要 DELETE 的照开。放掉以后都行。
+#[test]
+fn loaded_image_is_not_written_over() -> io::Result<()> {
+    use base_nt::file::{Open, Want, DELETE as TO_DELETE};
+    let root = empty_folder("image-write");
+    let path = root.join("original");
+    std::fs::write(&path, b"original")?;
+    std::fs::write(root.join("next"), b"next")?;
+    let before = opened(&path);
+    let id = before.storage().id().unwrap();
+    let other = another_process().ok_or_else(|| io::Error::other("没有共享表"))?;
+    let open = |access: u32, empty: bool, remove: bool| {
+        let found = Found::at(path.clone(), true, true).unwrap();
+        let how = Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 };
+        open_existing(&found, how, empty, remove).map(|file| assert!(file.is_some()))
+    };
+    assert!(other.record_add(id, Image));
+    assert_eq!(open(FILE_WRITE_DATA, false, false), Err(Status::SHARING_VIOLATION));
+    assert_eq!(open(FILE_READ_DATA, true, false), Err(Status::SHARING_VIOLATION));
+    assert_eq!(open(TO_DELETE, false, true), Err(Status::CANNOT_DELETE));
+    for access in [FILE_APPEND_DATA, TO_DELETE, FILE_READ_DATA | FILE_EXECUTE] {
+        assert_eq!(open(access, false, false), Ok(()), "{access:x}");
+    }
+    assert_eq!(before.storage().set_end(3), Err(Status::USER_MAPPED_FILE));
+    drop(before);
+    let next = opened(&root.join("next"));
+    assert_eq!(rename_to(&next, &path, true), Err(Status::ACCESS_DENIED));
+    assert_eq!(std::fs::read(&path)?, b"original");
+    other.record_remove(id, Image);
+    assert_eq!(open(FILE_WRITE_DATA, false, false), Ok(()));
+    rename_to(&next, &path, true).unwrap();
+    assert_eq!(std::fs::read(&path)?, b"next");
+    drop(next);
+    std::fs::remove_dir_all(root)
+}
+
 #[test]
 #[ignore = "单独量首次登记到撤销和重复登记，见研究记录"]
 fn image_record_cost() -> io::Result<()> {

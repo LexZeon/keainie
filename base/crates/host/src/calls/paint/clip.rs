@@ -65,31 +65,23 @@ fn rect_le(r: &Rect) -> [u8; 16] {
     rect_bytes(r)
 }
 
-/// Window/rgn_rect_limit：CreateRectRgn 能表示的坐标。变换前后也只接这个范围。
+/// Window/rgn_rect_limit：CreateRectRgn 能表示的坐标
 fn in_region_range(r: Rect) -> bool {
     [r.left, r.top, r.right, r.bottom].into_iter().all(|v| (-0x800_0000..=0x7ff_ffff).contains(&v))
 }
 
-/// 文档「ExtCreateRegion」「XFORM」：变换的是每一块，不能只变外框。横竖边仍平行于坐标轴时，
-/// 两个对角就够了。交换轴、镜像后重新排左右上下。边落在像素之间时怎么取整留给 extregion.c。
-fn mapped_rect(r: Rect, map: Xform) -> Option<Rect> {
-    if !in_region_range(r) {
-        return None;
-    }
-    // 28 位坐标乘 FLOAT 用 f64 能算准。平移后再倒扣，防止很小的尾数在相加时被吞掉。
-    let shift = |v: f64, d: f64| {
-        let sum = v + d;
-        (sum.fract() == 0.0 && sum - v == d && sum - d == v).then_some(sum as i32)
-    };
-    let linear = Xform { dx: 0.0, dy: 0.0, ..map };
-    let point = |x, y| {
-        let (x, y) = linear.apply((f64::from(x), f64::from(y)));
-        Some((shift(x, map.dx)?, shift(y, map.dy)?))
-    };
-    let (x, y) = point(r.left, r.top)?;
-    let (u, v) = point(r.right, r.bottom)?;
-    let out = Rect { left: x.min(u), top: y.min(v), right: x.max(u), bottom: y.max(v) };
-    in_region_range(out).then_some(out)
+/// 整个挪 (`x`, `y`)；挪完装不下的（[`in_region_range`]）答 None
+fn moved_region(region: &Region, (x, y): (i32, i32)) -> Option<Region> {
+    let fits = region.is_empty() || in_region_range(region.bounds().moved(x, y));
+    fits.then(|| region.offset(x, y))
+}
+
+/// 一行一行拼的区域最多几行：圆角矩形的 tall_round_*，转过的裁剪的 turnfar.c（一千两百六十万行肯，一亿三千四百万行不肯）
+const ROWS: u32 = i32::MAX.unsigned_abs() / 20 + 1;
+
+/// 换不换得成区域（farshape.c 的 ellipse_*、tall_*、round_*、tall_round_*）：坐标装得下，高在 `most` 以内
+fn shapes(r: Rect, most: u32) -> bool {
+    in_region_range(r) && r.top.abs_diff(r.bottom) <= most
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -232,7 +224,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 区域对象 ----------
 
     /// `NtGdiCreateRectRgn(左, 上, 右, 下)`（文档「CreateRectRgn」）。真 Windows 的坐标要在
-    /// [-0x8000000, 0x7FFFFFF] 里（28 位），出了答 0、不设错误码（`Window/rgn_rect_limit`、`rgn_rect_huge`）
+    /// [-0x8000000, 0x7FFFFFF] 里（28 位），出了答 0、错误码 87（`Window/rgn_rect_limit`、farpos.c 的 rgn_make_*）
     pub(crate) fn create_rect_rgn(&self, a: &Arguments) -> Status {
         let r = Rect {
             left: Self::arg_i32(a, 0),
@@ -241,6 +233,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             bottom: Self::arg_i32(a, 3),
         };
         if !in_region_range(r) {
+            self.set_last_error(87);
             return Status(0);
         }
         Status(self.make_region(Region::rect(r)).unwrap_or(0))
@@ -254,6 +247,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
+        // 2^23 高的行，2^24 的不行，取中间
+        if !shapes(r, 3 << 22) {
+            return Status(0);
+        }
         Status(self.make_region(Region::ellipse(r)).unwrap_or(0))
     }
 
@@ -265,6 +262,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
+        if !shapes(r, ROWS) {
+            return Status(0);
+        }
         Status(self.make_region(Region::round_rect(r, Self::arg_i32(a, 4), Self::arg_i32(a, 5))).unwrap_or(0))
     }
 
@@ -291,12 +291,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(0);
             }
             let Some(m) = Xform::read(&raw) else { return Status(0) };
-            let straight = m.upright() && m.m11 != 0.0 && m.m22 != 0.0;
-            let swapped = m.m11 == 0.0 && m.m22 == 0.0 && m.m12 != 0.0 && m.m21 != 0.0;
-            if !straight && !swapped {
-                self.not_done("NtGdiExtCreateRegion", 1, Some("斜边或压扁的变换"));
-                return Status(0);
-            }
             Some(m)
         };
         // RGNDATAHEADER.nCount 来自程序。分批读，不能照没读到的块数先清几 GB 内存。
@@ -310,22 +304,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(pos, chunk) || rects.try_reserve(n).is_err() {
                 return Status(0);
             }
-            for r in chunk.as_chunks::<16>().0.iter().map(rect_from) {
-                if let Some(m) = map {
-                    if is_empty(&r) {
-                        continue;
-                    }
-                    let Some(mapped) = mapped_rect(r, m) else {
-                        self.not_done("NtGdiExtCreateRegion", 2, Some("小数边或越界的变换"));
-                        return Status(0);
-                    };
-                    rects.push(mapped);
-                } else {
-                    rects.push(r);
-                }
-            }
+            rects.extend(chunk.as_chunks::<16>().0.iter().map(rect_from));
         }
-        Status(self.make_region(Region::from_vec(rects)).unwrap_or(0))
+        let region = Region::from_vec(rects);
+        let region = match map {
+            Some(m) => region.transformed(&m),
+            None => Some(region),
+        };
+        Status(region.and_then(|region| self.make_region(region)).unwrap_or(0))
     }
 
     /// `NtGdiCombineRgn(放哪, 一, 二, 合法)`（文档「CombineRgn」）：答新区域的种类。合法不认得答 ERROR、错误码 87；
@@ -365,7 +351,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiOffsetRgn(区域, x, y)`（文档「OffsetRgn」）：答种类
     pub(crate) fn offset_rgn(&self, a: &Arguments) -> Status {
         let Some(region) = self.region_of(a.get(0) as u32) else { return Status(ERROR as u32) };
-        let moved = region.offset(Self::arg_i32(a, 1), Self::arg_i32(a, 2));
+        // 挪出去的不挪（farpos.c 的 rgn_offset_*）
+        let Some(moved) = moved_region(&region, (Self::arg_i32(a, 1), Self::arg_i32(a, 2))) else {
+            return Status(ERROR as u32);
+        };
         let kind = moved.kind();
         self.set_region(a.get(0) as u32, moved);
         Status(kind as u32)
@@ -537,7 +526,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 宽、高是逻辑单位（文档），在设备坐标里照放大的量
         let (sx, sy) = dc.scale();
-        let wide = |i: usize, scale: f64| base_nt::xform::round(f64::from(Self::arg_i32(a, i).max(0)) * scale);
+        // 只看低 28 位的绝对值；是 0 的、往外挪这么远就出了界的不画，答 0（farshape.c 的 frame_w_*、frame_h_*）
+        let asked = |i: usize| base_nt::xform::low28(Self::arg_i32(a, i)).abs();
+        let bounds = region.bounds().grown(asked(3), asked(4));
+        if asked(3) == 0 || asked(4) == 0 || !in_region_range(bounds) {
+            return Status(0);
+        }
+        let wide = |i: usize, scale: f64| base_nt::xform::round(f64::from(asked(i)) * scale);
         let (width, height) = (wide(3, sx), wide(4, sy));
         // 边框往里 `height` 行都要看得到，不然画面边上会多出一道边
         let (top, bottom) = self.rows_of(&dc);
@@ -654,7 +649,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 真能画的那块（设备坐标）：看得见的那块和程序的裁剪、元区域都在的地方
     pub(super) fn effective_region(&self, dc: &Dc) -> Region {
         let (ox, oy) = self.device_origin(dc);
-        let mut visible = self.system_region(dc).offset(-ox, -oy);
+        let mut visible = self.system_region(dc).seen_from(ox, oy);
         // 每画一笔都算：转过的裁剪可能有几万个矩形，不拷出来，只和看得见的那几行取交集
         if let Some(clipping) = self.clips().get(&(dc.handle & 0xffff)) {
             for part in [&clipping.clip, &clipping.meta].into_iter().flatten() {
@@ -746,7 +741,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         self.edit(target, r, |surface, at| {
-            let (dx, dy) = (at.left - r.left, at.top - r.top);
+            let (dx, dy) = r.local((at.left, at.top));
             let keep: Vec<(Rect, Vec<u32>)> = outside
                 .rects()
                 .iter()
@@ -778,7 +773,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 整个 DC 那么大（设备坐标）：没有裁剪时 ExcludeClipRect、合法从它算起
     pub(super) fn whole(&self, dc: &Dc) -> Region {
         let (ox, oy) = self.device_origin(dc);
-        Region::rect(self.system_region(dc).bounds()).offset(-ox, -oy)
+        Region::rect(self.system_region(dc).bounds()).seen_from(ox, oy)
     }
 
     /// 换了裁剪以后答的种类：真能画的那块是空的、一个矩形、几个
@@ -831,6 +826,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 3),
             bottom: Self::arg_i32(a, 4),
         };
+        // 转过的要一行一行拼，太高的真 Windows 不肯（turnfar.c）
+        if !shapes(dc.device_rect(r), if dc.turned() { ROWS } else { u32::MAX }) {
+            return Status(ERROR as u32);
+        }
         let given = dc.device_region(r, self.clip_rows(&dc));
         let kind = match self.select_device_clip(&dc, given, mode) {
             None => ERROR,
@@ -853,12 +852,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
         let current = self.clipping(&dc);
         let (from, to) = (dc.device_pixel((0, 0)), dc.device_pixel((Self::arg_i32(a, 1), Self::arg_i32(a, 2))));
-        let clip = current.clip.map(|c| c.offset(to.0.wrapping_sub(from.0), to.1.wrapping_sub(from.1)));
-        self.set_clipping(&dc, clip, current.meta);
-        Status(self.clip_kind(&dc))
+        let Some(clip) = current.clip else { return Status(self.clip_kind(&dc)) };
+        let by = (to.0.wrapping_sub(from.0), to.1.wrapping_sub(from.1));
+        let Some(clip) = moved_region(&clip, by) else { return Status(ERROR as u32) };
+        // 答的是程序的裁剪什么样，不管画不画得到（farpos.c 的 clip_* by）
+        let kind = clip.kind();
+        self.set_clipping(&dc, Some(clip), current.meta);
+        Status(kind as u32)
     }
 
-    // 微软 GetClipBox、EnumDisplayMonitors：先取 DC 实际能画的外框，再换成逻辑坐标。
+    // 微软 GetClipBox：先取 DC 实际能画的外框，再换成逻辑坐标。
     // 空区域即使挪过视口原点也要保留空框。
     fn logical_clip_box(&self, dc: &Dc) -> (i32, Rect) {
         let region = self.effective_region(dc);
@@ -866,18 +869,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (region.kind(), logical)
     }
 
-    /// EnumDisplayMonitors 给了 DC 时要的（ADR 0291）：DC 的原点在屏幕上哪里、真能画的那块的外框（逻辑坐标，空的答空矩形）。
+    /// EnumDisplayMonitors 给了 DC 时要的（ADR 0291）：DC 的原点在屏幕上哪里、真能画的那块的外框（空的答空矩形）。
+    /// 都从窗口里的像素量，视口、缩放、旋转、从右往左一概不管（farmonitor.c）。
     /// DC 不认得、内存 DC（真 Windows 的 `Window/dm_enum_memory_dc` 答 FALSE、不回调）答 None
-    pub(crate) fn dc_monitor_area(&self, hdc: u64) -> Option<((i64, i64), Rect, u32)> {
+    pub(crate) fn dc_monitor_area(&self, hdc: u64) -> Option<((i32, i32), Rect, u32)> {
         let dc = self.find_dc(hdc).filter(|dc| !dc.memory)?;
-        let (_, logical) = self.logical_clip_box(&dc);
-        let (ox, oy) = self.device_origin(&dc);
-        let origin = (i64::from(ox) + i64::from(dc.shift.0), i64::from(oy) + i64::from(dc.shift.1));
-        Some((origin, logical, dc.window))
+        Some((self.device_origin(&dc), self.effective_region(&dc).bounds(), dc.window))
     }
 
-    /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类。转过的 DC 上设过裁剪的，
-    /// 整个盖住画面也答 COMPLEXREGION（真 Windows 2025 的 `Window/tn_clip_*`）
+    /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类。转过的 DC
+    /// 没设过裁剪、整个盖住画面也答 COMPLEXREGION（真 Windows 2025 的 `Window/tn_clip_*`、turnfar.c）
     pub(crate) fn get_app_clip_box(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };
         let (kind, logical) = self.logical_clip_box(&dc);
@@ -892,7 +893,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const SIMPLEREGION: i32 = 2;
         const COMPLEXREGION: i32 = 3;
         let kind = match kind {
-            SIMPLEREGION if dc.turned() && self.clipping(&dc).clip.is_some() => COMPLEXREGION,
+            SIMPLEREGION if dc.turned() => COMPLEXREGION,
             kind => kind,
         };
         Status(kind as u32)

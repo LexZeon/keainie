@@ -1,0 +1,315 @@
+en-CN_00001000
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	6 en-CN system 6 en-US
+ id_400	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1000	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_EN_cn	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | CNY | 1 | 45 | CN | en | 1252 | 0409 | 1 | 6 | h:mm:ss tt | . | Unknown Locale (en-CN) | en
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+en-CN_00000409
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	6 en-CN system 6 en-US
+ id_400	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1000	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_EN_cn	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | CNY | 1 | 45 | CN | en | 1252 | 0409 | 1 | 6 | h:mm:ss tt | . | Unknown Locale (en-CN) | en
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+en-CN_00000C00
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	6 en-CN system 6 en-US
+ id_400	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1000	6 en-CN 0 | 6 en-CN 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 en-CN 0 | 6 en-CN 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_EN_cn	c00 en-CN 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | CNY | 1 | 45 | CN | en | 1252 | 0409 | 1 | 6 | h:mm:ss tt | . | Unknown Locale (en-CN) | en
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	Unknown Language (en)_Unknown Region (CN).1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+xx-YY_00001000
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	6 xx-YY system 6 en-US
+ id_400	6 xx-YY 0 | 6 xx-YY 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 xx-YY 0 | 6 xx-YY 0 | valid 1 1 convert c00
+ id_1000	6 xx-YY 0 | 6 xx-YY 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 xx-YY 0 | 6 xx-YY 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 xx-YY 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	c00 xx-YY 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | XDR | 1 | 39070 | YY | xx | 1252 | 0409 | 1 | 6 | h:mm:ss tt | . | Unknown Locale (xx-YY) | xx
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	Unknown Language (xx)_Unknown Region (YY).1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	Unknown Language (xx)_Unknown Region (YY).1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+de-CH_00000807
+ ids	user 807 system 409 thread 409 langid 807 ui 409
+ name	6 de-CH system 6 en-US
+ id_400	6 de-CH 0 | 6 de-CH 0 | valid 0 0 convert 807
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 de-CH 0 | 6 de-CH 0 | valid 1 1 convert 807
+ id_1000	6 de-CH 0 | 6 de-CH 0 | valid 1 1 convert 807
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 de-CH 0 | 6 de-CH 0 | valid 0 0 convert 807
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	807 de-CH 0807 M/d/yyyy | Samstag, M\00e4rz 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | CHF | 1 | 223 | CH | de | 1252 | 0807 | 1 | 6 | h:mm:ss tt | . | German (Switzerland) | de
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	German_Switzerland.1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	German_Switzerland.1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+de-CH_00000409
+ ids	user 807 system 409 thread 409 langid 807 ui 409
+ name	6 de-CH system 6 en-US
+ id_400	6 de-CH 0 | 6 de-CH 0 | valid 0 0 convert 807
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 de-CH 0 | 6 de-CH 0 | valid 1 1 convert 807
+ id_1000	6 de-CH 0 | 6 de-CH 0 | valid 1 1 convert 807
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 de-CH 0 | 6 de-CH 0 | valid 0 0 convert 807
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	807 de-CH 0807 M/d/yyyy | Samstag, M\00e4rz 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | CHF | 1 | 223 | CH | de | 1252 | 0807 | 1 | 6 | h:mm:ss tt | . | German (Switzerland) | de
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	German_Switzerland.1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	German_Switzerland.1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+nonsense!_00000407
+ ids	user 409 system 409 thread 409 langid 409 ui 409
+ name	6 en-US system 6 en-US
+ id_400	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ id_1000	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | USD | 1 | 244 | US | en | 1252 | 0409 | 1 | 6 | h:mm:ss tt | . | English (United States) | en
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	English_United States.1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	English_United States.1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+zh-Hans-US_00001000
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	11 zh-Hans-US system 6 en-US
+ id_400	11 zh-Hans-US 0 | 11 zh-Hans-US 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	11 zh-Hans-US 0 | 11 zh-Hans-US 0 | valid 1 1 convert c00
+ id_1000	11 zh-Hans-US 0 | 11 zh-Hans-US 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	11 zh-Hans-US 0 | 11 zh-Hans-US 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 zh-Hans-US 0c00 M/d/yyyy | \661f\671f\516d, \4e09\6708 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | USD | 1 | 244 | US | zh | 936 | 0804 | 1 | 6 | h:mm:ss tt | . | Unknown Locale (zh-Hans-US) | zh-Hans
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	Unknown Language (zh-Hans)_Unknown Region (US).936 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	Unknown Language (zh-Hans)_Unknown Region (US).1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0
+en-001_00001000
+ ids	user c00 system 409 thread 409 langid c00 ui 409
+ name	7 en-001 system 6 en-US
+ id_400	7 en-001 0 | 7 en-001 0 | valid 0 0 convert c00
+ id_800	6 en-US 0 | 6 en-US 0 | valid 0 0 convert 409
+ id_c00	7 en-001 0 | 7 en-001 0 | valid 1 1 convert c00
+ id_1000	7 en-001 0 | 7 en-001 0 | valid 1 1 convert c00
+ id_1400	0  87 | 0  87 | valid 0 0 convert 1400
+ id_0	7 en-001 0 | 7 en-001 0 | valid 0 0 convert c00
+ id_409	6 en-US 0 | 6 en-US 0 | valid 1 1 convert 409
+ name_null	c00 en-001 0c00 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_	7f  007f MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_en-CN	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_EN_cn	1000 en-CN 1000 M/d/yyyy | Saturday, March 7, 2026 | \00a41,234.50
+ name_xx-YY	1000 xx-YY 1000 MM/dd/yyyy | Saturday, 07 March 2026 | \00a41,234.50
+ name_zh-US	1000 zh-US 1000 yyyy/M/d | 2026\5e743\67087\65e5 | \00a41,234.50
+ name_en-US	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ name_!x-sys-default-locale	409 en-US 0409 M/d/yyyy | Saturday, March 7, 2026 | $1,234.50
+ user	$ | XDR | 1 | 39070 | 001 | en | 1252 | 1000 | 1 | 6 | h:mm:ss tt | . | English (world) | en
+ compare	1 1 1
+ ui	1 1 en-US set 1 c00
+ msvcrt.dll_	English_world.1252 again 1
+ msvcrt.dll_en-CN	null again 0
+ msvcrt.dll_en_CN	null again 0
+ msvcrt.dll_xx-YY	null again 0
+ msvcrt.dll_en-US	null again 0
+ msvcrt.dll_English_United States.1252	English_United States.1252 again 1
+ msvcrt.dll_nonsense!	null again 0
+ ucrtbase.dll_	English_world.1252 again 1
+ ucrtbase.dll_en-CN	en-CN again 1
+ ucrtbase.dll_en_CN	en_CN again 1
+ ucrtbase.dll_xx-YY	xx-YY again 1
+ ucrtbase.dll_en-US	en-US again 1
+ ucrtbase.dll_English_United States.1252	English_United States.1252 again 1
+ ucrtbase.dll_nonsense!	null again 0

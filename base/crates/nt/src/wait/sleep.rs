@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! ADR 0194、0268、0333：查以前记代数，真睡以前再比一次。等同一样的排在一起，点名时摘，解锁后叫。
-//! 文档「Wait Functions」：等到才拿走。点名只让它回来再查，没拿就走的把这一下转给下一条。
+//! 文档「Wait Functions」：等到才拿走。自动事件、信号量、互斥体触发时当场归排着的头一条（[`List::hand`]，ADR 0400），
+//! 别的（计时器、几个进程共用的、端口）点名只让它回来再查，没拿就走的把这一下转给下一条。
 use std::collections::VecDeque;
 use std::sync::atomic::{fence, AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -8,6 +9,7 @@ use std::time::Instant;
 
 use crate::thread::Thread;
 use crate::timer::Alarms;
+use crate::Mutant;
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -79,6 +81,8 @@ impl Sleeper for Bell {
 const QUEUED: usize = usize::MAX;
 /// 被叫停了，名字还在队里，谁也点不着，自己醒来去摘
 const ASIDE: usize = usize::MAX - 1;
+/// 和键放在一起：不用再查，那一份已经是它的了。键是地址，按 8 对齐
+const GIVEN: usize = 1;
 #[derive(Default)]
 pub struct Notice {
     state: AtomicUsize,
@@ -86,14 +90,24 @@ pub struct Notice {
 }
 
 impl Notice {
+    /// 点了名没拿的转给下一条。已经归它的不转：真 Windows 上触发那一刻它就等到了，后来被叫停、被结束都不还
+    /// （handoff.c 的 `set_suspend`、`set_terminate`）
     fn pass(&self, list: &List) {
         let key = self.state.load(Acquire);
-        if !matches!(key, 0 | QUEUED | ASIDE) {
+        if !matches!(key, 0 | QUEUED | ASIDE) && key & GIVEN == 0 {
             let order = if self.packet.load(Relaxed) { Select::Packet } else { Select::First };
             if self.state.compare_exchange(key, 0, AcqRel, Acquire).is_ok() {
                 list.signal(key, order);
             }
         }
+    }
+    /// 睡回来时已经归了自己的那一样
+    fn given(&self) -> Option<usize> {
+        let key = self.state.load(Acquire);
+        (!matches!(key, QUEUED | ASIDE) && key & GIVEN != 0).then(|| {
+            self.state.store(0, Release);
+            key & !GIVEN
+        })
     }
 }
 
@@ -117,6 +131,40 @@ struct Entry {
     mode: Mode,
     me: Arc<dyn Sleeper>,
     notice: Arc<Notice>,
+    /// 底座开的 Windows 线程。测试自己的 Mac 线程没有
+    thread: Option<Arc<Thread>>,
+    /// 第几个来的。中途被不相干的事叫醒、又回来接着等的，还排原来的位置（handoff.c 的 `in_turn`）
+    since: u64,
+}
+
+impl Entry {
+    /// 停着的、要结束的不算在等（wakeone.c 的 `suspended_*`）。它可能刚醒来又排进来，还没看见自己被叫停
+    fn away(&self) -> bool {
+        self.thread.as_ref().is_some_and(|thread| thread.is_suspended() || thread.is_doomed())
+    }
+    /// 把 `key` 归给它。它正好因为别的醒了、到时间了就给不成
+    fn give(&self, key: usize, mutant: Option<&Arc<Mutant>>) -> bool {
+        let mine = || self.notice.state.compare_exchange(QUEUED, key | GIVEN, AcqRel, Acquire).is_ok();
+        let Some(mutant) = mutant else { return mine() };
+        // 不是 Windows 线程的说不出是谁拥有，叫起来自己拿
+        let Some(thread) = &self.thread else { return false };
+        // 先记进它的名单再归它：归它的下一刻它就可能被结束，那时要看得到名单里有这一个，照样算放弃
+        thread.owns(mutant);
+        let given = mine();
+        if given {
+            mutant.belongs_to(thread);
+        } else {
+            thread.disowns(mutant);
+        }
+        given
+    }
+}
+
+/// 谁在等：睡在哪、哪条 Windows 线程、第几个来的（[`Entry::since`]）
+struct Who<'a> {
+    me: &'a Arc<dyn Sleeper>,
+    thread: Option<&'a Arc<Thread>>,
+    since: u64,
 }
 
 type Queue = Mutex<VecDeque<Entry>>;
@@ -127,20 +175,32 @@ struct List {
     // 什么变了都醒（包括消息等待），没人这样等时不用碰这把锁。
     any: Queue,
     watching: AtomicBool,
+    /// 来过几次等待（[`Entry::since`]）
+    arrivals: AtomicU64,
 }
 
 static LIST: List = List::new();
 
-// 通常只叫一条，省一次分配。调用宿主以前已经放开名单的锁。
+/// 要叫醒谁。通常只叫一条，省一次分配。调用宿主以前已经放开名单的锁。
 #[derive(Default)]
-struct Calls {
+#[must_use]
+pub(crate) struct Calls {
     first: Option<Arc<dyn Sleeper>>,
     rest: Vec<Arc<dyn Sleeper>>,
 }
 
 impl Calls {
+    fn add(&mut self, me: Arc<dyn Sleeper>) {
+        if self.first.is_none() {
+            self.first = Some(me);
+        } else {
+            self.rest.push(me);
+        }
+    }
     fn collect(&mut self, queue: &Queue, key: Option<usize>, select: Select, observers: bool) -> bool {
-        let mut q = queue.lock().unwrap_or_else(PoisonError::into_inner);
+        self.collect_from(&mut queue.lock().unwrap_or_else(PoisonError::into_inner), key, select, observers)
+    }
+    fn collect_from(&mut self, q: &mut VecDeque<Entry>, key: Option<usize>, select: Select, observers: bool) -> bool {
         let mut chosen = false;
         let last = matches!(select, Select::Packet);
         let mut i = 0;
@@ -164,16 +224,12 @@ impl Calls {
             }
             chosen |= counts;
             if let Some(entry) = q.remove(index) {
-                if self.first.is_none() {
-                    self.first = Some(entry.me);
-                } else {
-                    self.rest.push(entry.me);
-                }
+                self.add(entry.me);
             }
         }
         chosen
     }
-    fn wake(self) {
+    pub(crate) fn wake(self) {
         for sleeper in self.first.into_iter().chain(self.rest) {
             sleeper.wake();
         }
@@ -187,6 +243,7 @@ impl List {
             queues: [const { Mutex::new(VecDeque::new()) }; SHARDS],
             any: Mutex::new(VecDeque::new()),
             watching: AtomicBool::new(false),
+            arrivals: AtomicU64::new(0),
         }
     }
     fn queue(&self, key: usize) -> &Queue {
@@ -213,22 +270,36 @@ impl List {
         picked
     }
 
-    // 文档「ReleaseSemaphore」：放 n 个过 n 次，没睡的也能拿。每次点完放开锁再叫；名额已全用完就停。
-    // 代数和旁观的只通知一遍。余下的逐个摘，即便中间又有一条线程来放，也不会两次点到同一次等待。
-    fn release(&self, key: usize, n: usize, available: impl Fn() -> bool) {
-        if !self.signal(key, Select::First) {
-            return;
-        }
-        for _ in 1..n {
-            if !available() {
-                break;
+    /// ADR 0400：触发了 `most` 份，当场归排着的头几条，每条一份（handoff.c：前值都是 0，触发的人马上自己再要也要不到）。
+    /// `mutant` 是互斥体时顺便换拥有者。全都要的不占份（`all_first_ready`）。
+    /// 给剩几份由 `rest` 记下来，答这样东西现在算不算触发着：算才说「变了」。队一直锁着，这时要排进来的
+    /// 不是已经被看到，就是排好以后看到代数变了，不会两边都错过。
+    /// 叫醒留给调的人，放开东西自己的门以后再叫
+    fn hand(&self, key: usize, most: usize, mutant: Option<&Arc<Mutant>>, rest: impl FnOnce(usize) -> bool) -> Calls {
+        #[cfg(test)]
+        super::LAST_CHANGED.set(Some(key));
+        let mut calls = Calls::default();
+        let mut left = most;
+        let mut q = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
+        let mut i = 0;
+        while left > 0 && i < q.len() {
+            // 点到别的队里去了的、被叫停的留给它自己摘
+            if q[i].key != key || q[i].mode != Mode::Any || q[i].away() || !q[i].give(key, mutant) {
+                i += 1;
+                continue;
             }
-            let mut calls = Calls::default();
-            if !calls.collect(self.queue(key), Some(key), Select::First, false) {
-                break;
+            left -= 1;
+            if let Some(entry) = q.remove(i) {
+                calls.add(entry.me);
             }
-            calls.wake();
         }
+        if rest(left) {
+            self.generation.fetch_add(1, SeqCst);
+            calls.collect_from(&mut q, Some(key), Select::First, true);
+            drop(q);
+            self.observers(&mut calls);
+        }
+        calls
     }
 
     fn broadcast(&self) {
@@ -241,11 +312,15 @@ impl List {
         calls.wake();
     }
 
-    fn join(&self, me: &Arc<dyn Sleeper>, keys: &[usize], mode: Mode) {
+    fn arrive(&self) -> u64 {
+        self.arrivals.fetch_add(1, Relaxed)
+    }
+    fn join(&self, who: &Who, keys: &[usize], mode: Mode) {
+        let Who { me, thread, since } = *who;
         let notice = me.notice();
         notice.packet.store(mode == Mode::Packets, Relaxed);
         notice.state.store(QUEUED, Release);
-        let entry = |key| Entry { key, mode, me: me.clone(), notice: notice.clone() };
+        let entry = |key| Entry { key, mode, me: me.clone(), notice: notice.clone(), thread: thread.cloned(), since };
         if keys.is_empty() {
             let e = entry(0);
             let mut q = self.any.lock().unwrap_or_else(PoisonError::into_inner);
@@ -254,24 +329,19 @@ impl List {
         } else {
             for &key in keys {
                 let e = entry(key);
-                self.queue(key).lock().unwrap_or_else(PoisonError::into_inner).push_back(e);
+                let mut q = self.queue(key).lock().unwrap_or_else(PoisonError::into_inner);
+                let at = q.iter().rposition(|other| other.since <= since).map_or(0, |i| i + 1);
+                q.insert(at, e);
             }
         }
     }
 
-    fn wait(
-        &self,
-        seen: u64,
-        until: Option<Instant>,
-        me: &Arc<dyn Sleeper>,
-        keys: &[usize],
-        mode: Mode,
-        held: impl Fn() -> bool,
-    ) {
+    fn wait(&self, seen: u64, until: Option<Instant>, who: &Who, keys: &[usize], mode: Mode, held: impl Fn() -> bool) {
         if self.generation() != seen || until.is_some_and(|end| Instant::now() >= end) {
             return;
         }
-        self.join(me, keys, mode);
+        self.join(who, keys, mode);
+        let me = who.me;
         // ADR 0194：先挂好再读代数；和通知一侧先改代数再看 watching 配对，不能两边都没看见。
         let notice = me.notice();
         fence(SeqCst);
@@ -351,13 +421,15 @@ pub struct Waiting<'a> {
     list: &'a List,
     me: Option<Arc<dyn Sleeper>>,
     thread: Option<Arc<Thread>>,
+    /// 什么时候开始排的。被叫停过的重新排（wakeone.c 的 `suspended_*`）
+    since: Option<u64>,
     /// 替大家看着的钟（[`Alarms`]）：走的时候、停着的时候交出去
     pub alarms: Alarms,
 }
 
 impl Default for Waiting<'_> {
     fn default() -> Self {
-        Self { list: &LIST, me: None, thread: None, alarms: Alarms::default() }
+        Self { list: &LIST, me: None, thread: None, since: None, alarms: Alarms::default() }
     }
 }
 
@@ -368,27 +440,34 @@ impl Waiting<'_> {
             me.notice().state.store(0, Release);
         }
     }
-    /// 醒了、到时间了、被叫停过又恢复了就回来，调的人从头再查：先看东西，再看时限（`suspended_past_timeout`）
-    pub fn sleep(&mut self, seen: u64, until: Option<Instant>, keys: &[usize], mode: Mode) {
+    /// 醒了、到时间了、被叫停过又恢复了就回来。答 `Some(键)` 的是触发时已经当场归了这条线程（[`List::hand`]）：
+    /// 就是等到了它，不用再查、不能再看别的。答 `None` 的从头再查：先看东西，再看时限（`suspended_past_timeout`）
+    #[must_use]
+    pub fn sleep(&mut self, seen: u64, until: Option<Instant>, keys: &[usize], mode: Mode) -> Option<usize> {
         self.retry();
         self.once(seen, until, keys, mode, |thread| thread.is_suspended());
+        let given = self.me.as_ref().and_then(|me| me.notice().given());
         if let Some(thread) = self.thread.as_ref().filter(|t| t.is_suspended()) {
             if let Some(me) = &self.me {
                 me.notice().pass(self.list);
             }
             drop(std::mem::take(&mut self.alarms));
             thread.rest();
+            self.since = None;
         }
+        given
     }
     /// 睡一回。`stops`：线程成了什么样就不睡了。要它结束的（[`Thread::doom`]）从这里直接离开这次系统调用
     fn once(&mut self, seen: u64, until: Option<Instant>, keys: &[usize], mode: Mode, stops: fn(&Thread) -> bool) {
-        let Self { list, me, thread, .. } = self;
+        let Self { list, me, thread, since, .. } = self;
+        let since = *since.get_or_insert_with(|| list.arrive());
         let me = me.get_or_insert_with(|| {
             let me = mine();
             *thread = Thread::current().inspect(|thread| thread.sleeps_with(&me));
             me
         });
-        list.wait(seen, until, me, keys, mode, || thread.as_ref().is_some_and(|t| stops(t) || leaving(t)));
+        let who = Who { me, thread: thread.as_ref(), since };
+        list.wait(seen, until, &who, keys, mode, || thread.as_ref().is_some_and(|t| stops(t) || leaving(t)));
         leave_if_doomed(thread.as_deref());
     }
     /// /any_auto_both：拿到的可能是另一样，那就还得转。
@@ -426,8 +505,9 @@ pub(crate) fn released(key: usize) {
     LIST.signal(key, Select::First);
 }
 
-pub(crate) fn semaphore_released(sem: &crate::Semaphore, n: usize) {
-    LIST.release(super::key_of(sem), n, || sem.available());
+/// 触发了 `most` 份（[`List::hand`]）。东西自己的门锁着时调，放开以后再 [`Calls::wake`]
+pub(crate) fn hand(key: usize, most: usize, mutant: Option<&Arc<Mutant>>, rest: impl FnOnce(usize) -> bool) -> Calls {
+    LIST.hand(key, most, mutant, rest)
 }
 
 pub(crate) fn packet(key: usize) {

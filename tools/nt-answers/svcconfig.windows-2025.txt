@@ -1,0 +1,10 @@
+Svc/delayed	1
+Svc/size	122 70
+Svc/actions	3600 1 250 0 sample
+Svc/enum	state=1 wide=138 ansi=138
+Svc/enum	state=4 wide=138 ansi=138
+Svc/dependent	1051
+Svc/netbind	1052 state=4
+Svc/restart	1
+Svc/enum	state=1 wide=138 ansi=138
+Svc/stopped	pid=0

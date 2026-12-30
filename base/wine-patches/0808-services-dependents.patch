@@ -1,0 +1,135 @@
+services、sechost、advapi32、wtsapi32：依赖的服务连间接的一起列，会话答得出是不是远程的。
+
+EnumDependentServices 以前只列直接依赖的，卸载程序照它停服务会漏掉隔一层的。真 Windows 连间接的一起列，后建的在前。
+答失败的也先把缓冲清干净。所需的字节数我们答正好够的，真 Windows 答得宽一些，照答的数再问一遍两边都成。
+WTSIsRemoteSession 答不是，占一个字节。
+
+依据：svcenum.c、stubedges.c 的真 Windows Server 2025 答案，两种位数。
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+--- a/programs/services/rpc.c
++++ b/programs/services/rpc.c
+@@ -2084,8 +2084,8 @@
+     return ERROR_CALL_NOT_IMPLEMENTED;
+ }
+ 
+-/* EnumDependentServicesW 要求按启动的逆序返回。直接依赖项之间也可能
+- * 互有先后。显式栈先列出依赖当前项的服务，退栈时再按状态筛选。 */
++/* EnumDependentServicesW 要求按启动的逆序返回。间接依赖的也算（svcenum.c：C 只依赖 B，问 A 照样列出 C），
++ * 没有先后的，后建的在前。显式栈先列出依赖当前项的服务，退栈时再按状态筛选。 */
+ struct dependent
+ {
+     struct service_entry *entry;
+@@ -2093,34 +2093,54 @@
+     BOOL visiting, done;
+ };
+ 
++static BOOL is_dependent(const struct service_entry *entry, const struct service_entry *root,
++                         const struct dependent *items, DWORD n)
++{
++    DWORD i;
++
++    if (entry == root) return FALSE;
++    for (i = 0; i < n; i++) if (items[i].entry == entry) return FALSE;
++    if (depends_on(entry, root->name)) return TRUE;
++    for (i = 0; i < n; i++) if (depends_on(entry, items[i].entry->name)) return TRUE;
++    return FALSE;
++}
++
+ static DWORD pack_dependents(struct service_entry *root, DWORD state, BYTE *buffer, DWORD size,
+                              DWORD *needed, DWORD *returned)
+ {
+     struct enum_service_status *rows = (struct enum_service_status *)buffer;
+     struct service_entry *entry;
+     struct dependent *items;
+-    DWORD n = 0, i = 0, start, top, offset = 0, count = 0, err = ERROR_SUCCESS;
++    DWORD n = 0, i, known, start, top, offset = 0, count = 0, err = ERROR_SUCCESS;
+     ULONGLONG total = 0;
+ 
+-    LIST_FOR_EACH_ENTRY(entry, &root->db->services, struct service_entry, entry)
++    if (!(items = calloc(list_count(&root->db->services), sizeof(*items)))) return ERROR_OUTOFMEMORY;
++    do
+     {
+-        if (entry == root || !depends_on(entry, root->name)) continue;
+-        n++;
++        known = n;
++        LIST_FOR_EACH_ENTRY_REV(entry, &root->db->services, struct service_entry, entry)
++            if (is_dependent(entry, root, items, n)) items[n++].entry = entry;
++    } while (n != known);
++
++    for (i = 0; i < n; i++)
++    {
++        entry = items[i].entry;
+         if (!map_state(entry->status.dwCurrentState, state)) continue;
+         total += sizeof(*rows) + (wcslen(entry->name) + wcslen(get_display_name(entry)) + 2) * sizeof(WCHAR);
+         offset += sizeof(*rows);
+     }
+-    if (!total) return ERROR_SUCCESS;
+-    if (total > MAXDWORD) return ERROR_ARITHMETIC_OVERFLOW;
++    if (!total) goto done;
++    if (total > MAXDWORD)
++    {
++        err = ERROR_ARITHMETIC_OVERFLOW;
++        goto done;
++    }
+     if (total > size)
+     {
+         *needed = total;
+-        return ERROR_MORE_DATA;
++        err = ERROR_MORE_DATA;
++        goto done;
+     }
+-
+-    if (!(items = calloc(n, sizeof(*items)))) return ERROR_OUTOFMEMORY;
+-    LIST_FOR_EACH_ENTRY(entry, &root->db->services, struct service_entry, entry)
+-        if (entry != root && depends_on(entry, root->name)) items[i++].entry = entry;
+ 
+     for (start = 0; start < n; start++)
+     {
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -1387,6 +1387,7 @@
+     if (!hService) return set_error(ERROR_INVALID_HANDLE);
+     if (!pcbBytesNeeded || !lpServicesReturned || (!lpServices && cbBufSize)) return set_error(ERROR_INVALID_ADDRESS);
+     *pcbBytesNeeded = *lpServicesReturned = 0;
++    if (cbBufSize) memset(lpServices, 0, cbBufSize); /* 答失败的也先清干净（svcenum.c 的 touched） */
+     /* 微软 EnumDependentServicesW。先取一次完整快照，短答也按本机布局算。
+      * 公开缓冲上限 64 KiB，内部还要容纳 ANSI 入口转码前的宽名。 */
+     for (;;)
+--- a/dlls/advapi32/service.c
++++ b/dlls/advapi32/service.c
+@@ -430,6 +430,7 @@
+         return FALSE;
+     }
+     *pcbBytesNeeded = *lpServicesReturned = 0;
++    if (cbBufSize) memset(lpServices, 0, cbBufSize);
+     if (!(wide = malloc(131072))) { SetLastError(ERROR_OUTOFMEMORY); return FALSE; }
+     if (!EnumDependentServicesW(hService, dwServiceState, wide, 131072, &needed, &count))
+     {
+--- a/dlls/wtsapi32/wtsapi32.c
++++ b/dlls/wtsapi32/wtsapi32.c
+@@ -548,7 +548,7 @@
+     }
+ 
+     if (class == WTSClientProtocolType || class == WTSConnectState || class == WTSSessionId ||
+-        class == WTSClientHardwareId)
++        class == WTSClientHardwareId || class == WTSIsRemoteSession)
+         return WTSQuerySessionInformationW(server, session_id, class, (WCHAR **)buffer, count);
+ 
+     if (class == WTSSessionInfo)
+@@ -676,6 +676,14 @@
+         *state = WTSActive;
+         *buffer = (WCHAR *)state;
+         *count = sizeof(*state);
++        return TRUE;
++    }
++
++    /* WTS_INFO_CLASS：这一场是不是远程的。就坐在这台 Mac 跟前，答不是；占一个字节（stubedges.c 的 wts/remote）。 */
++    if (class == WTSIsRemoteSession)
++    {
++        if (!(*buffer = calloc(1, sizeof(WCHAR)))) return FALSE;
++        *count = sizeof(BOOLEAN);
+         return TRUE;
+     }
+ 

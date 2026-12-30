@@ -1,0 +1,12 @@
+加载器还在 0
+HKLM 0 种类 1 C:\Program Files (x86)\Microsoft\EdgeWebView\Application\128.0.2739.42
+版本 4 段，够新 1
+有 dll 1
+版本资源 1 1
+列出来叫 EmbeddedBrowserWebView.dll
+装上 1 1
+没有处理器 80004003
+建环境 00000000 能卸 00000001
+环境的版本 1
+开页 1 1 "开了"
+END

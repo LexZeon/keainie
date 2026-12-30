@@ -1,0 +1,1 @@
+MenuHit/roll	dpi=96 size=100x100 x=352 from_bottom=164 ret=0 drawn=0 timeout=1

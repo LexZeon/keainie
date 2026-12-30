@@ -1,0 +1,166 @@
+From: Keainie contributors
+Subject: [PATCH] d2d1：特效着色器的循环不展开，形态学横竖分两趟
+
+编译器默认把循环拆平，高斯那段要编 8.3 秒，高质量缩小 2.2 秒，头一回画就卡这么久。
+写明 [loop] 以后是 17 和 9 毫秒，次数都有上限。形态学以前一个像素读宽乘高个点，
+100×100 要一万个，编译加画要一秒多；最大最小可以横竖分开做，改成最多读四百个。
+依据：Learn「Morphology effect」；真 Windows d2dround2、d2dtune2/scaled/Morphology 的画面不变。
+License: LGPL-2.1-or-later
+---
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -224,7 +224,7 @@
+     } target;
+     struct d2d_shape_resources shape_resources[D2D_SHAPE_TYPE_COUNT];
+     ID3D11VertexShader *effect_vs, *transform_vs;
+-    ID3D11PixelShader *effect_copy, *effect_unorm, *effect_blur[4];
++    ID3D11PixelShader *effect_copy, *effect_unorm, *effect_blur[6];
+     struct cm_tables *color_cache[4];
+     unsigned int color_next;
+     ID3D11Buffer *vs_cb;
+--- a/dlls/d2d1/effect_blur.h
++++ b/dlls/d2d1/effect_blur.h
+@@ -75,13 +75,15 @@
+         /* 平衡和质量缩小时取的四点正是公开的标准四重采样位置，速度只取中心一点。 */
+         "float2 h=float2(c[2].x,c[3].x)/8,k=float2(c[2].y,c[3].y)/8;"
+             "a=(readA(p-h-3*k)+readA(p+3*h-k)+readA(p-3*h+k)+readA(p+h+3*k))*.25;return a;}",
+-        "a*=c[5].x;for(int i=0;i<min((int)c[5].y,250);++i){float4 t=c[6+i];"
++        "a*=c[5].x;[loop]for(int i=0;i<min((int)c[5].y,250);++i){float4 t=c[6+i];"
+             "a+=(readA(p+t.xy)+readA(p-t.xy))*t.z;}return a;}",
+         "if(c[5].x>0)a=straight(a);if(c[5].z>0)a=premul(c[6])*a.a;if(c[5].w>0)a=round(saturate(a)*255.0)/255.0;return a;}",
+         /* d2dtune2/shrink：三次核按倍数拉宽再归一。c[5] 是方向、倍数和核外段的系数。 */
+         "float4 t=c[5];float q=dot(p,t.xy),g=max(1,.03125/t.z),n=min(ceil(2/(t.z*g)),64),o=floor(q/g-.5)+.5,m=0;"
+-            "a=0;for(int i=1-(int)n;i<=(int)n;++i){float r=(o+i)*g-q,x=min(abs(r)*t.z,2);"
++            "a=0;[loop]for(int i=1-(int)n;i<=(int)n;++i){float r=(o+i)*g-q,x=min(abs(r)*t.z,2);"
+             "float w=x<1?((t.w+2)*x-t.w-3)*x*x+1:(((x-5)*x+8)*x-4)*t.w;a+=readA(p+r*t.xy)*w;m+=w;}return a/m;}",
++        "[loop]for(int i=(int)c[5].z;i<=(int)c[5].w;++i)a=max(a,readA(p+i*c[5].xy));if(c[6].x>0)a=round(saturate(a)*255.0)/255.0;return a;}",
++        "[loop]for(int i=(int)c[5].z;i<=(int)c[5].w;++i)a=min(a,readA(p+i*c[5].xy));if(c[6].x>0)a=round(saturate(a)*255.0)/255.0;return a;}",
+     };
+     struct fx_surface inputs[2] = {*in};
+     ID3D11PixelShader *ps;
+@@ -304,3 +306,38 @@
+     free(s);
+     return hr;
+ }
++
++/* Learn「Morphology effect」：一个窗口里取最大或最小。横竖分两趟，每个像素最多读四百点。 */
++static HRESULT fx_morphology(struct fx_plan *p, struct d2d_device_context *ctx, struct fx_job *j,
++        struct fx_surface *in, struct fx_surface *out)
++{
++    struct d2d_effect *e = j->effect;
++    /* 扩张往四边各长多少，读的就是反过来的那几格。 */
++    D2D1_RECT_F r = fx_window(e), o = out->rect;
++    unsigned int kind = fx_uint(e,0) ? 4 : 5;
++    DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++    struct fx_surface mid = {0};
++    struct fx_program *s;
++    HRESULT hr;
++    if (!fx_uint(e,0)) r = (D2D1_RECT_F){-r.right,-r.bottom,-r.left,-r.top};
++    if (in->bitmap && in->bitmap->format.format == DXGI_FORMAT_R32G32B32A32_FLOAT) format = in->bitmap->format.format;
++    mid.rect = fx_overlap((D2D1_RECT_F){o.left,o.top-r.bottom,o.right,o.bottom-r.top},
++            (D2D1_RECT_F){o.left,in->rect.top,o.right,in->rect.bottom});
++    if (!(s = malloc(sizeof(*s)))) return E_OUTOFMEMORY;
++    fx_init(s);
++    s->point = TRUE;
++    fx_blur_map(s,&mid,1,0,1,0);
++    s->c[5][0] = 1; s->c[5][2] = max(-200,-r.right); s->c[5][3] = min(200,-r.left);
++    if (SUCCEEDED(hr = fx_allocate(p,ctx,NULL,0,&mid,format)) &&
++            SUCCEEDED(hr = fx_blur_pass(ctx,s,kind,in,&mid)) &&
++            SUCCEEDED(hr = fx_allocate(p,ctx,in,1,out,j->format)))
++    {
++        fx_blur_map(s,out,1,0,1,0);
++        s->c[5][1] = 1; s->c[5][2] = max(-200,-r.bottom); s->c[5][3] = min(200,-r.top);
++        s->c[6][0] = (j->scope || j->format) && fx_unorm8(out);
++        hr = fx_blur_pass(ctx,s,kind,&mid,out);
++    }
++    fx_recycle(p,&mid);
++    free(s);
++    return hr;
++}
+--- a/dlls/d2d1/effect_eval.h
++++ b/dlls/d2d1/effect_eval.h
+@@ -403,6 +403,7 @@
+     if (count) in[0] = a->args[0]->surface;
+     if (e && (e->kind == FX_GaussianBlur || e->kind == FX_Shadow)) return fx_blur(p,ctx,j,in,out);
+     if (e && e->kind == FX_DirectionalBlur) return fx_directional(p,ctx,j,in,out);
++    if (e && e->kind == FX_Morphology) return fx_morphology(p,ctx,j,in,out);
+     if (e)
+     {
+         D2D1_POINT_2F grid = fx_grid(e);
+--- a/dlls/d2d1/effect_photo.h
++++ b/dlls/d2d1/effect_photo.h
+@@ -6,7 +6,7 @@
+  * h 挑红绿蓝（去过预乘）或透明度当高度，t 是图的外框。 */
+ static const char fx_slope[] =
+     "float2 lo=max(-1,t.xy+.5-p),hi=min(1,t.zw-.5-p),g=0,m=0;"
+-    "for(int k=-1;k<=1;++k){float n=2-abs(k);float2 o=float2(k>=lo.y&&k<=hi.y?n:0,k>=lo.x&&k<=hi.x?n:0);"
++    "[loop]for(int k=-1;k<=1;++k){float n=2-abs(k);float2 o=float2(k>=lo.y&&k<=hi.y?n:0,k>=lo.x&&k<=hi.x?n:0);"
+     "g.x+=o.x*(dot(h,straight(readA(p+float2(hi.x,k))))-dot(h,straight(readA(p+float2(lo.x,k)))));"
+     "g.y+=o.y*(dot(h,straight(readA(p+float2(k,hi.y))))-dot(h,straight(readA(p+float2(k,lo.y)))));m+=o;}"
+     "g/=max(m*(hi-lo)*.5,1e-20);";
+@@ -92,7 +92,7 @@
+             v[1][1] = fx_uint(e,3);
+             s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+             *code = "a*=(distance(straight(a).rgb,u.rgb)<u.w)==(v.x>0)?1:0;if(v.y>0){float m=-5;"
+-                    "for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){float4 q=readA(p+float2(i,j));"
++                    "[loop]for(int j=-1;j<=1;++j)[loop]for(int i=-1;i<=1;++i){float4 q=readA(p+float2(i,j));"
+                     "m+=(distance(straight(q).rgb,u.rgb)<u.w)==(v.x>0)?q.a:0;}"
+                     "m=saturate(m*.25);a=float4(straight(a).rgb*m,m);}";
+             break;
+@@ -107,7 +107,7 @@
+             v[0][3] = 1/(row*row);
+             memcpy(v[1],weights,sizeof(weights));
+             s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            *code = "float l=0;for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i)"
++            *code = "float l=0;[loop]for(int j=-2;j<=2;++j)[loop]for(int i=-2;i<=2;++i)"
+                     "l+=dot(v,straight(readA(p+float2(i,j))))*exp((i*i+j*j)*u.z);"
+                     "a=straight(a);l=dot(v,a)-l*u.w;l*=saturate(abs(l)/max(u.y,1e-20));"
+                     "a=premul(float4(saturate(a.rgb+u.x*l),a.a));";
+@@ -136,7 +136,7 @@
+             v[0][3] = fx_uint(e,4) != D2D1_ALPHA_MODE_STRAIGHT;
+             v[1][0] = v[0][3] && !(fx_float(e,1) > 0);
+             s->x = s->y = D3D11_TEXTURE_ADDRESS_CLAMP;
+-            *code = "float3 x=0,y=0;for(int k=-1;k<=1;++k){float n=k?1:u.y;for(int i=-1;i<=1;i+=2){"
++            *code = "float3 x=0,y=0;[loop]for(int k=-1;k<=1;++k){float n=k?1:u.y;[loop]for(int i=-1;i<=1;i+=2){"
+                     "float4 q=readB(p+float2(i,k)),r=readB(p+float2(k,i));if(v.x>0){q=straight(q);r=straight(r);}"
+                     "x+=i*n*q.rgb;y+=i*n*r.rgb;}}x=saturate(u.x*(x*x+y*y));"
+                     "a=u.z>0?float4(((u.w>0?straight(a):a).rgb-x)*a.a,a.a):float4(x,1);";
+--- a/dlls/d2d1/effect_shader.h
++++ b/dlls/d2d1/effect_shader.h
+@@ -116,7 +116,7 @@
+                    "float2 l=-.5*f*g*g,r=-.5*g*f*f;"
+                    "float2 m=1+f*f*(1.5*f-2.5),n=1+g*g*(1.5*g-2.5);"
+                    "float4 X=float4(l.x,m.x,n.x,r.x),Y=float4(l.y,m.y,n.y,r.y);"
+-                   "a=0;for(int j=0;j<4;++j)for(int i=0;i<4;++i)"
++                   "a=0;[loop]for(int j=0;j<4;++j)[loop]for(int i=0;i<4;++i)"
+                    "a+=readA(floor(grid)+float2(i,j)-.5)*X[i]*Y[j];";
+     }
+     return "a=readA(q);";
+@@ -250,18 +250,6 @@
+             if (FAILED(hr = fx_append(s,"float2 q=float2(dot(u.xy,p)+u.z,dot(v.xy,p)+v.z),"
+                     "h=float2(u.x,v.x),k=float2(u.y,v.y);"))) return hr;
+             code = fx_sampling(s,mode);
+-            break;
+-        }
+-        case FX_Morphology:
+-        {
+-            /* 扩张往四边各长多少，读的就是反过来的那几格。 */
+-            D2D1_RECT_F r = fx_window(e);
+-            if (r.right > 100 || r.bottom > 100) return E_NOTIMPL;
+-            if (!fx_uint(e,0)) r = (D2D1_RECT_F){-r.right,-r.bottom,-r.left,-r.top};
+-            memcpy(v[0],&r,sizeof(r));
+-            sprintf(buf,"for(int j=-(int)u.w;j<=-(int)u.y;++j)for(int i=-(int)u.z;i<=-(int)u.x;++i)"
+-                    "a=%s(a,readA(p+float2(i,j)));",fx_uint(e,0) ? "max" : "min");
+-            code = buf;
+             break;
+         }
+         case FX_ConvolveMatrix:
+@@ -276,7 +264,7 @@
+             v[0][2] = fx_float(e,5); v[0][3] = fx_float(e,6);
+             if (!v[0][2]) return E_NOTIMPL;
+             for (i=0; i<width*height; ++i) memcpy(s->c[s->next++],(BYTE *)prop->data.ptr+4*i,4);
+-            sprintf(buf,"a=0;for(int j=0;j<(int)u.y;++j)for(int i=0;i<(int)u.x;++i)"
++            sprintf(buf,"a=0;[loop]for(int j=0;j<(int)u.y;++j)[loop]for(int i=0;i<(int)u.x;++i)"
+                     "a+=readA(p+float2(i,j)-(u.xy-1)*.5)*c[%u+j*(int)u.x+i].x;a=a/u.z+u.w;",n+6);
+             code = buf;
+             clamp = fx_uint(e,10);

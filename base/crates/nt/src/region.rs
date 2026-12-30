@@ -9,6 +9,7 @@
 
 use crate::metrics::Rect;
 use crate::paint::{intersect, is_empty};
+use crate::xform::{round, Xform};
 use std::borrow::Cow;
 
 /// GetRgnBox、CombineRgn 这一类答的种类（文档「CombineRgn」）
@@ -41,6 +42,30 @@ fn upright(r: Rect) -> Rect {
         right: r.left.max(r.right),
         bottom: r.top.max(r.bottom),
     }
+}
+
+/// 一段横线，和左右两条竖边各从哪一行起
+type Open = (Span, [i32; 2]);
+
+/// 上面的带到 `y` 为止、`below` 从 `y` 起（没有的那边是空的）：横边和到头的竖边写进 `out`，左右对得上的竖边接着走。
+/// 只有一边的横边分开算：上下错开、只碰着一个角的，那个角还是顶点。
+fn close(out: &mut Vec<[(i32, i32); 2]>, y: i32, above: &[Open], below: &[Span]) -> Vec<Open> {
+    let spans: Vec<Span> = above.iter().map(|open| open.0).collect();
+    for keep in [|a: bool, b: bool| a && !b, |a: bool, b: bool| !a && b] {
+        out.extend(combine_spans(&spans, below, keep).into_iter().map(|(l, r)| [(l, y), (r, y)]));
+    }
+    let mut going: Vec<Open> = below.iter().map(|&span| (span, [y, y])).collect();
+    for &((l, r), [left, right]) in above {
+        match below.binary_search_by_key(&l, |span| span.0) {
+            Ok(i) => going[i].1[0] = left,
+            Err(_) => out.push([(l, left), (l, y)]),
+        }
+        match below.binary_search_by_key(&r, |span| span.1) {
+            Ok(i) => going[i].1[1] = right,
+            Err(_) => out.push([(r, right), (r, y)]),
+        }
+    }
+    going
 }
 
 /// `a` 在 `rows` 那几行里的一段
@@ -203,17 +228,12 @@ impl Region {
 
     /// 挪 (`dx`, `dy`)
     pub fn offset(&self, dx: i32, dy: i32) -> Region {
-        let rects = self
-            .rects
-            .iter()
-            .map(|r| Rect {
-                left: r.left.saturating_add(dx),
-                top: r.top.saturating_add(dy),
-                right: r.right.saturating_add(dx),
-                bottom: r.bottom.saturating_add(dy),
-            })
-            .collect();
-        Region { rects }
+        Region { rects: self.rects.iter().map(|r| r.moved(dx, dy)).collect() }
+    }
+
+    /// 换成从 (`x`, `y`) 量起的（[`Rect::seen_from`]）
+    pub fn seen_from(&self, x: i32, y: i32) -> Region {
+        Region { rects: self.rects.iter().map(|r| r.seen_from(x, y)).collect() }
     }
 
     /// 点在不在里面（右、下不含）
@@ -488,21 +508,20 @@ impl Region {
     /// 边框（FrameRgn，文档「FrameRgn」）：区域里的点，往外 `width` × `height` 那一圈方块（斜着的也算）里有不在区域里的。
     /// 真 Windows 的 `Window/rgn_draw_frame`：挨着洞的斜角那一点也是边。横着、竖着分开缩（一个方块缩等于先横后竖）
     pub fn frame(&self, width: i32, height: i32) -> Region {
-        let mut across = self.clone();
-        for dx in 1..=width.max(0) {
-            if across.is_empty() {
-                break;
-            }
-            across = across.sweep(&self.offset(dx, 0), |a, b| a && b).sweep(&self.offset(-dx, 0), |a, b| a && b);
-        }
-        let mut inner = across.clone();
-        for dy in 1..=height.max(0) {
-            if inner.is_empty() {
-                break;
-            }
-            inner = inner.sweep(&across.offset(0, dy), |a, b| a && b).sweep(&across.offset(0, -dy), |a, b| a && b);
-        }
+        let inner = self.pared(width, |by| (by, 0)).pared(height, |by| (0, by));
         self.sweep(&inner, |a, b| a && !b)
+    }
+
+    /// 一个方向上两头各缩 `by`：缩过 n 的再往两边各挪 n 以内取共有的，就是缩了 2n（宽给到 20 亿也只要三十来步，farfuzz.c）
+    fn pared(&self, by: i32, way: fn(i32) -> (i32, i32)) -> Region {
+        let (mut out, mut done) = (self.clone(), 0);
+        while done < by && !out.is_empty() {
+            let step = done.max(1).min(by - done);
+            let (x, y) = way(step);
+            out = out.sweep(&out.offset(x, y), |a, b| a && b).sweep(&out.seen_from(x, y), |a, b| a && b);
+            done += step;
+        }
+        out
     }
 
     /// 多边形（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」，几个多边形的边一起算）：在整数点上取样，
@@ -528,7 +547,7 @@ impl Region {
         if polys.iter().all(|poly| poly.iter().all(|&(x, y)| x.max(y) < near && x.min(y) > -near)) {
             return Some(Self::polygons(polys, winding));
         }
-        let wrap = |v: i32| v << 4 >> 4;
+        let wrap = crate::xform::low28;
         let polys: Vec<Vec<(i32, i32)>> =
             polys.iter().map(|poly| poly.iter().map(|&(x, y)| (wrap(x), wrap(y))).collect()).collect();
         let rows = || polys.iter().flatten().map(|p| p.1);
@@ -554,6 +573,58 @@ impl Region {
         )
     }
 
+    /// 轮廓的每一条边（两头的点）：上下带对得上的竖边接成一条，中间没有顶点
+    fn sides(&self) -> Vec<[(i32, i32); 2]> {
+        let (mut out, mut open, mut end) = (Vec::new(), Vec::new(), i32::MIN);
+        for band in self.rects.chunk_by(|a, b| a.top == b.top) {
+            if band[0].top != end {
+                open = close(&mut out, end, &open, &[]);
+            }
+            let spans: Vec<Span> = band.iter().map(|r| (r.left, r.right)).collect();
+            open = close(&mut out, band[0].top, &open, &spans);
+            end = band[0].bottom;
+        }
+        close(&mut out, end, &open, &[]);
+        out
+    }
+
+    /// 照变换摆（文档「ExtCreateRegion」「XFORM」）；放不下的答 None。真 Windows 2025（RegionTurn、ExtRegion）：
+    /// - 变的是整个区域的轮廓，不是一块一块：挨着的几块中间没有顶点，照 ALTERNATE 填。
+    /// - 顶点只乘缩放和转的四个数，取到 1/16 再取整（[`crate::xform::round`]），连起来以后在整数点上取样。
+    /// - 平移另外取整，正好一半的往远离 0 的那边；挪出 28 位的绕回来。
+    pub fn transformed(&self, map: &Xform) -> Option<Region> {
+        const FAR: f64 = (1 << 27) as f64;
+        let point = |(x, y): (i32, i32)| {
+            let (x, y) = Xform { dx: 0.0, dy: 0.0, ..*map }.apply((x.into(), y.into()));
+            (x.abs() <= FAR && y.abs() <= FAR).then(|| (round(x), round(y)))
+        };
+        let out = if map.upright() || (map.m11 == 0.0 && map.m22 == 0.0) {
+            // 横平竖直的一块还是一块，先后次序不变，换两个角就行，不用描轮廓
+            let mut rects = Vec::with_capacity(self.rects.len());
+            for r in &self.rects {
+                let ((x, y), (u, v)) = (point((r.left, r.top))?, point((r.right, r.bottom))?);
+                rects.push(upright(Rect { left: x, top: y, right: u, bottom: v }));
+            }
+            Self::from_vec(rects)
+        } else {
+            let mut edges = Vec::new();
+            for [a, b] in self.sides() {
+                let [a, b] = [point(a)?, point(b)?].map(|(x, y)| (i64::from(x), i64::from(y)));
+                edges.extend(edge(a, b));
+            }
+            // 斜边一行一块，和 of_polygons 一样太高的不做
+            if edges.iter().any(|(a, b, _)| b.1 - a.1 > i64::from(i32::MAX / 20)) {
+                return None;
+            }
+            Self::scan_edges(edges, 1, false, (i32::MIN, i32::MAX))
+        };
+        let shift = |v: f64| (v.abs() < f64::from(i32::MAX)).then(|| (v.round() as i32) << 4 >> 4);
+        let (dx, dy) = (shift(map.dx)?, shift(map.dy)?);
+        let r = out.bounds();
+        let fits = |v: i32, d: i32| (-(1 << 27)..1 << 27).contains(&(i64::from(v) + i64::from(d)));
+        (fits(r.left, dx) && fits(r.right, dx) && fits(r.top, dy) && fits(r.bottom, dy)).then(|| out.offset(dx, dy))
+    }
+
     /// 几个多边形（一个像素是 `unit`）在整数点上取样
     fn scan<P: ExactSizeIterator<Item = (i64, i64)> + Clone>(
         polys: impl Iterator<Item = P>,
@@ -561,17 +632,12 @@ impl Region {
         winding: bool,
         rows: (i32, i32),
     ) -> Region {
-        // 每条边：上面的点、下面的点、往下走是 1 往上走是 -1；横的不要
-        let mut edges: Vec<Edge> = Vec::new();
-        for poly in polys {
-            for (a, b) in poly.clone().zip(poly.clone().cycle().skip(1)) {
-                match a.1.cmp(&b.1) {
-                    std::cmp::Ordering::Less => edges.push((a, b, 1)),
-                    std::cmp::Ordering::Greater => edges.push((b, a, -1)),
-                    std::cmp::Ordering::Equal => {}
-                }
-            }
-        }
+        let edges = polys.flat_map(|poly| poly.clone().zip(poly.cycle().skip(1))).filter_map(|(a, b)| edge(a, b));
+        Self::scan_edges(edges.collect(), unit, winding, rows)
+    }
+
+    /// 同 [`Region::scan`]，给的是边
+    fn scan_edges(mut edges: Vec<Edge>, unit: i64, winding: bool, rows: (i32, i32)) -> Region {
         // 从上往下排好，每一行只看碰得到的
         edges.sort_unstable_by_key(|e| e.0 .1);
         let up = |v: i64| -((-v).div_euclid(unit));
@@ -679,6 +745,15 @@ impl Region {
 /// 多边形的一条边：上面的点、下面的点、往下走是 1 往上走是 -1
 type Edge = ((i64, i64), (i64, i64), i32);
 
+/// 从 `a` 走到 `b` 的边；横的不要
+fn edge(a: (i64, i64), b: (i64, i64)) -> Option<Edge> {
+    match a.1.cmp(&b.1) {
+        std::cmp::Ordering::Less => Some((a, b, 1)),
+        std::cmp::Ordering::Greater => Some((b, a, -1)),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 /// 坐标夹在 i32 里
 fn clamp(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
@@ -722,6 +797,20 @@ mod tests {
 
     fn rects(region: &Region) -> Vec<(i32, i32, i32, i32)> {
         region.rects().iter().map(|r| (r.left, r.top, r.right, r.bottom)).collect()
+    }
+
+    /// 边框宽给到头：缩没了就停，不照宽度一步步走（farfuzz.c）；洞边、斜角照旧
+    #[test]
+    fn a_frame_of_any_width_is_quick() {
+        let hole = Region::rect(r(0, 0, 40, 30)).combine(&Region::rect(r(10, 10, 20, 20)), RGN_DIFF).unwrap();
+        for (w, h) in [(1, 1), (3, 2), (4, 7), (5, 1)] {
+            let near = |x: i32, y: i32| (x - w..=x + w).any(|a| (y - h..=y + h).any(|b| !hole.contains(a, b)));
+            let frame = hole.frame(w, h);
+            for (x, y) in (0..40).flat_map(|x| (0..30).map(move |y| (x, y))) {
+                assert_eq!(frame.contains(x, y), hole.contains(x, y) && near(x, y), "{w}x{h} {x},{y}");
+            }
+        }
+        assert_eq!(rects(&hole.frame(i32::MAX, 1)), rects(&hole));
     }
 
     #[test]
@@ -1218,5 +1307,37 @@ mod tests {
         assert_eq!(made(&slope(0x1000_0005)), rect(-5, 0, 5, 19));
         assert_eq!(made(&square(0x2000_0000)), rect(0, 0, 0, 0));
         assert_eq!(made(&[]), rect(0, 0, 0, 0));
+    }
+
+    /// 种子一样的真 Windows 答案（tools/nt-answers/regionturn），一种变换挑一题
+    #[test]
+    fn transforms_follow_windows() {
+        let map = |[m11, m12, m21, m22, dx, dy]: [f64; 6]| Xform { m11, m12, m21, m22, dx, dy };
+        let turned = |rects: &[Rect], m| Region::from_rects(rects).transformed(&map(m)).map(|region| region.rects);
+        let one = [r(2, 3, 9, 8)];
+        // move_12：平移 1.5 当 2，0.25 当 0
+        assert_eq!(turned(&one, [1.0, 0.0, 0.0, 1.0, 1.5, 0.25]), Some(vec![r(4, 3, 11, 8)]));
+        // turn_76：很扁，顶点取整以后中间断开几行
+        let flat = [r(10, 4, 11, 5), r(9, 6, 10, 8), r(8, 8, 9, 10), r(7, 10, 9, 11), r(7, 11, 8, 13), r(6, 14, 7, 15)];
+        assert_eq!(turned(&one, [0.38, -1.01, -0.75, 1.92, 72.0 / 7.0, 25.0 / 7.0]), Some(flat.to_vec()));
+        // ExtRegion/slant、flat：带孔的描两圈，压扁的是空的
+        let ring = [r(0, 0, 8, 2), r(0, 2, 2, 4), r(6, 2, 8, 4), r(0, 4, 8, 6)];
+        let slant = [
+            r(0, 0, 8, 1),
+            r(1, 1, 9, 2),
+            r(1, 2, 3, 3),
+            r(7, 2, 9, 3),
+            r(2, 3, 4, 4),
+            r(8, 3, 10, 4),
+            r(2, 4, 10, 5),
+            r(3, 5, 11, 6),
+        ];
+        assert_eq!(turned(&ring, [1.0, 0.0, 0.5, 1.0, 0.0, 0.0]), Some(slant.to_vec()));
+        assert_eq!(turned(&ring, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]), Some(vec![]));
+        // ExtRegion/past：挪出 28 位的绕回来
+        assert_eq!(
+            turned(&[r(0, 0, 7, 1)], [1.0, 0.0, 0.0, 1.0, 134_217_728.0, 0.0]),
+            Some(vec![r(-134_217_728, 0, -134_217_721, 1)])
+        );
     }
 }

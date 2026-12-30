@@ -586,6 +586,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     20 if length == 4 && other.exit_code().is_some() => {
                         return self.give(buffer, length, need_at, &info::Answer::bytes(&[0; 4]))
                     }
+                    2 if other.exit_code().is_some() => {
+                        let traffic = other.spent().unwrap_or_default().traffic;
+                        let bytes = traffic.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+                        return self.give(buffer, length, need_at, &info::Answer::bytes(&bytes));
+                    }
                     // PG/live_28、29、52、gone_28、29、52：盘符分会话、不是关键进程。
                     // 不支持的减灾策略可在本地拒绝。能查的仍要问目标进程，不用自己的值代答。
                     28 | 29 | 61 | 75 => (),

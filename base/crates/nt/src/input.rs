@@ -599,7 +599,10 @@ impl Clicks {
         double_clicks: bool,
         limit: DoubleClick,
     ) -> u32 {
-        let near = |(x, y): (i32, i32)| (pt.0 - x).abs() < limit.width / 2 && (pt.1 - y).abs() < limit.height / 2;
+        let near = |(x, y): (i32, i32)| {
+            let within = |a: i32, b: i32, size: i32| i64::from(a.abs_diff(b)) < i64::from(size / 2);
+            within(pt.0, x, limit.width) && within(pt.1, y, limit.height)
+        };
         let second = self
             .last
             .is_some_and(|(h, m, t, at)| h == hwnd && m == message && time.wrapping_sub(t) <= limit.time && near(at));

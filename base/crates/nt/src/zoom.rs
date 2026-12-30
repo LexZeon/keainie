@@ -125,16 +125,43 @@ pub fn min_max_info(style: u32, ex_style: u32, room: (i32, i32), screen: &Screen
     let (x, y) = border(style, ex_style);
     let bordered = style & WS_CAPTION != 0 && ex_style & WS_EX_TOOLWINDOW == 0;
     let (least_x, least_y) = if bordered { (metric(34), metric(35)) } else { ((2 * x).max(2), (2 * y).max(2)) };
-    [0, 0, room.0 + 2 * x, room.1 + 2 * y, -x, -y, least_x, least_y, metric(59), metric(60)]
+    let (wide, high) = (room.0.saturating_add(2 * x), room.1.saturating_add(2 * y));
+    [0, 0, wide, high, -x, -y, least_x, least_y, metric(59), metric(60)]
+}
+
+/// 窗口过程答的最小再小也小不过它（leastsize.c）：建的时候两边边框加起来；以后有标题栏的高至少 SM_CYMIN，
+/// 宽要摆得下按钮——有系统菜单的多一格，再有最小化、最大化的多三格，只有问号的多两格
+pub fn least_size(style: u32, ex_style: u32, created: bool, screen: &Screen) -> (i32, i32) {
+    let metric = |index| system_metric(index, screen);
+    let (x, y) = border(style, ex_style);
+    if created || style & WS_CAPTION != WS_CAPTION {
+        return (2 * x, 2 * y);
+    }
+    let tool = ex_style & WS_EX_TOOLWINDOW != 0;
+    let buttons = match () {
+        () if style & WS_SYSMENU == 0 => 0,
+        () if tool => 1,
+        () if style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) != 0 => 4,
+        () if ex_style & WS_EX_CONTEXTHELP != 0 => 3,
+        () if ex_style & WS_EX_DLGMODALFRAME != 0 => 0,
+        () => 1,
+    };
+    // SM_CXICON、SM_CYSIZE、SM_CYMIN
+    (2 * x + if tool { 4 } else { metric(11) } + buttons * metric(31), metric(29))
 }
 
 /// 最大化要摆在哪：`info` 是窗口过程答回来的 MINMAXINFO，`primary` 是主显示器的大小，`monitor` 是窗口在的那台。
 /// 文档「MINMAXINFO」：给的都照主显示器说，窗口在别的显示器上时系统照两台差多少改——位置加上那台的左上角，盖满主显示器的盖满那台
 pub fn maximized(info: &[i32; 10], primary: (i32, i32), monitor: Rect) -> Rect {
-    let grow = |asked: i32, primary: i32, own: i32| if asked >= primary { asked - primary + own } else { asked };
+    let grow = |asked: i32, primary: i32, own: i32| {
+        if asked >= primary {
+            asked.saturating_sub(primary).saturating_add(own)
+        } else {
+            asked
+        }
+    };
     let (cx, cy) = (grow(info[2], primary.0, monitor.width()), grow(info[3], primary.1, monitor.height()));
-    let (left, top) = (monitor.left + info[4], monitor.top + info[5]);
-    Rect { left, top, right: left + cx, bottom: top + cy }
+    Rect::sized(monitor.left.saturating_add(info[4]), monitor.top.saturating_add(info[5]), cx, cy)
 }
 
 /// 最大化时让出任务栏（`zm_max` 的 WM_WINDOWPOSCHANGING 是盖满整台的，WM_WINDOWPOSCHANGED 是只盖工作区的）：标题栏、最大化按钮都有的
@@ -143,11 +170,10 @@ pub fn maximized(info: &[i32; 10], primary: (i32, i32), monitor: Rect) -> Rect {
 pub fn leave_taskbar(style: u32, ex_style: u32, asked: Rect, monitor: Rect, work: Rect) -> Rect {
     let whole = WS_CAPTION | WS_MAXIMIZEBOX;
     let (x, y) = border(style, ex_style);
-    let grown = |r: Rect| Rect { left: r.left - x, top: r.top - y, right: r.right + x, bottom: r.bottom + y };
-    if style & whole != whole || ex_style & WS_EX_TOOLWINDOW != 0 || asked != grown(monitor) {
+    if style & whole != whole || ex_style & WS_EX_TOOLWINDOW != 0 || asked != monitor.grown(x, y) {
         return asked;
     }
-    grown(work)
+    work.grown(x, y)
 }
 
 /// 最小化放在哪：任务栏上有按钮的顶层窗口挪到屏幕外面（-32000, -32000，`zm_min`）；没有按钮的（工具窗口、有主人的）排在工作区左下角，
@@ -155,18 +181,19 @@ pub fn leave_taskbar(style: u32, ex_style: u32, asked: Rect, monitor: Rect, work
 /// `room` 是工作区、父窗口的客户区，`taken` 是同一层别的最小化着的窗口占着的。大小是 SM_CXMINIMIZED、SM_CYMINIMIZED
 pub fn minimized(on_taskbar: bool, room: Rect, taken: &[Rect]) -> Rect {
     let (cx, cy) = (system_metric(57, &Screen::FALLBACK), system_metric(58, &Screen::FALLBACK));
-    let at = |left: i32, top: i32| Rect { left, top, right: left + cx, bottom: top + cy };
+    let at = |left: i32, top: i32| Rect::sized(left, top, cx, cy);
     if on_taskbar {
         return at(-32000, -32000);
     }
     let columns = (room.width() / cx).max(1);
-    let spots =
-        (0..taken.len() as i32 + 1).map(|n| at(room.left + n % columns * cx, room.bottom - cy * (n / columns + 1)));
+    let spot = |across: i32, up: i32| {
+        at(room.left.saturating_add(across.saturating_mul(cx)), room.bottom.saturating_sub(up.saturating_mul(cy)))
+    };
+    let spots = (0..=taken.len() as i32).map(|n| spot(n % columns, n / columns + 1));
     let free = |spot: &Rect| {
         !taken.iter().any(|t| t.left < spot.right && spot.left < t.right && t.top < spot.bottom && spot.top < t.bottom)
     };
-    let first = at(room.left, room.bottom - cy);
-    spots.into_iter().find(free).unwrap_or(first)
+    spots.into_iter().find(free).unwrap_or(spot(0, 1))
 }
 
 /// 任务栏上有没有按钮（文档「The Taskbar」「Managing Taskbar Buttons」）：顶层窗口，WS_EX_APPWINDOW 的一定有，
@@ -201,18 +228,18 @@ pub fn double_click_command(hit: u64, style: u32) -> Option<u32> {
 pub fn dragged(from: Rect, edge: u32, (dx, dy): (i32, i32), least: (i32, i32), most: (i32, i32)) -> Rect {
     let mut r = from;
     if edge == 0 {
-        return Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
+        return r.moved(dx, dy);
     }
     let width = |w: i32| w.min(most.0).max(least.0);
     let height = |h: i32| h.min(most.1).max(least.1);
     match edge {
-        1 | 4 | 7 => r.left = r.right - width(r.width() - dx),
-        2 | 5 | 8 => r.right = r.left + width(r.width() + dx),
+        1 | 4 | 7 => r.left = r.right.saturating_sub(width(r.width().saturating_sub(dx))),
+        2 | 5 | 8 => r.right = r.left.saturating_add(width(r.width().saturating_add(dx))),
         _ => {}
     }
     match edge {
-        3..=5 => r.top = r.bottom - height(r.height() - dy),
-        6..=8 => r.bottom = r.top + height(r.height() + dy),
+        3..=5 => r.top = r.bottom.saturating_sub(height(r.height().saturating_sub(dy))),
+        6..=8 => r.bottom = r.top.saturating_add(height(r.height().saturating_add(dy))),
         _ => {}
     }
     r
@@ -230,6 +257,28 @@ mod tests {
     /// 真 Windows 那台：1024×768，任务栏 48
     const MONITOR: Rect = rect(0, 0, 1024, 768);
     const WORK: Rect = rect(0, 0, 1024, 720);
+
+    /// 真 Windows 2025 的 leastsize.c：窗口过程说 1×1 也行，还是留得下边框、标题栏、按钮
+    #[test]
+    fn a_window_never_gets_smaller_than_its_buttons() {
+        const THICK: u32 = WS_CAPTION | WS_THICKFRAME;
+        const BOXES: u32 = WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        for (style, ex, made, set) in [
+            (THICK | WS_SYSMENU | BOXES, 0, (16, 16), (136, 39)),
+            (THICK | WS_SYSMENU | WS_MINIMIZEBOX, 0, (16, 16), (136, 39)),
+            (THICK | BOXES, 0, (16, 16), (48, 39)),
+            (WS_CAPTION, 0, (6, 6), (38, 39)),
+            (WS_CAPTION | WS_SYSMENU, 0, (6, 6), (60, 39)),
+            (THICK | WS_SYSMENU, WS_EX_CONTEXTHELP, (16, 16), (114, 39)),
+            (THICK | WS_SYSMENU, WS_EX_DLGMODALFRAME, (16, 16), (48, 39)),
+            (THICK, WS_EX_TOOLWINDOW, (16, 16), (20, 39)),
+            (THICK | WS_SYSMENU, WS_EX_TOOLWINDOW, (16, 16), (42, 39)),
+            (WS_CHILD | WS_THICKFRAME, 0, (14, 14), (14, 14)),
+        ] {
+            let least = |created| least_size(style, ex, created, &Screen::FALLBACK);
+            assert_eq!((least(true), least(false)), (made, set), "{style:x} {ex:x}");
+        }
+    }
 
     /// `Window/zm_*` 里 WM_WINDOWPOSCHANGING 的标志，一个命令一行
     #[test]

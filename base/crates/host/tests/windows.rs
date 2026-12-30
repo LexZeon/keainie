@@ -4016,7 +4016,9 @@ fn huge_turned_clips_and_far_vertices_stay_quick() {
     turn_dc(&probe, d, table, [HALF, HALF, -HALF, HALF, 30.0, 30.0]);
     let far = |v: i32| v as u32 as u64;
     for n in [1000, 32768, 4_194_304, i32::MAX] {
-        assert_eq!(ask(INTERSECT_CLIP, &[d, far(-n), far(-n), far(n - 1), far(n - 1)]), 3, "{n}");
+        // 太高的不肯，裁剪不动（turnfar.c）
+        let kind = if n == i32::MAX { 0 } else { 3 };
+        assert_eq!(ask(INTERSECT_CLIP, &[d, far(-n), far(-n), far(n - 1), far(n - 1)]), kind, "{n}");
         for _ in 0..50 {
             assert_eq!(ask(PAT_BLT, &[d, far(-20), far(-20), 40, 40, PATCOPY]), 1);
         }

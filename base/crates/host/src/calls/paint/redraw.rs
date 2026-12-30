@@ -64,7 +64,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn mark(&self, hwnd: u32, region: &Region, how: Mark, reach: Reach) {
         let rects = self.windows.with(u64::from(hwnd), |w| (w.window, w.client));
         let Some((window, client)) = rects else { return };
-        let outer = offset(&window, -client.left, -client.top);
+        let outer = window.seen_from(client.left, client.top);
         let part = match self.inside_parents(hwnd, outer) {
             // 真机 ncclip.c 的 Told/border_4、caption_4：父窗没有裁掉它时，RDW_FRAME
             // 交给 WM_NCPAINT 的区域保留伸出窗口的部分。客户区仍由 mark_within 单独裁。
@@ -84,8 +84,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let look = |w: &mut Held| (w.style, w.window, w.client);
         let Some((style, window, client)) = self.windows.with(u64::from(hwnd), look) else { return };
         let Some(inside) = region.combine(&Region::rect(client), RGN_AND) else { return };
-        let own = inside.offset(-client.left, -client.top);
-        let (size, inset) = ((window.width(), window.height()), (client.left - window.left, client.top - window.top));
+        let own = inside.seen_from(client.left, client.top);
+        let (size, inset) = ((window.width(), window.height()), window.local((client.left, client.top)));
         self.windows.with(u64::from(hwnd), |w| match how {
             Mark::Paint { erase, frame } => {
                 w.update.invalidate_region(&own, erase);
@@ -94,7 +94,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     let shown = Region::rect(seen.map_or(window, |seen| intersect(&seen, &window)));
                     let covered = shown.combine(region, RGN_DIFF).is_some_and(|left| left.is_empty());
                     let part = if covered { Region::rect(window) } else { region.clone() };
-                    w.update.add_border(&part.offset(-window.left, -window.top), size);
+                    w.update.add_border(&part.seen_from(window.left, window.top), size);
                 }
             }
             Mark::Done { erase, frame } => {

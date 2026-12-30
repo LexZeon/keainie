@@ -130,6 +130,21 @@ pub(super) fn unused_beside(path: &Path, own: bool) -> io::Result<PathBuf> {
     Ok(folder.join(name))
 }
 
+/// [`unused_beside`]，那里放的是底座自己正在建的（[`super::reparse`]），一样用户的东西都没有：半路断了的收掉就是（[`put_back`]）
+pub(super) fn building(path: &Path) -> io::Result<PathBuf> {
+    Ok(unused_beside(path, false)?.with_extension("link.tmp"))
+}
+
+/// [`building`] 的那个收掉：链接直接删，文件夹、文件只有空的才删（对换下来的在这里，正好又有人放了东西的留着）
+pub(super) fn discard_built(at: Spot) -> bool {
+    let Ok(own) = Metadata::direct(at) else { return false };
+    if own.is_dir() {
+        return nolinks::remove_folder(at).is_ok();
+    }
+    let blank = own.is_symlink() || own.is_file() && own.nlink() == 1 && own.0.st_size == 0;
+    blank && nolinks::remove_file(at).is_ok()
+}
+
 /// [`unused_beside`] 起的名字里写着的
 pub(super) struct Aside<'a> {
     name: &'a std::ffi::OsStr,
@@ -137,6 +152,8 @@ pub(super) struct Aside<'a> {
     by: (libc::pid_t, u128),
     /// 原来叫什么；写不下没写的 None
     own: Option<&'a std::ffi::OsStr>,
+    /// 是 [`building`] 起的
+    built: bool,
 }
 
 /// Server 2025 的 NtQueryDirectoryFile/c63_exact、Window/watch_delete。不能因列目录
@@ -145,26 +162,28 @@ pub(super) struct Aside<'a> {
 fn aside(name: &std::ffi::OsStr) -> Option<Aside<'_>> {
     let rest = name.as_bytes().strip_prefix(b".keainie-")?.strip_suffix(b".tmp")?;
     let mut parts = rest.splitn(4, |byte| *byte == b'-');
-    let mut number = |digit: fn(&u8) -> bool| {
-        let part = parts.next()?;
+    let number = |part: &'_ [u8], digit: fn(&u8) -> bool| {
         if matches!(part, [] | [b'0', _, ..]) || !part.iter().all(digit) {
             return None;
         }
-        std::str::from_utf8(part).ok()
+        std::str::from_utf8(part).ok().map(str::to_string)
     };
-    let pid: libc::pid_t = number(u8::is_ascii_digit)?.parse().ok()?;
+    let pid: libc::pid_t = number(parts.next()?, u8::is_ascii_digit)?.parse().ok()?;
     if pid == 0 {
         return None;
     }
-    let since = number(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))?;
-    let by = (pid, u128::from_str_radix(since, 16).ok()?);
-    number(u8::is_ascii_digit)?.parse::<u64>().ok()?;
+    let since = number(parts.next()?, |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))?;
+    let by = (pid, u128::from_str_radix(&since, 16).ok()?);
+    let count = parts.next()?;
     let own = parts.next().map(std::ffi::OsStr::from_bytes);
+    // 正在建的不写原名，后面跟着的是 [`building`] 加的
+    let building = count.strip_suffix(b".link").filter(|_| own.is_none());
+    number(building.unwrap_or(count), u8::is_ascii_digit)?.parse::<u64>().ok()?;
     // Path::file_name 不会把点和双点写成原名。
     if own.is_some_and(|part| matches!(part.as_bytes(), b"" | b"." | b"..")) {
         return None;
     }
-    Some(Aside { name, by, own })
+    Some(Aside { name, by, own, built: building.is_some() })
 }
 
 /// 是 [`unused_beside`] 起的名字。FAT32、exFAT 上带扩展属性的文件旁边还有一个 `._` 开头的，跟着它改名
@@ -176,7 +195,7 @@ pub(super) fn temporary(name: &std::ffi::OsStr) -> Option<Aside<'_>> {
     let Some(main) = bytes.strip_prefix(b"._") else { return aside(name) };
     let original = aside(std::ffi::OsStr::from_bytes(main))?;
     // 伴随项沿用同一次操作的进程号和时间，不拿正件的名字放回。
-    Some(Aside { name, by: original.by, own: None })
+    Some(Aside { name, by: original.by, own: None, built: false })
 }
 
 pub(crate) fn is_aside(name: &std::ffi::OsStr) -> bool {
@@ -226,6 +245,9 @@ pub(super) fn put_back(folder: BorrowedFd<'_>, aside: Aside<'_>) -> Leftover {
     }
     // 占着名字的链接（[`is_holding`]），收到一半路断了：后面没有文件
     let at = Spot { folder: folder.as_raw_fd(), path: aside.name.as_ref() };
+    if aside.built {
+        return if discard_built(at) { Leftover::Back } else { Leftover::Stays };
+    }
     if let Ok(link) = nolinks::read_link(at) {
         if holds_a_name(&link) {
             #[cfg(test)]

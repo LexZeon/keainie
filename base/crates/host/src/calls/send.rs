@@ -641,6 +641,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if first {
             self.notify_queue(letter.from);
         }
+        if letter.give_back() {
+            self.take_back_lent();
+        }
     }
 
     /// 答一封信：叫醒等着的，或者让发的那条线程去调它的回调。已经答过的答 false

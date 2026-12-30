@@ -1,0 +1,11 @@
+Events/refused	wait=0 rc=0 mask=10 connect=10061 close=0
+Poll/refused	n=1 mask=13
+Events/connected	wait=0 rc=0 mask=12 connect=0 close=0
+Events/read	wait=0 rc=0 mask=1 connect=0 close=0
+Poll/three	n=1 masks=100,10,110
+Events/quiet	wait=102 rc=0 mask=0 connect=0 close=0
+Events/waitall	n=-1 e=10045
+Events/failed	wait=102 rc=0 mask=0 connect=0 close=0
+Events/part	wait=0 rc=0 mask=1 connect=0 close=0
+Events/tail	wait=0 rc=0 mask=21 connect=0 close=0
+Events/after	wait=102 rc=0 mask=0 connect=0 close=0

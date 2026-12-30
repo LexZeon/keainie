@@ -22,8 +22,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 盖在上面、答「透过去」的不算，算底下收到消息的那个（[`Calls::hardware_mouse`]）
         let hwnd = self.passed_to(hwnd);
         let (client, thread) = self.windows.with(u64::from(hwnd), |w| (w.client, w.thread))?;
-        let (x, y) = base_nt::metrics::point_in((x + above.left, y + above.top), scale, self.window_scale(hwnd.into()));
-        let (x, y) = (x - client.left, y - client.top);
+        let at = base_nt::metrics::plus((x, y), (above.left, above.top));
+        let (x, y) = client.local(base_nt::metrics::point_in(at, scale, self.window_scale(hwnd.into())));
         let told = {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             queues.get(&thread).and_then(|q| q.hover.hit(hwnd))
@@ -187,7 +187,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let (wparam, lparam) = if message == WM_MOUSEHOVER {
             let client = self.windows.with(u64::from(hwnd), |w| w.client).unwrap_or_default();
             let keys = self.desk().mouse_flags();
-            (keys, base_nt::input::point_lparam(x - client.left, y - client.top))
+            let (x, y) = client.local((x, y));
+            (keys, base_nt::input::point_lparam(x, y))
         } else {
             let at = low_high(x, y);
             (self.send(hwnd, base_nt::window::WM_NCHITTEST, 0, at).unwrap_or(0) as u64, at)

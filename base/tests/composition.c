@@ -167,6 +167,45 @@ static struct node *group(enum kind kind, struct node *first, struct node *secon
     return g;
 }
 
+/* comprt 的 window 段：大小和位置跟着上一级走，窗口变大不用重新提交；内缩裁剪照这时的大小算。
+ * 效果画刷的来源跟在后面，没给来源的那个是空的。 */
+static void relative(void)
+{
+    scene_lock();
+    struct node *root=node_new(VISUAL), *v=node_new(VISUAL), *color=node_new(SOLID), *mix=node_new(MIX);
+    CHECK(root && v && color && mix && node_insert(root,v,0,NULL));
+    root->extent=(struct extent){.size={1,1}};
+    v->extent=(struct extent){.size={.5f,0},.offset={.25f,0}};
+    v->fill.width=10; v->fill.height=60;
+    v->content=color; color->fill.argb=0xffff0000;
+    CHECK((v->clip=node_new(INSET)));
+    v->clip->values.f[2]=20;
+    struct plan *p=scene_snapshot(root,1);
+    CHECK(p);
+    for (p->width=200, p->height=100; p->width<=400; p->width+=200)
+    {
+        struct drawing *d=scene_evaluate(p,1);
+        CHECK(d);
+        const struct paint *c=&d->commands[1];
+        CHECK(c->fill.width==p->width/2+10 && c->fill.height==60 && c->matrix[4]==p->width/4);
+        CHECK(c->clipped && c->clip[2]==p->width/2-10 && c->clip[3]==60);
+        free(d);
+    }
+    plan_drop(p);
+    CHECK((mix->elements=calloc(2,sizeof(*mix->elements))));
+    mix->count=2; mix->elements[1]=color; ++color->refs;
+    node_set(&v->content,mix);
+    CHECK((p=scene_snapshot(root,1)));
+    p->width=200; p->height=100;
+    struct drawing *d=scene_evaluate(p,1);
+    CHECK(d && d->count==6 && d->commands[1].fill.effect && d->commands[2].input && !d->commands[2].fill.solid);
+    CHECK(d->commands[3].input && d->commands[3].fill.solid && d->commands[4].leave);
+    free(d);
+    plan_drop(p);
+    node_drop(mix); node_drop(v); node_drop(root);
+    scene_unlock();
+}
+
 static void sample_cases(void)
 {
     struct node *root=node_new(VISUAL), *a=node_new(VISUAL), *b=node_new(VISUAL), *parent=node_new(VISUAL);
@@ -402,6 +441,7 @@ int main(void)
     projection();
     sample_cases();
     wincomp();
+    relative();
     retained_frame();
     invalid_transform();
     scene_lock();

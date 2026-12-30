@@ -19,8 +19,9 @@
 //! - 读不开的文件上记的属性（没有 `getxattrat`，[`crate::winmeta::Where::In`]）。
 
 use super::nolinks::{self, Metadata, Spot};
-use super::{fd_path, mac_error, moves, path_by_id, plain_part, same_name};
+use super::{fd_path, mac_error, moves, path_by_id, plain_part, reparse, same_name};
 use super::{Drives, Found, Guard, Last, MacFile, Place};
+use crate::winmeta::Points;
 use base_nt::dos::FilePath;
 use base_nt::file::File;
 use base_nt::Status;
@@ -192,9 +193,7 @@ fn itself(drives: &Drives, file: &Arc<File<MacFile>>, last: Last) -> Result<Plac
     };
     // 正给人改名的多看几回；一直对不上的是已经删了的（relopen.c 的 `after_the_root_was_deleted`）
     let (path, own) = (0..8).find_map(|_| here()).ok_or(Status::DELETE_PENDING)?;
-    if !mac.guarded {
-        drives.within(&path)?;
-    }
+    let read_only = mac.guarded || drives.within(&path)?;
     let symlink = mac.symlink.is_some();
     let metadata = match last {
         Last::Target => own,
@@ -203,7 +202,7 @@ fn itself(drives: &Drives, file: &Arc<File<MacFile>>, last: Last) -> Result<Plac
     Ok(Place::Found(Found {
         same: true,
         root: mac.root,
-        read_only: mac.guarded,
+        read_only,
         folder: file.is_folder(),
         hides_links: mac.hides_links,
         hung: mac.hung.clone(),
@@ -248,9 +247,7 @@ impl Walk<'_> {
         let (mut followed, mut through) = (0, None::<PathBuf>);
         loop {
             let at = folder.path()?;
-            if !ours {
-                self.drives.within(&at)?;
-            }
+            let read_only = read_only || !ours && self.drives.within(&at)?;
             let path = at.join(&name);
             let spot = Spot { folder: folder.as_raw_fd(), path: &path };
             let own = match Metadata::direct(spot) {
@@ -263,6 +260,7 @@ impl Walk<'_> {
                     }
                     if let Some(link) = &through {
                         self.broken(link)?;
+                        reparse::leads_somewhere(self.drives, link)?;
                     } else if folder.is_gone() {
                         return Err(Status::DELETE_PENDING);
                     }
@@ -293,13 +291,18 @@ impl Walk<'_> {
                     }
                     Err(_) => {
                         self.broken(through)?;
+                        reparse::leads_somewhere(self.drives, through)?;
                         return Err(Status::OBJECT_PATH_NOT_FOUND);
                     }
                 }
                 continue;
             }
-            // 指着文件夹的链接自己也算文件夹
-            let is_folder = own.is_dir() || own.is_symlink() && Metadata::of(spot).is_ok_and(|there| there.is_dir());
+            // 文件夹的链接自己也算文件夹
+            let points = own.is_symlink().then(|| reparse::points_at(spot, &own));
+            let is_folder = points.map_or(own.is_dir(), Points::is_folder);
+            if let Some(link) = through.as_deref().filter(|_| !ours) {
+                reparse::fits(link, is_folder)?;
+            }
             if self.must_be_folder && !is_folder {
                 return Err(Status::NOT_A_DIRECTORY);
             }
@@ -310,6 +313,7 @@ impl Walk<'_> {
             let hung = if own.is_dir() { self.drives.hung_in(&name, own.file()) } else { Vec::new() };
             return Ok(Some(Place::Found(Found {
                 folder: is_folder,
+                junction: points == Some(Points::Junction),
                 via_folder,
                 through,
                 read_only,
@@ -376,15 +380,15 @@ impl Walk<'_> {
             Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Err(Status::REPARSE_POINT_NOT_RESOLVED),
             Err(_) => {
                 self.broken(link)?;
+                reparse::leads_somewhere(self.drives, link)?;
                 let (folder, name) = super::other_end(there)?;
-                if !ours {
-                    self.drives.within(&folder)?;
-                }
+                let read_only = read_only || !ours && self.drives.within(&folder)?;
                 return Ok(Place::Missing { folder, name, read_only, dangling: true, direct, within: None });
             }
         };
+        let read_only = read_only || !ours && self.drives.within(&found.path)?;
         if !ours {
-            self.drives.within(&found.path)?;
+            reparse::fits(link, found.folder)?;
         }
         if self.must_be_folder && !found.folder {
             return Err(Status::NOT_A_DIRECTORY);

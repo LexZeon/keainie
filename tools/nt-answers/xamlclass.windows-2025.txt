@@ -1,0 +1,4 @@
+答 WinRT/初始化	00000000
+答 WinRT/ColorHelper	00000000 1
+答 WinRT/DurationHelper	00000000 1
+END
